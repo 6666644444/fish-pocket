@@ -487,8 +487,8 @@ final class FishPocketAccount {
             // The page shows the plan and when it renews.
             if subscribing, !quiet { await refresh() }
         } catch let error as FishPocketError where subscribing && error.status == 409 {
-            // A subscription another Fish Pocket account already holds (the same Apple ID signed
-            // in to two accounts). Its renewals keep coming to this device; left unfinished, each
+            // A subscription another Fish Pocket account already holds (409,
+            // `subscription_owned_by_other_account`: the same Apple ID signed in to two accounts). Its renewals keep coming to this device; left unfinished, each
             // launch would bring it back. The service follows the subscription through the App
             // Store's notices, so finishing it here loses nothing.
             await transaction.finish()
