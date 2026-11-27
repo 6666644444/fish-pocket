@@ -78,14 +78,20 @@ final class BrowserModel {
     var hasPages: Bool { tabs.contains(where: \.started) }
     /// The agent is at work in one of the tabs.
     var agentBusy: Bool { tabs.contains { $0.page?.agentBusy == true } }
-    /// When the user closed the chat's small picture of the page (`BrowserThumbnail`); nil while it
-    /// shows. The tabs stay as they are; the picture comes back when the agent next comes to the
-    /// browser or the user opens a link. Kept in memory only: the app starts again with it shown.
-    private(set) var previewHiddenAt: Date?
-    var previewHidden: Bool { previewHiddenAt != nil }
+    /// The user folded the chat's small picture of the page (`BrowserThumbnail`) into a small button.
+    /// The tabs stay as they are, and the agent goes on in them. It stays folded until the user
+    /// unfolds it: the agent coming back to the browser, in this turn or a later one, and a link the
+    /// user opens leave it as it is, so a closed picture does not keep coming back. Kept across launches.
+    private(set) var previewFolded = false
 
-    func hidePreview() { previewHiddenAt = Date() }
-    func showPreview() { previewHiddenAt = nil }
+    func foldPreview(_ folded: Bool) {
+        previewFolded = folded
+        if folded {
+            UserDefaults.standard.set(true, forKey: Self.previewKey(of: owner))
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.previewKey(of: owner))
+        }
+    }
 
     func tab(_ id: String) -> Tab? { tabs.first { $0.id == id } }
 
@@ -117,9 +123,11 @@ final class BrowserModel {
             model.thumbnailTicker?.cancel()
         }
         UserDefaults.standard.removeObject(forKey: storageKey(of: owner))
+        UserDefaults.standard.removeObject(forKey: previewKey(of: owner))
     }
 
     private static func storageKey(of owner: String) -> String { "dsh.browser.tabs.\(owner)" }
+    private static func previewKey(of owner: String) -> String { "dsh.browser.previewFolded.\(owner)" }
 
     private init(owner: String, origin: URL) {
         self.origin = origin
@@ -128,6 +136,7 @@ final class BrowserModel {
         conversation = owner
         storageKey = Self.storageKey(of: owner)
         let defaults = UserDefaults.standard
+        previewFolded = defaults.bool(forKey: Self.previewKey(of: owner))
         if let data = defaults.data(forKey: storageKey), let kept = try? JSONDecoder().decode(Kept.self, from: data) {
             restorable = kept.tabs
             restorableSelected = kept.selected
@@ -167,7 +176,6 @@ final class BrowserModel {
 
     /// A link the user tapped: always a tab of its own, so no page is replaced; a blank tab in front takes it.
     func openLink(_ url: String) {
-        showPreview()
         if let tab = selected, !tab.started, let page = tab.page {
             page.go(url)
         } else {
