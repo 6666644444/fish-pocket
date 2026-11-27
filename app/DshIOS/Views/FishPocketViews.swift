@@ -57,6 +57,9 @@ struct FishPocketPage: View {
         }
     }
 
+    /// Subscriptions are sold or held: the rules then say how their credits are spent and kept.
+    private var subscriptionsInPlay: Bool { !account.plans.isEmpty || account.subscription?.current == true }
+
     /// Subscriptions to offer: none while the account holds one (the App Store's own page
     /// switches between them).
     private var plansOnSale: [FishPocketPlan] {
@@ -81,14 +84,14 @@ struct FishPocketPage: View {
                         FishPocketNoPurchaseNote()
                     }
                     FishPocketUses(rate: account.tokensPerCredit)
-                    FishPocketRules(subscriptions: !account.plans.isEmpty)
+                    FishPocketRules(subscriptions: subscriptionsInPlay)
                     if !topUp { accountCard }
                 } else {
                     FishPocketIntro()
                     FishPocketUses(rate: account.tokensPerCredit)
                     packs
                     plans
-                    FishPocketRules(subscriptions: !account.plans.isEmpty)
+                    FishPocketRules(subscriptions: subscriptionsInPlay)
                     FishPocketPrivacyNote().padding(.horizontal, 4)
                 }
             }

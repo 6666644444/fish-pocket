@@ -124690,6 +124690,12 @@
             "value" : "이미지 %lld장"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生图 %lld 张"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
