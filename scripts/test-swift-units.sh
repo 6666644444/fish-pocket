@@ -13,3 +13,4 @@ run() {
 }
 
 run BrowserOwnershipTests app/DshIOS/Browser/BrowserOwnership.swift
+run FishPocketBillingTests app/DshIOS/Core/JSON.swift app/DshIOS/Models/FishPocketBilling.swift

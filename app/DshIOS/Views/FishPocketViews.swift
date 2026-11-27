@@ -18,8 +18,10 @@ struct FishPocketPrivacyNote: View {
 
 /// 设置 → Fish Pocket 账号, and the sheet a conversation opens. One page on both sides of
 /// signing in: before, what credits are spent on and what they cost, with signing in at the
-/// bottom; after, the balance, the packs with one button that buys the chosen one, what
-/// credits are spent on, and the account. One balance pays for chat, images and speech.
+/// bottom; after, the balance, the packs and subscriptions with one button that buys the chosen
+/// one, what credits are spent on, and the account. One balance pays for chat, images and speech.
+/// A subscription the account holds takes the place of the subscriptions on sale, with a way to
+/// manage it through the App Store.
 struct FishPocketPage: View {
     /// Opened because a conversation ran out of credits: the page is then about buying more.
     var topUp = false
@@ -31,11 +33,34 @@ struct FishPocketPage: View {
     @State private var confirmingDelete = false
     @State private var failure: String?
     @State private var recordsOpen = false
+    @State private var managingSubscription = false
 
     private var account: FishPocketAccount { app.fishPocket }
+
+    /// What the button at the bottom buys.
+    private enum Choice {
+        case pack(FishPocketPack)
+        case plan(FishPocketPlan)
+    }
+
     /// The first pack starts chosen.
-    private var chosen: FishPocketPack? {
-        account.packs.first { $0.id == selected } ?? account.packs.first
+    private var chosen: Choice? {
+        if let plan = plansOnSale.first(where: { $0.id == selected }) { return .plan(plan) }
+        return (account.packs.first { $0.id == selected } ?? account.packs.first).map(Choice.pack)
+    }
+
+    private var chosenID: String? {
+        switch chosen {
+        case .pack(let pack): pack.id
+        case .plan(let plan): plan.id
+        case nil: nil
+        }
+    }
+
+    /// Subscriptions to offer: none while the account holds one (the App Store's own page
+    /// switches between them).
+    private var plansOnSale: [FishPocketPlan] {
+        account.subscription?.current == true ? [] : account.plans
     }
 
     var body: some View {
@@ -46,15 +71,24 @@ struct FishPocketPage: View {
                         FishPocketBalance(balance: account.balance, depleted: topUp, sells: account.canPurchase)
                         if !topUp { recordsLink }
                     }
-                    if account.canPurchase { packs } else { FishPocketNoPurchaseNote() }
+                    if let subscription = account.subscription, subscription.current {
+                        subscriptionCard(subscription)
+                    }
+                    if account.canPurchase {
+                        packs
+                        plans
+                    } else {
+                        FishPocketNoPurchaseNote()
+                    }
                     FishPocketUses(rate: account.tokensPerCredit)
-                    FishPocketRules()
+                    FishPocketRules(subscriptions: !account.plans.isEmpty)
                     if !topUp { accountCard }
                 } else {
                     FishPocketIntro()
                     FishPocketUses(rate: account.tokensPerCredit)
                     packs
-                    FishPocketRules()
+                    plans
+                    FishPocketRules(subscriptions: !account.plans.isEmpty)
                     FishPocketPrivacyNote().padding(.horizontal, 4)
                 }
             }
@@ -73,6 +107,11 @@ struct FishPocketPage: View {
         .navigationTitle(account.signedIn ? Text(topUp && account.canPurchase ? "购买积分" : "Fish Pocket 账号") : Text(verbatim: ""))
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $recordsOpen) { FishPocketRecordsPage() }
+        .manageSubscriptionsSheet(isPresented: $managingSubscription)
+        // Back from the App Store's page: the plan may have changed or been cancelled.
+        .onChange(of: managingSubscription) { _, open in
+            if !open { Task { await account.refresh() } }
+        }
         .task { await account.refresh() }
         #if DEBUG
         .task { if UserDefaults.standard.string(forKey: "dshOpen") == "credits", account.signedIn, !topUp { recordsOpen = true } }
@@ -143,7 +182,7 @@ struct FishPocketPage: View {
                         FishPocketPackTile(
                             pack: pack,
                             saving: saving(pack),
-                            selected: account.signedIn ? chosen?.id == pack.id : nil
+                            selected: account.signedIn ? chosenID == pack.id : nil
                         ) {
                             Haptics.tap()
                             withAnimation(.snappy) { selected = pack.id }
@@ -167,17 +206,142 @@ struct FishPocketPage: View {
         return percent >= 1 ? percent : nil
     }
 
+    // MARK: Subscriptions
+
+    /// The subscriptions on sale, under the packs, with what App Review asks to be spelt out
+    /// before subscribing: what it costs and how often, that it renews by itself, how to cancel,
+    /// and the privacy policy and terms. Nothing when the service sells none.
+    @ViewBuilder
+    private var plans: some View {
+        if !plansOnSale.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("订阅")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Palette.secondary)
+                    .padding(.horizontal, 4)
+                VStack(spacing: 12) {
+                    ForEach(plansOnSale) { plan in
+                        FishPocketPlanTile(
+                            plan: plan,
+                            saving: saving(plan),
+                            selected: account.signedIn ? chosenID == plan.id : nil
+                        ) {
+                            Haptics.tap()
+                            withAnimation(.snappy) { selected = plan.id }
+                        }
+                    }
+                }
+                FishPocketSubscriptionTerms()
+                    .padding(.horizontal, 4)
+                    .padding(.top, 2)
+                legalLinks.padding(.horizontal, 4)
+            }
+        }
+    }
+
+    /// How much less a year costs than twelve months of the monthly plan, in whole percent.
+    private func saving(_ plan: FishPocketPlan) -> Int? {
+        guard plan.interval == .year,
+              let monthly = account.plans.first(where: { $0.interval == .month }) else { return nil }
+        let year = NSDecimalNumber(decimal: plan.product.price).doubleValue
+        let twelve = NSDecimalNumber(decimal: monthly.product.price).doubleValue * 12
+        guard twelve > 0 else { return nil }
+        let percent = Int((1 - year / twelve) * 100)
+        return percent >= 1 ? percent : nil
+    }
+
+    /// The account's subscription: which, how much it grants, when it renews or ends, and the
+    /// App Store's page to change or cancel it.
+    private func subscriptionCard(_ subscription: FishPocketSubscription) -> some View {
+        let plan = account.plans.first { $0.offer.productCode == subscription.productCode }
+        let interval = subscription.interval ?? plan?.interval
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    (interval == .year ? Text("按年订阅") : Text("按月订阅"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Palette.ink)
+                    if let plan {
+                        Text("每月 \(plan.monthlyAllowance.formatted()) 积分，当月有效")
+                            .font(.footnote)
+                            .foregroundStyle(Palette.secondary)
+                    }
+                    subscriptionState(subscription)
+                        .font(.footnote)
+                        .foregroundStyle(subscription.status == .grace ? Palette.removed : Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    Haptics.tap()
+                    managingSubscription = true
+                } label: {
+                    Text("管理订阅")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Palette.ink)
+                        .padding(.horizontal, 14)
+                        .frame(height: 34)
+                        .background(Palette.control, in: Capsule())
+                        .hitTarget()
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardSurface()
+    }
+
+    private func subscriptionState(_ subscription: FishPocketSubscription) -> Text {
+        guard let end = subscription.periodEnd else {
+            return subscription.status == .grace ? Text("续费未成功，请在 App Store 更新付款方式。") : Text("订阅中")
+        }
+        let date = end.formatted(date: .long, time: .omitted)
+        if subscription.status == .grace {
+            return Text("续费未成功，请在 App Store 更新付款方式。额度可用到 \(date)。")
+        }
+        if subscription.autoRenew == false {
+            return Text("已取消自动续费，\(date) 到期。")
+        }
+        return Text("下次续费：\(date)")
+    }
+
+    /// Restoring purchases (signed in only: they are credited to the account), the privacy
+    /// policy and the terms of use.
+    private var legalLinks: some View {
+        HStack(spacing: 6) {
+            if account.signedIn {
+                Button {
+                    Task { await account.restorePurchases() }
+                } label: {
+                    if account.restoring { ProgressView().controlSize(.mini) } else { Text("恢复购买") }
+                }
+                .disabled(account.restoring)
+                Text(verbatim: "·").foregroundStyle(Palette.faint)
+            }
+            Link("隐私政策", destination: AppLinks.privacyPolicy)
+            Text(verbatim: "·").foregroundStyle(Palette.faint)
+            Link("用户协议（EULA）", destination: AppLinks.termsOfUse)
+        }
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(Palette.ink)
+        .buttonStyle(.plain)
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+    }
+
     // MARK: The action at the bottom
 
     @ViewBuilder
     private var buyBar: some View {
-        if let chosen {
+        switch chosen {
+        case .pack(let pack):
             VStack(spacing: 8) {
-                Button { Task { await account.purchase(chosen) } } label: {
+                Button { Task { await account.purchase(pack) } } label: {
                     if account.purchasing != nil {
                         ProgressView().tint(Palette.onInk)
                     } else {
-                        Text("购买 \(chosen.credits) 积分 · \(chosen.product.displayPrice)")
+                        Text("购买 \(pack.credits) 积分 · \(pack.product.displayPrice)")
                     }
                 }
                 .buttonStyle(.capsule())
@@ -187,6 +351,27 @@ struct FishPocketPage: View {
                     .foregroundStyle(Palette.secondary)
                     .padding(.bottom, 2)
             }
+        case .plan(let plan):
+            VStack(spacing: 8) {
+                Button { Task { await account.subscribe(plan) } } label: {
+                    if account.purchasing != nil {
+                        ProgressView().tint(Palette.onInk)
+                    } else {
+                        Text("订阅 · \(FishPocketPlanTile.price(plan))")
+                    }
+                }
+                .buttonStyle(.capsule())
+                .disabled(account.purchasing != nil)
+                (plan.interval == .year
+                    ? Text("每年自动续费，可随时在 App Store 取消。")
+                    : Text("每月自动续费，可随时在 App Store 取消。"))
+                    .font(.footnote)
+                    .foregroundStyle(Palette.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.bottom, 2)
+            }
+        case nil:
+            EmptyView()
         }
     }
 
@@ -225,6 +410,8 @@ struct FishPocketPage: View {
                 }
                 .padding(.horizontal, 16)
                 .frame(minHeight: 50)
+                Divider().padding(.leading, 16)
+                accountAction("恢复购买", color: Palette.ink) { Task { await account.restorePurchases() } }
                 Divider().padding(.leading, 16)
                 accountAction("退出登录", color: Palette.ink) { confirmingSignOut = true }
                 Divider().padding(.leading, 16)
@@ -599,10 +786,18 @@ struct FishPocketUses: View {
 
 /// How credits are charged and kept, the same whatever they are spent on.
 struct FishPocketRules: View {
+    /// Subscriptions are on sale: their monthly credits expire, the packs' do not.
+    var subscriptions = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            rule("gauge.with.dots.needle.33percent", Text("用多少扣多少"), Text("不用不扣，没有月费。"))
-            rule("infinity", Text("购买的积分不会过期"), Text("没有有效期，什么时候用完都可以。"))
+            if subscriptions {
+                rule("gauge.with.dots.needle.33percent", Text("用多少扣多少"), Text("订阅的额度先扣，用完再扣积分包。"))
+                rule("infinity", Text("积分包不会过期"), Text("积分包没有有效期；订阅每月的额度当月有效，不结转到下个月。"))
+            } else {
+                rule("gauge.with.dots.needle.33percent", Text("用多少扣多少"), Text("不用不扣，没有月费。"))
+                rule("infinity", Text("购买的积分不会过期"), Text("没有有效期，什么时候用完都可以。"))
+            }
             // Images and speech go through Fish Pocket only when chosen (no automatic switching).
             rule("arrow.triangle.branch", Text("一个余额，处处通用"), Text("生图和语音在各自的设置里选「Fish Pocket 账号」后，从同一个余额里扣。"))
         }
@@ -710,6 +905,76 @@ struct FishPocketPackTile: View {
         .disabled(selected == nil)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected == true ? .isSelected : [])
+    }
+}
+
+/// One subscription: how often it renews and what it grants each month, beside its price.
+struct FishPocketPlanTile: View {
+    let plan: FishPocketPlan
+    /// How much less a year costs than twelve months, in percent.
+    var saving: Int?
+    /// nil before signing in: the tile is then on show only.
+    var selected: Bool?
+    let action: () -> Void
+
+    /// "¥18/月", the App Store's price for this storefront with its period.
+    static func price(_ plan: FishPocketPlan) -> String {
+        plan.interval == .year
+            ? String(localized: "\(plan.product.displayPrice)/年")
+            : String(localized: "\(plan.product.displayPrice)/月")
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                if let selected {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(selected ? Palette.ink : Palette.faint)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        (plan.interval == .year ? Text("按年订阅") : Text("按月订阅"))
+                            .font(.subheadline.weight(.semibold))
+                        if let saving {
+                            Text("省 \(saving.formatted(.percent))")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .foregroundStyle(Palette.onInk)
+                                .background(Palette.ink, in: Capsule())
+                        }
+                    }
+                    Text("每月 \(plan.monthlyAllowance.formatted()) 积分")
+                        .font(.footnote)
+                        .foregroundStyle(Palette.secondary)
+                }
+                Spacer(minLength: 8)
+                Text(Self.price(plan))
+                    .font(.headline.monospacedDigit())
+                    .minimumScaleFactor(0.7)
+            }
+            .lineLimit(1)
+            .foregroundStyle(Palette.ink)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .cardSurface(selected: selected == true)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(PressableCardStyle())
+        .disabled(selected == nil)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected == true ? .isSelected : [])
+    }
+}
+
+/// The terms of a subscription, as App Review asks them to be spelt out where one is sold.
+struct FishPocketSubscriptionTerms: View {
+    var body: some View {
+        Text("订阅自动续费：确认购买后从 Apple 账户扣款，每期结束前 24 小时内未取消的，按当时的价格续订下一期。可随时在「设置」中轻点 Apple 账户，再到「订阅」里管理或取消，取消后当期仍然有效。每月的订阅额度当月有效，不结转到下个月。")
+            .font(.caption)
+            .foregroundStyle(Palette.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
