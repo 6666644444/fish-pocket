@@ -14,3 +14,5 @@ run() {
 
 run BrowserOwnershipTests app/DshIOS/Browser/BrowserOwnership.swift
 run BrowserPreviewSettingTests app/DshIOS/Browser/BrowserPreviewSetting.swift
+run OutputCutTests app/DshIOS/Core/OutputCut.swift
+run BottomDocksTests app/DshIOS/Core/BottomDocks.swift
