@@ -97,6 +97,13 @@ enum FishPocketBillingTests {
         expect(FishPocketSubscription(json(#"{"productCode":"go_monthly","status":"expired"}"#))?.current, false, "expired")
         expect(FishPocketSubscription(.null) == nil, true, "no subscription")
 
+        // A downgrade waiting for the renewal.
+        let downgrading = FishPocketSubscription(json(#"{"productCode":"plus_monthly","status":"active","autoRenew":true,"nextProductCode":"go_monthly"}"#))
+        expect(downgrading?.nextProductCode, "go_monthly", "next tier")
+        expect(active?.nextProductCode == nil, true, "no next tier from an older service")
+        expect(FishPocketSubscription(json(#"{"productCode":"go_monthly","nextProductCode":"go_monthly"}"#))?.nextProductCode == nil, true, "next tier same as now")
+        expect(FishPocketSubscription(json(#"{"productCode":"go_monthly","nextProductCode":""}"#))?.nextProductCode == nil, true, "empty next tier")
+
         if failures > 0 { print("\(failures) failed"); exit(1) }
         print("all passed")
     }

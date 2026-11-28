@@ -276,6 +276,15 @@ struct FishPocketPage: View {
                         .font(.footnote)
                         .foregroundStyle(subscription.status == .grace ? Palette.removed : Palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    // A tier change waiting for the renewal (a downgrade); nothing when it will not renew.
+                    if let next = subscription.nextProductCode, subscription.autoRenew != false {
+                        let nextName = account.plans.first { $0.offer.productCode == next }?.name
+                            ?? FishPocketPlanOffer.tierName(next)
+                        Text("下次续费起改为 \(nextName)")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(Palette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 0)
                 Button {

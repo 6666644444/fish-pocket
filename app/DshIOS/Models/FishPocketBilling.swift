@@ -200,12 +200,16 @@ struct FishPocketSubscription: Equatable {
     /// Whether it renews at `periodEnd`; nil when the service does not know.
     let autoRenew: Bool?
     let status: Status
+    /// The tier the next renewal switches to (a downgrade waiting for the period to end); nil
+    /// when it renews as it is, or from a service too old to say.
+    let nextProductCode: String?
 
     init?(_ json: JSON) {
         guard case .object = json, let code = json["productCode"].string else { return nil }
         productCode = code
         periodEnd = Self.date(json["periodEndAt"])
         autoRenew = json["autoRenew"].bool
+        nextProductCode = json["nextProductCode"].string.flatMap { $0.isEmpty || $0 == code ? nil : $0 }
         status = json["status"].string.flatMap(Status.init) ?? .active
     }
 
