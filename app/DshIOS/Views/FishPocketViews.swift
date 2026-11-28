@@ -88,6 +88,7 @@ struct FishPocketPage: View {
                     FishPocketUses(rate: account.tokensPerCredit)
                     FishPocketRules(subscriptions: subscriptionsInPlay)
                     if !topUp { accountCard }
+                    if account.canPurchase { subscriptionTerms }
                 } else {
                     FishPocketIntro()
                     FishPocketUses(rate: account.tokensPerCredit)
@@ -95,6 +96,7 @@ struct FishPocketPage: View {
                     packs
                     FishPocketRules(subscriptions: subscriptionsInPlay)
                     FishPocketPrivacyNote().padding(.horizontal, 4)
+                    subscriptionTerms
                 }
             }
             .frame(maxWidth: 520)
@@ -199,9 +201,7 @@ struct FishPocketPage: View {
 
     // MARK: Subscriptions
 
-    /// The subscriptions on sale, above the packs, with what App Review asks to be spelt out
-    /// before subscribing: what it costs and how often, that it renews by itself, how to cancel,
-    /// and the privacy policy and terms. Nothing when the service sells none.
+    /// The subscriptions on sale, above the packs. Nothing when the service sells none.
     @ViewBuilder
     private var plans: some View {
         if !plansOnSale.isEmpty {
@@ -214,7 +214,6 @@ struct FishPocketPage: View {
                     ForEach(plansOnSale) { plan in
                         FishPocketPlanTile(
                             plan: plan,
-                            betterValue: betterValue(plan),
                             selected: account.signedIn ? chosenID == plan.id : nil
                         ) {
                             Haptics.tap()
@@ -222,21 +221,23 @@ struct FishPocketPage: View {
                         }
                     }
                 }
-                FishPocketSubscriptionTerms()
-                    .padding(.horizontal, 4)
-                    .padding(.top, 2)
-                legalLinks.padding(.horizontal, 4)
             }
         }
     }
 
-    /// Whether a credit costs less in this tier than in the smallest pack (from the App Store's
-    /// prices for this storefront); false without a pack. Tiers are never weighed against each other.
-    private func betterValue(_ plan: FishPocketPlan) -> Bool {
-        guard let smallest = account.packs.first else { return false }
-        return FishPocketPricing.cheaper(
-            price: plan.product.price, credits: plan.monthlyAllowance,
-            basePrice: smallest.product.price, baseCredits: smallest.credits)
+    /// What App Review asks to be spelt out where subscriptions are sold: that they renew by
+    /// themselves, how to cancel, and the privacy policy and terms. At the end of the page, in
+    /// full, whenever subscriptions are on sale; the price and period are on each tier.
+    @ViewBuilder
+    private var subscriptionTerms: some View {
+        if !plansOnSale.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                FishPocketSubscriptionTerms()
+                legalLinks
+            }
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     /// The account's subscription: which tier, how much it grants, when it renews or ends, and the
@@ -915,8 +916,6 @@ private struct ManageSubscriptions: ViewModifier {
 /// One subscription tier: its name and what it grants each month, beside its monthly price.
 struct FishPocketPlanTile: View {
     let plan: FishPocketPlan
-    /// A credit costs less here than in the smallest pack: the tile says 更优惠, without a figure.
-    var betterValue = false
     /// nil before signing in: the tile is then on show only.
     var selected: Bool?
     let action: () -> Void
@@ -935,18 +934,8 @@ struct FishPocketPlanTile: View {
                         .foregroundStyle(selected ? Palette.ink : Palette.faint)
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(verbatim: plan.name)
-                            .font(.headline)
-                        if betterValue {
-                            Text("更优惠")
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .foregroundStyle(Palette.onInk)
-                                .background(Palette.ink, in: Capsule())
-                        }
-                    }
+                    Text(verbatim: plan.name)
+                        .font(.headline)
                     Text("每月 \(plan.monthlyAllowance.formatted()) 积分")
                         .font(.footnote)
                         .foregroundStyle(Palette.secondary)

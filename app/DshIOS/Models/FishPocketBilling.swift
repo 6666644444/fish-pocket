@@ -226,17 +226,8 @@ struct FishPocketSubscription: Equatable {
     var current: Bool { status != .expired }
 }
 
-/// The purchase page's arithmetic, on the App Store's prices for this storefront.
+/// The purchase page's choices, on the App Store's prices for this storefront.
 enum FishPocketPricing {
-    /// Whether a credit costs less at `price` for `credits` than at `basePrice` for
-    /// `baseCredits` (the smallest pack); false without a base to weigh against. Decimal
-    /// throughout, so equal prices per credit never come out cheaper by rounding.
-    static func cheaper(price: Decimal, credits: Int, basePrice: Decimal, baseCredits: Int) -> Bool {
-        guard credits > 0, baseCredits > 0, basePrice > 0, price >= 0 else { return false }
-        // price / credits < basePrice / baseCredits, without dividing.
-        return price * Decimal(baseCredits) < basePrice * Decimal(credits)
-    }
-
     /// What starts chosen on the purchase page: the cheapest subscription on sale (Go), else the
     /// first pack; nil while nothing is loaded.
     static func initialChoice(plans: [(id: String, price: Decimal)], packs: [String]) -> String? {

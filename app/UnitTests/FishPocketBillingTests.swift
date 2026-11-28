@@ -104,20 +104,6 @@ enum FishPocketBillingTests {
         expect(FishPocketSubscription(json(#"{"productCode":"go_monthly","nextProductCode":"go_monthly"}"#))?.nextProductCode == nil, true, "next tier same as now")
         expect(FishPocketSubscription(json(#"{"productCode":"go_monthly","nextProductCode":""}"#))?.nextProductCode == nil, true, "empty next tier")
 
-        // Subscriptions against the smallest pack, per credit.
-        func cheaper(_ price: String, _ credits: Int, _ basePrice: String, _ baseCredits: Int) -> Bool {
-            FishPocketPricing.cheaper(price: Decimal(string: price)!, credits: credits,
-                                      basePrice: Decimal(string: basePrice)!, baseCredits: baseCredits)
-        }
-        expect(cheaper("48", 50_000, "9.9", 9_900), true, "Go ¥48/50,000 against ¥9.9/9,900")
-        expect(cheaper("98", 102_000, "9.9", 9_900), true, "Plus ¥98/102,000 against ¥9.9/9,900")
-        expect(cheaper("6.99", 10_000, "1.99", 1_990), true, "USD storefront")
-        expect(cheaper("9.9", 9_900, "9.9", 9_900), false, "same price per credit")
-        expect(cheaper("19.8", 19_800, "9.9", 9_900), false, "same price per credit, more credits")
-        expect(cheaper("12", 9_900, "9.9", 9_900), false, "dearer per credit")
-        expect(cheaper("48", 50_000, "0", 9_900), false, "free base")
-        expect(cheaper("48", 0, "9.9", 9_900), false, "no credits")
-
         // What starts chosen: the cheapest subscription, else the first pack.
         let tiers: [(id: String, price: Decimal)] = [("plus", 98), ("go", 48)]
         expect(FishPocketPricing.initialChoice(plans: tiers, packs: ["p1", "p2"]), "go", "Go starts chosen")
