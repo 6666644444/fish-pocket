@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './style.css';
 import { t } from './i18n.js';
+import { play, sound } from './sound.js';
 
 const FRUIT = ['🍎', '🍊', '🍋', '🍉', '🍇', '🍓', '🍑', '🍍', '🥝', '🍌', '🍒', '🫐'];
 const PAIRS = 6;
@@ -61,6 +62,8 @@ export default function App() {
     setMoves(0);
     setResult(null);
     setRound((count) => count + 1);
+    play('restart');
+    play('deal', PAIRS * 2);
   };
 
   const flip = (index) => {
@@ -68,6 +71,7 @@ export default function App() {
     if (busy.current || current.includes(index) || cards[index].matched) return;
     const next = [...current, index];
     setOpen(next);
+    play('flip');
     if (next.length < 2) return;
 
     const total = moves + 1;
@@ -80,10 +84,14 @@ export default function App() {
         setCards(updated);
         setOpen([]);
         busy.current = false;
+        play('match', updated.filter((card) => card.matched).length / 2);
         if (updated.every((card) => card.matched)) later(() => finish(total), 520);
       }, 380);
     } else {
-      later(() => setMiss(next), 420);
+      later(() => {
+        setMiss(next);
+        play('miss');
+      }, 420);
       later(() => {
         setMiss([]);
         setOpen([]);
@@ -99,6 +107,7 @@ export default function App() {
       localStorage.setItem(BEST_KEY, JSON.stringify(total));
     }
     setResult({ moves: total, record });
+    play('win', stars(total), record);
   };
 
   const found = cards.filter((card) => card.matched).length / 2;
@@ -140,6 +149,7 @@ export default function App() {
       </div>
 
       <footer className="foot">
+        <span aria-hidden="true" />
         {moves === 0 ? (
           <p className="hint">{t.hint}</p>
         ) : (
@@ -148,10 +158,33 @@ export default function App() {
             {t.restart}
           </button>
         )}
+        <SoundSwitch />
       </footer>
 
       {result && <Won result={result} fruit={cards.map((card) => card.face)} onAgain={start} />}
     </main>
+  );
+}
+
+/// Sound on or off, at the end of the line under the cards.
+function SoundSwitch() {
+  const [on, setOn] = useState(sound.on);
+  const flip = () => {
+    sound.set(!on);
+    setOn(!on);
+    play('toggle');
+  };
+  return (
+    <button className="sound" onClick={flip} aria-label={on ? t.soundOff : t.soundOn} aria-pressed={on}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" fill="currentColor" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+        {on ? (
+          <path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.6a7.6 7.6 0 0 1 0 10.8" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+        ) : (
+          <path d="M16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+        )}
+      </svg>
+    </button>
   );
 }
 
