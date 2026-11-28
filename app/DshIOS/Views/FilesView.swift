@@ -879,6 +879,13 @@ enum FileRenderer: Hashable {
     }
 
     private static let images: Set<String> = ["png", "jpg", "jpeg", "webp", "bmp", "ico", "heic", "heif", "tiff", "tif", "avif"]
+
+    /// A picture the app decodes itself (not SVG, which takes a web view).
+    static func isPicture(_ name: String) -> Bool {
+        let ext = (name as NSString).pathExtension.lowercased()
+        return ext == "gif" || images.contains(ext)
+    }
+
     /// Known binary formats: reading them as text only ends in a failure.
     private static let binary: Set<String> = [
         "mp4", "mov", "avi", "mkv", "webm", "flv", "wmv", "m4v", "mp3", "wav", "flac", "ogg", "m4a", "aac", "wma", "opus",
