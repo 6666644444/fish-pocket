@@ -12,7 +12,7 @@ struct MainView: View {
     /// The phone's tabs.
     enum HomeTab: Hashable { case sessions, bot, explore }
 
-    enum Sheet: String, Identifiable { case settings, plugins, store, schedules, signIn, cordis, share, watch, capabilities, connectors, phoneControl, remote, fishPocket, deepSeekAccount, miniApps, imageGen, shortcuts; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case settings, plugins, store, schedules, signIn, cordis, share, watch, capabilities, connectors, phoneControl, remote, fishPocket, deepSeekAccount, miniApps, imageGen, shortcuts, callDial; var id: String { rawValue } }
 
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -520,6 +520,8 @@ struct MainView: View {
                 try? await Task.sleep(for: .seconds(2))
                 CallCenter.shared.start(sessionId: "call-screen-check", botId: nil, title: String(localized: "语音通话"), app: app)
             }
+        // The call's ring of ticks moving with a recorded voice, without a call.
+        case "calldial": sheet = .callDial
         default: break
         }
     }
@@ -543,6 +545,12 @@ struct MainView: View {
         case .connectors: SheetStack { BotConnectorsPage() }.settingsStyle()
         case .phoneControl: SheetStack { PhoneControlView() }.environment(\.systemLists, true)
         case .remote: SheetStack { RemoteControlPage() }.environment(\.systemLists, true)
+        case .callDial:
+            #if DEBUG
+            CallDialDemo()
+            #else
+            EmptyView()
+            #endif
         case .fishPocket: SheetStack { FishPocketPage() }
         // 设置 → DeepSeek 账号, opened from Shortcuts' 查看余额.
         case .deepSeekAccount: SheetStack { AccountPage() }.settingsStyle()
