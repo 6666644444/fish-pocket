@@ -18,7 +18,7 @@ struct FishPocketPrivacyNote: View {
 
 /// 设置 → Fish Pocket 账号, and the sheet a conversation opens. One page on both sides of
 /// signing in: before, what credits are spent on and what they cost, with signing in at the
-/// bottom; after, the balance, the packs and subscriptions with one button that buys the chosen
+/// bottom; after, the balance, the subscriptions and packs with one button that buys the chosen
 /// one, what credits are spent on, and the account. One balance pays for chat, images and speech.
 /// A subscription the account holds takes the place of the subscriptions on sale, with a way to
 /// manage it through the App Store.
@@ -43,10 +43,12 @@ struct FishPocketPage: View {
         case plan(FishPocketPlan)
     }
 
-    /// The first pack starts chosen.
+    /// The cheapest subscription on sale (Go) starts chosen; the first pack when none is on sale.
     private var chosen: Choice? {
-        if let plan = plansOnSale.first(where: { $0.id == selected }) { return .plan(plan) }
-        return (account.packs.first { $0.id == selected } ?? account.packs.first).map(Choice.pack)
+        let id = selected ?? FishPocketPricing.initialChoice(
+            plans: plansOnSale.map { ($0.id, $0.product.price) }, packs: account.packs.map(\.id))
+        if let plan = plansOnSale.first(where: { $0.id == id }) { return .plan(plan) }
+        return (account.packs.first { $0.id == id } ?? account.packs.first).map(Choice.pack)
     }
 
     private var chosenID: String? {
@@ -78,8 +80,8 @@ struct FishPocketPage: View {
                         subscriptionCard(subscription)
                     }
                     if account.canPurchase {
-                        packs
                         plans
+                        packs
                     } else {
                         FishPocketNoPurchaseNote()
                     }
@@ -89,8 +91,8 @@ struct FishPocketPage: View {
                 } else {
                     FishPocketIntro()
                     FishPocketUses(rate: account.tokensPerCredit)
-                    packs
                     plans
+                    packs
                     FishPocketRules(subscriptions: subscriptionsInPlay)
                     FishPocketPrivacyNote().padding(.horizontal, 4)
                 }
@@ -184,7 +186,6 @@ struct FishPocketPage: View {
                     ForEach(account.packs) { pack in
                         FishPocketPackTile(
                             pack: pack,
-                            saving: saving(pack),
                             selected: account.signedIn ? chosenID == pack.id : nil
                         ) {
                             Haptics.tap()
@@ -196,22 +197,9 @@ struct FishPocketPage: View {
         }
     }
 
-    /// How much less a credit costs in this pack than in the smallest one, in whole percent
-    /// (rounded down, from the App Store's prices for this storefront); nil when it is no cheaper.
-    private func saving(_ pack: FishPocketPack) -> Int? {
-        guard let smallest = account.packs.first, smallest.id != pack.id else { return nil }
-        func perCredit(_ pack: FishPocketPack) -> Double {
-            NSDecimalNumber(decimal: pack.product.price).doubleValue / Double(max(pack.credits, 1))
-        }
-        let base = perCredit(smallest)
-        guard base > 0 else { return nil }
-        let percent = Int((1 - perCredit(pack) / base) * 100)
-        return percent >= 1 ? percent : nil
-    }
-
     // MARK: Subscriptions
 
-    /// The subscriptions on sale, under the packs, with what App Review asks to be spelt out
+    /// The subscriptions on sale, above the packs, with what App Review asks to be spelt out
     /// before subscribing: what it costs and how often, that it renews by itself, how to cancel,
     /// and the privacy policy and terms. Nothing when the service sells none.
     @ViewBuilder
@@ -226,7 +214,7 @@ struct FishPocketPage: View {
                     ForEach(plansOnSale) { plan in
                         FishPocketPlanTile(
                             plan: plan,
-                            saving: saving(plan),
+                            betterValue: betterValue(plan),
                             selected: account.signedIn ? chosenID == plan.id : nil
                         ) {
                             Haptics.tap()
@@ -242,15 +230,13 @@ struct FishPocketPage: View {
         }
     }
 
-    /// How much less a credit costs in this tier than in the dearest one, in whole percent
-    /// (from the App Store's prices for this storefront); nil when it is no cheaper.
-    private func saving(_ plan: FishPocketPlan) -> Int? {
-        func perCredit(_ plan: FishPocketPlan) -> Double {
-            NSDecimalNumber(decimal: plan.product.price).doubleValue / Double(max(plan.monthlyAllowance, 1))
-        }
-        guard let base = account.plans.map(perCredit).max(), base > 0 else { return nil }
-        let percent = Int((1 - perCredit(plan) / base) * 100)
-        return percent >= 1 ? percent : nil
+    /// Whether a credit costs less in this tier than in the smallest pack (from the App Store's
+    /// prices for this storefront); false without a pack. Tiers are never weighed against each other.
+    private func betterValue(_ plan: FishPocketPlan) -> Bool {
+        guard let smallest = account.packs.first else { return false }
+        return FishPocketPricing.cheaper(
+            price: plan.product.price, credits: plan.monthlyAllowance,
+            basePrice: smallest.product.price, baseCredits: smallest.credits)
     }
 
     /// The account's subscription: which tier, how much it grants, when it renews or ends, and the
@@ -870,8 +856,6 @@ private struct FishPocketNoPurchaseNote: View {
 /// One pack: the credits, large, over the App Store's price.
 struct FishPocketPackTile: View {
     let pack: FishPocketPack
-    /// How much less a credit costs here than in the smallest pack, in percent.
-    var saving: Int?
     /// nil before signing in: the tile is then on show only.
     var selected: Bool?
     let action: () -> Void
@@ -903,20 +887,6 @@ struct FishPocketPackTile: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .cardSurface(selected: selected == true)
-            // The saving rides the tile's top edge, clear of whatever the price's length is.
-            .overlay(alignment: .topLeading) {
-                if let saving {
-                    Text("省 \(saving.formatted(.percent))")
-                        .font(.caption2.weight(.bold))
-                        .lineLimit(1)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .foregroundStyle(Palette.onInk)
-                        .background(Palette.ink, in: Capsule())
-                        .padding(.leading, 14)
-                        .alignmentGuide(.top) { $0.height * 0.6 }
-                }
-            }
             .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
         .buttonStyle(PressableCardStyle())
@@ -945,8 +915,8 @@ private struct ManageSubscriptions: ViewModifier {
 /// One subscription tier: its name and what it grants each month, beside its monthly price.
 struct FishPocketPlanTile: View {
     let plan: FishPocketPlan
-    /// How much less a credit costs here than in the dearest tier, in percent.
-    var saving: Int?
+    /// A credit costs less here than in the smallest pack: the tile says 更优惠, without a figure.
+    var betterValue = false
     /// nil before signing in: the tile is then on show only.
     var selected: Bool?
     let action: () -> Void
@@ -968,8 +938,8 @@ struct FishPocketPlanTile: View {
                     HStack(spacing: 6) {
                         Text(verbatim: plan.name)
                             .font(.headline)
-                        if let saving {
-                            Text("省 \(saving.formatted(.percent))")
+                        if betterValue {
+                            Text("更优惠")
                                 .font(.caption2.weight(.bold))
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)

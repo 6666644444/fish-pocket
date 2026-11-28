@@ -116932,36 +116932,36 @@
         }
       }
     },
-    "省 %@" : {
+    "更优惠" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Save %@"
+            "value" : "Better value"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ahorra %@"
+            "value" : "Mejor precio"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ お得"
+            "value" : "お得"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 절약"
+            "value" : "더 저렴"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "省 %@"
+            "value" : "更優惠"
           }
         }
       }
