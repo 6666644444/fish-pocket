@@ -92,6 +92,11 @@ enum AppLinks {
         let prefix = language.hasPrefix("zh") ? "" : ["ja", "ko"].first { language.hasPrefix($0) } ?? "en"
         return site.appending(path: prefix.isEmpty ? "phone-control/" : "\(prefix)/phone-control/")
     }
+    /// 探索 › 实物小店: the website's page of the goods (NFC cards and charms), and the stores they
+    /// are sold in. Only in Chinese: they are sold in mainland China only.
+    static let shop = site.appending(path: "shop/")
+    /// The 实物小店 row is for a Simplified Chinese interface only, the page's one language.
+    static var shopsHere: Bool { Bundle.main.preferredLocalizations.first == "zh-Hans" }
     /// 我的应用 › 添加到主屏幕: the page Safari puts an app on the home screen from (`MiniAppHomeScreen`).
     /// Installed apps all open this path, so it stays where it is on the website.
     static var addToHomeScreen: URL {
