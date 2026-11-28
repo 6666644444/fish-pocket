@@ -242,27 +242,30 @@ struct FishPocketPage: View {
         }
     }
 
-    /// How much less a year costs than twelve months of the monthly plan, in whole percent.
+    /// How much less a credit costs in this tier than in the dearest one, in whole percent
+    /// (from the App Store's prices for this storefront); nil when it is no cheaper.
     private func saving(_ plan: FishPocketPlan) -> Int? {
-        guard plan.interval == .year,
-              let monthly = account.plans.first(where: { $0.interval == .month }) else { return nil }
-        let year = NSDecimalNumber(decimal: plan.product.price).doubleValue
-        let twelve = NSDecimalNumber(decimal: monthly.product.price).doubleValue * 12
-        guard twelve > 0 else { return nil }
-        let percent = Int((1 - year / twelve) * 100)
+        func perCredit(_ plan: FishPocketPlan) -> Double {
+            NSDecimalNumber(decimal: plan.product.price).doubleValue / Double(max(plan.monthlyAllowance, 1))
+        }
+        guard let base = account.plans.map(perCredit).max(), base > 0 else { return nil }
+        let percent = Int((1 - perCredit(plan) / base) * 100)
         return percent >= 1 ? percent : nil
     }
 
-    /// The account's subscription: which, how much it grants, when it renews or ends, and the
-    /// App Store's page to change or cancel it.
+    /// The account's subscription: which tier, how much it grants, when it renews or ends, and the
+    /// App Store's page to change tier or cancel.
     private func subscriptionCard(_ subscription: FishPocketSubscription) -> some View {
         let plan = account.plans.first { $0.offer.productCode == subscription.productCode }
-        let interval = subscription.interval ?? plan?.interval
+        let name = plan?.name ?? FishPocketPlanOffer.tierName(subscription.productCode)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    (interval == .year ? Text("按年订阅") : Text("按月订阅"))
-                        .font(.subheadline.weight(.semibold))
+                    Text("当前订阅")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Palette.secondary)
+                    Text(verbatim: name)
+                        .font(.headline)
                         .foregroundStyle(Palette.ink)
                     if let plan {
                         Text("每月 \(plan.monthlyAllowance.formatted()) 积分，当月有效")
@@ -289,6 +292,11 @@ struct FishPocketPage: View {
                 }
                 .buttonStyle(.plain)
             }
+            Divider()
+            Text("在「管理订阅」里可以换档：升级立即生效，降级从下次续费开始。")
+                .font(.caption)
+                .foregroundStyle(Palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -360,14 +368,12 @@ struct FishPocketPage: View {
                     if account.purchasing != nil {
                         ProgressView().tint(Palette.onInk)
                     } else {
-                        Text("订阅 · \(FishPocketPlanTile.price(plan))")
+                        Text("订阅 \(plan.name) · \(FishPocketPlanTile.price(plan))")
                     }
                 }
                 .buttonStyle(.capsule())
                 .disabled(account.purchasing != nil)
-                (plan.interval == .year
-                    ? Text("每年自动续费，可随时在 App Store 取消。")
-                    : Text("每月自动续费，可随时在 App Store 取消。"))
+                Text("每月自动续费，可随时在 App Store 取消。")
                     .font(.footnote)
                     .foregroundStyle(Palette.secondary)
                     .multilineTextAlignment(.center)
@@ -911,20 +917,18 @@ struct FishPocketPackTile: View {
     }
 }
 
-/// One subscription: how often it renews and what it grants each month, beside its price.
+/// One subscription tier: its name and what it grants each month, beside its monthly price.
 struct FishPocketPlanTile: View {
     let plan: FishPocketPlan
-    /// How much less a year costs than twelve months, in percent.
+    /// How much less a credit costs here than in the dearest tier, in percent.
     var saving: Int?
     /// nil before signing in: the tile is then on show only.
     var selected: Bool?
     let action: () -> Void
 
-    /// "¥18/月", the App Store's price for this storefront with its period.
+    /// "¥48/月", the App Store's price for this storefront.
     static func price(_ plan: FishPocketPlan) -> String {
-        plan.interval == .year
-            ? String(localized: "\(plan.product.displayPrice)/年")
-            : String(localized: "\(plan.product.displayPrice)/月")
+        String(localized: "\(plan.product.displayPrice)/月")
     }
 
     var body: some View {
@@ -937,8 +941,8 @@ struct FishPocketPlanTile: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        (plan.interval == .year ? Text("按年订阅") : Text("按月订阅"))
-                            .font(.subheadline.weight(.semibold))
+                        Text(verbatim: plan.name)
+                            .font(.headline)
                         if let saving {
                             Text("省 \(saving.formatted(.percent))")
                                 .font(.caption2.weight(.bold))

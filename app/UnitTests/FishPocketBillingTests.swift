@@ -68,30 +68,33 @@ enum FishPocketBillingTests {
         // Subscriptions on sale.
         let products = json("""
         {"products":[{"appleProductId":"pack","credits":9900}],
-         "subscriptions":[{"productCode":"sub_monthly","appleProductId":"app.sub.monthly","interval":"month","monthlyAllowance":20000,"unitAmount":1800,"currency":"cny"},
-                          {"productCode":"sub_yearly","appleProductId":"app.sub.yearly","interval":"year","monthlyAllowance":20000,"unitAmount":16800,"currency":"cny"},
+         "subscriptions":[{"productCode":"go_monthly","appleProductId":"app.sub.go","interval":"month","monthlyAllowance":50000,"unitAmount":4800,"currency":"cny"},
+                          {"productCode":"plus_monthly","appleProductId":"app.sub.plus","interval":"month","monthlyAllowance":110000,"unitAmount":9800,"currency":"cny"},
+                          {"productCode":"old_yearly","appleProductId":"app.sub.yearly","interval":"year","monthlyAllowance":20000,"unitAmount":16800,"currency":"cny"},
                           {"productCode":"broken","appleProductId":"app.sub.weekly","interval":"week","monthlyAllowance":1}]}
         """)
         let offers = FishPocketPlanOffer.all(in: products)
-        expect(offers.map(\.productCode), ["sub_monthly", "sub_yearly"], "plans, unknown intervals left out")
-        expect(offers.first?.monthlyAllowance, 20000, "monthly allowance")
-        expect(offers.last?.interval, .year, "yearly")
+        expect(offers.map(\.productCode), ["go_monthly", "plus_monthly"], "monthly plans only")
+        expect(offers.first?.monthlyAllowance, 50000, "monthly allowance")
+        expect(offers.last?.appleProductId, "app.sub.plus", "product id")
+        expect(FishPocketPlanOffer.tierName("go_monthly"), "Go", "tier name")
+        expect(FishPocketPlanOffer.tierName("plus_monthly"), "Plus", "tier name")
+        expect(FishPocketPlanOffer.tierName("plus"), "Plus", "tier name without a period")
         expect(FishPocketPlanOffer.all(in: json(#"{"products":[]}"#)).isEmpty, true, "no subscriptions from an older service")
 
         // The account's subscription.
         let active = FishPocketSubscription(json("""
-        {"productCode":"sub_monthly","interval":"month","periodEndAt":1798732800000,"autoRenew":false,"status":"active"}
+        {"productCode":"go_monthly","periodEndAt":1798732800000,"autoRenew":false,"status":"active"}
         """))
-        expect(active?.productCode, "sub_monthly", "subscription code")
-        expect(active?.interval, .month, "subscription interval")
+        expect(active?.productCode, "go_monthly", "subscription code")
         expect(active?.periodEnd, Date(timeIntervalSince1970: 1798732800), "period end in milliseconds")
         expect(active?.autoRenew, false, "auto-renew off")
         expect(active?.current, true, "active is current")
-        let grace = FishPocketSubscription(json(#"{"productCode":"sub_yearly","periodEndAt":"2026-12-28T00:00:00Z","status":"grace"}"#))
+        let grace = FishPocketSubscription(json(#"{"productCode":"plus_monthly","periodEndAt":"2026-12-28T00:00:00Z","status":"grace"}"#))
         expect(grace?.periodEnd, ISO8601DateFormatter().date(from: "2026-12-28T00:00:00Z"), "period end as ISO 8601")
         expect(grace?.current, true, "grace is current")
         expect(grace?.autoRenew == nil, true, "auto-renew unknown")
-        expect(FishPocketSubscription(json(#"{"productCode":"sub_monthly","status":"expired"}"#))?.current, false, "expired")
+        expect(FishPocketSubscription(json(#"{"productCode":"go_monthly","status":"expired"}"#))?.current, false, "expired")
         expect(FishPocketSubscription(.null) == nil, true, "no subscription")
 
         if failures > 0 { print("\(failures) failed"); exit(1) }

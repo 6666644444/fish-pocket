@@ -13,14 +13,17 @@ struct FishPocketPack: Identifiable {
     var id: String { product.id }
 }
 
-/// One auto-renewing subscription on sale: the App Store product, how often it renews, and the
-/// credits it grants each month.
+/// One monthly subscription tier on sale (Go, Plus): the App Store product and the credits it
+/// grants each month. The tiers share one subscription group, so the App Store switches between them.
 struct FishPocketPlan: Identifiable {
     let product: Product
     let offer: FishPocketPlanOffer
     var id: String { product.id }
-    var interval: FishPocketInterval { offer.interval }
     var monthlyAllowance: Int { offer.monthlyAllowance }
+    /// The tier's name as the App Store sells it, or as its product code says.
+    var name: String {
+        product.displayName.isEmpty ? FishPocketPlanOffer.tierName(offer.productCode) : product.displayName
+    }
 }
 
 /// The Fish Pocket account: sign-in (Apple or a phone code), the credit balance,
@@ -393,12 +396,12 @@ final class FishPocketAccount {
                 products.first { $0.id == id }.map { FishPocketPack(product: $0, credits: credits) }
             }
             .sorted { $0.credits < $1.credits }
-            // Monthly first; only those the App Store sells as subscriptions.
+            // Cheapest first; only those the App Store sells as subscriptions.
             plans = planOffers.compactMap { offer in
                 products.first { $0.id == offer.appleProductId && $0.type == .autoRenewable }
                     .map { FishPocketPlan(product: $0, offer: offer) }
             }
-            .sorted { ($0.interval == .month ? 0 : 1, $0.product.price) < ($1.interval == .month ? 0 : 1, $1.product.price) }
+            .sorted { $0.product.price < $1.product.price }
             packsFailed = packs.isEmpty
         } catch {
             packsFailed = true

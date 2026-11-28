@@ -155,27 +155,27 @@ struct FishPocketCreditEntry: Identifiable, Equatable {
     }
 }
 
-/// How often a subscription renews.
-enum FishPocketInterval: String {
-    case month, year
-}
-
 /// One subscription on sale, as `GET /v1/products` lists it under `subscriptions`: the App Store
-/// product, how often it renews, and the credits it grants each month (a yearly one too).
+/// product and the credits it grants each month. Every tier renews monthly (Go, Plus); one that
+/// renews otherwise is not offered.
 struct FishPocketPlanOffer: Equatable {
     let productCode: String
     let appleProductId: String
-    let interval: FishPocketInterval
     let monthlyAllowance: Int
 
     init?(_ json: JSON) {
         guard let appleProductId = json["appleProductId"].string, !appleProductId.isEmpty,
-              let interval = json["interval"].string.flatMap(FishPocketInterval.init),
+              json["interval"].string == "month",
               let allowance = json["monthlyAllowance"].int, allowance > 0 else { return nil }
         productCode = json["productCode"].string ?? appleProductId
         self.appleProductId = appleProductId
-        self.interval = interval
         monthlyAllowance = allowance
+    }
+
+    /// The tier's name when the App Store gives none: "go_monthly" is "Go", "plus_monthly" "Plus".
+    static func tierName(_ productCode: String) -> String {
+        let tier = productCode.split(separator: "_").first.map(String.init) ?? productCode
+        return tier.prefix(1).uppercased() + tier.dropFirst()
     }
 
     /// The offers in a `/v1/products` reply; none from a service that sells no subscription.
@@ -195,7 +195,6 @@ struct FishPocketSubscription: Equatable {
     }
 
     let productCode: String
-    let interval: FishPocketInterval?
     /// When the current period ends: the next renewal, or the end when it will not renew.
     let periodEnd: Date?
     /// Whether it renews at `periodEnd`; nil when the service does not know.
@@ -205,7 +204,6 @@ struct FishPocketSubscription: Equatable {
     init?(_ json: JSON) {
         guard case .object = json, let code = json["productCode"].string else { return nil }
         productCode = code
-        interval = json["interval"].string.flatMap(FishPocketInterval.init)
         periodEnd = Self.date(json["periodEndAt"])
         autoRenew = json["autoRenew"].bool
         status = json["status"].string.flatMap(Status.init) ?? .active
