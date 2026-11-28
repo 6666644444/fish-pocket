@@ -587,6 +587,13 @@ private struct BrowserPageView: View {
             .disabled(page.page == nil)
             if let url = page.page { ShareLink("分享", item: url) }
             Divider()
+            // The way back for the chat's picture the user closed (`BrowserPreviewSetting`). A menu's
+            // own checkmark: the window's switch style draws it greyed out here.
+            Toggle(isOn: Binding(get: { model.previewShown }, set: { model.showPreview($0) })) {
+                Label("在聊天中显示预览", systemImage: "pip")
+            }
+            .toggleStyle(.automatic)
+            Divider()
             Button(role: .destructive) { confirmingClear = true } label: {
                 Label("清除网站数据", systemImage: "trash")
             }

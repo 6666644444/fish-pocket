@@ -13,3 +13,4 @@ run() {
 }
 
 run BrowserOwnershipTests app/DshIOS/Browser/BrowserOwnership.swift
+run BrowserPreviewSettingTests app/DshIOS/Browser/BrowserPreviewSetting.swift

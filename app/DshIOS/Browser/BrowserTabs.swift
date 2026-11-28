@@ -78,19 +78,13 @@ final class BrowserModel {
     var hasPages: Bool { tabs.contains(where: \.started) }
     /// The agent is at work in one of the tabs.
     var agentBusy: Bool { tabs.contains { $0.page?.agentBusy == true } }
-    /// The user folded the chat's small picture of the page (`BrowserThumbnail`) into a small button.
-    /// The tabs stay as they are, and the agent goes on in them. It stays folded until the user
-    /// unfolds it: the agent coming back to the browser, in this turn or a later one, and a link the
-    /// user opens leave it as it is, so a closed picture does not keep coming back. Kept across launches.
-    private(set) var previewFolded = false
+    /// The chat shows its small picture of the page (`BrowserPreviewSetting`). Closing it leaves the
+    /// tabs as they are, and the agent goes on in them.
+    private(set) var previewShown = true
 
-    func foldPreview(_ folded: Bool) {
-        previewFolded = folded
-        if folded {
-            UserDefaults.standard.set(true, forKey: Self.previewKey(of: owner))
-        } else {
-            UserDefaults.standard.removeObject(forKey: Self.previewKey(of: owner))
-        }
+    func showPreview(_ shown: Bool) {
+        previewShown = shown
+        BrowserPreviewSetting().setShown(shown, for: owner)
     }
 
     func tab(_ id: String) -> Tab? { tabs.first { $0.id == id } }
@@ -123,11 +117,10 @@ final class BrowserModel {
             model.thumbnailTicker?.cancel()
         }
         UserDefaults.standard.removeObject(forKey: storageKey(of: owner))
-        UserDefaults.standard.removeObject(forKey: previewKey(of: owner))
+        BrowserPreviewSetting().forget(owner)
     }
 
     private static func storageKey(of owner: String) -> String { "dsh.browser.tabs.\(owner)" }
-    private static func previewKey(of owner: String) -> String { "dsh.browser.previewFolded.\(owner)" }
 
     private init(owner: String, origin: URL) {
         self.origin = origin
@@ -136,7 +129,7 @@ final class BrowserModel {
         conversation = owner
         storageKey = Self.storageKey(of: owner)
         let defaults = UserDefaults.standard
-        previewFolded = defaults.bool(forKey: Self.previewKey(of: owner))
+        previewShown = BrowserPreviewSetting(defaults: defaults).isShown(owner)
         if let data = defaults.data(forKey: storageKey), let kept = try? JSONDecoder().decode(Kept.self, from: data) {
             restorable = kept.tabs
             restorableSelected = kept.selected
