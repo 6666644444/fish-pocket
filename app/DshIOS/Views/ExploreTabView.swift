@@ -3,8 +3,8 @@ import WatchConnectivity
 
 /// The 探索 tab: 设置 first, then Mini Apps, then what the agent can be given beyond a
 /// conversation of its own — plugins, connectors (with this device's capabilities), phone control,
-/// the computers of remote control — then Apple Watch, Shortcuts, the web version and sharing the
-/// app, and last the rating, website, feedback and community links. On an iPad before iOS 18
+/// the computers of remote control — then Apple Watch, Shortcuts, the web version, sharing the
+/// app and (in Chinese, when the service turns it on) the shop, and last the rating, website, feedback and community links. On an iPad before iOS 18
 /// these are rows of the sidebar, Apple Watch, sharing and those links stay in 设置, and Mini
 /// Apps and 设置 are sheets.
 struct ExploreTabView: View {
@@ -65,6 +65,14 @@ struct ExploreTabView: View {
                     }
                     .foregroundStyle(Palette.ink)
                     row(.share, Text("分享 Fish Pocket"), .share, "海报、二维码或链接")
+                    // Shown when the service says so, and in Chinese only: the goods are sold in
+                    // mainland China and the page is in Chinese, so the words are not translated.
+                    if app.fishPocket.shopEntry && AppLinks.shopsHere {
+                        Link(destination: AppLinks.shop) {
+                            label(Text(verbatim: "实物小店"), .shop, Text(verbatim: "一碰就打开 App 的 NFC 卡片和挂件")) { leavesArrow }
+                        }
+                        .foregroundStyle(Palette.ink)
+                    }
                 } header: {
                     Text("其他")
                 }
@@ -101,11 +109,13 @@ struct ExploreTabView: View {
             // The rows say whether iCTRL runs and whether the watch has the app; both change while
             // the user is in another app.
             .task { await phoneControl.refresh() }
+            .task { await app.fishPocket.loadAppOptions() }
             .onAppear { watch = WatchPairing.current; miniApps.refresh() }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
                 watch = WatchPairing.current
                 Task { await phoneControl.refresh() }
+                Task { await app.fishPocket.loadAppOptions() }
             }
         }
         .environment(\.systemLists, settingsLook)
