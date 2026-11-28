@@ -110,7 +110,7 @@ struct FishPocketPage: View {
         .navigationTitle(account.signedIn ? Text(topUp && account.canPurchase ? "购买积分" : "Fish Pocket 账号") : Text(verbatim: ""))
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $recordsOpen) { FishPocketRecordsPage() }
-        .manageSubscriptionsSheet(isPresented: $managingSubscription)
+        .modifier(ManageSubscriptions(isPresented: $managingSubscription, group: account.plans.first?.product.subscription?.subscriptionGroupID))
         // Back from the App Store's page: the plan may have changed or been cancelled.
         .onChange(of: managingSubscription) { _, open in
             if !open { Task { await account.refresh() } }
@@ -914,6 +914,22 @@ struct FishPocketPackTile: View {
         .disabled(selected == nil)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected == true ? .isSelected : [])
+    }
+}
+
+/// The App Store's page for the account's subscription. Given the group, it opens on Fish
+/// Pocket's tiers, where Go and Plus switch; without it (the tiers not loaded) it lists every
+/// subscription of the Apple Account.
+private struct ManageSubscriptions: ViewModifier {
+    @Binding var isPresented: Bool
+    let group: String?
+
+    func body(content: Content) -> some View {
+        if let group {
+            content.manageSubscriptionsSheet(isPresented: $isPresented, subscriptionGroupID: group)
+        } else {
+            content.manageSubscriptionsSheet(isPresented: $isPresented)
+        }
     }
 }
 
