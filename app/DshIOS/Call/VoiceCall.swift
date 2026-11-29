@@ -252,6 +252,8 @@ final class VoiceCall {
     @ObservationIgnored private var lastUserText = ""
     @ObservationIgnored private var replyText = ""
     @ObservationIgnored private var speakable = SpeakableStream()
+    /// The model asked to hang up (`end-call`).
+    @ObservationIgnored private var farewell = CallFarewell()
 
     init(sessionId: String, botId: String?, title: String, app: AppModel) {
         self.sessionId = sessionId
@@ -344,6 +346,30 @@ final class VoiceCall {
         Haptics.tap()
         teardown()
         CallCenter.shared.finished(self)
+    }
+
+    /// The model said goodbye and ran `end-call` (`CallHangUpProvider`): the call ends once what
+    /// she is saying has been heard, and nothing it writes after is spoken.
+    func endAfterSpeaking() {
+        guard !ended else { return }
+        log("asked to hang up after speaking")
+        guard farewell.ask(speaking: reply != nil) else {
+            // Nothing more of the answer is said: its speech ends with the goodbye.
+            if let reply, inTurn { synthesizer?.end(reply: reply) }
+            return
+        }
+        hangUpAfterGoodbye()
+    }
+
+    /// Her goodbye has been heard: the call ends as if she put the phone down, and so does the
+    /// rest of the turn.
+    private func hangUpAfterGoodbye() {
+        log("goodbye heard: hanging up")
+        if let session, session.running { Task { await session.cancel() } }
+        let reason = String(localized: "对方已挂断")
+        endReason = reason
+        app.showToast(reason)
+        hangUp()
     }
 
     private func fail(_ message: String) {
@@ -640,6 +666,7 @@ final class VoiceCall {
     private func interrupt() {
         guard phase == .speaking || phase == .thinking else { return }
         log("interrupted while \(phase)")
+        farewell.cancel()
         stopSpeaking()
         if inTurn || armed, let session, session.running {
             Task { await session.cancel() }
@@ -709,7 +736,7 @@ final class VoiceCall {
             speakable = SpeakableStream()
             watchdog?.cancel()
         case .text(let text):
-            guard inTurn, let synthesizer else { return }
+            guard inTurn, !farewell.asked, let synthesizer else { return }
             // Code is for reading, not for hearing: a fenced block stays in the conversation only.
             let spoken = speakable.take(text)
             guard !spoken.isEmpty else { return }
@@ -726,7 +753,8 @@ final class VoiceCall {
             log("turn ended, failed: \(failed), spoken: \(reply != nil)")
             inTurn = false
             if let reply {
-                synthesizer?.end(reply: reply)
+                // Asked to hang up, it was ended then.
+                if !farewell.asked { synthesizer?.end(reply: reply) }
             } else {
                 phase = .listening
                 if failed { show(.problem(String(localized: "这一轮出错了，详情在对话里"))) }
@@ -767,6 +795,11 @@ final class VoiceCall {
             show(.problem(String(localized: "语音合成出错：\(error.localizedDescription)")))
             if id == nil || id == reply {
                 reply = nil
+                // Nothing more of the goodbye will be heard.
+                if farewell.asked {
+                    hangUpAfterGoodbye()
+                    return
+                }
                 if unheard.values.allSatisfy({ $0 == 0 }) && !inTurn { phase = .listening }
             }
         }
@@ -783,6 +816,10 @@ final class VoiceCall {
         log("done speaking")
         reply = nil
         levels.output = 0
+        if farewell.asked {
+            hangUpAfterGoodbye()
+            return
+        }
         if !inTurn && !armed { phase = .listening }
     }
 
