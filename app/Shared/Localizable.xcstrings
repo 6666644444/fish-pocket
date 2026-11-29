@@ -47434,36 +47434,36 @@
         }
       }
     },
-    "Mini App 只在这台设备上运行，彼此隔离，读不到你的文件和对话，可以联网。" : {
+    "Mini App 只在这台设备上运行" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mini apps run only on this device, each on its own. They can’t read your files or chats, but they can use the internet."
+            "value" : "Mini apps run only on this device"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las miniapps solo se ejecutan en este dispositivo, aisladas entre sí. No pueden leer tus archivos ni tus chats, pero sí usar internet."
+            "value" : "Las miniapps solo se ejecutan en este dispositivo"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ミニアプリはこのデバイス上だけで、それぞれ独立して動きます。ファイルや会話は読み取れませんが、インターネットには接続できます。"
+            "value" : "ミニアプリはこのデバイス上だけで動きます"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "미니 앱은 이 기기에서만, 서로 분리된 채로 실행돼요. 파일과 대화는 읽을 수 없지만 인터넷은 쓸 수 있어요."
+            "value" : "미니 앱은 이 기기에서만 실행돼요"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mini App 只在這台裝置上執行，彼此隔離，讀不到你的檔案和對話，可以連網。"
+            "value" : "Mini App 只在這台裝置上執行"
           }
         }
       }
@@ -115356,6 +115356,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "可以關閉此頁，更新會在背景繼續，完成後會通知你。"
+          }
+        }
+      }
+    },
+    "可能随版本更新或下架" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "May change or be removed in updates"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pueden cambiar o retirarse con las actualizaciones"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップデートで変わったり、なくなったりすることがあります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업데이트되거나 사라질 수 있어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可能隨版本更新或下架"
           }
         }
       }
