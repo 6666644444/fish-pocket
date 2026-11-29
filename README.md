@@ -187,11 +187,10 @@ iOS 不允许 App 创建子进程，也不允许运行下载的二进制。所�
 iOS 不允许起子进程，所以这些运行时的“进程”都是 App 里的线程：每个有自己的管道、工作目录和退出处理。它们共用一层路径视图（`native/root`），看到的文件和引擎完全一致。
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-zh-dark.svg">
-    <img src="docs/assets/architecture-zh.svg" width="100%" alt="Fish Pocket 架构：SwiftUI 界面通过本地 HTTP 连接 App 内的 DSH 引擎，引擎再把 bash、node、git 和原生 addon 分别交给 just-bash、Worker 线程、libgit2 和纯 JS 替身">
-  </picture>
+  <img src="docs/assets/architecture-zh.svg" width="100%" alt="Fish Pocket 分层架构：上层是 SwiftUI 写的 App，通过本地 HTTP 连中层的 DSH 引擎和插件；底层是 iOS 兼容层，内嵌运行时自己跑完命令，本机桥把调用转给 iOS 系统框架，要界面的再回到 App">
 </p>
+
+<p align="center"><a href="docs/architecture.md">查看全部架构图 →</a></p>
 
 ## 插件兼容性
 
@@ -231,7 +230,7 @@ App 免费，代码以 MIT 协议开源，商用需要先取得授权，见[许�
 
 不登录 Fish Pocket 账号就不会传给我们。会话和工作区留在你的设备上，模型请求直接发给你选择的服务商，详见[隐私政策](PRIVACY.md)。
 
-登录 Fish Pocket 账号用额度对话时，请求经 Fish Pocket 服务器转发给提供 DeepSeek 模型的服务商，服务器只读取用量用于计费，不保存对话内容。
+登录 Fish Pocket 账号用额度对话时，请求经 Fish Pocket 服务器转发给提供 DeepSeek 模型的服务商，为了符合政府的安全评估规定，服务器要把你发出的消息文字和访问日志保存 6 个月，不保存模型的回复，详见[隐私政策](PRIVACY.md)。
 
 远程控制是例外，而且要你自己登录才会开启：电脑上的会话经 Agents Anywhere 的服务器（官方云服务或你自己部署的）转发，本机的会话不受影响。电脑和云服务器怎么连，见[远程控制说明](docs/remote-control.md)。
 

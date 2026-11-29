@@ -187,11 +187,10 @@ What is embedded natively:
 iOS allows no child processes, so these runtimes' "processes" are threads in the app, each with its own pipes, working directory and exit handling. They share one view of the filesystem (`native/root`), so they see exactly the files the engine sees.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-en-dark.svg">
-    <img src="docs/assets/architecture-en.svg" width="100%" alt="Fish Pocket architecture: the SwiftUI interface talks to the DSH engine inside the app over local HTTP, and the engine hands bash, node, git and native addons to just-bash, worker threads, libgit2 and pure JS stand-ins">
-  </picture>
+  <img src="docs/assets/architecture-en.svg" width="100%" alt="Fish Pocket layers: the SwiftUI app on top talks to the DSH engine and its plugins in the middle over local HTTP; at the bottom the iOS compatibility layer runs commands in embedded runtimes, and its native bridge hands calls to iOS frameworks, or back to the app when they need its interface">
 </p>
+
+<p align="center"><a href="docs/architecture.md">See all architecture diagrams (in Chinese) →</a></p>
 
 ## Plugin compatibility
 
@@ -231,7 +230,7 @@ Fish Pocket is on the App Store. If you want new versions first, the TestFlight 
 
 Not to us unless you sign in to a Fish Pocket account. Sessions and workspaces stay on your device, and model requests go straight to the provider you choose. See the [privacy policy](PRIVACY.md).
 
-When you chat on Fish Pocket credits, requests pass through the Fish Pocket servers to the provider of the DeepSeek models; the servers read only usage, for billing, and do not keep conversations.
+When you chat on Fish Pocket credits, requests pass through the Fish Pocket servers to the provider of the DeepSeek models; to comply with the government's security assessment rules, the servers have to keep the text of the messages you send and access logs for six months, but not the model's replies; see the [privacy policy](PRIVACY.md).
 
 Remote control is the exception, and only once you sign in to it: sessions on your computers travel through an Agents Anywhere server (its cloud service or one you host). Sessions on the device are not affected. For connecting a computer or a cloud server, see the [remote control guide](docs/remote-control.md) (in Chinese).
 

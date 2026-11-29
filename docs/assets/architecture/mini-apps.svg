@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 440" role="img" aria-label="Mini Apps：Agent 写开发版，App 发布成快照，由 MiniAppServer 提供给全屏页面；Agent 的浏览器看的是现编译的开发版">
+<style>text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei','Segoe UI',Helvetica,Arial,sans-serif;fill:#1f2328}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#59636e"/></marker><marker id="u" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9a6700"/></marker></defs>
+<rect width="900" height="440" fill="#ffffff"/>
+<path d="M210.0 78.0L250.0 78.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M430.0 78.0L470.0 78.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M650.0 78.0L690.0 78.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M775.0 116.0L775.0 180.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M775.0 256.0L775.0 320.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M650.0 352.0L690.0 352.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M340.0 116.0L340.0 180.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M340.0 256.0L340.0 320.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M250.0 352.0L125.0 352.0L125.0 116.0" stroke="#59636e" stroke-width="1.5" fill="none" stroke-dasharray="5 4" marker-end="url(#a)"/>
+<g class="n"><rect x="40" y="40" width="170" height="76" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
+<text x="125.0" y="65.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">Agent</text>
+<text x="125.0" y="86.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">照 mini-apps skill</text>
+<text x="125.0" y="104.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">写文件</text>
+</g>
+<g class="n"><rect x="250" y="40" width="180" height="76" rx="12" fill="#ffffff" stroke="#8c959f" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="340.0" y="65.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">开发版</text>
+<text x="340.0" y="86.0" text-anchor="middle" font-size="12" class="m" style="fill:#59636e">~/apps/&lt;id&gt;/</text>
+<text x="340.0" y="104.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">app.json · App.jsx</text>
+</g>
+<g class="n"><rect x="470" y="40" width="180" height="76" rx="12" fill="#0969da" stroke="none" stroke-width="1.5"/>
+<text x="560.0" y="65.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#ffffff">MiniAppPublisher</text>
+<text x="560.0" y="86.0" text-anchor="middle" font-size="12.5" style="fill:#ddf4ff">一轮结束、读列表、</text>
+<text x="560.0" y="104.0" text-anchor="middle" font-size="12.5" style="fill:#ddf4ff">第一次打开时发布</text>
+</g>
+<g class="n"><rect x="690" y="40" width="170" height="76" rx="12" fill="#ffffff" stroke="#8c959f" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="775.0" y="74.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">发布版 .build</text>
+<text x="775.0" y="95.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">编译好的完整快照</text>
+</g>
+<g class="n"><rect x="250" y="180" width="180" height="76" rx="12" fill="#0969da" stroke="none" stroke-width="1.5"/>
+<text x="340.0" y="205.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#ffffff">开发版预览</text>
+<text x="340.0" y="226.0" text-anchor="middle" font-size="12" class="m" style="fill:#ddf4ff">fishapp://&lt;id&gt;/</text>
+<text x="340.0" y="244.0" text-anchor="middle" font-size="12.5" style="fill:#ddf4ff">Sucrase 现编译</text>
+</g>
+<g class="n"><rect x="690" y="180" width="170" height="76" rx="12" fill="#0969da" stroke="none" stroke-width="1.5"/>
+<text x="775.0" y="205.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#ffffff">MiniAppServer</text>
+<text x="775.0" y="226.0" text-anchor="middle" font-size="12" class="m" style="fill:#ddf4ff">fishapp://&lt;id&gt;/</text>
+<text x="775.0" y="244.0" text-anchor="middle" font-size="12.5" style="fill:#ddf4ff">只给本应用的文件</text>
+</g>
+<g class="n"><rect x="250" y="320" width="180" height="64" rx="12" fill="#0969da" stroke="none" stroke-width="1.5"/>
+<text x="340.0" y="348.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#ffffff">Agent 的浏览器</text>
+<text x="340.0" y="369.0" text-anchor="middle" font-size="12.5" style="fill:#ddf4ff">截图自查</text>
+</g>
+<g class="n"><rect x="470" y="320" width="180" height="64" rx="12" fill="#0969da" stroke="none" stroke-width="1.5"/>
+<text x="560.0" y="348.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#ffffff">入口</text>
+<text x="560.0" y="369.0" text-anchor="middle" font-size="12.5" style="fill:#ddf4ff">探索页 · 聊天卡片 · 小组件</text>
+</g>
+<g class="n"><rect x="690" y="320" width="170" height="64" rx="12" fill="#0969da" stroke="none" stroke-width="1.5"/>
+<text x="775.0" y="348.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#ffffff">全屏页面</text>
+<text x="775.0" y="369.0" text-anchor="middle" font-size="12.5" style="fill:#ddf4ff">独立存储 · 拦本机地址</text>
+</g>
+<rect x="94.0" y="287" width="62.0" height="19" rx="4" fill="#ffffff"/>
+<text x="125" y="300" text-anchor="middle" font-size="12.5" style="fill:#59636e">看完再改</text>
+<text x="450" y="420" text-anchor="middle" font-size="12.5" style="fill:#59636e">打开 Mini App 不需要引擎：发布、提供文件、编译都在 App 里</text>
+</svg>
