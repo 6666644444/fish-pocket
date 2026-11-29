@@ -139,7 +139,7 @@ final class ModelProvidersModel {
 
 // MARK: - 模型 page
 
-/// 设置 → 模型 (M-01…M-13): the default model, one row per configured provider with its
+/// 探索 → 模型设置 → 模型 (M-01…M-13): the default model, one row per configured provider with its
 /// key state, an editor page per provider, and the add flow in a sheet of its own.
 struct ModelProvidersPage: View {
     @Environment(AppModel.self) private var app
@@ -174,6 +174,8 @@ struct ModelProvidersPage: View {
                     .groupedRow()
                 }
                 Section {
+                    // First: its models are bought, not keyed, and people who bought credits look here.
+                    if app.fishPocket.available { fishPocketRow }
                     ForEach(configured) { row in providerRow(row) }
                 } footer: {
                     Text("填入提供商的 API 密钥即可使用其模型。")
@@ -215,6 +217,23 @@ struct ModelProvidersPage: View {
     }
 
     private var configured: [ProviderRow] { model.rows.filter(\.configured) }
+
+    /// Fish Pocket credits: signing in and buying are on its own page.
+    private var fishPocketRow: some View {
+        let account = app.fishPocket
+        return NavigationLink { FishPocketPage() } label: {
+            HStack(spacing: 8) {
+                Text("Fish Pocket 账号").foregroundStyle(Palette.ink)
+                Spacer(minLength: 8)
+                if account.signedIn {
+                    Text(account.balance.map { String(localized: "\($0) 积分") } ?? String(localized: "已登录"))
+                        .font(.footnote).foregroundStyle(Palette.running)
+                } else {
+                    Text("未登录").font(.footnote).foregroundStyle(Palette.secondary)
+                }
+            }
+        }
+    }
 
     @ViewBuilder
     private func providerRow(_ row: ProviderRow) -> some View {

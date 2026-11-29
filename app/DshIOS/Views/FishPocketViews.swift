@@ -16,7 +16,7 @@ struct FishPocketPrivacyNote: View {
     }
 }
 
-/// 设置 → Fish Pocket 账号, and the sheet a conversation opens. One page on both sides of
+/// 探索 → 模型设置 → Fish Pocket 账号, and the sheet a conversation opens. One page on both sides of
 /// signing in: before, what credits are spent on and what they cost, with signing in at the
 /// bottom; after, the balance, the subscriptions and packs with one button that buys the chosen
 /// one, what credits are spent on, and the account. One balance pays for chat, images and speech.

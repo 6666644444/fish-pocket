@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 import Observation
 
-/// 设置 → 语音消息: where the agent may answer with a voice message, and the rule it follows for
+/// 模型设置 → 语音消息: where the agent may answer with a voice message, and the rule it follows for
 /// when one fits. The engine offers its `send_voice_message` tool only where this allows it
 /// (`engine/plugins/ios-voice-message`); the app draws each call as a voice bubble.
 @MainActor
@@ -40,15 +40,6 @@ final class VoiceMessageSettings {
         customGuidance = custom
         UserDefaults.standard.set(custom, forKey: Self.guidanceKey)
         VoiceMessageSync.shared.sync()
-    }
-
-    var summary: String {
-        switch (allowSessions, allowBots) {
-        case (true, true): String(localized: "会话和 Bot")
-        case (false, true): String(localized: "仅 Bot")
-        case (true, false): String(localized: "仅会话")
-        case (false, false): String(localized: "关")
-        }
     }
 }
 
@@ -116,7 +107,7 @@ enum SynthesisVoice: Equatable {
     case volcengine(VolcCredential?, voice: String)
     case deepseek(DeepSeekSpeech.Voice)
 
-    /// What replies are read in: the service picked in 设置 → 朗读 (never switched on the user's
+    /// What replies are read in: the service picked in 模型设置 → 朗读 (never switched on the user's
     /// behalf), in the voice picked for `owner` (`VoiceChoices`), else the default. Volcengine
     /// speaks in the call's voice, so a Bot sounds the same in a call, a voice message and when
     /// read aloud. Its credential is nil until the way to reach it is set up.
@@ -128,15 +119,15 @@ enum SynthesisVoice: Equatable {
         }
     }
 
-    /// What a voice message is read in: Volcengine in the call's voice when it is set up (the
-    /// user's own key or the Fish Pocket account, whichever they picked), else DeepSeek in the
-    /// reading voice, each the one picked for the Bot or the conversation it was sent in, else
-    /// the default.
+    /// What a voice message is read in: what replies are read aloud in (`reading`), so a Bot sounds
+    /// the same either way; nil while that service cannot be reached.
     @MainActor
     static func chosen(for owner: VoiceOwner? = nil) async -> SynthesisVoice? {
-        if let credential = VolcSpeech.shared.credential { return .volcengine(credential, voice: VoiceChoices.shared.callVoice(for: owner).id) }
-        if await DeepSeekSpeech.ready() { return .deepseek(VoiceChoices.shared.readingVoice(for: owner)) }
-        return nil
+        let voice = reading(for: owner)
+        switch voice {
+        case .volcengine(let credential, _): return credential == nil ? nil : voice
+        case .deepseek: return await DeepSeekSpeech.ready() ? voice : nil
+        }
     }
 
     @MainActor
@@ -392,8 +383,7 @@ final class VoiceMessagePlayer {
 
     /// The tag of the voice `SynthesisVoice.chosen` picks, without asking DeepSeek.
     private static func currentTag(_ owner: VoiceOwner?) -> String {
-        if VolcSpeech.shared.configured { return SynthesisVoice.volcengine(nil, voice: VoiceChoices.shared.callVoice(for: owner).id).tag }
-        return SynthesisVoice.deepseek(VoiceChoices.shared.readingVoice(for: owner)).tag
+        SynthesisVoice.reading(for: owner).tag
     }
 
     // MARK: Audio session
@@ -428,7 +418,7 @@ enum VoiceMessageError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noVoice: String(localized: "还没有可用的语音合成，到「设置 → 语音消息」看看怎么设置")
+        case .noVoice: String(localized: "还没有可用的语音合成，到「探索 → 模型设置 → 朗读和语音消息」（iOS 17 的 iPad 上在侧边栏）看看怎么设置")
         case .empty: String(localized: "没有合成出声音")
         }
     }

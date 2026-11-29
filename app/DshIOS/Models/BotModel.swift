@@ -233,8 +233,13 @@ final class BotModel {
         if a.pinned != b.pinned { return a.pinned }
         return (app.sessions[a.sessionId]?.updatedAt ?? .distantPast) > (app.sessions[b.sessionId]?.updatedAt ?? .distantPast)
     }
-    /// The models this DSH serves: `{ref, name, providerName, needsKey?}`.
-    var models: [JSON] { team["models"].array }
+    /// The models this DSH serves: `{ref, name, providerName, needsKey?}`, the Fish Pocket ones
+    /// first (as in a conversation's picker); the others keep the team's order.
+    var models: [JSON] {
+        let all = team["models"].array
+        let prefix = FishPocketAPI.provider + "/"
+        return all.filter { $0["ref"].string?.hasPrefix(prefix) == true } + all.filter { $0["ref"].string?.hasPrefix(prefix) != true }
+    }
     func modelName(_ ref: String?) -> String? {
         guard let ref else { return nil }
         return models.first { $0["ref"].string == ref }?["name"].string ?? ref

@@ -12,7 +12,7 @@ struct MainView: View {
     /// The phone's tabs.
     enum HomeTab: Hashable { case sessions, bot, explore }
 
-    enum Sheet: String, Identifiable { case settings, plugins, store, schedules, signIn, cordis, share, watch, capabilities, connectors, phoneControl, remote, fishPocket, deepSeekAccount, miniApps, imageGen, shortcuts, callDial; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case settings, modelSettings, plugins, store, schedules, signIn, cordis, share, watch, capabilities, connectors, phoneControl, remote, fishPocket, deepSeekAccount, miniApps, imageGen, shortcuts, callDial; var id: String { rawValue } }
 
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -253,6 +253,11 @@ struct MainView: View {
         .onChange(of: app.remote.departed) { _, gone in
             if let id = RemoteStore.sessionId(of: selection), gone.contains(id) { selection = nil }
         }
+        .onChange(of: app.modelSettingsRequest) { _, token in
+            guard token != nil, scenePhase != .background else { return }
+            app.modelSettingsRequest = nil
+            sheet = .modelSettings
+        }
         .onChange(of: app.connectorsRequest) { _, token in
             guard token != nil, scenePhase != .background else { return }
             app.connectorsRequest = nil
@@ -486,7 +491,7 @@ struct MainView: View {
     }
 
     #if DEBUG
-    /// Screenshots and UI checks: `simctl launch … -dshOpen drawer|workbench|approval|question|timeline|settings|imagegen|plugins|store|schedules|signin|support|share|watch|connectors|whatsnew|capabilities|phonecontrol|shortcuts|remote|start|fishpocket|credits|topup|miniapps|miniapp`.
+    /// Screenshots and UI checks: `simctl launch … -dshOpen drawer|workbench|approval|question|timeline|settings|modelsettings|imagegen|plugins|store|schedules|signin|support|share|watch|connectors|whatsnew|capabilities|phonecontrol|shortcuts|remote|start|fishpocket|credits|topup|miniapps|miniapp`.
     /// `miniapp` opens the tool `-dshApp <id>` names.
     /// The conversation takes `workbench|filesearch|approval|question|timeline` itself; `filesearch` is the workbench's
     /// file search, with `-dshQuery <text>` to start it on a search.
@@ -494,6 +499,7 @@ struct MainView: View {
         switch UserDefaults.standard.string(forKey: "dshOpen") {
         case "drawer": drawerOpen = true
         case "settings": sheet = .settings
+        case "modelsettings": sheet = .modelSettings
         case "plugins": sheet = .plugins
         case "store": openPlugins()
         case "schedules": sheet = .schedules
@@ -532,6 +538,8 @@ struct MainView: View {
     private func page(of sheet: Sheet) -> some View {
         switch sheet {
         case .settings: SettingsView()
+        // 探索 → 模型设置: from the iPad's sidebar before iOS 18, and wherever a conversation needs a credential.
+        case .modelSettings: SheetStack { ModelSettingsPage() }.settingsStyle()
         // Pages 设置 also holds look the same opened from here: the system's lists.
         case .plugins: SheetStack { PluginsView() }.environment(\.systemLists, true)
         case .store: SheetStack { PluginStoreView() }
@@ -552,10 +560,10 @@ struct MainView: View {
             EmptyView()
             #endif
         case .fishPocket: SheetStack { FishPocketPage() }
-        // 设置 → DeepSeek 账号, opened from Shortcuts' 查看余额.
+        // 探索 → 模型设置 → DeepSeek 账号, opened from Shortcuts' 查看余额.
         case .deepSeekAccount: SheetStack { AccountPage() }.settingsStyle()
         case .miniApps: SheetStack { MiniAppsPage() }
-        // 设置 → 生图, opened straight from a failed image in a conversation.
+        // 探索 → 模型设置 → 生图, opened straight from a failed image in a conversation.
         case .imageGen: SheetStack { ImageGenSettingsPage() }.settingsStyle()
         case .shortcuts: SheetStack { ShortcutsGuidePage() }
         }
@@ -620,11 +628,11 @@ struct MainView: View {
     /// Without a reference (the official route is off) the key lives in settings, and signing in is all that is left.
     private func openCredentials(_ step: AppModel.CredentialStep) async {
         sheet = nil
-        if case .settings = step { sheet = .settings; return }
+        if case .settings = step { sheet = .modelSettings; return }
         if case .fishPocket = step { sheet = .fishPocket; return }
         if case .imageGen = step { sheet = .imageGen; return }
         guard let ref = await app.officialKeyRef() else {
-            if case .officialKey = step { sheet = .settings } else { sheet = .signIn }
+            if case .officialKey = step { sheet = .modelSettings } else { sheet = .signIn }
             return
         }
         switch step {

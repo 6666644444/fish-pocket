@@ -2,7 +2,7 @@ import SafariServices
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 设置 → 生图: dsh-image-gen's settings, every field its own settings card in the web version
+/// 探索 → 模型设置 → 生图: dsh-image-gen's settings, every field its own settings card in the web version
 /// has. The first page is a short list: the default provider, then the providers by how they
 /// are reached (subscription sign-in, API key, local ComfyUI), marked only once set up. Each
 /// provider's page shows the key, address and model, the rest one level down under 更多选项;

@@ -271,9 +271,9 @@ struct SignInSheet: View {
     }
 }
 
-/// 设置 → 账号与余额 (`settings.section#account`): identity, wallet balances,
+/// 探索 → 模型设置 → DeepSeek 账号 (`settings.section#account`): identity, wallet balances,
 /// usage and top-up, with the API Key alternative and sign-out below.
-/// The DeepSeek API key as a way in of its own (设置 › 连接方式): set, replaced or cleared in an alert.
+/// The DeepSeek API key as a way in of its own (模型设置 › 连接方式): set, replaced or cleared in an alert.
 struct DeepSeekKeyRow: View {
     @Environment(AppModel.self) private var app
     @State private var keySet = false

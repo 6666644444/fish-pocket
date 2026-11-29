@@ -9,7 +9,7 @@ import SwiftUI
 /// Every icon is drawn on a 38-point grid and scaled to `size`.
 struct ExploreGlyph: View {
     enum Kind {
-        case miniApps, plugins, connectors, phoneControl, remote, watch, shortcuts, web, share, settings, shop
+        case models, miniApps, plugins, connectors, phoneControl, remote, watch, shortcuts, web, share, settings, shop
         case rate, site, feedback, wechat, discord, follow
         /// What Fish Pocket credits are spent on.
         case chat, imageGen, voice
@@ -23,6 +23,7 @@ struct ExploreGlyph: View {
             context.scaleBy(x: canvas.width / 38, y: canvas.height / 38)
             var pen = Pen(context: context)
             switch kind {
+            case .models: pen.models()
             case .miniApps: pen.miniApps()
             case .plugins: pen.plugins()
             case .connectors: pen.connectors()
@@ -153,6 +154,14 @@ private struct Pen {
         stroke(lines([(5, 12), (19, 12)], [(29, 12), (33, 12)], [(5, 26), (9, 26)], [(19, 26), (33, 26)]))
         stroke(dot(24, 12, 4.5))
         fill(dot(14, 26, 4.8))
+    }
+
+    /// A chip with its pins, the core lit: the models the app talks to.
+    mutating func models() {
+        stroke(box(9, 9, 20, 20, 4))
+        stroke(lines([(14, 4), (14, 9)], [(24, 4), (24, 9)], [(14, 29), (14, 34)], [(24, 29), (24, 34)],
+                     [(4, 14), (9, 14)], [(4, 24), (9, 24)], [(29, 14), (34, 14)], [(29, 24), (34, 24)]))
+        fill(box(14.5, 14.5, 9, 9, 2.5))
     }
 
     /// A card with an NFC chip in it, and the tap it answers.
