@@ -115360,6 +115360,40 @@
         }
       }
     },
+    "可能随版本更新或下架。常用的，让 Agent 做一个自己的。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These may change or go away in updates. To keep one, ask the agent to make your own."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pueden cambiar o desaparecer con las actualizaciones. Para quedarte con una, pide al agente que te haga la tuya."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップデートで変わったり、なくなったりすることがあります。ずっと使うなら、エージェントに自分用を作ってもらいましょう。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업데이트되거나 사라질 수 있어요. 계속 쓰려면 에이전트에게 나만의 앱을 만들어 달라고 하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可能隨版本更新或下架。常用的，請 Agent 做一個自己的。"
+          }
+        }
+      }
+    },
     "正在停止并移除 %@…" : {
       "localizations" : {
         "en" : {
