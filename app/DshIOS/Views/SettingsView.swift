@@ -742,8 +742,20 @@ extension View {
 
 /// `SupportLink`s in 设置 on an iPad before iOS 18; the arrow says each leaves the app.
 struct SupportLinksSection: View {
+    @Environment(AppModel.self) private var app
+
     var body: some View {
         Section {
+            // 实物小店 is a row of the 探索 tab elsewhere (see there): Chinese only, when the service says so.
+            if app.fishPocket.shopEntry && AppLinks.shopsHere {
+                Link(destination: AppLinks.shop) {
+                    LabeledContent {
+                        Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.tertiary)
+                    } label: {
+                        Label { Text(verbatim: "实物小店") } icon: { Image(systemName: "wave.3.right.circle") }
+                    }
+                }
+            }
             ForEach(SupportLink.all) { link in
                 Link(destination: link.url) {
                     LabeledContent {
@@ -761,5 +773,6 @@ struct SupportLinksSection: View {
         } footer: {
             SupportLink.footer
         }
+        .task { await app.fishPocket.loadAppOptions() }
     }
 }

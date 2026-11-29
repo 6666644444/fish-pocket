@@ -291,6 +291,40 @@
         }
       }
     },
+    "%@ 积分" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ credits"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ créditos"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ クレジット"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 크레딧"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 積分"
+          }
+        }
+      }
+    },
     "%@ 调用失败" : {
       "localizations" : {
         "en" : {
@@ -469,6 +503,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 需要你確認後才會執行。"
+          }
+        }
+      }
+    },
+    "%@/月" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@/month"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@/mes"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@/月"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@/월"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@/月"
           }
         }
       }
@@ -5155,6 +5223,46 @@
         }
       }
     },
+    "Agent 在这台设备上启动的网页服务，地址栏输入 localhost 加端口即可打开。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To open a web server your agent started on this device, type localhost and its port in the address bar."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para abrir un servidor web que tu agente inició en este dispositivo, escribe localhost y su puerto en la barra de direcciones."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントがこのデバイスで起動したWebサーバーは、アドレスバーに localhost とポート番号を入力すると開けます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 이 기기에서 실행한 웹 서버는 주소창에 localhost와 포트를 입력하면 열 수 있어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent 在这台设备上启动的网页服务，地址栏输入 localhost 加端口即可打开。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent 在這台裝置上啟動的網頁服務，網址列輸入 localhost 加連接埠即可打開。"
+          }
+        }
+      }
+    },
     "Agent 循环" : {
       "localizations" : {
         "en" : {
@@ -6303,6 +6411,46 @@
         }
       }
     },
+    "“%@”" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」"
+          }
+        }
+      }
+    },
     "一个余额，处处通用" : {
       "localizations" : {
         "en" : {
@@ -6435,6 +6583,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下次傳訊息時一起送到"
+          }
+        }
+      }
+    },
+    "下次续费起改为 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switches to %@ at the next renewal"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambia a %@ en la próxima renovación"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次回の更新から %@ に変更"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다음 갱신부터 %@(으)로 변경"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次續訂起改為 %@"
+          }
+        }
+      }
+    },
+    "下次续费：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Renews on %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se renueva el %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次回更新日：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다음 갱신일: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次續訂：%@"
           }
         }
       }
@@ -9069,6 +9285,46 @@
         }
       }
     },
+    "帮我比一比 AirPods Pro 在几家购物网站上的价格" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compare prices for AirPods Pro across a few shopping sites"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compara el precio de los AirPods Pro en varias tiendas en línea"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirPods Proの価格をいくつかの通販サイトで比べて"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirPods Pro 가격을 쇼핑몰 몇 곳에서 비교해 줘"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帮我比一比 AirPods Pro 在几家购物网站上的价格"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "幫我比一比 AirPods Pro 在幾家購物網站上的價格"
+          }
+        }
+      }
+    },
     "开通「豆包语音合成模型 2.0」。" : {
       "localizations" : {
         "en" : {
@@ -9687,6 +9943,46 @@
         }
       }
     },
+    "打开你刚做的网页，帮我从头到尾测一遍，有问题直接修" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open the page you just built, test it end to end, and fix anything broken"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre la página que acabas de crear, pruébala de principio a fin y corrige lo que falle"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "さっき作ったページを開いて、最初から最後までテストして、問題があればそのまま直して"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "방금 만든 웹페이지를 열어서 처음부터 끝까지 테스트하고, 문제가 있으면 바로 고쳐 줘"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开你刚做的网页，帮我从头到尾测一遍，有问题直接修"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打開你剛做的網頁，幫我從頭到尾測一遍，有問題直接修"
+          }
+        }
+      }
+    },
     "打开和一个 Bot 的聊天。" : {
       "localizations" : {
         "en" : {
@@ -9717,6 +10013,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打開和一個 Bot 的聊天。"
+          }
+        }
+      }
+    },
+    "打开哔哩哔哩，帮我挑几个这周值得看的科技视频" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open TikTok and pick a few tech videos worth watching this week"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre TikTok y elige algunos videos de tecnología que valga la pena ver esta semana"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TikTokを開いて、今週見る価値のあるテック動画をいくつか選んで"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "틱톡을 열어서 이번 주에 볼 만한 테크 영상 몇 개 골라 줘"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开哔哩哔哩，帮我挑几个这周值得看的科技视频"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打開嗶哩嗶哩，幫我挑幾個這週值得看的科技影片"
           }
         }
       }
@@ -10057,6 +10393,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "開啟 Watch App"
+          }
+        }
+      }
+    },
+    "打开 X，看看我关注的人今天都在聊什么" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open X and see what the people I follow are talking about today"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre X y mira de qué están hablando hoy las personas que sigo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xを開いて、フォローしている人たちが今日何を話しているか見て"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "X를 열어서 내가 팔로우하는 사람들이 오늘 무슨 이야기를 하는지 봐 줘"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 X，看看我关注的人今天都在聊什么"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打開 X，看看我追蹤的人今天都在聊什麼"
           }
         }
       }
@@ -15159,6 +15535,74 @@
         }
       }
     },
+    "积分包不会过期" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Credit Packs Never Expire"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los paquetes de créditos no caducan"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クレジットパックは無期限"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "크레딧 팩은 만료되지 않아요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "積分包不會過期"
+          }
+        }
+      }
+    },
+    "积分包没有有效期；订阅每月的额度当月有效，不结转到下个月。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Credit packs have no expiry. Each month's subscription credits are valid that month only and don't roll over."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los paquetes de créditos no caducan. Los créditos mensuales de la suscripción solo valen ese mes y no se acumulan."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クレジットパックに有効期限はありません。サブスクリプションの毎月のクレジットはその月のみ有効で、翌月には繰り越されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "크레딧 팩은 유효 기간이 없어요. 구독으로 매월 받는 크레딧은 그달에만 쓸 수 있고 다음 달로 이월되지 않아요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "積分包沒有有效期；訂閱每月的額度當月有效，不結轉到下個月。"
+          }
+        }
+      }
+    },
     "积分能用来" : {
       "localizations" : {
         "en" : {
@@ -16773,6 +17217,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "語音訊息，%lld 秒"
+          }
+        }
+      }
+    },
+    "语音识别 %lld 分钟" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Speech recognition %lld min"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconocimiento de voz %lld min"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音声認識 %lld 分"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음성 인식 %lld분"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語音辨識 %lld 分鐘"
+          }
+        }
+      }
+    },
+    "语音识别 %lld 秒" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Speech recognition %lld s"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconocimiento de voz %lld s"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音声認識 %lld 秒"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음성 인식 %lld초"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語音辨識 %lld 秒"
           }
         }
       }
@@ -27051,6 +27563,46 @@
         }
       }
     },
+    "你和 Agent 共用的浏览器" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Browser You Share with Your Agent"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un navegador que compartes con tu agente"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "あなたとエージェントで使うブラウザ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "나와 에이전트가 함께 쓰는 브라우저"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你和 Agent 共用的浏览器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你和 Agent 共用的瀏覽器"
+          }
+        }
+      }
+    },
     "你回答了卡片" : {
       "localizations" : {
         "en" : {
@@ -34702,6 +35254,46 @@
         }
       }
     },
+    "刷视频" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Watch Videos"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ver videos"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "動画を見る"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "영상 보기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刷视频"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "看影片"
+          }
+        }
+      }
+    },
     "前往开放平台查看" : {
       "localizations" : {
         "en" : {
@@ -37968,6 +38560,40 @@
         }
       }
     },
+    "只显示前 %lld 个字，完整内容请复制查看" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Showing only the first %lld characters. Copy to see the full output."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo se muestran los primeros %lld caracteres. Copia el contenido para verlo completo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最初の %lld 文字のみ表示しています。全文はコピーして確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "처음 %lld자만 표시해요. 전체 내용은 복사해서 확인하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只顯示前 %lld 個字，完整內容請複製查看"
+          }
+        }
+      }
+    },
     "只显示前 %lld 个结果，请缩小搜索范围。" : {
       "localizations" : {
         "en" : {
@@ -38373,6 +38999,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "可以直接寄送的收件人"
+          }
+        }
+      }
+    },
+    "可以让 Agent 帮你" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Things Your Agent Can Do"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lo que tu agente puede hacer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントに頼めること"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트에게 맡길 수 있는 일"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可以让 Agent 帮你"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可以讓 Agent 幫你"
           }
         }
       }
@@ -41437,6 +42103,40 @@
         }
       }
     },
+    "在「管理订阅」里可以换档：升级立即生效，降级从下次续费开始。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch plans in Manage Subscription: upgrades take effect right away, downgrades at the next renewal."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambia de plan en Gestionar suscripción: las mejoras se aplican de inmediato y las bajadas en la próxima renovación."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「サブスクリプションを管理」でプランを変更できます。アップグレードはすぐに、ダウングレードは次回の更新から反映されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "구독 관리에서 플랜을 바꿀 수 있어요. 업그레이드는 바로 적용되고, 다운그레이드는 다음 갱신부터 적용돼요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「管理訂閱」裡可以換方案：升級立即生效，降級從下次續訂開始。"
+          }
+        }
+      }
+    },
     "在以下日期" : {
       "localizations" : {
         "en" : {
@@ -42393,6 +43093,86 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在群組裡發言"
+          }
+        }
+      }
+    },
+    "在聊天中显示预览" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Preview in Chat"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar vista previa en el chat"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャットにプレビューを表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅에 미리보기 표시"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在聊天中显示预览"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在聊天中顯示預覽"
+          }
+        }
+      }
+    },
+    "在聊天里说一声，Agent 就会在这里替你打开网页、点按、输入、整理信息。它做事时你可以在这里看着，也可以随时让它停下。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Just ask in the chat, and your agent will open pages, tap, type, and gather information for you here. You can watch while it works, and stop it at any time."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pídeselo en el chat y tu agente abrirá páginas, tocará, escribirá y reunirá información por ti aquí. Puedes mirar mientras trabaja y detenerlo en cualquier momento."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャットで頼めば、エージェントがここでページを開き、タップや入力をして、情報をまとめます。作業中はここで見守れて、いつでも止められます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅에서 말만 하면 에이전트가 여기서 웹페이지를 열고, 탭하고, 입력하고, 정보를 정리해 줘요. 작업하는 동안 여기서 지켜볼 수 있고, 언제든 멈출 수 있어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在聊天里说一声，Agent 就会在这里替你打开网页、点按、输入、整理信息。它做事时你可以在这里看着，也可以随时让它停下。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在聊天裡說一聲，Agent 就會在這裡替你打開網頁、點按、輸入、整理資訊。它做事時你可以在這裡看著，也可以隨時讓它停下。"
           }
         }
       }
@@ -46246,6 +47026,40 @@
         }
       }
     },
+    "对话 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chat %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chat %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会話 %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "대화 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "對話 %@"
+          }
+        }
+      }
+    },
     "对话、联系人和文章" : {
       "localizations" : {
         "en" : {
@@ -46960,36 +47774,36 @@
         }
       }
     },
-    "Mini App 只在这台设备上运行，彼此隔离，读不到你的文件和对话，可以联网。" : {
+    "Mini App 只在这台设备上运行" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mini apps run only on this device, each on its own. They can’t read your files or chats, but they can use the internet."
+            "value" : "Mini apps run only on this device"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las miniapps solo se ejecutan en este dispositivo, aisladas entre sí. No pueden leer tus archivos ni tus chats, pero sí usar internet."
+            "value" : "Las miniapps solo se ejecutan en este dispositivo"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ミニアプリはこのデバイス上だけで、それぞれ独立して動きます。ファイルや会話は読み取れませんが、インターネットには接続できます。"
+            "value" : "ミニアプリはこのデバイス上だけで動きます"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "미니 앱은 이 기기에서만, 서로 분리된 채로 실행돼요. 파일과 대화는 읽을 수 없지만 인터넷은 쓸 수 있어요."
+            "value" : "미니 앱은 이 기기에서만 실행돼요"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mini App 只在這台裝置上執行，彼此隔離，讀不到你的檔案和對話，可以連網。"
+            "value" : "Mini App 只在這台裝置上執行"
           }
         }
       }
@@ -48729,6 +49543,46 @@
         }
       }
     },
+    "已关闭预览，可在工作台的浏览器里查看" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preview closed. You can find the page in the workbench browser."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vista previa cerrada. Puedes ver la página en el navegador del área de trabajo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビューを閉じました。ワークベンチのブラウザで見られます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미리보기를 닫았어요. 워크벤치의 브라우저에서 볼 수 있어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已关闭预览，可在工作台的浏览器里查看"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已關閉預覽，可在工作台的瀏覽器裡查看"
+          }
+        }
+      }
+    },
     "已写入文件" : {
       "localizations" : {
         "en" : {
@@ -49859,6 +50713,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已恢復原內容，你的修改還在編輯器裡。\n\n%@"
+          }
+        }
+      }
+    },
+    "已恢复购买" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Purchases restored"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compras restauradas"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "購入を復元しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "구입 내역을 복원했어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已回復購買項目"
           }
         }
       }
@@ -53914,6 +54802,40 @@
         }
       }
     },
+    "当前订阅" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current Plan"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plan actual"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のプラン"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 구독"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前訂閱"
+          }
+        }
+      }
+    },
     "当前请求的额度已用尽" : {
       "localizations" : {
         "en" : {
@@ -54931,6 +55853,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "恢復目標"
+          }
+        }
+      }
+    },
+    "恢复购买" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore Purchases"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restaurar compras"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "購入を復元"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "구입 내역 복원"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回復購買項目"
           }
         }
       }
@@ -65670,6 +66626,40 @@
         }
       }
     },
+    "无法连接 App Store，请稍后再试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can't connect to the App Store. Try again later."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se puede conectar con el App Store. Inténtalo más tarde."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Store に接続できません。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Store에 연결할 수 없어요. 잠시 후 다시 시도하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法連線到 App Store，請稍後再試"
+          }
+        }
+      }
+    },
     "无法连接插件源，请检查网络后重试" : {
       "localizations" : {
         "en" : {
@@ -66762,40 +67752,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "AI 代理在本機執行"
-          }
-        }
-      }
-    },
-    "智能体在这台设备上启动的开发服务器，用 localhost 打开。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dev servers the agent started on this device, opened via localhost."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Servidores de desarrollo iniciados por el agente en este dispositivo, que se abren con localhost."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "エージェントがこのデバイスで起動した開発サーバ。localhostで開きます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "에이전트가 이 기기에서 시작한 개발 서버예요. localhost로 열어요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AI 代理在這台裝置上啟動的開發伺服器，用 localhost 開啟。"
           }
         }
       }
@@ -70032,40 +70988,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本週"
-          }
-        }
-      }
-    },
-    "本机服务" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Local Services"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Servicios locales"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ローカルサービス"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "로컬 서비스"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "本機服務"
           }
         }
       }
@@ -76223,6 +77145,108 @@
         }
       }
     },
+    "每月 %@ 积分" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ credits a month"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ créditos al mes"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "毎月 %@ クレジット"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "매월 %@ 크레딧"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每月 %@ 積分"
+          }
+        }
+      }
+    },
+    "每月 %@ 积分，当月有效" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ credits a month, valid that month only"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ créditos al mes, válidos solo ese mes"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "毎月 %@ クレジット（その月のみ有効）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "매월 %@ 크레딧, 그달에만 사용 가능"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每月 %@ 積分，當月有效"
+          }
+        }
+      }
+    },
+    "每月自动续费，可随时在 App Store 取消。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Renews automatically every month. Cancel anytime in the App Store."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se renueva automáticamente cada mes. Cancela cuando quieras en el App Store."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "毎月自動更新されます。App Store でいつでも解約できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "매월 자동 갱신돼요. App Store에서 언제든 취소할 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每月自動續訂，可隨時在 App Store 取消。"
+          }
+        }
+      }
+    },
     "每次搜索结果数" : {
       "localizations" : {
         "en" : {
@@ -78297,6 +79321,46 @@
         }
       }
     },
+    "测试和调试网页" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Test and Debug Web Pages"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Probar y depurar páginas web"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Webページのテストとデバッグ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "웹페이지 테스트와 디버깅"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测试和调试网页"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "測試和除錯網頁"
+          }
+        }
+      }
+    },
     "浏览、安装社区插件，手机上直接启用" : {
       "localizations" : {
         "en" : {
@@ -79827,6 +80891,46 @@
         }
       }
     },
+    "点一下，这句话会放进输入框，改一改再发也行。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap one to put it in the message box. Edit it before sending if you like."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toca una para ponerla en el cuadro de mensaje. Puedes editarla antes de enviarla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タップすると入力欄に入ります。手直ししてから送ってもかまいません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "탭하면 입력창에 들어가요. 고쳐서 보내도 돼요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点一下，这句话会放进输入框，改一改再发也行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點一下，這句話會放進輸入框，改一改再送出也行。"
+          }
+        }
+      }
+    },
     "点会话标题的菜单，或长按一条回复，选「分享为图片」。挑几轮对话画成一张长图，发给别人或存进相册，密钥会自动打码。" : {
       "localizations" : {
         "en" : {
@@ -80611,6 +81715,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "用快速查看開啟"
+          }
+        }
+      }
+    },
+    "用户协议（EULA）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terms of Use (EULA)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Términos de uso (EULA)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "利用規約（EULA）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이용 약관(EULA)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用條款（EULA）"
           }
         }
       }
@@ -82041,6 +83179,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "看看這個工作區裡有什麼"
+          }
+        }
+      }
+    },
+    "看社交媒体" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Catch Up on Social Media"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ponerte al día en redes sociales"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SNSをチェック"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SNS 둘러보기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "看社交媒体"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "看社群媒體"
           }
         }
       }
@@ -84716,6 +85894,40 @@
         }
       }
     },
+    "管理订阅" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage Subscription"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gestionar suscripción"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブスクリプションを管理"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "구독 관리"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理訂閱"
+          }
+        }
+      }
+    },
     "管理连接器" : {
       "localizations" : {
         "en" : {
@@ -86732,6 +87944,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "繼續通話"
+          }
+        }
+      }
+    },
+    "续费未成功，请在 App Store 更新付款方式。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Renewal failed. Update your payment method in the App Store."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo renovar. Actualiza tu método de pago en el App Store."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新できませんでした。App Store でお支払い方法を更新してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "갱신하지 못했어요. App Store에서 결제 수단을 업데이트하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "續訂未成功，請在 App Store 更新付款方式。"
+          }
+        }
+      }
+    },
+    "续费未成功，请在 App Store 更新付款方式。额度可用到 %@。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Renewal failed. Update your payment method in the App Store. Credits stay available until %@."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo renovar. Actualiza tu método de pago en el App Store. Los créditos siguen disponibles hasta el %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新できませんでした。App Store でお支払い方法を更新してください。クレジットは %@ まで使えます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "갱신하지 못했어요. App Store에서 결제 수단을 업데이트하세요. 크레딧은 %@까지 쓸 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "續訂未成功，請在 App Store 更新付款方式。額度可用到 %@。"
           }
         }
       }
@@ -90416,6 +91696,182 @@
         }
       }
     },
+    "订阅" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subscriptions"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suscripciones"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブスクリプション"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "구독"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "訂閱"
+          }
+        }
+      }
+    },
+    "订阅 %@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subscribe to %1$@ · %2$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suscribirse a %1$@ · %2$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ に登録 · %2$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 구독하기 · %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "订阅 %1$@ · %2$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "訂閱 %1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "订阅中" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subscribed"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suscrito"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登録中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "구독 중"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "訂閱中"
+          }
+        }
+      }
+    },
+    "订阅的额度先扣，用完再扣积分包。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subscription credits are used first, then your credit packs."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primero se usan los créditos de la suscripción y después los de los paquetes."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブスクリプションのクレジットから先に使い、使い切ったらクレジットパックから使います。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "구독 크레딧을 먼저 쓰고, 다 쓰면 크레딧 팩에서 차감해요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "訂閱的額度先扣，用完再扣積分包。"
+          }
+        }
+      }
+    },
+    "订阅自动续费：确认购买后从 Apple 账户扣款，每期结束前 24 小时内未取消的，按当时的价格续订下一期。可随时在「设置」中轻点 Apple 账户，再到「订阅」里管理或取消，取消后当期仍然有效。每月的订阅额度当月有效，不结转到下个月。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subscriptions renew automatically. Payment is charged to your Apple Account when you confirm the purchase, and each period renews at the then-current price unless you cancel at least 24 hours before it ends. Manage or cancel anytime in Settings: tap your Apple Account, then Subscriptions. After you cancel, the current period stays active. Each month's subscription credits are valid that month only and don't roll over."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las suscripciones se renuevan automáticamente. El pago se carga a tu cuenta de Apple al confirmar la compra, y cada período se renueva al precio vigente salvo que canceles al menos 24 horas antes de que termine. Gestiona o cancela cuando quieras en Ajustes: toca tu cuenta de Apple y luego Suscripciones. Tras cancelar, el período actual sigue activo. Los créditos mensuales de la suscripción solo valen ese mes y no se acumulan."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブスクリプションは自動更新です。購入を確定すると Apple アカウントに請求され、各期間の終了 24 時間前までに解約しない限り、その時点の価格で次の期間に更新されます。「設定」で Apple アカウントをタップし、「サブスクリプション」からいつでも管理・解約できます。解約後も現在の期間は有効です。サブスクリプションの毎月のクレジットはその月のみ有効で、翌月には繰り越されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "구독은 자동으로 갱신돼요. 구입을 확인하면 Apple 계정으로 결제되며, 각 기간이 끝나기 최소 24시간 전에 취소하지 않으면 그때의 가격으로 다음 기간이 갱신돼요. 설정에서 Apple 계정을 탭한 다음 구독에서 언제든 관리하거나 취소할 수 있으며, 취소해도 현재 기간은 유지돼요. 구독으로 매월 받는 크레딧은 그달에만 쓸 수 있고 다음 달로 이월되지 않아요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "訂閱自動續訂：確認購買後從 Apple 帳號扣款，每期結束前 24 小時內未取消的，按當時的價格續訂下一期。可隨時在「設定」中點一下 Apple 帳號，再到「訂閱項目」裡管理或取消，取消後當期仍然有效。每月的訂閱額度當月有效，不結轉到下個月。"
+          }
+        }
+      }
+    },
     "认出图里的文字、二维码和内容。全在本机算，图片不上传" : {
       "localizations" : {
         "en" : {
@@ -92203,6 +93659,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "語音"
+          }
+        }
+      }
+    },
+    "语音 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voice %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voz %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音声 %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음성 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語音 %@"
+          }
+        }
+      }
+    },
+    "语音合成 %@ 字" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Speech synthesis %@ characters"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Síntesis de voz %@ caracteres"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音声合成 %@ 文字"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음성 합성 %@자"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語音合成 %@ 字"
           }
         }
       }
@@ -97808,6 +99332,40 @@
         }
       }
     },
+    "这个 Apple 账号没有可恢复的订阅" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No subscriptions to restore on this Apple Account"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay suscripciones que restaurar en esta cuenta de Apple"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Apple アカウントに復元できるサブスクリプションはありません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Apple 계정에는 복원할 구독이 없어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個 Apple 帳號沒有可回復的訂閱"
+          }
+        }
+      }
+    },
     "这个 Bot 已不在团队里" : {
       "localizations" : {
         "en" : {
@@ -99300,6 +100858,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這個群組要達成什麼？"
+          }
+        }
+      }
+    },
+    "这个订阅属于另一个 Fish Pocket 账号" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This subscription belongs to another Fish Pocket account"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta suscripción pertenece a otra cuenta de Fish Pocket"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このサブスクリプションは別の Fish Pocket アカウントのものです"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 구독은 다른 Fish Pocket 계정에 속해 있어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個訂閱屬於另一個 Fish Pocket 帳號"
           }
         }
       }
@@ -104372,6 +105964,40 @@
         }
       }
     },
+    "隐私政策" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Privacy Policy"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Política de privacidad"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プライバシーポリシー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개인정보 처리방침"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隱私權政策"
+          }
+        }
+      }
+    },
     "隐藏" : {
       "localizations" : {
         "en" : {
@@ -108608,6 +110234,40 @@
         }
       }
     },
+    "已取消自动续费，%@ 到期。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-renewal is off. Ends on %@."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La renovación automática está desactivada. Termina el %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動更新はオフです。%@ に終了します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 갱신이 꺼져 있어요. %@에 만료돼요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消自動續訂，%@ 到期。"
+          }
+        }
+      }
+    },
     "已接管" : {
       "localizations" : {
         "en" : {
@@ -111776,6 +113436,46 @@
         }
       }
     },
+    "要用你的账号？先在这里登录，Agent 就能接着用。所有会话的浏览器共用登录状态。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Need your account? Sign in here first, and your agent can take it from there. The browsers of all sessions share sign-ins."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Necesitas tu cuenta? Inicia sesión aquí primero y tu agente podrá seguir desde ahí. Los navegadores de todas las sesiones comparten los inicios de sesión."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自分のアカウントが必要なら、先にここでログインしておけば、エージェントがそのまま使えます。ログイン状態はすべてのセッションのブラウザで共通です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내 계정이 필요하면 먼저 여기서 로그인하세요. 에이전트가 이어서 쓸 수 있어요. 로그인 상태는 모든 세션의 브라우저가 함께 써요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要用你的账号？先在这里登录，Agent 就能接着用。所有会话的浏览器共用登录状态。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要用你的帳號？先在這裡登入，Agent 就能接著用。所有對話的瀏覽器共用登入狀態。"
+          }
+        }
+      }
+    },
     "计划待确认" : {
       "localizations" : {
         "en" : {
@@ -114754,6 +116454,40 @@
         }
       }
     },
+    "可能随版本更新或下架" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "May change or be removed in updates"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pueden cambiar o retirarse con las actualizaciones"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップデートで変わったり、なくなったりすることがあります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업데이트되거나 사라질 수 있어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可能隨版本更新或下架"
+          }
+        }
+      }
+    },
     "正在停止并移除 %@…" : {
       "localizations" : {
         "en" : {
@@ -115834,40 +117568,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已入帳 %lld 積分"
-          }
-        }
-      }
-    },
-    "省 %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Save %@"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ahorra %@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ お得"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 절약"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "省 %@"
           }
         }
       }
@@ -117171,6 +118871,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "購買額度後，把剛才的訊息重新傳送一次。"
+          }
+        }
+      }
+    },
+    "购物比价" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compare Prices"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comparar precios"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "価格を比較"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가격 비교"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "购物比价"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "購物比價"
           }
         }
       }
@@ -123480,6 +125220,104 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "生圖"
+          }
+        }
+      }
+    },
+    "生图 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Images %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imágenes %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像生成 %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지 생성 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生圖 %@"
+          }
+        }
+      }
+    },
+    "生图 %lld 张" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld image"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld images"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld imagen"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld imágenes"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像 %lld 枚"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지 %lld장"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生图 %lld 张"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生圖 %lld 張"
           }
         }
       }

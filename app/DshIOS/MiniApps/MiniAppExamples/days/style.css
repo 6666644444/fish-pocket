@@ -327,6 +327,26 @@ h1, p { margin: 0; }
 .add svg { width: 20px; height: 20px; }
 .add:active { transform: translateX(-50%) scale(0.94); }
 
+/* Sound on or off: small, to the side of the one big button. */
+.sound {
+  z-index: 1;
+  position: fixed;
+  left: max(16px, calc(50% - 264px));
+  bottom: calc(22px + env(safe-area-inset-bottom));
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  box-shadow: 0 8px 22px -12px rgba(0, 0, 0, 0.35), 0 0 0 1px var(--hairline);
+  transition: transform 0.18s var(--spring), color 0.2s ease;
+}
+.sound[aria-pressed="true"] { color: var(--ink); }
+.sound svg { width: 22px; height: 22px; }
+.sound:active { transform: scale(0.9); }
+
 /* The editor: a sheet from the bottom. Its fields sit high, clear of the keyboard. */
 .sheet-backdrop {
   position: fixed;

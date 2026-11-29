@@ -109,7 +109,6 @@ struct RemoteConversationView: View {
                 .padding(.top, 6)
                 .padding(.bottom, 8)
                 .readableWidth()
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { app.composerHeight = $0 }
         }
         .navigationTitle(model.meta?.displayTitle ?? "")
         .navigationBarTitleDisplayMode(.inline)

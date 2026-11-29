@@ -9,7 +9,7 @@ import SwiftUI
 /// Every icon is drawn on a 38-point grid and scaled to `size`.
 struct ExploreGlyph: View {
     enum Kind {
-        case miniApps, plugins, connectors, phoneControl, remote, watch, shortcuts, web, share, settings
+        case miniApps, plugins, connectors, phoneControl, remote, watch, shortcuts, web, share, settings, shop
         case rate, site, feedback, wechat, discord, follow
         /// What Fish Pocket credits are spent on.
         case chat, imageGen, voice
@@ -33,6 +33,7 @@ struct ExploreGlyph: View {
             case .web: pen.web()
             case .share: pen.share()
             case .settings: pen.settings()
+            case .shop: pen.shop()
             case .rate: pen.rate()
             case .site: pen.site()
             case .feedback: pen.feedback()
@@ -152,6 +153,18 @@ private struct Pen {
         stroke(lines([(5, 12), (19, 12)], [(29, 12), (33, 12)], [(5, 26), (9, 26)], [(19, 26), (33, 26)]))
         stroke(dot(24, 12, 4.5))
         fill(dot(14, 26, 4.8))
+    }
+
+    /// A card with an NFC chip in it, and the tap it answers.
+    mutating func shop() {
+        stroke(box(4, 9, 23, 20, 4))
+        stroke(lines([(9, 23), (15, 23)]))
+        context.stroke(Path { path in
+            path.addArc(center: CGPoint(x: 26, y: 19), radius: 5.5, startAngle: .degrees(-50), endAngle: .degrees(50), clockwise: false)
+            path.move(to: CGPoint(x: 32.4, y: 11.3))
+            path.addArc(center: CGPoint(x: 26, y: 19), radius: 10, startAngle: .degrees(-50), endAngle: .degrees(50), clockwise: false)
+        }, with: spot, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+        fill(box(9, 14, 7, 5.5, 1.6))
     }
 
     /// A tray, and what leaves it.

@@ -148,8 +148,6 @@ final class AppModel {
     var remoteSessionRequest: RemoteSessionTarget?
     /// Open the remote-control page: sign in, or the account's computers (the root view consumes it).
     var remoteRequest: UUID?
-    /// Height of the composer area on screen; the toast sits just above it.
-    var composerHeight: CGFloat = 0
     /// Composer text waiting for a session to show it (appended to any draft there).
     var pendingDrafts: [String: String] = [:]
     /// A written question waiting for a session's composer to show it (询问 AI).
@@ -202,9 +200,6 @@ final class AppModel {
     /// `api-session/status` from `$events`: the live running flag, which wins over
     /// `session/list` (that one can read idle while a tool call runs).
     @ObservationIgnored private var runningStatus: [String: Bool] = [:]
-    /// When each session's current turn began, as the app saw it start: the browser's picture
-    /// the user closed shows again in the agent's next turn (`BrowserAgent`).
-    @ObservationIgnored private(set) var turnStarted: [String: Date] = [:]
     @ObservationIgnored private var listeners: [UUID: (String, [JSON]) -> Void] = [:]
     /// Subagent children by parent, rebuilt with the list; rows ask per redraw.
     @ObservationIgnored private(set) var childSessions: [String: [String]] = [:]
@@ -439,7 +434,6 @@ final class AppModel {
     private func observeRunning(_ id: String, from old: Bool, to running: Bool) {
         if running { completionUnread.remove(id) }
         else if old && id != currentSession && id != botTeam.visibleSession { completionUnread.insert(id) }
-        if running && !old { turnStarted[id] = Date() }
     }
 
     /// One shared `schedule/catalog` read for the drawer and settings counts, the row clock

@@ -167,9 +167,12 @@ struct FishPocketRecordsPage: View {
             }
             .font(.footnote.weight(.medium))
             amount(shown.credits)
-            if shown.requests > 0 {
-                tokens(shown).font(.caption).foregroundStyle(Palette.secondary)
+            Group {
+                kinds(shown)
+                if shown.hasChat { tokens(shown) }
             }
+            .font(.caption)
+            .foregroundStyle(Palette.secondary)
             UsageChart(month: result.month, days: result.days, picked: $picked)
                 .padding(.top, 14)
         }
@@ -196,7 +199,13 @@ struct FishPocketRecordsPage: View {
                     }
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Palette.ink)
-                    tokens(day.usage).font(.caption).foregroundStyle(Palette.secondary)
+                    Group {
+                        kinds(day.usage)
+                        // A service too old to split the credits: the token line, as it always was.
+                        if day.usage.breakdown == nil || day.usage.hasChat { tokens(day.usage) }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(Palette.secondary)
                 }
                 Spacer(minLength: 8)
                 Text(day.usage.credits, format: .number)
@@ -212,6 +221,41 @@ struct FishPocketRecordsPage: View {
         .accessibilityElement(children: .combine)
         .accessibilityValue(Text("\(day.usage.credits) 积分"))
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// What the credits went on, when more than chat: the credits of each kind, then what they
+    /// bought (pictures, minutes listened to, characters read aloud). Nothing for a day of chat
+    /// only (its token line says it all), or from a service too old to split them.
+    @ViewBuilder
+    private func kinds(_ usage: FishPocketUsage) -> some View {
+        if let breakdown = usage.breakdown, breakdown.hasMoreThanChat {
+            Text(Self.wrappingAtSeparators(Self.creditsLine(breakdown)))
+            let amounts = Self.amountsLine(breakdown)
+            if !amounts.isEmpty { Text(Self.wrappingAtSeparators(amounts)) }
+        }
+    }
+
+    /// "对话 2,449 · 语音 734 · 生图 2,274 积分", the kinds with credits only.
+    static func creditsLine(_ breakdown: FishPocketUsage.Breakdown) -> String {
+        var parts: [String] = []
+        if breakdown.chatCredits > 0 { parts.append(String(localized: "对话 \(breakdown.chatCredits.formatted())")) }
+        if breakdown.speechCredits > 0 { parts.append(String(localized: "语音 \(breakdown.speechCredits.formatted())")) }
+        if breakdown.imageCredits > 0 { parts.append(String(localized: "生图 \(breakdown.imageCredits.formatted())")) }
+        return String(localized: "\(parts.joined(separator: " · ")) 积分")
+    }
+
+    /// "生图 3 张 · 语音识别 12 分钟 · 语音合成 1,200 字": what images and speech came to.
+    static func amountsLine(_ breakdown: FishPocketUsage.Breakdown) -> String {
+        var parts: [String] = []
+        if breakdown.pictures > 0 { parts.append(String(localized: "生图 \(breakdown.pictures) 张")) }
+        if breakdown.audioMs > 0 {
+            let seconds = Int((Double(breakdown.audioMs) / 1000).rounded(.up))
+            parts.append(seconds < 60
+                ? String(localized: "语音识别 \(seconds) 秒")
+                : String(localized: "语音识别 \(Int((Double(seconds) / 60).rounded())) 分钟"))
+        }
+        if breakdown.characters > 0 { parts.append(String(localized: "语音合成 \(breakdown.characters.formatted()) 字")) }
+        return parts.joined(separator: " · ")
     }
 
     /// Input, cache hits and output side by side: the first two don't overlap, so the three add

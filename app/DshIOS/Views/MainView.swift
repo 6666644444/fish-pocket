@@ -12,7 +12,7 @@ struct MainView: View {
     /// The phone's tabs.
     enum HomeTab: Hashable { case sessions, bot, explore }
 
-    enum Sheet: String, Identifiable { case settings, plugins, store, schedules, signIn, cordis, share, watch, capabilities, connectors, phoneControl, remote, fishPocket, deepSeekAccount, miniApps, imageGen, shortcuts; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case settings, plugins, store, schedules, signIn, cordis, share, watch, capabilities, connectors, phoneControl, remote, fishPocket, deepSeekAccount, miniApps, imageGen, shortcuts, callDial; var id: String { rawValue } }
 
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -33,6 +33,8 @@ struct MainView: View {
     /// The sidebar, in regular width.
     @State private var sidebar = NavigationSplitViewVisibility.all
     @State private var windowWidth: CGFloat = 0
+    /// Where this window's page in front has its composer, for the notices above it.
+    @State private var docks = BottomDocks()
     /// The window's width as the app left the screen: the split view keeps it while out of sight (`split`).
     @State private var widthOnLeaving: CGFloat?
     @State private var searchRequest = 0
@@ -518,6 +520,8 @@ struct MainView: View {
                 try? await Task.sleep(for: .seconds(2))
                 CallCenter.shared.start(sessionId: "call-screen-check", botId: nil, title: String(localized: "语音通话"), app: app)
             }
+        // The call's ring of ticks moving with a recorded voice, without a call.
+        case "calldial": sheet = .callDial
         default: break
         }
     }
@@ -541,6 +545,12 @@ struct MainView: View {
         case .connectors: SheetStack { BotConnectorsPage() }.settingsStyle()
         case .phoneControl: SheetStack { PhoneControlView() }.environment(\.systemLists, true)
         case .remote: SheetStack { RemoteControlPage() }.environment(\.systemLists, true)
+        case .callDial:
+            #if DEBUG
+            CallDialDemo()
+            #else
+            EmptyView()
+            #endif
         case .fishPocket: SheetStack { FishPocketPage() }
         // 设置 → DeepSeek 账号, opened from Shortcuts' 查看余额.
         case .deepSeekAccount: SheetStack { AccountPage() }.settingsStyle()
@@ -601,6 +611,8 @@ struct MainView: View {
             Text(app.lastError ?? "")
         }
         .environment(\.openSession, OpenSessionAction(openSessionBox) { open(session: $0) })
+        // This window's own: its pages' docks report here and its notices read here.
+        .environment(docks)
     }
 
     // MARK: Credentials
@@ -887,19 +899,19 @@ struct MainView: View {
     private var tabLayout: some View {
         TabView(selection: $tab) {
             Tab(value: HomeTab.sessions) {
-                if sessionsSideBySide { sessionsSplit } else { sessionsStack }
+                Group { if sessionsSideBySide { sessionsSplit } else { sessionsStack } }.tabBarEdgeForNotices()
             } label: {
                 tabLabel(Text(DrawerView.sessionsTitle), "fp.message", custom: true)
             }
             .badge(badges.waiting)
             Tab(value: HomeTab.bot) {
-                if sessionsSideBySide { botSplit } else { botStack(openDrawer: nil) }
+                Group { if sessionsSideBySide { botSplit } else { botStack(openDrawer: nil) } }.tabBarEdgeForNotices()
             } label: {
                 tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true)
             }
             .badge(badges.botPending)
             Tab(value: HomeTab.explore) {
-                ExploreTabView(path: $explorePath)
+                ExploreTabView(path: $explorePath).tabBarEdgeForNotices()
             } label: {
                 tabLabel(Text("探索"), "square.grid.2x2")
             }
@@ -920,14 +932,17 @@ struct MainView: View {
     private var phoneTabLayout: some View {
         TabView(selection: $tab) {
             Group { if sessionsSideBySide { sessionsSplit } else { sessionsStack } }
+                .tabBarEdgeForNotices()
                 .tabItem { tabLabel(Text(DrawerView.sessionsTitle), "fp.message", custom: true) }
                 .tag(HomeTab.sessions)
                 .badge(badges.waiting)
             Group { if sessionsSideBySide { botSplit } else { botStack(openDrawer: nil) } }
+                .tabBarEdgeForNotices()
                 .tabItem { tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true) }
                 .tag(HomeTab.bot)
                 .badge(badges.botPending)
             ExploreTabView(path: $explorePath)
+                .tabBarEdgeForNotices()
                 .tabItem { tabLabel(Text("探索"), "square.grid.2x2") }
                 .tag(HomeTab.explore)
         }
@@ -1643,7 +1658,7 @@ private struct PastTheFold: ViewModifier {
             .onGeometryChange(for: CGFloat.self) { proxy in
                 guard let fold = proxy.fold, fold.height > fold.width, fold.midX < proxy.size.width / 2 else { return 0 }
                 return max(0, fold.maxX)
-            } action: { inset = $0 }
+            } action: { LayoutLoopGuard.tick("PastTheFold.inset"); inset = $0 }
     }
 }
 

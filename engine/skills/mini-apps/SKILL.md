@@ -18,7 +18,7 @@ One folder per app: `~/apps/<id>/`. The id is the folder's name and the app's ad
   - `index.html`: a page of your own, for apps that do not use React. `<script type="module" src="./main.js">` and relative paths work.
 - Any other files beside them: more `.jsx`/`.tsx`/`.ts`/`.js` modules, `.css`, `.json`, images, audio.
 
-The app ships three examples, `~/apps/days` and `~/apps/pomodoro` (tools) and `~/apps/fruit-flip` (a game), unless the user deleted them. Read one before writing your first app: they show the format, text in the phone's language, and a layout made for a phone.
+The app ships five examples, unless the user deleted them: `~/apps/days`, `~/apps/pomodoro`, `~/apps/diary` and `~/apps/habits` (tools) and `~/apps/fruit-flip` (a game). Read one before writing your first app: they show the format, text in the phone's language, and a layout made for a phone. `fruit-flip`, `habits` and `days` also show sound effects (their `sound.js`).
 
 ## Working copy and published copy
 
@@ -36,6 +36,7 @@ Your files are the working copy. The user opens the published copy, which the ap
 
 - **Store data** with `localStorage` or IndexedDB. It stays on this phone, private to that app, and survives updates to the app's code. Deleting the app deletes it. Save state as the user goes: they may leave at any moment.
 - **Use the network**: `fetch` to public HTTPS APIs works when the server allows cross-origin requests (`Access-Control-Allow-Origin`). The app's origin is `fishapp://<id>`. It has no cookies or sign-ins of the user's, and cannot reach `localhost` or anything on this phone.
+- **Play sound** with the Web Audio API. Give a game sound effects. WebKit starts a page's audio only inside a tap, so create or resume the `AudioContext` in a tap handler before the first sound. Set `navigator.audioSession.type = 'ambient'` where it exists, so the sounds mix with the user's music and follow the silent switch, and give the user a way to turn them off.
 - `alert`, `confirm` and `prompt` work. A link to a web page opens in a browser sheet over the app.
 - **It cannot** reach the user's files, workspaces or conversations, call you or any model, use the camera or microphone, or send notifications. Do not offer apps that need these. Say what is missing, and build what is possible.
 
