@@ -37,7 +37,7 @@ struct MiniAppsPage: View {
                 // Out of the apps' way: at the foot of the page, just over the bar, and after the
                 // last of them once they fill it.
                 Spacer(minLength: 0)
-                Text("Mini App 只在这台设备上运行，彼此隔离，读不到你的文件和对话，可以联网。")
+                Text("Mini App 只在这台设备上运行")
                     .font(.caption)
                     .foregroundStyle(Palette.secondary)
                     .multilineTextAlignment(.center)
