@@ -6,7 +6,7 @@
 
 ## 开始之前
 
-构建和运行见 [README](README.md#快速开始)。提交 PR 前请运行测试，首次运行要先构建 git addon：
+构建和运行见 [README](README.md#快速开始)，代码怎么分层、一块功能在哪些目录，先看 [架构说明](docs/architecture.md)。提交 PR 前请运行测试，首次运行要先构建 git addon：
 
 ```bash
 scripts/build-git-addon.sh
