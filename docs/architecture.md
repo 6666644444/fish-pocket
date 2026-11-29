@@ -3,13 +3,10 @@
 Fish Pocket 是一个 App 进程，里面分三层：上层是我们自己写的 App，中层是原样运行的 DSH 引擎和它的插件，底层是让 DSH 能在 iOS 上跑起来的兼容层。
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-zh-dark.svg">
-    <img src="assets/architecture-zh.svg" width="100%" alt="Fish Pocket 分层架构：上层是 SwiftUI 写的 App，通过本地 HTTP 连中层的 DSH 引擎和插件；底层是 iOS 兼容层，内嵌运行时自己跑完命令，本机桥把调用转给 iOS 系统框架，要界面的再回到 App">
-  </picture>
+  <img src="assets/architecture-zh.svg" width="100%" alt="Fish Pocket 分层架构：上层是 SwiftUI 写的 App，通过本地 HTTP 连中层的 DSH 引擎和插件；底层是 iOS 兼容层，内嵌运行时自己跑完命令，本机桥把调用转给 iOS 系统框架，要界面的再回到 App">
 </p>
 
-总图只画层和层之间怎么连，每一块的细节在下面的子图里。总图由 `docs/assets/architecture.mjs` 生成（中英文、深浅色四份 SVG），改了文字或布局后跑 `node docs/assets/architecture.mjs` 重新生成；子图是 Mermaid，直接改这份文档。
+总图只画层和层之间怎么连，每一块的细节在下面的子图里。所有图都由 `docs/assets/architecture.mjs` 生成（总图在同一个文件里，子图在 `docs/assets/architecture/details.mjs`），每张一个白底 SVG；改了文字或布局后跑 `node docs/assets/architecture.mjs` 重新生成，看一眼渲染结果再提交，不要手改 SVG。
 
 ## 三层怎么分
 
@@ -50,122 +47,49 @@ Agent 能用的命令和本机工具，按「调用最后落到哪里」分成�
 
 DSH 通过 `ctx.subprocess` 跑命令。我们用 `subprocess-ios` 换掉了它，所有「进程」都在 App 进程里，按命令分给三种执行方式；`sandbox-ios` 用解释器自己的文件系统当围栏。所有执行方式看到的文件路径都一样，由 `native/root` 统一。
 
-```mermaid
-flowchart TD
-  caller["Agent 的 bash 工具<br/>插件起的子进程<br/>Node 里的 child_process"] --> sub["subprocess-ios<br/>（换掉 ctx.subprocess）"]
-  sub -->|"shell 脚本、Unix 命令"| bash["just-bash 解释器<br/>engine/runtime/shell.mjs"]
-  sub -->|"node、pnpm、.bin 脚本"| worker["Worker 线程<br/>engine/runtime/direct.mjs"]
-  sub -->|"python3、ffmpeg"| native["链进 App 的程序<br/>engine/runtime/native-programs.mjs"]
-  bash --> builtin["内置命令<br/>ls grep sed jq curl tar…"]
-  bash --> git["git<br/>libgit2 · native/git"]
-  bash --> open["open / xdg-open<br/>→ 本机桥"]
-  bash --> worker
-  bash --> native
-  native --> py["Python 子解释器<br/>native/python"]
-  native --> ff["FFmpeg（同一时间一个）<br/>native/ffmpeg"]
-  worker --> shims["原生模块的纯 JS 替身<br/>engine/shims"]
-  root[("路径视图 native/root<br/>/home/dsh · /tmp · /opt/dsh")]
-  bash -.-> root
-  worker -.-> root
-  py -.-> root
-  git -.-> root
-```
+<p align="center">
+  <img src="assets/architecture/commands.svg" width="100%" alt="一条命令怎么跑：subprocess-ios 把命令分给 just-bash、Worker 线程和链进 App 的程序，全部共用 native/root 路径视图">
+</p>
 
 ### 本机桥：本机能力、浏览器、open
 
 本机能力的工具由中层的 `ios-native` 插件登记，实际的检查和调用都在原生 addon（`native/ios-native`）里：权限、写策略、使用记录都由它管，JavaScript 这边什么都不决定。第三方插件也够得到 addon，拦不住，所以不对插件做任何承诺，详见 [本机服务接入设计](native-services.md)。
 
-```mermaid
-flowchart LR
-  model["模型调用工具<br/>calendar · health · browser…"] --> tools["ios-native 插件<br/>engine/plugins/ios-native"]
-  cmd["open / xdg-open 命令"] --> addon
-  tools --> addon["原生 addon<br/>native/ios-native<br/>权限 · 写策略 · 使用记录"]
-  plugin["第三方插件"] -.->|"够得到，但不承诺"| addon
-  addon --> fw["iOS 系统框架<br/>EventKit · HealthKit · Photos · Vision…"]
-  addon -->|"要界面或 Swift 框架的"| app["App（Swift）<br/>浏览器 BrowserAgent<br/>写操作确认 NativeBridge<br/>闹钟 · 天气"]
-  page["App 的「本机能力」页<br/>开关 · 使用记录"] --> addon
-```
+<p align="center">
+  <img src="assets/architecture/bridge.svg" width="100%" alt="本机桥：工具和 open 命令都经过原生 addon，addon 管权限和记录，再调 iOS 系统框架，要界面的交给 App">
+</p>
 
 ### 中层：引擎怎么起来，插件从哪来
 
 Node 在一个进程里只能启动一次，所以引擎跑在 Worker 里：要重启引擎（装插件后）就换一个 Worker，App 不用重启。
 
-```mermaid
-flowchart TD
-  swift["NodeEngine.swift<br/>App 启动 Node"] --> main["engine/main.mjs<br/>Node 主线程：布置目录，发布地址和令牌"]
-  main -->|"起一个 Worker，需要时换掉"| boot["engine/boot.mjs<br/>装上 iOS 适配<br/>启动 dsh web"]
-  boot --> dsh["DSH 引擎<br/>官方 web profile + engine/ios.patch.yml"]
-  dsh --> official["官方插件<br/>个别在 ios.patch.yml 里关掉或替换"]
-  dsh --> ours["我们的 iOS 插件<br/>engine/plugins<br/>ios-host · ios-native<br/>ios-call · ios-speech<br/>ios-voice-message<br/>fish-pocket<br/>subprocess-ios<br/>sandbox-ios"]
-  dsh --> builtin["内置第三方插件<br/>DS Bot · dsh-image-gen<br/>版本锁在 ios-host/pins.json"]
-  dsh --> market["用户装的插件<br/>插件市场，装进 profile"]
-  dsh --> skills["内置 skill<br/>engine/skills<br/>ios-environment · mini-apps"]
-  main -.->|".ios/web-url"| swift
-```
+<p align="center">
+  <img src="assets/architecture/engine.svg" width="100%" alt="中层：App 启动 Node，main.mjs 在 Worker 里跑 boot.mjs，启动 DSH 引擎；插件来自官方、我们的 iOS 插件、内置第三方和插件市场">
+</p>
 
 ### 上层：App 怎么用引擎
 
 App 和官方网页版说的是同一套协议：普通调用是 `POST /api/<方法>`，流式的（会话、工作区、终端）共用 `/api/remote.mux` 一条 WebSocket。网页版仍然保留，作为备用入口在 App 里打开。
 
-```mermaid
-flowchart TD
-  subgraph App["上层 · App"]
-    views["SwiftUI 界面<br/>app/DshIOS/Views"] --> models["状态模型<br/>SessionModel · BotModel · PluginManagerModel…"]
-    models --> client["EngineClient · StreamMux<br/>app/DshIOS/Core"]
-    models --> writers["写 App Group 文件<br/>小组件快照 · 分享目标 · Mini Apps 列表"]
-    models --> watchlink["WatchLink"]
-    web["网页版（备用入口）<br/>WKWebView"]
-  end
-  writers --> ext["小组件 · 灵动岛 · 分享扩展 · Siri<br/>app/LiveActivity · app/ShareExtension"]
-  watchlink --> watch["手表 App<br/>app/Watch"]
-  subgraph Engine["中层 · 引擎"]
-    api["DSH Web 接口<br/>/api/&lt;方法&gt; · /api/remote.mux"]
-    bot["DS Bot<br/>/api/bot"]
-    iosApi["我们的 iOS 插件接口<br/>/api/ios-call<br/>/api/ios-speech<br/>/api/ios-voice-message"]
-    webui["官方网页界面"]
-  end
-  client --> api
-  client --> bot
-  client --> iosApi
-  web --> webui
-```
+<p align="center">
+  <img src="assets/architecture/app.svg" width="100%" alt="上层：SwiftUI 界面经状态模型和 EngineClient 调引擎；状态经 App Group 和 WatchConnectivity 交给小组件、分享扩展、Siri 和手表">
+</p>
 
 ### Mini Apps
 
 Agent 按 `mini-apps` skill 在 `~/apps/<id>/` 写文件，App 把它发布成快照再打开。打开 Mini App 不需要引擎。
 
-```mermaid
-flowchart LR
-  agent["Agent<br/>按 mini-apps skill 写"] --> dev[("~/apps/&lt;id&gt;/<br/>开发版：app.json · App.jsx")]
-  dev --> pub["MiniAppPublisher<br/>一轮结束、读列表、第一次打开时发布"]
-  pub --> build[(".build<br/>发布版：已编译的完整快照")]
-  build --> server["MiniAppServer<br/>fishapp://&lt;id&gt;/"]
-  server --> screen["全屏页面<br/>每个应用独立存储，拦本机地址"]
-  dev --> preview["开发版预览<br/>Sucrase 现编译"]
-  preview --> browser["Agent 的浏览器<br/>截图自查"]
-  entries["探索页 · 聊天里的卡片<br/>fishpocket://app/&lt;id&gt;<br/>小组件 · 快捷指令"] --> screen
-```
+<p align="center">
+  <img src="assets/architecture/mini-apps.svg" width="100%" alt="Mini Apps：Agent 写开发版，App 发布成快照，由 MiniAppServer 提供给全屏页面；Agent 的浏览器看的是现编译的开发版">
+</p>
 
 ### 语音
 
 声音不经过引擎：识别和合成都由 App 直接连语音服务。接入方式由用户选：用自己的火山 Key 直连，或者用 Fish Pocket 账号走中转，两种协议相同，App 不替用户切换。引擎这边只有几个小插件配合。
 
-```mermaid
-flowchart LR
-  mic["麦克风"] --> aec["回声消除 AEC3<br/>native/aec3"]
-  aec --> asr
-  subgraph voice["语音服务（二选一接入）"]
-    asr["流式识别"]
-    tts["流式合成"]
-  end
-  asr -->|"一句说完"| send["像输入框一样发消息<br/>SessionModel"]
-  send --> engine["引擎跑一轮"]
-  callPlugin["ios-call 插件<br/>告诉模型这是通话"] -.-> engine
-  engine -->|"回答的文字流"| tts
-  tts --> speaker["CallSpeaker 播放"]
-  speaker -.->|"回声参照"| aec
-  vm["ios-voice-message 插件<br/>send_voice_message 工具"] -.->|"App 画成气泡<br/>点了才合成"| tts
-```
+<p align="center">
+  <img src="assets/architecture/voice.svg" width="100%" alt="语音：麦克风经回声消除送流式识别，一句说完发给引擎，回答的文字流送流式合成再播放">
+</p>
 
 朗读走同一套合成；选 DeepSeek 朗读时经引擎的 `ios-speech` 插件请求，Key 留在引擎里。
 
@@ -173,17 +97,6 @@ flowchart LR
 
 本机的会话和文件留在设备上。下面这些连接只在用户自己配置或登录之后才有。
 
-```mermaid
-flowchart TD
-  subgraph Phone["手机上的 Fish Pocket"]
-    app["App"]
-    engine["引擎"]
-  end
-  app -->|"远程控制"| aa["Agents Anywhere 服务器<br/>→ 电脑上的 Agent"]
-  app -->|"语音（自己的 Key）"| volc["火山引擎"]
-  app -->|"登录 · 购买 · 语音中转"| fp["Fish Pocket 服务（可选）<br/>账号 · 积分"]
-  engine -->|"fish-pocket 线路 · 生图"| fp
-  engine -->|"模型请求"| models["模型服务商<br/>DeepSeek 账号 · 自己的 API Key"]
-  engine -->|"连接器（DS Bot 挂成 MCP）"| mcp["GitHub · Notion 等"]
-  engine -->|"curl 127.0.0.1:8200"| ictrl["iCTRL<br/>另一个 App，操控手机"]
-```
+<p align="center">
+  <img src="assets/architecture/external.svg" width="100%" alt="对外连接：App 连 Agents Anywhere、火山引擎和 Fish Pocket 服务；引擎连模型服务商、Fish Pocket 服务、连接器和本机的 iCTRL">
+</p>

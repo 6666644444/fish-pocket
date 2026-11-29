@@ -187,13 +187,10 @@ What is embedded natively:
 iOS allows no child processes, so these runtimes' "processes" are threads in the app, each with its own pipes, working directory and exit handling. They share one view of the filesystem (`native/root`), so they see exactly the files the engine sees.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-en-dark.svg">
-    <img src="docs/assets/architecture-en.svg" width="100%" alt="Fish Pocket layers: the SwiftUI app on top talks to the DSH engine and its plugins in the middle over local HTTP; at the bottom the iOS compatibility layer runs commands in embedded runtimes, and its native bridge hands calls to iOS frameworks, or back to the app when they need its interface">
-  </picture>
+  <img src="docs/assets/architecture-en.svg" width="100%" alt="Fish Pocket layers: the SwiftUI app on top talks to the DSH engine and its plugins in the middle over local HTTP; at the bottom the iOS compatibility layer runs commands in embedded runtimes, and its native bridge hands calls to iOS frameworks, or back to the app when they need its interface">
 </p>
 
-The app has three layers. Detailed diagrams of each part are in [docs/architecture.md](docs/architecture.md) (in Chinese).
+<p align="center"><a href="docs/architecture.md">See all architecture diagrams (in Chinese) →</a></p>
 
 ## Plugin compatibility
 

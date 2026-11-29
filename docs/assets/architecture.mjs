@@ -1,13 +1,16 @@
-// Draws the architecture overview (docs/architecture.md, README) as four SVGs:
-// Chinese and English, light and dark. Edit the words or the layout here, then
+// Draws the architecture diagrams: the overview (docs/architecture.md, README)
+// in Chinese and English, and the detailed diagrams of docs/architecture.md
+// (architecture/details.mjs) into architecture/. Each is one SVG on a white
+// background, so it reads the same in GitHub's light and dark modes. Edit
+// the words or the layout, then
 //
 //   node docs/assets/architecture.mjs
 //
-// and commit the SVGs it writes next to this file. The detailed diagrams in
-// docs/architecture.md are Mermaid and need no build step.
+// and commit the SVGs it writes.
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeDetails } from './architecture/details.mjs';
 
 const WORDS = {
   zh: {
@@ -64,23 +67,13 @@ const WORDS = {
   },
 };
 
-const THEMES = {
-  light: {
-    text: '#1f2328', muted: '#59636e', frame: '#afb8c1', arrow: '#59636e',
-    topFill: '#0969da', topBox: '#ffffff', topBoxOpacity: 0.16, topText: '#ffffff', topMuted: '#ddf4ff',
-    midFill: '#ddf4ff', midStroke: '#54aeff', midBox: '#ffffff',
-    lowFill: '#f6f8fa', lowStroke: '#d1d9e0', lowBox: '#ffffff', chip: '#eaeef2',
-    bridgeFill: '#fff8c5', bridgeStroke: '#d4a72c', bridgeChip: '#ffffff', up: '#9a6700',
-    osFill: '#eaeef2',
-  },
-  dark: {
-    text: '#f0f6fc', muted: '#9198a1', frame: '#656c76', arrow: '#9198a1',
-    topFill: '#1f6feb', topBox: '#ffffff', topBoxOpacity: 0.14, topText: '#ffffff', topMuted: '#cae8ff',
-    midFill: '#0c2d6b', midStroke: '#388bfd', midBox: '#0d1117',
-    lowFill: '#151b23', lowStroke: '#3d444d', lowBox: '#0d1117', chip: '#212830',
-    bridgeFill: '#272115', bridgeStroke: '#9e6a03', bridgeChip: '#3a2f12', up: '#d29922',
-    osFill: '#212830',
-  },
+const T = {
+  text: '#1f2328', muted: '#59636e', frame: '#afb8c1', arrow: '#59636e',
+  topFill: '#0969da', topBox: '#ffffff', topBoxOpacity: 0.16, topText: '#ffffff', topMuted: '#ddf4ff',
+  midFill: '#ddf4ff', midStroke: '#54aeff', midBox: '#ffffff',
+  lowFill: '#f6f8fa', lowStroke: '#d1d9e0', lowBox: '#ffffff', chip: '#eaeef2',
+  bridgeFill: '#fff8c5', bridgeStroke: '#d4a72c', bridgeChip: '#ffffff', up: '#9a6700',
+  osFill: '#eaeef2',
 };
 
 const W = 900;
@@ -101,7 +94,7 @@ function columns(count, x = L + PAD, width = R - L - 2 * PAD) {
 }
 
 /** Chips in a row, widths from a rough text measure, centred in [x, x + width]. */
-function chips(items, x, width, y, fill, stroke, color, t) {
+function chips(items, x, width, y, fill, stroke, color) {
   const measure = (s, mono) => [...s].reduce((n, c) => n + (c.charCodeAt(0) > 0x2e80 ? 13 : mono ? 8 : 7.1), 0) + 22;
   const widths = items.map(([s, mono]) => measure(s, mono));
   const total = widths.reduce((a, b) => a + b, 0) + 8 * (items.length - 1);
@@ -114,14 +107,15 @@ function chips(items, x, width, y, fill, stroke, color, t) {
   }).join('\n');
 }
 
-function draw(lang, theme) {
+function draw(lang) {
   const w = WORDS[lang];
-  const t = THEMES[theme];
+  const t = T;
   const out = [];
   out.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(w.label)}">`);
   out.push(`<style>text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei','Segoe UI',Helvetica,Arial,sans-serif;fill:${t.text}}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}</style>`);
   out.push(`<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="${t.arrow}"/></marker>`
     + `<marker id="u" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="${t.up}"/></marker></defs>`);
+  out.push(`<rect width="${W}" height="${H}" fill="#ffffff"/>`);
   out.push(`<rect x="10" y="10" width="${W - 20}" height="${H - 20}" rx="18" fill="none" stroke="${t.frame}" stroke-width="1.5" stroke-dasharray="6 6"/>`);
   out.push(text(L, 40, w.frame, `font-size="14" style="fill:${t.muted}"`));
 
@@ -178,10 +172,10 @@ function draw(lang, theme) {
   const boxH = 108;
   out.push(rect(run.x, boxY, run.w.toFixed(1), boxH, `fill="${t.lowBox}" stroke="${t.lowStroke}" stroke-width="1"`));
   out.push(text((run.x + run.w / 2).toFixed(1), boxY + 30, w.runtimes, `text-anchor="middle" font-size="15" font-weight="600"`));
-  out.push(chips(w.runtimeChips.map((s) => [s, true]), run.x, run.w, boxY + 54, t.chip, null, t.text, t));
+  out.push(chips(w.runtimeChips.map((s) => [s, true]), run.x, run.w, boxY + 54, t.chip, null, t.text));
   out.push(rect(bridge.x.toFixed(1), boxY, bridge.w.toFixed(1), boxH, `fill="${t.bridgeFill}" stroke="${t.bridgeStroke}" stroke-width="1.5"`));
   out.push(text(bridgeCx.toFixed(1), boxY + 30, w.bridge, `text-anchor="middle" font-size="15" font-weight="600"`));
-  out.push(chips(w.bridgeChips, bridge.x, bridge.w, boxY + 54, t.bridgeChip, t.bridgeStroke, t.text, t));
+  out.push(chips(w.bridgeChips, bridge.x, bridge.w, boxY + 54, t.bridgeChip, t.bridgeStroke, t.text));
 
   // The native bridge calling back up into the app.
   const upX = R + 34;
@@ -201,9 +195,8 @@ function draw(lang, theme) {
 
 const here = dirname(fileURLToPath(import.meta.url));
 for (const lang of Object.keys(WORDS)) {
-  for (const theme of Object.keys(THEMES)) {
-    const file = join(here, `architecture-${lang}${theme === 'dark' ? '-dark' : ''}.svg`);
-    writeFileSync(file, draw(lang, theme));
-    console.log(file);
-  }
+  const file = join(here, `architecture-${lang}.svg`);
+  writeFileSync(file, draw(lang));
+  console.log(file);
 }
+for (const file of writeDetails(join(here, 'architecture'))) console.log(file);

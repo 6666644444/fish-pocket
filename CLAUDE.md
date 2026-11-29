@@ -2,10 +2,10 @@
 
 ## 架构图
 
-`docs/architecture.md` 是给合作开发者看的分层说明：总图（`docs/assets/architecture-*.svg`，README 也用）只画三层（App、DSH 引擎和插件、iOS 兼容层）和层间怎么连，每块的细节是下面的 Mermaid 子图。
+`docs/architecture.md` 是给合作开发者看的分层说明：总图（`docs/assets/architecture-*.svg`，README 也用）只画三层（App、DSH 引擎和插件、iOS 兼容层）和层间怎么连，每块的细节是下面的子图（`docs/assets/architecture/`）。子图和总图同一种画法，不用 Mermaid（用户嫌它丑）。
 
 - 加了新的一块功能、新的层间连接，或者把东西从一层挪到另一层时，在同一个 PR 里更新对应的子图；总图只在层或层间连接变了时才动。
-- 总图不手改 SVG：改 `docs/assets/architecture.mjs` 里的文字或布局，跑 `node docs/assets/architecture.mjs` 重新生成中英文、深浅色四份，自己看一眼渲染结果再提交。
+- 图都不手改 SVG：总图改 `docs/assets/architecture.mjs`，子图改 `docs/assets/architecture/details.mjs`（框的位置、文字、连线都在里面），跑 `node docs/assets/architecture.mjs` 重新生成（每张一个白底 SVG，不做深色版），自己看一眼渲染结果（文字有没有出框、线有没有交叉）再提交。
 - 新的 Agent 可用命令或本机工具，按那份文档「内嵌 CLI 和本机桥」一节判断归在哪：命令自己跑完的是内嵌运行时，入口是命令或工具、实现落到 iOS 框架或 App 的是本机桥，两种都在底层。
 
 ## 「新功能」弹窗：每次发版怎么更新内容
