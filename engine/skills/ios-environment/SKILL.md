@@ -1,6 +1,6 @@
 ---
 name: ios-environment
-description: Load this skill for unfamiliar or failing iOS shell commands, DSH plugin development, and questions about iCTRL or operating another app on this phone. The native interface runs no plugin browser UI.
+description: This session runs inside an iOS app, not on a desktop, and many commands do not exist. Load this skill before relying on a shell command you are unsure of, whenever one fails or behaves unexpectedly, before writing or changing a DSH plugin, because the app's native interface does not run a plugin's browser code, so plugins here get no UI, and before operating another app on this phone or answering whether you can use iCTRL.
 ---
 
 # Working on iOS
