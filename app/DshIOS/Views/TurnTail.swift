@@ -213,8 +213,11 @@ struct PlanCard: View {
     }
 }
 
-/// Files the agent presented (C-127). Tapping opens the preview, whose toolbar has QuickLook
-/// and sharing: the Host's "open with default app" would need a process the phone cannot start.
+/// Files the agent presented (C-127). Pictures show as themselves, tapped into the image viewer:
+/// the web's card names the file only, which on a phone reads as a list of names where the agent
+/// meant to put the pictures in front of the user. Other files tap into the preview, whose toolbar
+/// has QuickLook and sharing: the Host's "open with default app" would need a process the phone
+/// cannot start.
 struct DeliverableCards: View {
     let files: [Deliverable]
     @Environment(\.fileLinkScope) private var scope
@@ -222,8 +225,20 @@ struct DeliverableCards: View {
     @State private var preview: Deliverable?
 
     var body: some View {
+        let shown = showAll ? files : Array(files.prefix(4))
+        let pictures = shown.filter { FileRenderer.isPicture($0.path) }
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(showAll ? files : Array(files.prefix(4)), id: \.path) { file in
+            if pictures.count == 1, let only = pictures.first {
+                picture(only, fills: false)
+            } else if !pictures.isEmpty {
+                // Two to a row, square: enough to tell pictures apart and pick one.
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8, alignment: .top), GridItem(.flexible(), spacing: 8, alignment: .top)],
+                          alignment: .leading, spacing: 10) {
+                    ForEach(pictures, id: \.path) { picture($0, fills: true) }
+                }
+                .frame(maxWidth: 400, alignment: .leading)
+            }
+            ForEach(shown.filter { !FileRenderer.isPicture($0.path) }, id: \.path) { file in
                 Button { preview = file } label: { row(file) }
                     .buttonStyle(.plain)
                     .disabled(scope == nil)
@@ -236,6 +251,43 @@ struct DeliverableCards: View {
         .sheet(item: $preview) { file in
             if let scope { FilePreviewSheet(scope: scope, path: file.path) }
         }
+    }
+
+    /// One picture keeps its own shape, as a reply's image does; a file that does not read as a
+    /// picture falls back to the plain card. Several are square tiles, each with the file name
+    /// under it, the name the reply calls it by.
+    @ViewBuilder
+    private func picture(_ file: Deliverable, fills: Bool) -> some View {
+        let name = URL(fileURLWithPath: file.path).lastPathComponent
+        if fills {
+            VStack(alignment: .leading, spacing: 4) {
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay { ReplyImage(alt: name, destination: file.path, fills: true, fallback: AnyView(unreadable(file))) }
+                Text(verbatim: name)
+                    .font(.caption)
+                    .foregroundStyle(Palette.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .accessibilityHidden(true)
+            }
+        } else {
+            ReplyImage(alt: name, destination: file.path,
+                       fallback: AnyView(Button { preview = file } label: { row(file) }.buttonStyle(.plain).disabled(scope == nil)))
+        }
+    }
+
+    /// A grid cell whose file did not read as a picture: the page glyph, still tapping into the preview.
+    private func unreadable(_ file: Deliverable) -> some View {
+        Button { preview = file } label: {
+            FileGlyph(name: file.path)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Palette.field, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(scope == nil)
+        .accessibilityLabel(Text("在侧边栏预览 \(URL(fileURLWithPath: file.path).lastPathComponent)"))
     }
 
     private func row(_ file: Deliverable) -> some View {

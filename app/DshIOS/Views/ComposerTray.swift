@@ -13,8 +13,8 @@ struct ComposerTray: View {
     let files: () -> Void
     let pick: (Candidate) -> Void
     let setPermission: (String) -> Void
-    /// In a popover (a wide window), which takes its height from the tray: the first page's rows
-    /// for a Bot's or a group's, room for a page of the tray otherwise.
+    /// In a popover (a wide window), which takes its height from the tray: the first page's rows,
+    /// or room for a page the tray leads to.
     var popover = false
     /// A Bot's chat or a group chat: the model and modes are not this session's to set.
     @Environment(\.botComposer) private var bot
@@ -30,17 +30,18 @@ struct ComposerTray: View {
 
     private var composer: ComposerModel { model.composer }
 
-    /// A Bot's or a group's tray is a few rows, not the half screen an ordinary conversation's
-    /// fills: the sheet is as tall as they are, rather than ending in an empty half.
+    /// The tray is a few rows, not a half screen: the sheet is as tall as they are, rather than
+    /// ending in an empty half.
     private var fitted: PresentationDetent? {
-        guard bot != nil, let contentHeight else { return nil }
+        guard let contentHeight else { return nil }
         return .height(contentHeight)
     }
 
     private var popoverHeight: CGFloat? {
         guard popover else { return nil }
-        if !expanded, bot != nil, let contentHeight { return contentHeight }
-        return 520
+        guard let contentHeight else { return 520 }
+        // A page the tray leads to never makes the popover shorter than the first page was.
+        return expanded ? max(520, contentHeight) : contentHeight
     }
 
     private var detent: Binding<PresentationDetent> {
@@ -80,7 +81,7 @@ struct ComposerTray: View {
                     }
                     if bot == nil {
                         NavigationLink {
-                            CandidateList(model: model, context: context, trigger: "/", leading: composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, pick: pick)
+                            expandsFitted(CandidateList(model: model, context: context, trigger: "/", leading: composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, pick: pick))
                         } label: {
                             Label("指令", systemImage: "command")
                         }
@@ -132,7 +133,7 @@ struct ComposerTray: View {
     private var modelSettings: some View {
         Section {
             NavigationLink {
-                ModelSearchList(model: model, context: context)
+                expandsFitted(ModelSearchList(model: model, context: context))
             } label: {
                 LabeledContent {
                     Text(context.modelName(model)).lineLimit(1)
@@ -221,6 +222,7 @@ private struct FittedTrayHeight: ViewModifier {
             content.onScrollGeometryChange(for: CGFloat.self) { geometry in
                 (geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom).rounded(.up)
             } action: { _, new in
+                LayoutLoopGuard.tick("ComposerTray.height")
                 if new > 0 { height = new }
             }
         } else {

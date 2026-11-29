@@ -472,7 +472,7 @@ final class CallAudio: @unchecked Sendable {
     }
 
     /// RMS in dB, -50…-10 mapped to 0…1.
-    private static func level(rms: Float) -> Float {
+    static func level(rms: Float) -> Float {
         let decibels = 20 * log10(max(rms, 1e-7))
         return min(max((decibels + 50) / 40, 0), 1)
     }
@@ -521,7 +521,7 @@ final class CallAudio: @unchecked Sendable {
         return min(max((decibels + 50) / 40, 0), 1)
     }
 
-    private static func wavPCM(_ data: Data) -> Data {
+    static func wavPCM(_ data: Data) -> Data {
         let bytes = [UInt8](data)
         var index = 12
         while index + 8 <= bytes.count {

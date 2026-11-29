@@ -375,6 +375,27 @@ final class FishPocketAccount {
         phoneSignIn = reply["phone"].bool ?? false
     }
 
+    // MARK: App options
+
+    /// Whether the 探索 tab shows 实物小店, the link to the goods sold on Chinese shopping platforms.
+    /// The service decides (`GET /v1/app/options`), so the row comes and goes without an update;
+    /// remembered so it is there from the first frame. Builds without the service never show it.
+    private(set) var shopEntry = UserDefaults.standard.bool(forKey: FishPocketAccount.shopEntryKey)
+    private static let shopEntryKey = "fishPocketShopEntry"
+
+    func loadAppOptions() async {
+        let shop: Bool
+        if let http {
+            guard let reply = try? await http.send("GET", "v1/app/options") else { return }
+            shop = reply["shop"].bool ?? false
+        } else {
+            shop = false
+        }
+        guard shop != shopEntry else { return }
+        shopEntry = shop
+        UserDefaults.standard.set(shop, forKey: Self.shopEntryKey)
+    }
+
     // MARK: Credit packs
 
     func loadPacks() async {
