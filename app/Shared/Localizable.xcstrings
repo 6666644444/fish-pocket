@@ -4846,6 +4846,46 @@
         }
       }
     },
+    "AI 会发语音了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI sends voice messages"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La IA envía mensajes de voz"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI が音声メッセージを送れるように"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI가 음성 메시지를 보내요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 会发语音了"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 會傳語音訊息了"
+          }
+        }
+      }
+    },
     "AI 回一条语音，按念的字数扣。" : {
       "localizations" : {
         "en" : {
@@ -6407,6 +6447,126 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "對話"
+          }
+        }
+      }
+    },
+    "· Agent 做的图片直接显示\n· GIF 会动了\n· 代码长行自动换行" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· Images the agent makes show right in the chat\n· GIFs now animate\n· Long lines of code wrap"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· Las imágenes que crea el agente se ven directamente\n· Los GIF ya se mueven\n· Las líneas largas de código se ajustan"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· エージェントが作った画像をそのまま表示\n· GIF が動くように\n· 長いコード行を自動で折り返し"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· 에이전트가 만든 이미지를 바로 표시\n· GIF가 움직여요\n· 긴 코드 줄 자동 줄바꿈"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· Agent 做的图片直接显示\n· GIF 会动了\n· 代码长行自动换行"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· Agent 做的圖片直接顯示\n· GIF 會動了\n· 程式碼長行自動換行"
+          }
+        }
+      }
+    },
+    "· 头像的刻度跟着说话节奏动\n· 听歌、看视频不会把通话挂断\n· 外放时回声更少" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· The ring around the avatar moves with the speech\n· Playing music or videos no longer ends the call\n· Less echo on speaker"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· El anillo del avatar sigue el ritmo de la voz\n· Escuchar música o ver vídeos ya no corta la llamada\n· Menos eco con el altavoz"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· アバターの目盛りが話すリズムに合わせて動く\n· 音楽や動画を再生しても通話が切れない\n· スピーカー使用時のエコーが減少"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· 아바타 둘레의 눈금이 말하는 리듬에 맞춰 움직여요\n· 음악을 듣거나 동영상을 봐도 통화가 끊기지 않아요\n· 스피커 사용 시 에코 감소"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· 头像的刻度跟着说话节奏动\n· 听歌、看视频不会把通话挂断\n· 外放时回声更少"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· 大頭貼的刻度跟著說話節奏動\n· 聽歌、看影片不會把通話掛斷\n· 用擴音時回音更少"
+          }
+        }
+      }
+    },
+    "· 通话、朗读、语音消息可以单独选声音\n· 朗读也能用火山引擎" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· Choose its own voice for calls, read aloud and voice messages\n· Read aloud can also use Volcengine"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· Elige su propia voz para llamadas, lectura en voz alta y mensajes de voz\n· La lectura en voz alta también puede usar Volcengine"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· 通話、読み上げ、音声メッセージの声を個別に選べる\n· 読み上げに Volcengine も使える"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· 통화, 소리 내어 읽기, 음성 메시지의 목소리를 따로 선택\n· 소리 내어 읽기에 Volcengine도 사용 가능"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· 通话、朗读、语音消息可以单独选声音\n· 朗读也能用火山引擎"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· 通話、朗讀、語音訊息可以個別選聲音\n· 朗讀也能用火山引擎"
           }
         }
       }
@@ -9153,6 +9313,49 @@
         }
       }
     },
+    "实物小店" : {
+      "shouldTranslate" : false
+    },
+    "对话里看得更舒服" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Easier-to-read chats"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conversaciones más fáciles de leer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会話が見やすく"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "더 보기 좋아진 대화"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对话里看得更舒服"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "對話看起來更舒服"
+          }
+        }
+      }
+    },
     "小鲸鱼" : {
       "localizations" : {
         "en" : {
@@ -10998,6 +11201,9 @@
         }
       }
     },
+    "探索 → 其他，碰一下就打开 App 的 NFC 卡片" : {
+      "shouldTranslate" : false
+    },
     "插画" : {
       "localizations" : {
         "en" : {
@@ -11616,6 +11822,46 @@
         }
       }
     },
+    "新的 Mini App 示例" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Mini App examples"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuevas miniapps de ejemplo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいミニアプリのサンプル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 미니 앱 예시"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新的 Mini App 示例"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新的 Mini App 範例"
+          }
+        }
+      }
+    },
     "日历、提醒、通讯录、照片这类事，智能体会直接用本机能力去做，又快又准。只有必须点开别的 App 才能完成时，它才会用 iCTRL。" : {
       "localizations" : {
         "en" : {
@@ -11761,6 +12007,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "記錄（選填）"
+          }
+        }
+      }
+    },
+    "日记、习惯打卡；倒数日和水果翻翻有了音效" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Journal and Habits; Days and Fruit Flip now have sound"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diario y Hábitos; Días y Frutas pareja ahora tienen sonido"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "日記と習慣チェック。カウントダウンとフルーツめくりに効果音"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일기, 습관 체크 추가. 디데이와 과일 짝맞추기에 효과음"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "日记、习惯打卡；倒数日和水果翻翻有了音效"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "日記、習慣打卡；倒數日和水果翻翻有了音效"
           }
         }
       }
@@ -13850,6 +14136,46 @@
         }
       }
     },
+    "每个 Bot 一个声音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A voice for each Bot"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una voz para cada Bot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot ごとに声を設定"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot마다 다른 목소리"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每个 Bot 一个声音"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每個 Bot 一個聲音"
+          }
+        }
+      }
+    },
     "每个 Bot 有自己的样子" : {
       "localizations" : {
         "en" : {
@@ -14016,6 +14342,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "每天早上 8 點幫我整理一份新聞早報"
+          }
+        }
+      }
+    },
+    "每天用量和充值记录，对话、语音、生图分开算" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daily usage and top-ups, with chat, voice and images counted separately"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uso diario y recargas, con chat, voz e imágenes por separado"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "毎日の使用量とチャージ履歴。会話、音声、画像生成を分けて表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일별 사용량과 충전 내역, 대화·음성·이미지 생성을 따로 집계"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每天用量和充值记录，对话、语音、生图分开算"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每天用量和儲值記錄，對話、語音、生圖分開算"
           }
         }
       }
@@ -14390,6 +14756,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "捲動"
+          }
+        }
+      }
+    },
+    "点 ✕ 关掉，页面还在工作台的浏览器里" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap ✕ to close it; the page stays in the Workbench browser"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toca ✕ para cerrarla; la página sigue en el navegador del área de trabajo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✕ で閉じても、ページはワークベンチのブラウザに残る"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✕를 눌러 닫아도 페이지는 워크벤치 브라우저에 남아 있어요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点 ✕ 关掉，页面还在工作台的浏览器里"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點 ✕ 關掉，頁面還在工作台的瀏覽器裡"
           }
         }
       }
@@ -15072,6 +15478,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用火山引擎，和語音通話同一個聲音（%@），費用由火山引擎依字數收取。"
+          }
+        }
+      }
+    },
+    "电脑上的文档、表格、PDF 直接预览" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preview documents, spreadsheets and PDFs on your computer"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Previsualiza documentos, hojas de cálculo y PDF del ordenador"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンピュータ上の書類、表計算、PDF をそのままプレビュー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "컴퓨터의 문서, 스프레드시트, PDF를 바로 미리보기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电脑上的文档、表格、PDF 直接预览"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "電腦上的文件、試算表、PDF 直接預覽"
           }
         }
       }
@@ -16060,6 +16506,46 @@
         }
       }
     },
+    "网页预览可以关" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close the web preview"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cierra la vista previa web"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web プレビューを閉じられる"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "웹 미리보기 닫기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "网页预览可以关"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "網頁預覽可以關"
+          }
+        }
+      }
+    },
     "群聊、子智能体、语音通话中，以及从微信等 IM 渠道发来的消息，都不会收到语音消息。" : {
       "localizations" : {
         "en" : {
@@ -16158,6 +16644,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "耳機"
+          }
+        }
+      }
+    },
+    "聊天时偶尔回一条语音，点了才播" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Now and then it replies with a voice message that plays when you tap it"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De vez en cuando responde con un mensaje de voz que se reproduce al tocarlo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ときどき音声で返信。タップすると再生"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가끔 음성으로 답장해요. 탭하면 재생돼요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聊天时偶尔回一条语音，点了才播"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聊天時偶爾回一則語音，點了才播放"
           }
         }
       }
@@ -18150,6 +18676,46 @@
         }
       }
     },
+    "远程文件点开就看" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open remote files in a tap"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre archivos remotos con un toque"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リモートのファイルをタップで表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "원격 파일을 탭해서 바로 보기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "远程文件点开就看"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遠端檔案點開就看"
+          }
+        }
+      }
+    },
     "连接外部服务要等内置的 Bot 插件启动之后。" : {
       "localizations" : {
         "en" : {
@@ -19064,6 +19630,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "通話和朗讀"
+          }
+        }
+      }
+    },
+    "通话更顺手" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smoother calls"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Llamadas más fluidas"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通話がもっと快適に"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "더 편해진 통화"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通话更顺手"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通話更順手"
           }
         }
       }
