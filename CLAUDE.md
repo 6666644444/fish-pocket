@@ -1,5 +1,13 @@
 # Fish Pocket 开发说明
 
+## 架构图
+
+`docs/architecture.md` 是给合作开发者看的分层说明：总图（`docs/assets/architecture-*.svg`，README 也用）只画三层（App、DSH 引擎和插件、iOS 兼容层）和层间怎么连，每块的细节是下面的 Mermaid 子图。
+
+- 加了新的一块功能、新的层间连接，或者把东西从一层挪到另一层时，在同一个 PR 里更新对应的子图；总图只在层或层间连接变了时才动。
+- 总图不手改 SVG：改 `docs/assets/architecture.mjs` 里的文字或布局，跑 `node docs/assets/architecture.mjs` 重新生成中英文、深浅色四份，自己看一眼渲染结果再提交。
+- 新的 Agent 可用命令或本机工具，按那份文档「内嵌 CLI 和本机桥」一节判断归在哪：命令自己跑完的是内嵌运行时，入口是命令或工具、实现落到 iOS 框架或 App 的是本机桥，两种都在底层。
+
 ## 「新功能」弹窗：每次发版怎么更新内容
 
 用户升级后第一次打开 App，会弹出一个「新功能」页面；设置 → 关于 → 新功能 也能再看。内容全部写在 `app/DshIOS/Core/WhatsNew.swift` 的 `releases` 里，弹出逻辑不用改。

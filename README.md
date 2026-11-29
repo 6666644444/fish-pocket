@@ -189,9 +189,11 @@ iOS 不允许起子进程，所以这些运行时的“进程”都是 App 里�
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-zh-dark.svg">
-    <img src="docs/assets/architecture-zh.svg" width="100%" alt="Fish Pocket 架构：SwiftUI 界面通过本地 HTTP 连接 App 内的 DSH 引擎，引擎再把 bash、node、git 和原生 addon 分别交给 just-bash、Worker 线程、libgit2 和纯 JS 替身">
+    <img src="docs/assets/architecture-zh.svg" width="100%" alt="Fish Pocket 分层架构：上层是 SwiftUI 写的 App，通过本地 HTTP 连中层的 DSH 引擎和插件；底层是 iOS 兼容层，内嵌运行时自己跑完命令，本机桥把调用转给 iOS 系统框架，要界面的再回到 App">
   </picture>
 </p>
+
+整个 App 分成三层，各部分的细节图见[架构说明](docs/architecture.md)。
 
 ## 插件兼容性
 
