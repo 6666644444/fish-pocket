@@ -29,7 +29,7 @@ struct MiniAppsPage: View {
                 if !samples.isEmpty {
                     // They are ours to change: a later version may redo or drop one.
                     section(String(localized: "示例"), samples, grid,
-                            note: String(localized: "可能随版本更新或下架。常用的，让 Agent 做一个自己的。"))
+                            note: String(localized: "可能随版本更新或下架"))
                 }
                 if store.loaded && store.apps.isEmpty {
                     empty
