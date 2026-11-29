@@ -6900,6 +6900,7 @@
       }
     },
     "仅 Bot" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -6934,6 +6935,7 @@
       }
     },
     "仅会话" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -6968,6 +6970,7 @@
       }
     },
     "会话和 Bot" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -8299,6 +8302,40 @@
         }
       }
     },
+    "和这个 Bot 通话时用这里选的声音。跟随默认时，用「探索 → 模型设置 → 语音通话」（iOS 17 的 iPad 上在侧边栏）里选的声音。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calls with this Bot use the voice chosen here. With Use Default, they use the voice chosen in Explore → Model Settings → Voice Call (in the sidebar on an iPad before iOS 18)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las llamadas con este Bot usan la voz que elijas aquí. Con Usar la predeterminada, usan la voz elegida en Explorar → Ajustes de modelos → Llamada de voz (en la barra lateral en un iPad con una versión anterior a iOS 18)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Bot との通話では、ここで選んだ声を使います。「デフォルトを使用」のときは「探索 → モデル設定 → 音声通話」（iOS 18 より前の iPad ではサイドバー）で選んだ声を使います。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Bot과 통화할 때 여기서 고른 목소리를 써요. 기본값 사용이면 「탐색 → 모델 설정 → 음성 통화」(iOS 18 이전 iPad에서는 사이드바)에서 고른 목소리를 써요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "和這個 Bot 通話時用這裡選的聲音。跟隨預設時，用「探索 → 模型設定 → 語音通話」（iOS 17 的 iPad 上在側邊欄）裡選的聲音。"
+          }
+        }
+      }
+    },
     "回看智能体的操作" : {
       "localizations" : {
         "en" : {
@@ -8843,7 +8880,42 @@
         }
       }
     },
+    "在这个会话里通话时用这里选的声音。跟随默认时，用「探索 → 模型设置 → 语音通话」（iOS 17 的 iPad 上在侧边栏）里选的声音。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calls in this session use the voice chosen here. With Use Default, they use the voice chosen in Explore → Model Settings → Voice Call (in the sidebar on an iPad before iOS 18)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las llamadas en esta sesión usan la voz que elijas aquí. Con Usar la predeterminada, usan la voz elegida en Explorar → Ajustes de modelos → Llamada de voz (en la barra lateral en un iPad con una versión anterior a iOS 18)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッションでの通話では、ここで選んだ声を使います。「デフォルトを使用」のときは「探索 → モデル設定 → 音声通話」（iOS 18 より前の iPad ではサイドバー）で選んだ声を使います。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 세션에서 통화할 때 여기서 고른 목소리를 써요. 기본값 사용이면 「탐색 → 모델 설정 → 음성 통화」(iOS 18 이전 iPad에서는 사이드바)에서 고른 목소리를 써요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在這個對話裡通話時用這裡選的聲音。跟隨預設時，用「探索 → 模型設定 → 語音通話」（iOS 17 的 iPad 上在側邊欄）裡選的聲音。"
+          }
+        }
+      }
+    },
     "在这个会话里通话时用这里选的声音。跟随默认时，用「设置 → 语音通话」里选的声音。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12069,6 +12141,7 @@
       }
     },
     "朗读回复用 DeepSeek 的声音，同样用「模型」里的 DeepSeek API Key，费用由 DeepSeek 按字数收取。没有设置火山引擎时，语音消息也用这个声音。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12103,6 +12176,7 @@
       }
     },
     "朗读回复用豆包语音合成模型 2.0，声音和接入方式都和语音通话共用。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12306,7 +12380,42 @@
         }
       }
     },
+    "朗读还没设置好，请在「探索 → 模型设置 → 朗读和语音消息」（iOS 17 的 iPad 上在侧边栏）里选择火山引擎的接入方式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read Aloud isn't set up yet. Choose how to connect to Volcengine in Explore → Model Settings → Read Aloud & Voice Messages (in the sidebar on an iPad before iOS 18)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La lectura en voz alta aún no está configurada. Elige cómo conectarte a Volcengine en Explorar → Ajustes de modelos → Lectura en voz alta y mensajes de voz (en la barra lateral en un iPad con una versión anterior a iOS 18)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "読み上げがまだ設定されていません。「探索 → モデル設定 → 読み上げと音声メッセージ」（iOS 18 より前の iPad ではサイドバー）で Volcengine への接続方法を選んでください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "소리 내어 읽기가 아직 설정되지 않았어요. 「탐색 → 모델 설정 → 소리 내어 읽기 및 음성 메시지」(iOS 18 이전 iPad에서는 사이드바)에서 Volcengine 연결 수단을 선택하세요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "朗讀還沒設定好，請在「探索 → 模型設定 → 朗讀和語音訊息」（iOS 17 的 iPad 上在側邊欄）裡選擇火山引擎的接入方式"
+          }
+        }
+      }
+    },
     "朗读还没设置好，请在「设置 → 朗读」里选择火山引擎的接入方式" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12336,6 +12445,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "朗讀還沒設定好，請在「設定 → 朗讀」裡選擇火山引擎的接入方式"
+          }
+        }
+      }
+    },
+    "朗读这个 Bot 的回复时用这里选的声音，群聊里它的发言也一样。跟随默认时，用「探索 → 模型设置 → 朗读和语音消息」（iOS 17 的 iPad 上在侧边栏）里选的声音。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Bot's replies are read aloud in the voice chosen here, including what it says in group chats. With Use Default, they use the voice chosen in Explore → Model Settings → Read Aloud & Voice Messages (in the sidebar on an iPad before iOS 18)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las respuestas de este Bot se leen en voz alta con la voz que elijas aquí, también lo que dice en los grupos. Con Usar la predeterminada, se usa la voz elegida en Explorar → Ajustes de modelos → Lectura en voz alta y mensajes de voz (en la barra lateral en un iPad con una versión anterior a iOS 18)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Bot の返信は、ここで選んだ声で読み上げます。グループチャットでの発言も同じです。「デフォルトを使用」のときは「探索 → モデル設定 → 読み上げと音声メッセージ」（iOS 18 より前の iPad ではサイドバー）で選んだ声を使います。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Bot의 답장은 여기서 고른 목소리로 읽어 줘요. 그룹 채팅에서 한 말도 마찬가지예요. 기본값 사용이면 「탐색 → 모델 설정 → 소리 내어 읽기 및 음성 메시지」(iOS 18 이전 iPad에서는 사이드바)에서 고른 목소리를 써요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "朗讀這個 Bot 的回覆時用這裡選的聲音，群組裡它的發言也一樣。跟隨預設時，用「探索 → 模型設定 → 朗讀和語音訊息」（iOS 17 的 iPad 上在側邊欄）裡選的聲音。"
           }
         }
       }
@@ -14694,6 +14837,7 @@
       }
     },
     "用 DeepSeek，和朗读同一个声音（%@），费用由 DeepSeek 按字数收取。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -14898,6 +15042,7 @@
       }
     },
     "用火山引擎，和语音通话同一个声音（%@），费用由火山引擎按字数收取。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -16568,6 +16713,40 @@
         }
       }
     },
+    "火山引擎 API Key" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine API Key"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API Key de Volcengine"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine API Key"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine API Key"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "火山引擎 API Key"
+          }
+        }
+      }
+    },
     "火山引擎没有接受这个 API Key，请检查 Key 和开通的计费方式" : {
       "localizations" : {
         "en" : {
@@ -17664,6 +17843,7 @@
       }
     },
     "还没有可用的语音合成，AI 暂时不会发语音消息。在「语音通话」里填写火山引擎的 API Key，或在「模型」里填写 DeepSeek API Key 后就能用。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -17697,7 +17877,42 @@
         }
       }
     },
+    "还没有可用的语音合成，到「探索 → 模型设置 → 朗读和语音消息」（iOS 17 的 iPad 上在侧边栏）看看怎么设置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No speech service is set up. See Explore → Model Settings → Read Aloud & Voice Messages (in the sidebar on an iPad before iOS 18)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay ningún servicio de voz configurado. Consulta Explorar → Ajustes de modelos → Lectura en voz alta y mensajes de voz (en la barra lateral en un iPad con una versión anterior a iOS 18)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使える音声合成がありません。「探索 → モデル設定 → 読み上げと音声メッセージ」（iOS 18 より前の iPad ではサイドバー）で設定方法を確認してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용할 수 있는 음성 합성이 없어요. '탐색 → 모델 설정 → 소리 내어 읽기 및 음성 메시지'(iOS 18 이전 iPad에서는 사이드바)에서 설정 방법을 확인하세요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還沒有可用的語音合成，到「探索 → 模型設定 → 朗讀和語音訊息」（iOS 17 的 iPad 上在側邊欄）看看怎麼設定"
+          }
+        }
+      }
+    },
     "还没有可用的语音合成，到「设置 → 语音消息」看看怎么设置" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -18275,6 +18490,40 @@
         }
       }
     },
+    "试听和通话要先在「探索 → 模型设置 → 语音通话」（iOS 17 的 iPad 上在侧边栏）里填好火山引擎的 API Key。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To preview voices and make calls, first enter your Volcengine API Key in Explore → Model Settings → Voice Call (in the sidebar on an iPad before iOS 18)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para escuchar voces y hacer llamadas, primero introduce tu API Key de Volcengine en Explorar → Ajustes de modelos → Llamada de voz (en la barra lateral en un iPad con una versión anterior a iOS 18)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "試聴や通話の前に、「探索 → モデル設定 → 音声通話」（iOS 18 より前の iPad ではサイドバー）で Volcengine の API Key を入力してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미리 듣기와 통화를 하려면 먼저 「탐색 → 모델 설정 → 음성 통화」(iOS 18 이전 iPad에서는 사이드바)에서 Volcengine API Key를 입력하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "試聽和通話要先在「探索 → 模型設定 → 語音通話」（iOS 17 的 iPad 上在側邊欄）裡填好火山引擎的 API Key。"
+          }
+        }
+      }
+    },
     "语音识别出错（%@）：%@" : {
       "localizations" : {
         "en" : {
@@ -18441,6 +18690,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "語音通話設定"
+          }
+        }
+      }
+    },
+    "语音通话还没设置好，请在探索 → 模型设置 → 语音通话里选择连接方式（iOS 17 的 iPad 上在侧边栏）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voice calls aren't set up yet. Choose how to connect in Explore → Model Settings → Voice Call (in the sidebar on an iPad before iOS 18)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las llamadas de voz aún no están configuradas. Elige cómo conectarte en Explorar → Ajustes de modelos → Llamada de voz (en la barra lateral en un iPad con una versión anterior a iOS 18)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音声通話がまだ設定されていません。探索 → モデル設定 → 音声通話（iOS 18 より前の iPad ではサイドバー）で接続方法を選んでください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음성 통화가 아직 설정되지 않았어요. 탐색 → 모델 설정 → 음성 통화에서 연결 방식을 선택하세요(iOS 18 이전 iPad에서는 사이드바)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語音通話還沒設定好，請在探索 → 模型設定 → 語音通話裡選擇連線方式（iOS 17 的 iPad 上在側邊欄）"
           }
         }
       }
@@ -19735,7 +20018,42 @@
         }
       }
     },
+    "DeepSeek 语音暂不支持账号登录，请在「探索 → 模型设置」里填写 DeepSeek API Key（iOS 17 的 iPad 上在侧边栏）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek voice doesn't support account sign-in yet. Enter a DeepSeek API key in Explore → Model Settings (in the sidebar on an iPad before iOS 18)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La voz de DeepSeek aún no admite el inicio de sesión de cuenta. Introduce una clave de API de DeepSeek en Explorar → Ajustes de modelos (en la barra lateral en un iPad con una versión anterior a iOS 18)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek の音声はまだアカウントのログインに対応していません。「探索 → モデル設定」（iOS 18 より前の iPad ではサイドバー）で DeepSeek API キーを入力してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek 음성은 아직 계정 로그인을 지원하지 않습니다. 「탐색 → 모델 설정」에서 DeepSeek API 키를 입력하세요(iOS 18 이전 iPad에서는 사이드바)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek 語音暫不支援帳號登入，請在「探索 → 模型設定」中填寫 DeepSeek API Key（iOS 17 的 iPad 上在側邊欄）"
+          }
+        }
+      }
+    },
     "DeepSeek 语音暂不支持账号登录，请在「设置 → 模型」里填写 DeepSeek API Key" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -19946,6 +20264,7 @@
       }
     },
     "DeepSeek 账号模型的对话用已登录的账号搜索，其他对话用这个 Key，默认和「模型」里的 DeepSeek API Key 是同一个。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -19975,6 +20294,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "DeepSeek 帳號模型的對話用已登入的帳號搜尋，其他對話用這個 Key，預設和「模型」裡的 DeepSeek API Key 是同一個。"
+          }
+        }
+      }
+    },
+    "DeepSeek 账号模型的对话用已登录的账号搜索，其他对话用这个 Key，默认和「模型设置」里的 DeepSeek API Key 是同一个。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conversations on a DeepSeek account model search with the signed-in account. Others use this key, which by default is the same DeepSeek API key as in Model Settings."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las conversaciones con un modelo de la cuenta DeepSeek buscan con la cuenta con la que iniciaste sesión. Las demás usan esta clave, que por defecto es la misma clave de API de DeepSeek de «Ajustes de modelos»."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek アカウントのモデルを使う会話は、サインイン中のアカウントで検索します。それ以外の会話はこのキーを使い、デフォルトでは「モデル設定」の DeepSeek API キーと同じものです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek 계정 모델을 쓰는 대화는 로그인한 계정으로 검색해요. 그 밖의 대화는 이 키를 쓰며, 기본적으로 「모델 설정」의 DeepSeek API 키와 같아요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek 帳號模型的對話用已登入的帳號搜尋，其他對話用這個 Key，預設和「模型設定」裡的 DeepSeek API Key 是同一個。"
           }
         }
       }
@@ -20013,7 +20366,42 @@
         }
       }
     },
+    "DeepSeek 账号需要重新登录。到探索 › 模型设置登录后再试（iOS 17 的 iPad 上在侧边栏）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your DeepSeek account needs to sign in again. Sign in under Explore › Model Settings (in the sidebar on an iPad before iOS 18), then retry."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu cuenta de DeepSeek debe volver a iniciar sesión. Inicia sesión en Explorar › Ajustes de modelos (en la barra lateral en un iPad con una versión anterior a iOS 18) y vuelve a intentarlo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek アカウントに再度サインインする必要があります。探索 › モデル設定（iOS 18 より前の iPad ではサイドバー）でサインインしてから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek 계정에 다시 로그인해야 해요. 탐색 › 모델 설정에서 로그인한 다음 다시 시도하세요(iOS 18 이전 iPad에서는 사이드바)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek 帳號需要重新登入。到探索 › 模型設定登入後再試（iOS 17 的 iPad 上在側邊欄）。"
+          }
+        }
+      }
+    },
     "DeepSeek 账号需要重新登录。到设置 › 账号登录后再试。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -31174,6 +31562,7 @@
       }
     },
     "关" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -40642,6 +41031,7 @@
       }
     },
     "和这个 Bot 通话时用这里选的声音。跟随默认时，用「设置 → 语音通话」里选的声音。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -69904,6 +70294,40 @@
         }
       }
     },
+    "说话时文字就会出现。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text appears as you speak."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El texto aparece mientras hablas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "話している間に文字が表示されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "말하는 동안 텍스트가 나타나요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "說話時文字就會出現。"
+          }
+        }
+      }
+    },
     "有未保存的修改" : {
       "localizations" : {
         "en" : {
@@ -70006,6 +70430,40 @@
         }
       }
     },
+    "朗读和语音消息" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read Aloud & Voice Messages"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lectura en voz alta y mensajes de voz"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "読み上げと音声メッセージ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "소리 내어 읽기 및 음성 메시지"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "朗讀和語音訊息"
+          }
+        }
+      }
+    },
     "朗读回复和 Agent 念出来的话都用 DeepSeek 的声音，同样用「模型」里的 DeepSeek API Key，费用由 DeepSeek 按字数收取。" : {
       "localizations" : {
         "en" : {
@@ -70040,7 +70498,76 @@
         }
       }
     },
+    "朗读回复和语音消息都用 DeepSeek 的声音，同样用「模型设置」里的 DeepSeek API Key，费用由 DeepSeek 按字数收取。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replies read aloud and voice messages both use DeepSeek's voice, with the DeepSeek API Key in Model Settings. DeepSeek charges by the character."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las respuestas leídas en voz alta y los mensajes de voz usan la voz de DeepSeek, con la API Key de DeepSeek de Ajustes de modelos. DeepSeek cobra por carácter."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返信の読み上げと音声メッセージには DeepSeek の声を使い、「モデル設定」の DeepSeek API Key を使います。料金は DeepSeek が文字数に応じて請求します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "답장 소리 내어 읽기와 음성 메시지 모두 DeepSeek의 목소리를 쓰고, '모델 설정'의 DeepSeek API Key를 사용해요. 요금은 DeepSeek이 글자 수에 따라 청구해요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "朗讀回覆和語音訊息都使用 DeepSeek 的聲音，同樣用「模型設定」裡的 DeepSeek API Key，費用由 DeepSeek 依字數收取。"
+          }
+        }
+      }
+    },
+    "朗读回复和语音消息都用豆包语音合成模型 2.0，声音和接入方式都和语音通话共用。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replies read aloud and voice messages both use Doubao Speech Synthesis Model 2.0. The voice and the way to connect are shared with voice calls."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las respuestas leídas en voz alta y los mensajes de voz usan Doubao Speech Synthesis Model 2.0. La voz y la forma de conectarse son las mismas que en las llamadas de voz."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返信の読み上げと音声メッセージには Doubao 音声合成モデル 2.0 を使います。声と接続方法は音声通話と共通です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "답장 소리 내어 읽기와 음성 메시지 모두 Doubao 음성 합성 모델 2.0을 써요. 목소리와 연결 수단은 음성 통화와 함께 써요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "朗讀回覆和語音訊息都用豆包語音合成模型 2.0，聲音和接入方式都和語音通話共用。"
+          }
+        }
+      }
+    },
     "朗读这个 Bot 的回复时用这里选的声音，群聊里它的发言也一样。跟随默认时，用「设置 → 朗读」里选的声音。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -70074,7 +70601,42 @@
         }
       }
     },
+    "朗读这个会话的回复时用这里选的声音。跟随默认时，用「探索 → 模型设置 → 朗读和语音消息」（iOS 17 的 iPad 上在侧边栏）里选的声音。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replies in this session are read aloud in the voice chosen here. With Use Default, they use the voice chosen in Explore → Model Settings → Read Aloud & Voice Messages (in the sidebar on an iPad before iOS 18)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las respuestas de esta sesión se leen en voz alta con la voz que elijas aquí. Con Usar la predeterminada, se usa la voz elegida en Explorar → Ajustes de modelos → Lectura en voz alta y mensajes de voz (en la barra lateral en un iPad con una versión anterior a iOS 18)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッションの返信は、ここで選んだ声で読み上げます。「デフォルトを使用」のときは「探索 → モデル設定 → 読み上げと音声メッセージ」（iOS 18 より前の iPad ではサイドバー）で選んだ声を使います。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 세션의 답장은 여기서 고른 목소리로 읽어 줘요. 기본값 사용이면 「탐색 → 모델 설정 → 소리 내어 읽기 및 음성 메시지」(iOS 18 이전 iPad에서는 사이드바)에서 고른 목소리를 써요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "朗讀這個對話的回覆時用這裡選的聲音。跟隨預設時，用「探索 → 模型設定 → 朗讀和語音訊息」（iOS 17 的 iPad 上在側邊欄）裡選的聲音。"
+          }
+        }
+      }
+    },
     "朗读这个会话的回复时用这里选的声音。跟随默认时，用「设置 → 朗读」里选的声音。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -73686,7 +74248,42 @@
         }
       }
     },
+    "模型的 API Key 缺失或无效。到探索 › 模型设置检查（iOS 17 的 iPad 上在侧边栏），或者在它的资料页换个模型。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The model's API key is missing or invalid. Check Explore › Model Settings (in the sidebar on an iPad before iOS 18), or pick another model on its profile."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falta la clave de API del modelo o no es válida. Revisa Explorar › Ajustes de modelos (en la barra lateral en un iPad con una versión anterior a iOS 18) o elige otro modelo en su perfil."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデルのAPIキーがないか無効です。探索 › モデル設定（iOS 18 より前の iPad ではサイドバー）で確認するか、プロフィールページで別のモデルを選んでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모델의 API 키가 없거나 유효하지 않아요. 탐색 › 모델 설정에서 확인하거나(iOS 18 이전 iPad에서는 사이드바) 프로필 페이지에서 다른 모델을 선택하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型的 API Key 缺少或無效。到探索 › 模型設定檢查（iOS 17 的 iPad 上在側邊欄），或者在它的資料頁換個模型。"
+          }
+        }
+      }
+    },
     "模型的 API Key 缺失或无效。到设置 › 模型检查，或者在它的资料页换个模型。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -73784,6 +74381,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "模型的額度用完了。儲值或換個模型後再試。"
+          }
+        }
+      }
+    },
+    "模型设置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Model Settings"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajustes de modelos"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデル設定"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모델 설정"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型設定"
           }
         }
       }
@@ -81448,6 +82079,7 @@
       }
     },
     "用「模型」里填的 DeepSeek API Key，要先填好。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -81477,6 +82109,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "用「模型」裡填的 DeepSeek API Key，要先填好。"
+          }
+        }
+      }
+    },
+    "用「模型设置」里填的 DeepSeek API Key，要先填好。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uses the DeepSeek API key entered in Model Settings; add it there first."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa la clave de API de DeepSeek indicada en «Ajustes de modelos»; añádela primero allí."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「モデル設定」で入力した DeepSeek API キーを使います。先に入力しておいてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「모델 설정」에 입력한 DeepSeek API 키를 사용해요. 먼저 입력해 두세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用「模型設定」裡填的 DeepSeek API Key，要先填好。"
           }
         }
       }
@@ -81516,6 +82182,7 @@
       }
     },
     "用你在「模型」里填写的 DeepSeek API Key，没有 Key 时用登录的 DeepSeek 账号（DeepSeek 目前还不支持账号登录使用语音），费用由 DeepSeek 按录音时长收取。松手后整段识别，说话时不显示文字。录音直接发给 DeepSeek 识别，App 不保存录音。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -81545,6 +82212,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用你在「模型」中填寫的 DeepSeek API Key，沒有 Key 時使用已登入的 DeepSeek 帳號（DeepSeek 目前還不支援以帳號登入使用語音），費用由 DeepSeek 依錄音長度收取。放開後整段辨識，說話時不顯示文字。錄音直接傳給 DeepSeek 辨識，App 不儲存錄音。"
+          }
+        }
+      }
+    },
+    "用你在「模型设置」里填写的 DeepSeek API Key，没有 Key 时用登录的 DeepSeek 账号（DeepSeek 目前还不支持账号登录使用语音），费用由 DeepSeek 按录音时长收取。松手后整段识别，说话时不显示文字。录音直接发给 DeepSeek 识别，App 不保存录音。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uses the DeepSeek API key you entered in Model Settings, or your DeepSeek account sign-in when there is no key (DeepSeek doesn't support account sign-in for voice yet). DeepSeek bills by recording length. The whole recording is recognized after you let go; no text appears while you speak. Recordings go straight to DeepSeek for recognition, and the app does not keep them."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa la clave de API de DeepSeek que introdujiste en Ajustes de modelos, o tu cuenta de DeepSeek con sesión iniciada si no hay clave (DeepSeek aún no admite el inicio de sesión de cuenta para la voz). DeepSeek cobra según la duración de la grabación. La grabación completa se reconoce al soltar; no aparece texto mientras hablas. Las grabaciones van directamente a DeepSeek para su reconocimiento y la app no las guarda."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「モデル設定」で入力した DeepSeek API キーを使い、キーがないときはログイン中の DeepSeek アカウントを使います（DeepSeek は音声でのアカウントログインにまだ対応していません）。料金は録音の長さに応じて DeepSeek が請求します。指を離してからまとめて認識するため、話している間はテキストが表示されません。録音は DeepSeek に直接送られて認識され、App には保存されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「모델 설정」에 입력한 DeepSeek API 키를 사용하고, 키가 없으면 로그인한 DeepSeek 계정을 사용합니다(DeepSeek는 아직 음성에 계정 로그인을 지원하지 않습니다). 요금은 녹음 길이에 따라 DeepSeek에서 청구합니다. 손을 뗀 뒤 한 번에 인식하므로 말하는 동안에는 텍스트가 표시되지 않습니다. 녹음은 DeepSeek로 바로 전송되어 인식되며, 앱에는 저장되지 않습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用你在「模型設定」中填寫的 DeepSeek API Key，沒有 Key 時使用已登入的 DeepSeek 帳號（DeepSeek 目前還不支援以帳號登入使用語音），費用由 DeepSeek 依錄音長度收取。放開後整段辨識，說話時不顯示文字。錄音直接傳給 DeepSeek 辨識，App 不儲存錄音。"
           }
         }
       }
@@ -93188,6 +93889,7 @@
       }
     },
     "试听和通话要先在「设置 → 语音通话」里填好火山引擎的 API Key。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -96730,6 +97432,40 @@
         }
       }
     },
+    "账号、模型、语音、生图和访问模式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accounts, models, voice, image generation and access mode"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuentas, modelos, voz, generación de imágenes y modo de acceso"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アカウント、モデル、音声、画像生成、アクセスモード"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계정, 모델, 음성, 이미지 생성, 접근 모드"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帳號、模型、語音、生圖和存取模式"
+          }
+        }
+      }
+    },
     "账号与余额" : {
       "localizations" : {
         "en" : {
@@ -98754,7 +99490,42 @@
         }
       }
     },
+    "还没有可用的模型，先到探索 → 模型设置里添加（iOS 17 的 iPad 上在侧边栏）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No model is available. Add one in Explore → Model Settings first (in the sidebar on an iPad before iOS 18)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay ningún modelo disponible. Añade uno antes en Explorar → Ajustes de modelos (en la barra lateral en un iPad con una versión anterior a iOS 18)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "利用できるモデルがありません。先に 探索 → モデル設定（iOS 18 より前の iPad ではサイドバー）で追加してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용할 수 있는 모델이 없어요. 먼저 탐색 → 모델 설정에서 추가하세요(iOS 18 이전 iPad에서는 사이드바)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還沒有可用的模型，先到探索 → 模型設定裡新增（iOS 17 的 iPad 上在側邊欄）"
+          }
+        }
+      }
+    },
     "还没有可用的模型，先到设置里添加" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -106202,7 +106973,42 @@
         }
       }
     },
+    "需要 DeepSeek API Key：请在「探索 → 模型设置」里填写（iOS 17 的 iPad 上在侧边栏），只登录 DeepSeek 账号不能用语音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A DeepSeek API key is needed: enter one in Explore → Model Settings (in the sidebar on an iPad before iOS 18). Signing in to a DeepSeek account isn't enough for voice"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se necesita una clave de API de DeepSeek: introdúcela en Explorar → Ajustes de modelos (en la barra lateral en un iPad con una versión anterior a iOS 18). Iniciar sesión con una cuenta de DeepSeek no basta para la voz"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek API キーが必要です。「探索 → モデル設定」（iOS 18 より前の iPad ではサイドバー）で入力してください。DeepSeek アカウントのログインだけでは音声は使えません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek API 키가 필요합니다. 「탐색 → 모델 설정」에서 입력하세요(iOS 18 이전 iPad에서는 사이드바). DeepSeek 계정 로그인만으로는 음성을 사용할 수 없습니다"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要 DeepSeek API Key：請在「探索 → 模型設定」中填寫（iOS 17 的 iPad 上在側邊欄），只登入 DeepSeek 帳號無法使用語音"
+          }
+        }
+      }
+    },
     "需要 DeepSeek API Key：请在「设置 → 模型」里填写，只登录 DeepSeek 账号不能用语音" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -117231,6 +118037,40 @@
         }
       }
     },
+    "Fish Pocket 余额不足，请到探索 → 模型设置 → Fish Pocket 账号充值（iOS 17 的 iPad 上在侧边栏）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Out of Fish Pocket credits. Top up in Explore → Model Settings → Fish Pocket Account (in the sidebar on an iPad before iOS 18)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No te quedan créditos de Fish Pocket. Recarga en Explorar → Ajustes de modelos → Cuenta de Fish Pocket (en la barra lateral en un iPad con una versión anterior a iOS 18)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish Pocket クレジットが不足しています。探索 → モデル設定 → Fish Pocket アカウント（iOS 18 より前の iPad ではサイドバー）で購入してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish Pocket 크레딧이 부족해요. 탐색 → 모델 설정 → Fish Pocket 계정에서 충전하세요(iOS 18 이전 iPad에서는 사이드바)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish Pocket 餘額不足，請到探索 → 模型設定 → Fish Pocket 帳號儲值（iOS 17 的 iPad 上在側邊欄）"
+          }
+        }
+      }
+    },
     "Fish Pocket 登录已失效" : {
       "localizations" : {
         "en" : {
@@ -127907,6 +128747,7 @@
       }
     },
     "Fish Pocket 余额不足，请到设置 → Fish Pocket 账号充值" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -128281,6 +129122,7 @@
       }
     },
     "语音通话还没设置好，请在设置 → 语音通话里选择连接方式" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -128315,6 +129157,7 @@
       }
     },
     "说话时文字就会出现。用 Fish Pocket 账号还是自己的 API Key 接入火山引擎，在下面选。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {

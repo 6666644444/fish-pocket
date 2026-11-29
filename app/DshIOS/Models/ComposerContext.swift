@@ -108,12 +108,13 @@ final class ComposerContext {
         }
     }
 
-    /// The account, Fish Pocket and official providers first; the others keep their catalog order.
+    /// Fish Pocket first (people who bought credits look for it here), then the DeepSeek account and
+    /// official providers; the others keep their catalog order.
     static func ordered(_ groups: [ModelGroup]) -> [ModelGroup] {
         func rank(_ id: String) -> Int {
             switch id {
-            case "deepseek-account": 0
-            case FishPocketAPI.provider: 1
+            case FishPocketAPI.provider: 0
+            case "deepseek-account": 1
             case "deepseek-official": 2
             default: 3
             }

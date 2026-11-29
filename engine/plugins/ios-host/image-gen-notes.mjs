@@ -16,14 +16,14 @@ export const CANVAS_CLOSED = 'Image-gen workbench canvas: not connected.';
 
 /**
  * The plugin's errors send the user to "Settings > Plugins > Image generation", its page in
- * the web version. In the app the page is Settings → 生图, so a line saying so follows the
+ * the web version. In the app the page is 探索 → 模型设置 → 生图, so a line saying so follows the
  * plugin's own image context, whenever the plugin is there to add it.
  */
 export const IMAGE_CONTEXT = 'dsh-image-gen:image-defaults';
 export const WEB_SETTINGS_PATH = 'Settings > Plugins > Image generation';
 export const SETTINGS_CONTEXT = 'fish-pocket:image-settings';
 export const SETTINGS_NOTE = [
-  'In the Fish Pocket app, image generation is set up in the app\'s Settings → Image Generation (the top row of the Explore tab; at the bottom of the sidebar on an iPad before iOS 18): the default provider, API keys, subscription sign-in and ComfyUI workflows.',
+  'In the Fish Pocket app, image generation is set up in the app\'s Explore tab → Model Settings → Image Generation (Model Settings is in the sidebar on an iPad before iOS 18): the default provider, API keys, subscription sign-in and ComfyUI workflows.',
   `Image tool errors that say "${WEB_SETTINGS_PATH}" mean that page.`,
 ].join(' ');
 

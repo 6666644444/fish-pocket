@@ -26,7 +26,7 @@ enum BotErrorText {
         (#"The Bot is working"#, { _ in String(localized: "Bot 正在干活，等它做完或先让它停下") }),
         (#"That Bot has been deleted|Unknown Bot"#, { _ in String(localized: "这个 Bot 已经不在了") }),
         (#"That group chat has been deleted|Unknown group chat|No such Bot or group chat"#, { _ in String(localized: "这个群聊已经不在了") }),
-        (#"No model is available"#, { _ in String(localized: "还没有可用的模型，先到设置里添加") }),
+        (#"No model is available"#, { _ in String(localized: "还没有可用的模型，先到探索 → 模型设置里添加（iOS 17 的 iPad 上在侧边栏）") }),
         (#"Pick a model before choosing a thinking level"#, { _ in String(localized: "先选模型，再选思考强度") }),
         (#"Thinking level .+ is not available|has no thinking levels"#, { _ in String(localized: "这个模型不支持这个思考强度") }),
         (#"Auto review applies to one Session only"#, { _ in String(localized: "自动审查只能用在单个会话上，不能设成 Bot 或群聊的权限") }),

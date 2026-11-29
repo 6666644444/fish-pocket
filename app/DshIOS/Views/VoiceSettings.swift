@@ -1,7 +1,7 @@
 import AVFoundation
 import SwiftUI
 
-/// 设置 → 语音输入: which service recognizes hold-to-talk. DeepSeek uses the key or account the
+/// 模型设置 → 语音输入: which service recognizes hold-to-talk. DeepSeek uses the key or account the
 /// models already use; Volcengine (豆包语音) takes the user's own API Key: how to get one, where
 /// it goes, and a check that it works. Also the sheet the microphone button opens when
 /// Volcengine is chosen without a key; `onReady` then runs once a working service is set up.
@@ -27,17 +27,20 @@ struct VoiceInputSettingsPage: View {
             .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
 
             Section {
-                Picker("识别服务", selection: $preferences.source) {
-                    ForEach(VoicePreferences.Source.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerValueTint()
+                CheckRows(items: VoiceService.offered, selected: VoiceService.current(preferences.source),
+                          title: \.title, detail: \.detail) { $0.apply { preferences.source = $0 } }
+            } header: {
+                Text("识别服务")
             } footer: {
                 switch preferences.source {
                 case .deepseek:
-                    Text("用你在「模型」里填写的 DeepSeek API Key，没有 Key 时用登录的 DeepSeek 账号（DeepSeek 目前还不支持账号登录使用语音），费用由 DeepSeek 按录音时长收取。松手后整段识别，说话时不显示文字。录音直接发给 DeepSeek 识别，App 不保存录音。")
+                    Text("用你在「模型设置」里填写的 DeepSeek API Key，没有 Key 时用登录的 DeepSeek 账号（DeepSeek 目前还不支持账号登录使用语音），费用由 DeepSeek 按录音时长收取。松手后整段识别，说话时不显示文字。录音直接发给 DeepSeek 识别，App 不保存录音。")
                 case .volcengine:
                     if FishPocketAPI.available {
-                        Text("说话时文字就会出现。用 Fish Pocket 账号还是自己的 API Key 接入火山引擎，在下面选。")
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("说话时文字就会出现。")
+                            VolcKeySection.routeNote(VolcSpeech.shared.route)
+                        }
                     } else {
                         Text("说话时文字就会出现。需要你自己开通火山引擎的豆包语音并填写 API Key，费用由火山引擎按你的用量收取。API Key 只保存在这台设备本地，只用来连接火山引擎，不会上传到其他任何地方。")
                     }
@@ -71,7 +74,7 @@ struct VoiceInputSettingsPage: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
             } else {
-                VolcKeySection(purpose: .input, onReady: onReady)
+                VolcKeySection(purpose: .input, choosesRoute: false, onReady: onReady)
             }
         }
         .groupedList()
@@ -103,6 +106,81 @@ struct VoiceInputSettingsPage: View {
     }
 }
 
+/// What the 识别服务 and 朗读服务 pickers offer. With the Fish Pocket service its account comes
+/// first: Volcengine through Fish Pocket's relay, paid in credits. Then DeepSeek, then Volcengine
+/// with the user's own key. Picking one of the two Volcengine ways also picks the way in, which
+/// calls share (`VolcSpeech.route`), as the 接入方式 picker on these pages used to.
+enum VoiceService: Hashable, Identifiable {
+    case fishPocket, deepseek, volcengine
+
+    var id: Self { self }
+
+    static var offered: [VoiceService] { FishPocketAPI.available ? [.fishPocket, .deepseek, .volcengine] : [.deepseek, .volcengine] }
+
+    var title: String {
+        switch self {
+        case .fishPocket: VolcSpeech.Route.fishPocket.title
+        case .deepseek: VoicePreferences.Source.deepseek.title
+        case .volcengine: FishPocketAPI.available ? String(localized: "火山引擎 API Key") : VoicePreferences.Source.volcengine.title
+        }
+    }
+
+    /// Under the name: what the Fish Pocket way spares the user.
+    var detail: LocalizedStringKey? { self == .fishPocket ? "用积分 · 不用 API Key" : nil }
+
+    @MainActor static func current(_ source: VoicePreferences.Source) -> VoiceService {
+        switch source {
+        case .deepseek: .deepseek
+        case .volcengine: VolcSpeech.shared.route == .fishPocket ? .fishPocket : .volcengine
+        }
+    }
+
+    /// Set the service through `set`, and for Volcengine the way in.
+    @MainActor func apply(_ set: (VoicePreferences.Source) -> Void) {
+        switch self {
+        case .deepseek: set(.deepseek)
+        case .fishPocket: VolcSpeech.shared.route = .fishPocket; set(.volcengine)
+        case .volcengine: VolcSpeech.shared.route = .ownKey; set(.volcengine)
+        }
+    }
+}
+
+/// Choices listed in place, each a row with a check, rather than a menu that hides them until
+/// tapped: the way in and the service are the first thing these pages ask.
+struct CheckRows<Item: Hashable & Identifiable>: View {
+    let items: [Item]
+    let selected: Item
+    let title: (Item) -> String
+    var detail: (Item) -> LocalizedStringKey? = { _ in nil }
+    let pick: (Item) -> Void
+
+    var body: some View {
+        ForEach(items) { item in
+            Button {
+                guard item != selected else { return }
+                Haptics.select()
+                pick(item)
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title(item)).foregroundStyle(Palette.ink)
+                        if let detail = detail(item) {
+                            Text(detail).font(.footnote).foregroundStyle(Palette.secondary)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    if item == selected {
+                        Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Palette.ink)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(item == selected ? .isSelected : [])
+        }
+    }
+}
+
 /// How Volcengine (豆包语音) is reached, picked by the user: their Fish Pocket account, paid in
 /// credits through its relay, or their own API Key (where it goes, the billing it was opened with,
 /// how to get one). Either way a check that it works for what it is for: hold-to-talk needs
@@ -112,6 +190,9 @@ struct VolcKeySection: View {
     enum Purpose { case input, call, reading }
 
     let purpose: Purpose
+    /// Whether the way in is picked here. The 语音输入 and 朗读 pages pick it with the service
+    /// above (`VoiceService`), so it is not asked twice.
+    var choosesRoute = true
     var onReady: (() -> Void)?
     @Environment(AppModel.self) private var app
     @State private var speech = VolcSpeech.shared
@@ -124,31 +205,36 @@ struct VolcKeySection: View {
         case failed(String)
     }
 
+    /// What the way in costs and where the voice goes.
+    static func routeNote(_ route: VolcSpeech.Route) -> Text {
+        switch route {
+        case .fishPocket:
+            Text("不用自己开通火山引擎：费用从 Fish Pocket 账号的积分里扣，按用量计费。声音经 Fish Pocket 的服务器转给火山引擎，服务器不保存录音。")
+        case .ownKey:
+            Text("用你自己在火山引擎开通的服务和 API Key，费用由火山引擎按你的用量收取。声音直接发给火山引擎。")
+        }
+    }
+
     var body: some View {
-        if FishPocketAPI.available {
+        if FishPocketAPI.available, choosesRoute {
             Section {
-                Picker("接入方式", selection: $speech.route) {
-                    ForEach(VolcSpeech.Route.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerValueTint()
+                CheckRows(items: VolcSpeech.Route.allCases, selected: speech.route, title: \.title,
+                          detail: { $0 == .fishPocket ? VoiceService.fishPocket.detail : nil }) { speech.route = $0 }
             } header: {
-                Text("火山引擎")
+                Text("接入方式")
             } footer: {
-                switch speech.route {
-                case .fishPocket:
-                    Text("不用自己开通火山引擎：费用从 Fish Pocket 账号的积分里扣，按用量计费。声音经 Fish Pocket 的服务器转给火山引擎，服务器不保存录音。")
-                case .ownKey:
-                    Text("用你自己在火山引擎开通的服务和 API Key，费用由火山引擎按你的用量收取。声音直接发给火山引擎。")
-                }
+                Self.routeNote(speech.route)
             }
             .groupedRow()
-            .onChange(of: speech.route) { status = nil }
         }
 
-        switch speech.route {
-        case .fishPocket: fishPocket
-        case .ownKey: ownKey
+        Group {
+            switch speech.route {
+            case .fishPocket: fishPocket
+            case .ownKey: ownKey
+            }
         }
+        .onChange(of: speech.route) { status = nil }
 
         Section {
             Button {
@@ -358,8 +444,9 @@ struct VolcKeySection: View {
     }
 }
 
-/// 设置 → 朗读: which service reads replies aloud, picked by the user, and its voice. DeepSeek has
-/// voices of its own; Volcengine speaks in the call's voice and is reached the way calls are.
+/// 模型设置 → 朗读和语音消息: which service reads replies aloud and voice messages, picked by the
+/// user, and its voice. DeepSeek has voices of its own; Volcengine speaks in the call's voice and
+/// is reached the way calls are. Below, where voice messages may be sent (`VoiceMessageSections`).
 struct ReadAloudSettingsPage: View {
     @State private var preferences = VoicePreferences.shared
     @State private var reading = ReadAloud.shared
@@ -370,16 +457,19 @@ struct ReadAloudSettingsPage: View {
     var body: some View {
         List {
             Section {
-                Picker("朗读服务", selection: $preferences.readingSource) {
-                    ForEach(VoicePreferences.Source.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerValueTint()
+                CheckRows(items: VoiceService.offered, selected: VoiceService.current(preferences.readingSource),
+                          title: \.title, detail: \.detail) { $0.apply { preferences.readingSource = $0 } }
+            } header: {
+                Text("朗读服务")
             } footer: {
                 switch preferences.readingSource {
                 case .deepseek:
-                    Text("朗读回复用 DeepSeek 的声音，同样用「模型」里的 DeepSeek API Key，费用由 DeepSeek 按字数收取。没有设置火山引擎时，语音消息也用这个声音。")
+                    Text("朗读回复和语音消息都用 DeepSeek 的声音，同样用「模型设置」里的 DeepSeek API Key，费用由 DeepSeek 按字数收取。")
                 case .volcengine:
-                    Text("朗读回复用豆包语音合成模型 2.0，声音和接入方式都和语音通话共用。")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("朗读回复和语音消息都用豆包语音合成模型 2.0，声音和接入方式都和语音通话共用。")
+                        if FishPocketAPI.available { VolcKeySection.routeNote(VolcSpeech.shared.route) }
+                    }
                 }
             }
             .groupedRow()
@@ -406,16 +496,18 @@ struct ReadAloudSettingsPage: View {
                 // Without a way in, that comes first: nothing is read until it is set up.
                 if speech.configured {
                     volcengineVoices
-                    VolcKeySection(purpose: .reading)
+                    VolcKeySection(purpose: .reading, choosesRoute: false)
                 } else {
-                    VolcKeySection(purpose: .reading)
+                    VolcKeySection(purpose: .reading, choosesRoute: false)
                     volcengineVoices
                 }
             }
+
+            VoiceMessageSections()
         }
         .groupedList()
         .scrollDismissesKeyboard(.immediately)
-        .navigationTitle("朗读")
+        .navigationTitle("朗读和语音消息")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: preferences.readingVoice) { ReadAloud.shared.stop() }
         .onChange(of: preferences.readingSource) {
@@ -449,19 +541,19 @@ struct ReadAloudSettingsPage: View {
             }
         } header: {
             Text("声音")
+        } footer: {
+            Text("Bot 和会话可以单独选声音：Bot 详情页、会话标题菜单里的「声音」。没单独选的用这个。")
         }
         .groupedRow()
     }
 
     private var volcengineVoices: some View {
         Section {
-            ForEach(CallVoice.all) { item in
-                CallVoiceRow(voice: item, selected: callVoice == item, purpose: .reading) { callVoice = item }
+            CallVoiceLink(voice: $callVoice, purpose: .reading) {
+                Text("和语音通话、语音消息是同一个声音，在这里改了那边也跟着变。试听按火山引擎的价格计费。")
             }
-        } header: {
-            Text("声音")
         } footer: {
-            Text("和语音通话、语音消息是同一个声音，在这里改了那边也跟着变。试听按火山引擎的价格计费。")
+            Text("Bot 和会话可以单独选声音：Bot 详情页、会话标题菜单里的「声音」。没单独选的用这个。")
         }
         .groupedRow()
     }

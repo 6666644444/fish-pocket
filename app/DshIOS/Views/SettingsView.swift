@@ -2,8 +2,9 @@ import SafariServices
 import SwiftUI
 import WatchConnectivity
 
-/// Settings: only what people come here for (账号, 模型, 访问模式, 插件, 自动化, 后台运行: 静音音频,
-/// 任务续跑, 小组件), then the rarely touched 外观, App 图标 and 语言. Developer pages sit behind 高级, versions and
+/// Settings: only what people come here for (插件, 自动化, 后台运行: 静音音频, 任务续跑, 小组件), then
+/// the rarely touched 外观, App 图标 and 语言. The accounts, models, voice, 生图 and the default
+/// access mode are 模型设置, a page of their own (`ModelSettingsPage`). Developer pages sit behind 高级, versions and
 /// engine status behind 关于, and 已归档会话 on its own below them. 本机能力 (under 连接器) and 远程控制 are on the 探索 tab (in the sidebar on an iPad before iOS 18), not here.
 /// 分享 Fish Pocket and Apple Watch open the list and the rating, website, feedback and community
 /// links close it (`SupportLink`) only on an iPad before iOS 18: elsewhere they are on the 探索 tab.
@@ -50,13 +51,8 @@ private struct SettingsList: View {
     @Environment(AppModel.self) private var app
     @EnvironmentObject private var engine: NodeEngine
     @Environment(\.openSession) private var openSession
-    @State private var defaultModel: String?
     @State private var pluginCount: Int?
     @State private var engineVersion: String?
-    @State private var permissionOptions: [JSON] = []
-    /// What new sessions start with until the user picks: the setting's value is empty then.
-    @State private var catalogDefaultPermission = ""
-    @State private var confirmingFullAccess = false
     @AppStorage(BackgroundKeeper.enabledKey) private var keepAlive = true
     @State private var confirmingKeepAliveOff = false
     @State private var languageChoice = AppLanguage.chosen ?? "system"
@@ -88,50 +84,6 @@ private struct SettingsList: View {
                         NavigationLink { WatchSetupPage() } label: { WatchSetupRow() }
                     }
                 }
-            }
-
-            // The ways to reach a model, each on its own: Fish Pocket credits (when this build
-            // has the service), the DeepSeek account, an API key.
-            Section {
-                if app.fishPocket.available {
-                    NavigationLink { FishPocketPage() } label: {
-                        row("Fish Pocket 账号", "sparkles", app.fishPocket.signedIn
-                            ? (app.fishPocket.balance.map { String(localized: "\($0) 积分") } ?? String(localized: "已登录"))
-                            : String(localized: "未登录"))
-                    }
-                }
-                NavigationLink { AccountPage() } label: {
-                    row("DeepSeek 账号", "person.crop.circle", app.account.signedIn ? (app.account.displayName ?? String(localized: "已登录")) : String(localized: "未登录"))
-                }
-                DeepSeekKeyRow()
-            } header: {
-                Text("连接方式")
-            } footer: {
-                Text("几种方式相互独立，配置任意一种就能开始对话。")
-            }
-
-            Section {
-                NavigationLink { ModelProvidersPage() } label: { row("模型", "cpu", defaultModel ?? "") }
-                NavigationLink { VoiceInputSettingsPage() } label: {
-                    row("语音输入", "mic", VoicePreferences.shared.source == .volcengine && !VolcSpeech.shared.configured ? String(localized: "未设置") : VoicePreferences.shared.source.title)
-                }
-                NavigationLink { ReadAloudSettingsPage() } label: {
-                    row("朗读", "speaker.wave.2", readingSummary)
-                }
-                NavigationLink { VoiceCallSettingsPage() } label: {
-                    row("语音通话", "waveform", VolcSpeech.shared.configured ? CallVoice.chosen.name : String(localized: "未设置"))
-                }
-                NavigationLink { VoiceMessageSettingsPage() } label: {
-                    row("语音消息", "message.badge.waveform", VoiceMessageSettings.shared.summary)
-                }
-                // dsh-image-gen, built into the engine: shown once the engine serves its settings.
-                if mirror.serves(ImageGenModel.namespace) {
-                    NavigationLink { ImageGenSettingsPage() } label: {
-                        let value = mirror.namespace(ImageGenModel.namespace)?["value"] ?? .null
-                        row("生图", "photo.badge.plus", FishPocketImageGen.isChosen(value) ? FishPocketImageGen.title : (ImageGenProvider(rawValue: value["provider"].string ?? "") ?? .google).title)
-                    }
-                }
-                if mirror.serves("permission") { permissionPicker }
             }
 
             Section {
@@ -232,24 +184,8 @@ private struct SettingsList: View {
         } message: {
             Text("退出 Fish Pocket 再重新打开，界面就会换成新的语言。")
         }
-        .alert("启用完全权限？", isPresented: $confirmingFullAccess) {
-            Button("取消", role: .cancel) {}
-            Button("启用", role: .destructive) { Task { await write("permission", ["defaultPreset"], "danger-full-access") } }
-        } message: {
-            Text("新会话将减少确认步骤，可以直接改文件、跑命令。仅在信任后续任务时使用。")
-        }
         .followSettings()
         .task { await load() }
-        .task(id: app.settingsRevision) { await loadDerived() }
-        .task(id: app.revision("permission-presets/catalog-changed")) { await loadPermissions() }
-    }
-
-    /// 朗读's value: the voice, Volcengine's being the call's, or 未设置 until it can be reached.
-    private var readingSummary: String {
-        switch VoicePreferences.shared.readingSource {
-        case .deepseek: VoicePreferences.shared.readingVoice.title
-        case .volcengine: VolcSpeech.shared.configured ? CallVoice.chosen.name : String(localized: "未设置")
-        }
     }
 
     private var aboutValue: String {
@@ -263,25 +199,6 @@ private struct SettingsList: View {
         } label: {
             Label(title, systemImage: icon)
         }
-    }
-
-    /// G-01: the permission new sessions start with; full access asks first.
-    private var permissionPicker: some View {
-        let current = mirror.namespace("permission")?["value"]["defaultPreset"].string ?? catalogDefaultPermission
-        return Picker(selection: Binding(get: { current }, set: { value in
-            if value == "danger-full-access" { confirmingFullAccess = true }
-            else { Task { await write("permission", ["defaultPreset"], .string(value)) } }
-        })) {
-            ForEach(permissionOptions, id: \.self) { option in
-                Text(SettingsView.permissionName(option)).tag(option["value"].string ?? "")
-            }
-            if !permissionOptions.contains(where: { $0["value"].string == current }) {
-                Text(current).tag(current)
-            }
-        } label: {
-            Label("默认访问模式", systemImage: "lock.shield")
-        }
-        .pickerValueTint()
     }
 
     /// 任务续跑 is on and available (BackgroundKeeper's continued task needs iOS 26).
@@ -309,23 +226,6 @@ private struct SettingsList: View {
             let bundles = value.array
             pluginCount = bundles.filter { $0["enabled"].bool == true && !PluginManagerModel.builtInProfileBundles.contains($0["name"].string ?? "") }.count
             engineVersion = bundles.first { $0["name"].string == "@deepseek-ai/dsh-base" }?["version"].string
-        }
-        await app.account.refresh()
-    }
-
-    /// What the rows show that depends on settings.
-    private func loadDerived() async {
-        if let value = try? await app.client.call("session/modelCatalog") {
-            let provider = value["default"]["provider"].string, model = value["default"]["model"].string
-            let group = value["groups"].array.first { $0["id"].string == provider }
-            defaultModel = group?["models"].array.first { $0["id"].string == model }?["name"].string ?? model
-        }
-    }
-
-    private func loadPermissions() async {
-        if let value = try? await app.client.call("permissionPresets/catalog") {
-            permissionOptions = value["defaultOptions"].array.isEmpty ? value["options"].array : value["defaultOptions"].array
-            catalogDefaultPermission = value["defaultPreset"].string ?? ""
         }
     }
 

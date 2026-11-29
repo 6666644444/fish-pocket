@@ -162,6 +162,8 @@ final class AppModel {
     var pluginStoreRequest: UUID?
     /// Open the engine's web version, where plugin interfaces live (the root view consumes it).
     var webRequest: UUID?
+    /// Open 模型设置, the sidebar's row before iOS 18 on iPad (the root view consumes it).
+    var modelSettingsRequest: UUID?
     /// Open the connectors (the root view consumes it).
     var connectorsRequest: UUID?
     /// Open 操控手机, the iCTRL switch (the root view consumes it).
