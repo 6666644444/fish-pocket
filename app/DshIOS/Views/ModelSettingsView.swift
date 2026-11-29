@@ -19,11 +19,9 @@ struct ModelSettingsPage: View {
         List {
             Section {
                 if app.fishPocket.available {
-                    NavigationLink { FishPocketPage() } label: {
-                        row("Fish Pocket 账号", "sparkles", app.fishPocket.signedIn
-                            ? (app.fishPocket.balance.map { String(localized: "\($0) 积分") } ?? String(localized: "已登录"))
-                            : String(localized: "未登录"))
-                    }
+                    NavigationLink { FishPocketPage() } label: { fishPocketRow }
+                    // Signed in and not everything on it yet: the switch, right under the account.
+                    if app.fishPocket.signedIn, !FishPocketEverywhere.applied(app) { FishPocketEverywhereRow() }
                 }
                 NavigationLink { AccountPage() } label: {
                     row("DeepSeek 账号", "person.crop.circle", app.account.signedIn ? (app.account.displayName ?? String(localized: "已登录")) : String(localized: "未登录"))
@@ -68,6 +66,32 @@ struct ModelSettingsPage: View {
         .task { await app.account.refresh() }
         .task(id: app.settingsRevision) { await loadDefaultModel() }
         .task(id: app.revision("permission-presets/catalog-changed")) { await loadPermissions() }
+    }
+
+    /// The account, with what it does for the defaults: signed out, that one tap puts them all on
+    /// it once signed in; signed in, whether they are.
+    private var fishPocketRow: some View {
+        let account = app.fishPocket
+        // Not LabeledContent: with the note under the name it moves the status to a line of its own.
+        return HStack(spacing: 8) {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Fish Pocket 账号")
+                    if !account.signedIn {
+                        Text("登录后，模型、语音、生图一键都用积分").font(.footnote).foregroundStyle(.secondary)
+                    } else if FishPocketEverywhere.applied(app) {
+                        Text("模型、语音、生图都用积分").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            } icon: {
+                Image(systemName: "sparkles")
+            }
+            Spacer(minLength: 8)
+            Text(account.signedIn ? (account.balance.map { String(localized: "\($0) 积分") } ?? String(localized: "已登录")) : String(localized: "未登录"))
+                .lineLimit(1)
+                .foregroundStyle(.secondary)
+                .layoutPriority(1)
+        }
     }
 
     private func row(_ title: LocalizedStringKey, _ icon: String, _ value: String = "") -> some View {

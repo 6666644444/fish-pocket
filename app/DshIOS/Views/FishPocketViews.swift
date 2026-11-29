@@ -76,6 +76,8 @@ struct FishPocketPage: View {
                         FishPocketBalance(balance: account.balance, depleted: topUp, sells: account.canPurchase)
                         if !topUp { recordsLink }
                     }
+                    // Bought credits and looking for where to use them: everything at once.
+                    if !topUp, !FishPocketEverywhere.applied(app) { FishPocketEverywhereCard() }
                     if let subscription = account.subscription, subscription.current {
                         subscriptionCard(subscription)
                     }
