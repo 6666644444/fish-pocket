@@ -8,8 +8,9 @@ import SwiftUI
 ///
 /// Fish Pocket's line comes first and is drawn like every other line; only its check takes the
 /// spot colour. Before signing in (in builds with the service) it holds the row that leads there.
-/// It is a page of the ＋ tray and, wrapped in `ModelSearchSheet`, the top bar's sheet; in 模型设置
-/// it picks the default new sessions start on (`DefaultModelPage`).
+/// It is a page of the ＋ tray and, wrapped in `ModelSearchSheet`, the sheet of a conversation's top
+/// bar and title menu; with no conversation (`CatalogModelPage`) it picks the default new sessions
+/// start on (模型设置) or a Bot's model (its page, its chat's menu).
 struct ModelSearchList: View {
     /// What a pick changes.
     enum Target {
@@ -17,6 +18,8 @@ struct ModelSearchList: View {
         case session(SessionModel)
         /// The default new sessions start on (`agent-default-model`), with no conversation.
         case newSessions
+        /// A Bot's model and level, saved on the Bot (`provider/model` refs, as ds-bot names them).
+        case bot(String)
     }
 
     let target: Target
@@ -272,13 +275,17 @@ struct ModelSearchList: View {
         switch target {
         case .session(let model): context.selection(model)
         case .newSessions: context.catalogDefault
+        case .bot(let id):
+            app.botTeam.bot(id)?.model.flatMap { ref in
+                ref.firstIndex(of: "/").map { (String(ref[..<$0]), String(ref[ref.index(after: $0)...]), app.botTeam.bot(id)?.effort) }
+            }
         }
     }
 
     private func reload() async {
         switch target {
         case .session(let model): await context.loadCatalog(model)
-        case .newSessions: await context.loadCatalog(client: app.client)
+        case .newSessions, .bot: await context.loadCatalog(client: app.client)
         }
     }
 
@@ -300,6 +307,34 @@ struct ModelSearchList: View {
             } catch {
                 app.showToast(error.localizedDescription, tone: .warning)
             }
+        case .bot(let id):
+            guard let bot = app.botTeam.bot(id) else { return }
+            await app.botTeam.update(bot, ["model": .string(choice.provider + "/" + choice.model), "effort": effort.map(JSON.string) ?? .null])
         }
+    }
+}
+
+/// The list with no conversation behind it: it reads the catalog itself. 模型设置's default and a
+/// Bot's page push it; `CatalogModelSheet` wraps it for a Bot chat's menu.
+struct CatalogModelPage: View {
+    let target: ModelSearchList.Target
+    @Environment(AppModel.self) private var app
+    @State private var context = ComposerContext()
+
+    var body: some View {
+        ModelSearchList(target: target, context: context)
+            .task { await context.loadCatalog(client: app.client) }
+    }
+}
+
+struct CatalogModelSheet: View {
+    let target: ModelSearchList.Target
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            CatalogModelPage(target: target).closeButton(dismiss)
+        }
+        .presentationDetents([.medium, .large])
     }
 }

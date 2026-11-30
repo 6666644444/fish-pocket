@@ -49316,36 +49316,42 @@
         }
       }
     },
-    "Mini App 只在这台设备上运行" : {
+    "Mini App 只保存在你的设备上" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mini apps run only on this device"
+            "value" : "Mini apps are stored only on your device"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las miniapps solo se ejecutan en este dispositivo"
+            "value" : "Las miniapps solo se guardan en tu dispositivo"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ミニアプリはこのデバイス上だけで動きます"
+            "value" : "ミニアプリはあなたのデバイスにだけ保存されます"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "미니 앱은 이 기기에서만 실행돼요"
+            "value" : "미니 앱은 내 기기에만 저장돼요"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mini App 只在這台裝置上執行"
+            "value" : "Mini App 只儲存在你的裝置上"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mini App 只保存在你的设备上"
           }
         }
       }
@@ -57327,40 +57333,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "思考了 %@"
-          }
-        }
-      }
-    },
-    "思考强度" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Thinking Level"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nivel de razonamiento"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "思考レベル"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "생각 수준"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "思考強度"
           }
         }
       }
@@ -75468,40 +75440,6 @@
         }
       }
     },
-    "模型和 API Key 跟普通会话共用一份设置。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Models and API keys are shared with regular sessions."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Los modelos y las claves de API se comparten con las conversaciones normales."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "モデルとAPIキーは通常のセッションと共通の設定です。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "모델과 API 키는 일반 대화와 같은 설정을 공유해요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "模型和 API Key 跟一般對話共用一份設定。"
-          }
-        }
-      }
-    },
     "模型没有返回内容，再试一次" : {
       "localizations" : {
         "en" : {
@@ -75839,40 +75777,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "模型選項"
-          }
-        }
-      }
-    },
-    "模型默认" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Model Default"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Predeterminado del modelo"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "モデルのデフォルト"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "모델 기본값"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "模型預設"
           }
         }
       }
@@ -82058,40 +81962,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新增模型"
-          }
-        }
-      }
-    },
-    "添加模型或 API Key" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Add a Model or API Key"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Añadir un modelo o clave de API"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "モデルまたは API Key を追加"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "모델 또는 API Key 추가"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新增模型或 API Key"
           }
         }
       }
@@ -90273,40 +90143,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "編輯目標"
-          }
-        }
-      }
-    },
-    "缺少 API Key" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No API key"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Falta la clave de API"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "API Key がありません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "API Key 없음"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "缺少 API Key"
           }
         }
       }
@@ -102615,40 +102451,6 @@
         }
       }
     },
-    "这个模型没有可选的思考强度。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This model has no thinking levels to choose from."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Este modelo no tiene niveles de razonamiento para elegir."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このモデルには選択できる思考レベルがありません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 모델에는 선택할 수 있는 사고 수준이 없어요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這個模型沒有可選的思考強度。"
-          }
-        }
-      }
-    },
     "这个版本不支持 Google 登录" : {
       "localizations" : {
         "en" : {
@@ -105536,40 +105338,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇要新增的模型"
-          }
-        }
-      }
-    },
-    "选的模型现在用不了，它暂时在用%@。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The chosen model isn't available right now; it's using %@ for now."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "El modelo elegido no está disponible ahora; por ahora usa %@."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選択したモデルは現在使えないため、一時的に%@を使用しています。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "선택한 모델을 지금 사용할 수 없어 임시로 %@을(를) 사용하고 있어요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選的模型現在用不了，它暫時在用%@。"
           }
         }
       }

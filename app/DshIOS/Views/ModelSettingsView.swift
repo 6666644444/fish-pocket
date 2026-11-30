@@ -38,7 +38,7 @@ struct ModelSettingsPage: View {
             if mirror.serves(FishPocketEverywhere.modelNamespace) || app.botTeam.status == .ready {
                 Section {
                     if mirror.serves(FishPocketEverywhere.modelNamespace) {
-                        NavigationLink { DefaultModelPage() } label: {
+                        NavigationLink { CatalogModelPage(target: .newSessions) } label: {
                             LabeledContent { Text(defaultModel ?? "").lineLimit(1) } label: { Label { Text("会话") } icon: { Image("fp.message") } }
                         }
                     }
@@ -177,16 +177,5 @@ struct ModelSettingsPage: View {
             Haptics.error()
             app.showToast(describeFailure(error), duration: 5)
         }
-    }
-}
-
-/// 模型设置 → 默认模型 → 会话: the line list, writing the default new sessions start on.
-private struct DefaultModelPage: View {
-    @Environment(AppModel.self) private var app
-    @State private var context = ComposerContext()
-
-    var body: some View {
-        ModelSearchList(target: .newSessions, context: context)
-            .task { await context.loadCatalog(client: app.client) }
     }
 }
