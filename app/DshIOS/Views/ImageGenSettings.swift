@@ -2,7 +2,7 @@ import SafariServices
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 设置 → 生图: dsh-image-gen's settings, every field its own settings card in the web version
+/// 探索 → 模型设置 → 生图: dsh-image-gen's settings, every field its own settings card in the web version
 /// has. The first page is a short list: the default provider, then the providers by how they
 /// are reached (subscription sign-in, API key, local ComfyUI), marked only once set up. Each
 /// provider's page shows the key, address and model, the rest one level down under 更多选项;
@@ -229,7 +229,7 @@ struct ImageGenFishPocketPage: View {
             } header: {
                 Text("Fish Pocket 账号")
             } footer: {
-                Text("提示词和参考图经 Fish Pocket 的服务器转给火山方舟，服务器不保存。生成的图都带「AI生成」水印，用 Fish Pocket 账号时不能关闭。")
+                Text("提示词和参考图经 Fish Pocket 的服务器转给火山方舟。按安全评估的规定，服务器保存提示词 6 个月，参考图不保存。生成的图都带「AI生成」水印，用 Fish Pocket 账号时不能关闭。")
             }
             .groupedRow()
 

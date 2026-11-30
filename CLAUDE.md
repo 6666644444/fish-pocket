@@ -1,5 +1,13 @@
 # Fish Pocket 开发说明
 
+## 架构图
+
+`docs/architecture.md` 是给合作开发者看的分层说明：总图（`docs/assets/architecture-*.svg`，README 也用）只画三层（App、DSH 引擎和插件、iOS 兼容层）和层间怎么连，每块的细节是下面的子图（`docs/assets/architecture/`）。子图和总图同一种画法，不用 Mermaid（用户嫌它丑）。
+
+- 加了新的一块功能、新的层间连接，或者把东西从一层挪到另一层时，在同一个 PR 里更新对应的子图；总图只在层或层间连接变了时才动。
+- 图都不手改 SVG：总图改 `docs/assets/architecture.mjs`，子图改 `docs/assets/architecture/details.mjs`（框的位置、文字、连线都在里面），跑 `node docs/assets/architecture.mjs` 重新生成（每张一个白底 SVG，不做深色版），自己看一眼渲染结果（文字有没有出框、线有没有交叉）再提交。
+- 新的 Agent 可用命令或本机工具，按那份文档「内嵌 CLI 和本机桥」一节判断归在哪：命令自己跑完的是内嵌运行时，入口是命令或工具、实现落到 iOS 框架或 App 的是本机桥，两种都在底层。
+
 ## 「新功能」弹窗：每次发版怎么更新内容
 
 用户升级后第一次打开 App，会弹出一个「新功能」页面；设置 → 关于 → 新功能 也能再看。内容全部写在 `app/DshIOS/Core/WhatsNew.swift` 的 `releases` 里，弹出逻辑不用改。
@@ -220,6 +228,14 @@ App 的链接前缀是 `fishpocket://`（`DSH_URL_SCHEME`）。早先用的 `dsh
 - **并排装的测试包把 `DSH_LEGACY_URL_SCHEME` 设成空**，否则它也注册 `dsh`，会抢走正式包的旧链接。空值时 `CFBundleURLSchemes` 里留下一个空字符串，系统不当成前缀，`DshLink` 也会跳过它。
 - 官网 `/add-to-home/` 页面按 `scheme=` 跳回 App，它对前缀的校验要同时认 `fishpocket`、`dsh` 和测试包的前缀。
 
+## 模型选择
+
+换模型的地方都用同一个列表（`ModelSearchList`）：新会话顶栏的模型名（`ModelPicker`）、聊过之后标题菜单的第一项「模型」（`SessionTitleMenu`）、「＋」面板的「模型」页、「模型设置 → 默认模型 → 会话」，以及 Bot：资料页的「模型」一行和 Bot 聊天右上角菜单的「模型」（`CatalogModelPage`，存进 Bot 的 `model`、`effort`，引用写成 `连接方式/模型`）。搜索框，下面每种连接方式一张卡片，Fish Pocket 排第一。用户反复改过，下面这些是定下来的，别改回去：
+
+- **选模型和选推理档位是一步**：点有档位的模型，档位以胶囊排在这一行下面，点档位就一起选好并关掉；当前模型的档位默认展开。试过把档位做成顶栏旁边单独的胶囊、做成标题菜单里和「模型」并列的一行，用户都不要。Bot 也一样，不再单独有「思考强度」页。
+- **卡片朴素**：只有连接方式的名字和模型行，不放图标、按连接方式筛选的胶囊、「添加连接方式」入口。Fish Pocket 和别的卡片结构一样，没登录时卡里是一行普通黑字的「登录 Fish Pocket ›」，不加描边、大按钮、红字；唯一的强调色是选中它的模型时的对勾。
+- **默认模型**：在会话里换模型，引擎会顺手存成新会话的默认（`session/selectModel`，和网页版一样）。「模型设置」里另有「默认模型」一组（会话、Bot），不要做成任由输入的文本框（`agent-default-model` 的 schema 是三个字符串，网页版本身不生成这个表单，「全部设置」里也不列它）。
+
 ## Bot：只用 DS Bot 的后端
 
 Bot 功能的后台是内置的 ds-bot 插件，版本锁定在 `engine/plugins/ios-host/pins.json`。
@@ -239,6 +255,7 @@ Fish Pocket 账号除了积分包，还卖自动续期订阅（`Models/FishPocke
 - **购买带 `appAccountToken`**（`/v1/me` 给的，按账号生成），服务端靠它认出还没兑换过的订阅属于谁。兑换和积分包走同一个接口，`Transaction.updates` 里的续期也照此兑换；服务端回 409 表示订阅属于别的账号，直接 finish，不再每次启动重试。
 - **已有订阅时不再列出订阅商品**，只显示当前档位、每月额度、下次续费或到期时间和「管理订阅」（系统的 `manageSubscriptionsSheet`），换档、取消都在 App Store 的页面里做。
 - **积分明细按类型显示**：`/v1/usage` 每天和月合计带 `breakdown`（对话、生图、语音识别、语音合成）时，多出「对话 · 语音 · 生图 积分」和张数、分钟、字数两行，只有对话的日子和老服务端照旧只显示 Token 那行。解析在 `Models/FishPocketBilling.swift`，`scripts/test-swift-units.sh` 会测。
+- **一键全部使用 Fish Pocket**（`Models/FishPocketEverywhere.swift`）：把新会话的默认模型（`agent-default-model`）、新 Bot 的默认模型（改回跟随会话）、语音输入、朗读和语音消息、语音通话的接入方式、生图一次改成 Fish Pocket。只改全局默认，会话和 Bot 自己选过的模型、声音不动；要用户点了、确认了才改，不在登录、购买后自动改，也不弹窗问。入口留在登录、购买会经过的页面上，登录后、还没全部切换时才出现：模型设置「Fish Pocket 账号」那一行下面；Fish Pocket 账号页余额下面（各处的登录最后都落在这一页）；积分用完时打开的购买页（`FishPocketPage(topUp:)`）在积分包下面，先买再切。以后新加能用 Fish Pocket 积分的功能，把它的全局默认也加进 `apply` 和 `applied`。
 - **本地试购买**：`app/StoreKit/FishPocket.storekit` 有积分包和 Go、Plus 两个占位订阅，Xcode 里选 `DshIOS StoreKit` scheme 运行就用它，不用沙盒账号。这样买到的交易不是 App Store 签的，服务端会拒（App 照常 finish），所以只用来看界面和流程；正式价格、商品以 App Store Connect 和服务端为准，占位价改了不用同步到这里。
 
 ## 生图：内置 dsh-image-gen
@@ -265,11 +282,12 @@ Bot 没有照片时显示的角色是 App 自己画的，形状和动作都写�
 
 会话和 Bot 一对一聊天里，输入框空着时右边的波形按钮发起通话（群聊、子智能体没有）。识别用火山流式识别 2.0，回答的声音用火山双向流式合成 2.0，和按住说话、语音消息共用同一种火山接入方式；声音不经过引擎。代码在 `app/DshIOS/Call`。
 
-- **两种接入方式，用户自己选，不自动切换**（设置里的「接入方式」，`VolcSpeech.route`）：自己的火山 API Key，声音直接在手机和火山之间走；或者 Fish Pocket 账号，连 Fish Pocket 服务器的语音中转（`/v1/speech/recognition`、`/v1/speech/synthesis`，带运行时密钥），由服务器换上自己的火山 Key 转发，按用量扣积分。火山只有长期有效的 API Key，没有给客户端用的临时凭证，所以只能中转。中转原样转发火山的帧，握手之后两种方式的协议完全一样，差别都在 `VolcCredential`（`Models/VolcSpeech.swift`）：握手地址和头、握手被拒（中转的 401、402、429、503）和中途关闭码（4402 余额用完）怎么说给用户。不要按登录状态或有没有 Key 替用户选，一条失败了也不换另一条重试。
+- **两种接入方式，用户自己选，不自动切换**（模型设置里语音几页的「接入方式」，语音输入和朗读页把它并进了服务的选项，`VolcSpeech.route`）：自己的火山 API Key，声音直接在手机和火山之间走；或者 Fish Pocket 账号，连 Fish Pocket 服务器的语音中转（`/v1/speech/recognition`、`/v1/speech/synthesis`，带运行时密钥），由服务器换上自己的火山 Key 转发，按用量扣积分。火山只有长期有效的 API Key，没有给客户端用的临时凭证，所以只能中转。中转原样转发火山的帧，握手之后两种方式的协议完全一样，差别都在 `VolcCredential`（`Models/VolcSpeech.swift`）：握手地址和头、握手被拒（中转的 401、402、429、503）和中途关闭码（4402 余额用完）怎么说给用户。不要按登录状态或有没有 Key 替用户选，一条失败了也不换另一条重试。
 - **音频走 Ogg Opus**（`Models/OggOpus.swift`，系统的 Opus 编解码，Ogg 封装自己写）：识别上行 16 kHz、约 24 kbps，首包 `"format": "ogg"`；合成下行要 `ogg_opus`（只有 48 kHz，码率 64 kbps），App 解码成 24 kHz PCM 再交给播放和回声消除，对外的 `.audio` 事件仍是 PCM。字节数只有 PCM 的十分之一到四分之一，中转服务器的带宽靠这个撑。每条连接一个编码器（重连后先发头页），合成的每个会话一个解码器。
 
 - **判断交给火山，不加规则**：一句话说没说完是火山识别的分句（`definite`），附和、打断也只看火山认出了什么字（单独一个「嗯」它不出字）。不加附和词表、打断词表，也不在 App 里跑判停模型；火山以后升级了直接受益。火山的判停只看静音时长，不懂语义，半句停久了会被切开，这是已知限制。
 - **一轮怎么走**（`VoiceCall`）：火山认定一句说完，就像输入框发消息一样发进对话；回答的文字一边流出来一边喂给合成（`SessionModel.callListener`），火山自己切句、边合成边返回；用户开口（火山认出了字）就停掉播放、取消合成和这一轮，新的话作为下一条消息。只念回答正文，工具调用和思考不念。
+- **AI 主动挂断**：模型先用文字道别，再跑 `end-call`（经本机能力 `call.end` 到 `VoiceCall.endAfterSpeaking`）：之后的文字不念，道别念完就挂（「对方已挂断」），道别时用户开口就接着聊。用法写在 `ios-call` 的通话提示里。
 - **告诉模型这是通话**：引擎插件 `engine/plugins/ios-call` 给通话中的会话每轮第一步加一条隐藏的提示（简短口语、不出 Markdown、别调 `speak`），和时间上下文一样是单独来源的消息，时间线不显示。App 每 30 秒续一次，90 秒没续就失效，App 崩了也不会让以后的回合以为还在通话。
 - **声音**（`CallAudio`）：一个音频引擎同时收音和放音，她说话时麦克风一直开着，回声由 App 自己的回声消除去掉（见下一条）。通话期间后台照常（`audio` 后台模式），`BackgroundKeeper` 的静音音频让开；朗读和按住说话在通话中不可用。
 - **开始时像打电话，之后和别的 App 混放**（`CallAudio.configureSession`）：先用不混放的会话激活，正在放的音乐、视频随之停下（不然它们进麦克风，回声消除只认得她自己的声音，会被识别成用户在说话），激活后再把会话改成 `.mixWithOthers`，这样通话中用户自己去别的 App 放视频、音乐，两边一起出声，不会把通话打断（#317）。挂断时 `notifyOthersOnDeactivation`，开头停下的音乐会接着放。通话中外放别的 App 的声音仍会进麦克风、可能打断她，这是用户自己选的，戴耳机就没事。电话、FaceTime、Siri、闹钟这类仍会打断：通话先暂停，提示「通话被系统暂停，结束后自动继续」；打断结束时系统给了 `shouldResume` 才重新接上音频，没给（用户转去放别的了）或接不上就照旧挂断。暂停期间「没人说话自动挂断」照常计时，暂停太久（比如接了个长电话）照样会挂。
@@ -291,9 +309,9 @@ Bot 没有照片时显示的角色是 App 自己画的，形状和动作都写�
 
 AI 可以像微信那样回一条语音：对话里是一个语音气泡，点了才念。引擎不出声音，插件 `engine/plugins/ios-voice-message` 只提供 `send_voice_message` 工具（参数是要念的文字，发完这一轮就结束）；App 把这个工具调用画成气泡（`VoiceMessageBubble`），点的时候合成、播放（`Models/VoiceMessages.swift`）。
 
-- **在哪能发由用户定，什么时候发由 AI 定**：设置 → 语音消息，会话和 Bot 聊天各一个开关，Bot 默认开、会话默认关（会话里多是干活）。下面那段「什么时候发」是给 AI 的规则，用户可以改，默认写的是闲聊时偶尔发、干活不发、用户要就发。App 连上引擎、开关或规则变了、Bot 列表变了、合成服务变了时，把这些发给插件，插件存在 `$DSH_IOS_DATA/voice-message.json`，引擎重启后照旧。不允许的地方工具根本不出现，模型看不到。
+- **在哪能发由用户定，什么时候发由 AI 定**：探索 → 模型设置 → 朗读和语音消息（和朗读同一页，在朗读的设置下面），会话和 Bot 聊天各一个开关，Bot 默认开、会话默认关（会话里多是干活）。下面那段「什么时候发」是给 AI 的规则，用户可以改，默认写的是闲聊时偶尔发、干活不发、用户要就发。App 连上引擎、开关或规则变了、Bot 列表变了、合成服务变了时，把这些发给插件，插件存在 `$DSH_IOS_DATA/voice-message.json`，引擎重启后照旧。不允许的地方工具根本不出现，模型看不到。
 - **永远不发的地方**：群聊（成员的话从 ds-bot 的群聊账本读，工具调用不在里面）、子智能体、语音通话中、IM 渠道（微信、Telegram 等）发来的消息开的那一轮（ds-bot 只往回转文字），以及没有可用合成服务时。
-- **合成只用一家**：火山接好了（自己的 Key，或选了用 Fish Pocket 账号接入并已登录）就用火山（和语音通话同一个声音），没有才用 DeepSeek（和朗读同一个声音）。一家失败就报错，不换另一家重念：同一个对话里声音突然变了很割裂。
+- **合成和朗读用同一家**：用户在「朗读和语音消息」页选的服务（`VoicePreferences.readingSource`，`SynthesisVoice.chosen` 直接取 `reading`），同一个 Bot 念回复和发语音是同一个声音。火山用通话的声音，接入方式（自己的 Key 或 Fish Pocket 账号）和通话共用；DeepSeek 用朗读的声音。选的那家没接好就算没有可用合成服务，不改用另一家；一家失败就报错，不换另一家重念：同一个对话里声音突然变了很割裂。
 - **声音跟着 Bot 和会话走**：用的是这个 Bot 或会话在「声音」页里单独选的通话声音（火山）或朗读声音（DeepSeek），没选才用全局的（`VoiceChoices`）。缓存按声音区分，改了声音会重新合成。
 - **边合成边播**：第一次点时一边合成一边播放，播完存成缓存里的 WAV，再点立刻播；秒数在合成完之前按字数估。试过「语音到达时先合成好再出气泡」，等得太久，用户不要。
 - **未读**：没播过的气泡旁边有红点。播过的记录存在 Application Support 的 `voice-messages-played.json`，不写 UserDefaults（写它会让整个界面重算）。
@@ -304,16 +322,17 @@ AI 可以像微信那样回一条语音：对话里是一个语音气泡，点�
 
 回复下面的「朗读」（会话、Bot、群聊里的每条发言，以及 Bot 的自动朗读）由 `ReadAloud`（`Models/DeepSeekSpeech.swift`）按顺序念，换到别的对话就停。
 
-- **用哪家由用户在「设置 → 朗读」里选**（`VoicePreferences.readingSource`），默认 DeepSeek，不按有没有火山的 Key 或登没登录替用户切换，一家失败也不换另一家重念。
+- **用哪家由用户在「探索 → 模型设置 → 朗读和语音消息」里选**（`VoicePreferences.readingSource`），语音消息也用它（见「语音消息」）。默认 DeepSeek，不按有没有火山的 Key 或登没登录替用户切换，一家失败也不换另一家重念。
 - **DeepSeek**：自己的两个声音，走引擎的 `/api/ios-speech/tts`，长回复按段切成几次请求。
 - **火山引擎**：豆包语音合成模型 2.0（`CallSynthesizer`，和通话、语音消息同一套），接入方式（自己的 Key 或 Fish Pocket 账号）和语音通话共用 `VolcSpeech.route`。声音就是通话的声音：设置页里列的是通话的音色，改了通话、语音消息跟着变；Bot 和会话单独选的声音也用「通话」那一栏（`SynthesisVoice.reading`），这时「声音」页把两栏合成「通话和朗读」。整段回复在一个合成会话里，一句一句喂进去。
-- 选了火山但接入方式没设置好时，点朗读直接提示去「设置 → 朗读」，不偷偷改用 DeepSeek。
+- 选了火山但接入方式没设置好时，点朗读直接提示去「朗读和语音消息」页，不偷偷改用 DeepSeek。
 
 ## 首页布局：系统的自适应 Tab
 
-iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是 `sidebarAdaptable`（`MainView.tabLayout`）：「会话 · Bot · 探索」三个 Tab，设置和 Mini Apps 都是探索页的一页，从页面最上面的「通用」「创作」两组进入（`SettingsView(pushed: true)`、`MiniAppsPage`），窄屏在底部，宽屏由系统放到顶部或换成侧边栏，Duo 展开时是右侧的竖条。宽窄切换（Duo 开合、iPad 拖窗口）不换布局，Tab 保持不变。iOS 17 的 iPhone 用同样三个 Tab，只是换成旧写法（`TabView` 加 `.tabItem`，`MainView.phoneTabLayout`），Tab 栏始终在底部，页面和行为与 iOS 18 起的一致。iOS 17 的 iPad 仍是旧布局：常驻侧边栏，窄窗口是抽屉（`DrawerView` 的 `sidebar` 样式，`MainView.split` / `drawerLayout`）；旧写法的 Tab 栏在 iPad 上也只能放底部，所以没改。iPhone Duo 只有 iOS 27，不涉及旧版本。
+iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是 `sidebarAdaptable`（`MainView.tabLayout`）：「会话 · Bot · 探索」三个 Tab，模型设置、设置和 Mini Apps 都是探索页的一页：模型设置和 Mini Apps 从页面最上面的「通用」「创作」两组进入（`ModelSettingsPage`、`MiniAppsPage`），设置从探索页右上角的齿轮进入（`SettingsView(pushed: true)`），窄屏在底部，宽屏由系统放到顶部或换成侧边栏，Duo 展开时是右侧的竖条。宽窄切换（Duo 开合、iPad 拖窗口）不换布局，Tab 保持不变。iOS 17 的 iPhone 用同样三个 Tab，只是换成旧写法（`TabView` 加 `.tabItem`，`MainView.phoneTabLayout`），Tab 栏始终在底部，页面和行为与 iOS 18 起的一致。iOS 17 的 iPad 仍是旧布局：常驻侧边栏，窄窗口是抽屉（`DrawerView` 的 `sidebar` 样式，`MainView.split` / `drawerLayout`）；旧写法的 Tab 栏在 iPad 上也只能放底部，所以没改。iPhone Duo 只有 iOS 27，不涉及旧版本。
 
 - **iPhone 只支持竖屏**（`app/project.yml` 的 `UISupportedInterfaceOrientations`，iPad 四个方向照旧）。大屏 iPhone 横屏时会话 Tab 是分栏，会话页旁边的工作台在 iOS 26 起用的是系统的 inspector；切到别的 Tab 再转回竖屏，后台那个 inspector 在系统的转屏动画里被重排，App 闪退（`UISplitViewController internal inconsistency: unexpected column dimension for resizing`，栈里没有我们的代码）。横屏用得少，所以直接不支持。Duo 展开时系统不理会方向锁，照样会转，走长一点的路径（开过工作台、切过 Bot Tab、回过主屏）再转屏同样闪退，所以 Duo 上完全不用 inspector，工作台在会话旁边自己占一栏（`WorkbenchBeside` 的 `inspector`，和 iOS 26 以前的 iPad 同一套）。iPad 转屏、拖窄窗口按同样的长路径实测不会触发。不要再把 iPhone 横屏打开，要开先解决这个闪退。
+- **从一条会话换到另一条，不要原地替换导航栈里的那一页。**会话 Tab 窄屏时，在会话里点「新会话」（或分叉、从通知打开别的会话），把 `sessionsPath` 从 `[旧会话]` 直接换成 `[新会话]`，真机上（iPhone 14 Pro Max、iOS 27.2.1）有时不重画，旧页面一直留在屏幕上，新页面要等别的操作触发刷新才出来，看起来像点了没反应；模拟器上没出现过。现在是先把新会话推到上面、显示出来后再把下面的旧会话去掉（`MainView.showInTabs`），返回仍回到列表。
 - **会话 Tab**：窄屏是列表，点开会话推入新页面；宽屏是列表和会话并排的分栏（`sessionsSplit`），没有选中时自动开一个空白会话，和旧分栏一样。这层分栏照旧分栏的规矩：列宽固定、从 27.1 起保留系统侧栏按钮（`systemSidebarButton`，否则 Duo 会卡死）、Duo 半开时避开折痕（`PastTheFold`）。
 - **新增一个全局入口**（像插件、连接器、操控手机、远程控制、网页版这类），要同时加到 `ExploreTabView` 和 `DrawerView` 侧边栏的那几行里：后者是 iOS 17 上 iPad 的入口，漏了 iOS 17 的 iPad 用户就找不到。
 - **文案和给模型的说明里写入口位置时**，写成「探索 → …（iOS 17 的 iPad 上在侧边栏）」。原生拒绝消息（`native/ios-native`）和 ios-environment skill 里用的是英文 "the app's Explore tab (in the sidebar on an iPad before iOS 18)"。

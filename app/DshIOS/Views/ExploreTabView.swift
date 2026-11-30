@@ -1,14 +1,14 @@
 import SwiftUI
 import WatchConnectivity
 
-/// The 探索 tab: 设置 first, then Mini Apps, then what the agent can be given beyond a
+/// The 探索 tab: 模型设置 first (设置 is the button at the top right), then Mini Apps, then what the agent can be given beyond a
 /// conversation of its own — plugins, connectors (with this device's capabilities), phone control,
 /// the computers of remote control — then Apple Watch, Shortcuts, the web version, sharing the
 /// app and (in Chinese, when the service turns it on) the shop, and last the rating, website, feedback and community links. On an iPad before iOS 18
 /// these are rows of the sidebar, Apple Watch, sharing and those links stay in 设置, and Mini
-/// Apps and 设置 are sheets.
+/// Apps, 模型设置 and 设置 are sheets.
 struct ExploreTabView: View {
-    enum Route: Hashable { case miniApps, plugins, connectors, phoneControl, remote, watch, shortcuts, share, settings }
+    enum Route: Hashable { case modelSettings, miniApps, plugins, connectors, phoneControl, remote, watch, shortcuts, share, settings }
 
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
@@ -16,7 +16,7 @@ struct ExploreTabView: View {
     @State private var phoneControl = PhoneControlService()
     @State private var watch = WatchPairing.current
     @State private var miniApps = MiniAppStore.shared
-    /// 设置 and the pages pushed from it wear the settings look, which a page takes from the stack
+    /// 设置, 模型设置 and the pages pushed from them wear the settings look, which a page takes from the stack
     /// it is in: put on just before 设置 is pushed, taken off once the stack is back at this page,
     /// which the look does not change. Never in the same update as a push: before iOS 26 the stack,
     /// shown again just after another tab, pushed 设置 a second time when its look changed with it.
@@ -26,10 +26,10 @@ struct ExploreTabView: View {
         NavigationStack(path: $path) {
             List {
                 Section {
-                    // A button, not a link: the look goes on first and 设置 is pushed after it
-                    // (`openSettings`), so the chevron is drawn here as a link's would be.
-                    Button(action: openSettings) {
-                        label(Text("设置"), .settings, Text("模型、连接方式、语音和外观")) {
+                    // A button, not a link: the look goes on first and the page is pushed after it
+                    // (`open`), so the chevron is drawn here as a link's would be.
+                    Button { open(.modelSettings) } label: {
+                        label(Text("模型设置"), .models, Text("账号、模型、语音、生图和访问模式")) {
                             Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                         }
                     }
@@ -93,8 +93,15 @@ struct ExploreTabView: View {
             .tabEdgesSoftened()
             .navigationTitle("探索")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { open(.settings) } label: { Image(systemName: "gearshape") }
+                        .accessibilityLabel("设置")
+                }
+            }
             .navigationDestination(for: Route.self) { route in
                 switch route {
+                case .modelSettings: ModelSettingsPage()
                 case .miniApps: MiniAppsPage()
                 case .plugins: PluginStoreView()
                 case .connectors: BotConnectorsPage().settingsStyle()
@@ -123,11 +130,11 @@ struct ExploreTabView: View {
         .inkTint()
     }
 
-    /// The look first, 设置 in the next update (`settingsLook`).
-    private func openSettings() {
+    /// The look first, 设置 or 模型设置 in the next update (`settingsLook`).
+    private func open(_ route: Route) {
         settingsLook = true
         // A second tap before it shows pushes nothing more.
-        DispatchQueue.main.async { if path.isEmpty { path.append(.settings) } }
+        DispatchQueue.main.async { if path.isEmpty { path.append(route) } }
     }
 
     /// Once signed in: computers online, offline, or the sign-in to renew. Before, the line under

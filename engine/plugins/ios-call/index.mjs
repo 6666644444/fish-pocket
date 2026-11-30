@@ -25,7 +25,11 @@ export const NOTE = 'The user is talking with you on a live voice call. Their wo
   + 'heard (code, a long list, a '
   + 'table), say so in a sentence and keep it out of the answer. Say briefly what you are about to '
   + 'do before a long piece of work, so the user is not left in silence. The user can cut in at any '
-  + 'time, which stops your answer where they started talking.';
+  + 'time, which stops your answer where they started talking.\n\n'
+  + 'Ending the call is your job. When the user says goodbye or asks you to hang up, finish any work '
+  + 'they asked for, then write a short spoken goodbye, and after it, in the same answer, call bash with '
+  + 'the command `end-call` (no arguments). Both are needed: a goodbye alone leaves the line open, and '
+  + '`end-call` alone hangs up without a word. The call ends once your goodbye has been heard.';
 
 /** Session id → the time its call lapses. */
 const calls = new Map();

@@ -162,9 +162,9 @@ enum DeepSeekSpeechError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noCredential: String(localized: "需要 DeepSeek API Key：请在「设置 → 模型」里填写，只登录 DeepSeek 账号不能用语音")
+        case .noCredential: String(localized: "需要 DeepSeek API Key：请在「探索 → 模型设置」里填写（iOS 17 的 iPad 上在侧边栏），只登录 DeepSeek 账号不能用语音")
         case .rejected: String(localized: "DeepSeek 没有接受当前的 API Key")
-        case .accountRefused: String(localized: "DeepSeek 语音暂不支持账号登录，请在「设置 → 模型」里填写 DeepSeek API Key")
+        case .accountRefused: String(localized: "DeepSeek 语音暂不支持账号登录，请在「探索 → 模型设置」里填写 DeepSeek API Key（iOS 17 的 iPad 上在侧边栏）")
         case .noBalance: String(localized: "DeepSeek 账户余额不足")
         case .busy: String(localized: "DeepSeek 语音服务繁忙，请稍后再试")
         case .tooLong: String(localized: "录音太长，DeepSeek 一次最多识别两分钟")
@@ -251,7 +251,11 @@ final class VoicePreferences {
     /// never switched for them by which key is saved.
     var readingSource: Source = UserDefaults.standard.string(forKey: VoicePreferences.readingSourceKey)
         .flatMap(Source.init(rawValue:)) ?? .deepseek {
-        didSet { UserDefaults.standard.set(readingSource.rawValue, forKey: Self.readingSourceKey) }
+        didSet {
+            UserDefaults.standard.set(readingSource.rawValue, forKey: Self.readingSourceKey)
+            // Voice messages are read the same way: whether they can be is the plugin's to know.
+            VoiceMessageSync.shared.sync()
+        }
     }
 
     /// The DeepSeek voice replies are read in.
@@ -271,7 +275,7 @@ final class VoicePreferences {
 
 // MARK: - Reading aloud
 
-/// Replies read aloud, one after another, by the service picked in 设置 → 朗读 (DeepSeek or
+/// Replies read aloud, one after another, by the service picked in 模型设置 → 朗读和语音消息 (DeepSeek or
 /// Volcengine). Reading belongs to the conversation on screen (`scope`): moving to another one
 /// stops it.
 @MainActor
@@ -386,7 +390,7 @@ final class ReadAloud {
             return
         }
         if case .volcengine(nil, _) = voice {
-            onError?(String(localized: "朗读还没设置好，请在「设置 → 朗读」里选择火山引擎的接入方式"))
+            onError?(String(localized: "朗读还没设置好，请在「探索 → 模型设置 → 朗读和语音消息」（iOS 17 的 iPad 上在侧边栏）里选择火山引擎的接入方式"))
             return
         }
         VoiceMessagePlayer.shared.stop()

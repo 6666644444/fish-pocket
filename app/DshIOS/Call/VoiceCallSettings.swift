@@ -2,7 +2,7 @@ import AVFoundation
 import Observation
 import SwiftUI
 
-/// 设置 → 语音通话: the voice the answers are spoken in, each one heard before picking it, and
+/// 探索 → 模型设置 → 语音通话: the voice the answers are spoken in, each one heard before picking it, and
 /// the Volcengine key with a check that recognition and synthesis 2.0 both work. Also the sheet the
 /// call button opens without a key; `onReady` then runs once the check passes.
 struct VoiceCallSettingsPage: View {
@@ -40,15 +40,52 @@ struct VoiceCallSettingsPage: View {
 
     private var voices: some View {
         Section {
-            ForEach(CallVoice.all) { item in
-                CallVoiceRow(voice: item, selected: voice == item) { voice = item }
+            CallVoiceLink(voice: $voice) {
+                Text("回答用这个声音念出来，是豆包语音合成模型 2.0 的音色。试听也按火山引擎的价格计费；通话中改了声音，下一通电话生效。")
             }
-        } header: {
-            Text("声音")
-        } footer: {
-            Text("回答用这个声音念出来，是豆包语音合成模型 2.0 的音色。试听也按火山引擎的价格计费；通话中改了声音，下一通电话生效。")
         }
         .groupedRow()
+    }
+}
+
+/// The row that opens the list of voices: the list is long, so it has a page of its own.
+struct CallVoiceLink<Footer: View>: View {
+    @Binding var voice: CallVoice
+    /// What the sample line says it is for.
+    var purpose: VoicePreview.Purpose = .call
+    @ViewBuilder let footer: () -> Footer
+
+    var body: some View {
+        NavigationLink {
+            CallVoiceListPage(voice: $voice, purpose: purpose, footer: footer)
+        } label: {
+            LabeledContent("声音") { Text(verbatim: voice.name) }
+        }
+    }
+}
+
+/// Every voice, each one heard before picking it.
+struct CallVoiceListPage<Footer: View>: View {
+    @Binding var voice: CallVoice
+    let purpose: VoicePreview.Purpose
+    @ViewBuilder let footer: () -> Footer
+    @State private var preview = VoicePreview.shared
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(CallVoice.all) { item in
+                    CallVoiceRow(voice: item, selected: voice == item, purpose: purpose) { voice = item }
+                }
+            } footer: {
+                footer()
+            }
+            .groupedRow()
+        }
+        .groupedList()
+        .navigationTitle("声音")
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear { preview.stop() }
     }
 }
 
@@ -135,11 +172,11 @@ struct VoicePickerPage: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     switch owner {
-                    case .bot: Text("朗读这个 Bot 的回复时用这里选的声音，群聊里它的发言也一样。跟随默认时，用「设置 → 朗读」里选的声音。")
-                    case .session: Text("朗读这个会话的回复时用这里选的声音。跟随默认时，用「设置 → 朗读」里选的声音。")
+                    case .bot: Text("朗读这个 Bot 的回复时用这里选的声音，群聊里它的发言也一样。跟随默认时，用「探索 → 模型设置 → 朗读和语音消息」（iOS 17 的 iPad 上在侧边栏）里选的声音。")
+                    case .session: Text("朗读这个会话的回复时用这里选的声音。跟随默认时，用「探索 → 模型设置 → 朗读和语音消息」（iOS 17 的 iPad 上在侧边栏）里选的声音。")
                     }
-                    // Voice messages are read by Volcengine when its key is saved, else by DeepSeek.
-                    if !speech.configured { Text("AI 发来的语音消息也用这里的声音。") }
+                    // Voice messages are read as replies are.
+                    Text("AI 发来的语音消息也用这里的声音。")
                 }
             }
             .groupedRow() }
@@ -155,8 +192,8 @@ struct VoicePickerPage: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     switch owner {
-                    case .bot: Text("和这个 Bot 通话时用这里选的声音。跟随默认时，用「设置 → 语音通话」里选的声音。")
-                    case .session: Text("在这个会话里通话时用这里选的声音。跟随默认时，用「设置 → 语音通话」里选的声音。")
+                    case .bot: Text("和这个 Bot 通话时用这里选的声音。跟随默认时，用「探索 → 模型设置 → 语音通话」（iOS 17 的 iPad 上在侧边栏）里选的声音。")
+                    case .session: Text("在这个会话里通话时用这里选的声音。跟随默认时，用「探索 → 模型设置 → 语音通话」（iOS 17 的 iPad 上在侧边栏）里选的声音。")
                     }
                     if readsWithVolcengine {
                         switch owner {
@@ -165,10 +202,10 @@ struct VoicePickerPage: View {
                         }
                     }
                     if speech.configured {
-                        Text("AI 发来的语音消息也用这里的声音。")
+                        if readsWithVolcengine { Text("AI 发来的语音消息也用这里的声音。") }
                         Text("试听按火山引擎的价格计费；通话中改了声音，下一通电话生效。")
                     } else {
-                        Text("试听和通话要先在「设置 → 语音通话」里填好火山引擎的 API Key。")
+                        Text("试听和通话要先在「探索 → 模型设置 → 语音通话」（iOS 17 的 iPad 上在侧边栏）里填好火山引擎的 API Key。")
                     }
                 }
             }

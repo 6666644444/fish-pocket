@@ -6,7 +6,7 @@ struct FishPocketPrivacyNote: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "lock.fill").font(.caption)
-            Text("登录信息只发给 Fish Pocket 服务器，用来识别账号和记录积分。对话、提示词和声音经服务器转给 DeepSeek 模型的服务商和火山引擎，服务器只记录用量，不保存内容。")
+            Text("登录信息只发给 Fish Pocket 服务器，用来识别账号和记录积分。对话、提示词和声音经服务器转给 DeepSeek 模型的服务商和火山引擎，你发出的消息文字还会送腾讯云做内容安全审核。按安全评估的规定，服务器保存你发出的消息文字、生图提示词和访问日志 6 个月；模型的回复、图片、文件和录音不保存。详见隐私政策。")
                 .font(.footnote)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -16,7 +16,7 @@ struct FishPocketPrivacyNote: View {
     }
 }
 
-/// 设置 → Fish Pocket 账号, and the sheet a conversation opens. One page on both sides of
+/// 探索 → 模型设置 → Fish Pocket 账号, and the sheet a conversation opens. One page on both sides of
 /// signing in: before, what credits are spent on and what they cost, with signing in at the
 /// bottom; after, the balance, the subscriptions and packs with one button that buys the chosen
 /// one, what credits are spent on, and the account. One balance pays for chat, images and speech.
@@ -76,6 +76,8 @@ struct FishPocketPage: View {
                         FishPocketBalance(balance: account.balance, depleted: topUp, sells: account.canPurchase)
                         if !topUp { recordsLink }
                     }
+                    // Bought credits and looking for where to use them: everything at once.
+                    if !topUp, !FishPocketEverywhere.applied(app) { FishPocketEverywhereCard() }
                     if let subscription = account.subscription, subscription.current {
                         subscriptionCard(subscription)
                     }
@@ -85,6 +87,9 @@ struct FishPocketPage: View {
                     } else {
                         FishPocketNoPurchaseNote()
                     }
+                    // Opened to buy more: the switch comes after what is for sale, there for
+                    // whoever has just bought and wants the credits used everywhere.
+                    if topUp, !FishPocketEverywhere.applied(app) { FishPocketEverywhereCard() }
                     FishPocketUses(rate: account.tokensPerCredit)
                     FishPocketRules(subscriptions: subscriptionsInPlay)
                     if !topUp { accountCard }

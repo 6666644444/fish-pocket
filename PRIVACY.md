@@ -1,6 +1,6 @@
 # 隐私政策 / Privacy Policy
 
-生效日期 / Effective: 2026-11-16
+生效日期 / Effective: 2026-12-01
 
 [中文](#中文) · [English](#english)
 
@@ -39,9 +39,15 @@ Fish Pocket 账号是可选功能，登录后可以用 App 内购买的额度调
 
 - **账号信息：** 用 Apple 登录时，Apple 提供的用户标识，以及你同意分享的姓名和邮箱；用手机号登录时，你的手机号和验证码。
 - **额度与购买：** 积分余额、App Store 的购买凭证，以及每次调用的模型名称、token 用量和扣除的积分；用语音时是录音时长、念出来的字数和扣除的积分；生图时是生成的张数、尺寸、参考图张数和扣除的积分。
-- **对话内容：** 选择「Fish Pocket 账号」里的模型时，你发送的内容经 Fish Pocket 服务器转发给提供 DeepSeek 模型的服务商（DeepSeek 官方或其模型的托管服务商），由该服务商按其隐私政策处理。Fish Pocket 服务器只读取用量用于计费，不保存对话内容。
-- **语音：** 在语音输入或语音通话的设置里选择用「Fish Pocket 账号」接入火山引擎时，按住说话和语音通话的录音、语音消息和通话里要念出来的文字，经 Fish Pocket 服务器转发给火山引擎的豆包语音服务，由火山引擎按其隐私政策处理。Fish Pocket 服务器只读取录音时长和字数用于计费，不保存录音和文字。
-- **生图：** 在生图设置里把「Fish Pocket 账号（Seedream）」设为默认使用时，生图的提示词和参考图经 Fish Pocket 服务器转发给火山方舟的 Seedream 模型，由火山引擎按其隐私政策处理；生成的图片由 App 直接从火山引擎下载，不经过 Fish Pocket 服务器。Fish Pocket 服务器只读取生成的张数和尺寸用于计费，不保存提示词和图片。
+- **对话内容：** 选择「Fish Pocket 账号」里的模型时，你发送的内容经 Fish Pocket 服务器转发给提供 DeepSeek 模型的服务商（DeepSeek 官方或其模型的托管服务商），由该服务商按其隐私政策处理。Fish Pocket 服务器会保存你每次新发出的那条消息的文字；一起发出的图片、音频和文件只记录数量，不保存内容。模型的回复、智能体为回答你而读取的文件和命令输出，服务器都不保存。
+- **语音：** 在语音输入或语音通话的设置里选择用「Fish Pocket 账号」接入火山引擎时，按住说话和语音通话的录音、语音消息和通话里要念出来的文字，经 Fish Pocket 服务器转发给火山引擎的豆包语音服务，由火山引擎按其隐私政策处理。Fish Pocket 服务器只读取录音时长和字数用于计费，不保存录音和文字；语音识别出的文字作为消息发出时，按上面「对话内容」保存。
+- **生图：** 在生图设置里把「Fish Pocket 账号（Seedream）」设为默认使用时，生图的提示词和参考图经 Fish Pocket 服务器转发给火山方舟的 Seedream 模型，由火山引擎按其隐私政策处理；生成的图片由 App 直接从火山引擎下载，不经过 Fish Pocket 服务器。Fish Pocket 服务器会保存提示词，并记录参考图的张数，不保存参考图和生成的图片。
+- **内容安全审核：** 你发出的消息文字会送到腾讯云的文本内容安全服务审核，由腾讯云按其隐私政策处理；同一会话里以前发过、还没审核过的消息也一样。图片、音频和文件不送审。审核不通过的消息不会发给模型：这一次你会收到无法处理的答复，之后它在这个会话里换成一句「已被移除」的提示再发给模型。每次送审的记录（含送审的文字和审核结果）保存 6 个月，到期后删除。为了不重复审核同一条消息，服务器还会按账号记下每条消息文字的摘要值（从摘要值还原不出原文）和审核结果，保存 6 个月，注销账号时删除。判为违规的消息还会记下原文，用来在之后发给模型的内容里把它去掉，保存期限相同。
+- **访问日志：** 登录、退出登录、注销账号、设备领取调用模型的凭证时，以及每次发消息、生图、使用语音时，Fish Pocket 服务器会记录账号、时间、操作类型、IP 地址和端口、设备型号和客户端标识。
+
+在中国大陆提供这类服务，要通过《具有舆论属性或社会动员能力的互联网信息服务安全评估规定》要求的安全评估，其中一项就是留存用户发布的信息和访问日志；《中华人民共和国网络安全法》也要求网络日志保存不少于 6 个月。为了符合这些规定，消息文字、提示词和访问日志保存 6 个月，到期后删除；保存期间不能修改，注销账号也不会提前删除。它们用于安全合规、处理违法和不良信息、配合有关部门依法调取。这些记录不会出售，除法律另有规定外，也不会提供给第三方。
+
+不想被保存或送审的话，可以不用 Fish Pocket 账号，改用你自己的 DeepSeek 账号、API Key 或其他模型服务商：那样消息直接发给服务商，不经过我们的服务器。
 
 登录凭证保存在本机的钥匙串里。你可以随时在「设置 → Fish Pocket 账号」退出登录，或注销账号；注销后账号无法恢复，剩余积分作废。
 
@@ -94,9 +100,15 @@ A Fish Pocket account is optional. Once signed in, you can use credits bought in
 
 - **Account details:** with Sign in with Apple, the user identifier Apple provides and the name and email you choose to share; with a phone number, your number and the verification code.
 - **Credits and purchases:** your credit balance, App Store purchase receipts, and for each request the model name, token usage and credits deducted; for voice, the length of the recording, the number of characters spoken and the credits deducted; for image generation, the number and size of the images made, the number of reference images and the credits deducted.
-- **Conversations:** when you pick a model under "Fish Pocket credits", what you send is forwarded through the Fish Pocket servers to the provider serving the DeepSeek models (DeepSeek itself or a provider hosting its models) and handled under that provider's privacy policy. The Fish Pocket servers read usage for billing only and do not store conversation content.
-- **Voice:** when you choose to reach Volcengine with your Fish Pocket account in the voice input or voice call settings, the recordings of hold-to-talk and voice calls, and the text of voice messages and of call replies to be spoken, are forwarded through the Fish Pocket servers to Volcengine's Doubao speech service and handled under Volcengine's privacy policy. The Fish Pocket servers read the length of the recordings and the number of characters for billing only and do not store recordings or text.
-- **Image generation:** when you set "Fish Pocket Account (Seedream)" as the default in the image generation settings, your prompts and reference images are forwarded through the Fish Pocket servers to Volcengine Ark's Seedream model and handled under Volcengine's privacy policy; the images it makes are downloaded by the app directly from Volcengine, not through the Fish Pocket servers. The Fish Pocket servers read the number and size of the images made for billing only and do not store prompts or images.
+- **Conversations:** when you pick a model under "Fish Pocket credits", what you send is forwarded through the Fish Pocket servers to the provider serving the DeepSeek models (DeepSeek itself or a provider hosting its models) and handled under that provider's privacy policy. The Fish Pocket servers keep the text of each new message you send; of images, audio and files sent along, they record only how many there were, not their content. They do not keep the model's replies, or the files and command output the agent reads to answer you.
+- **Voice:** when you choose to reach Volcengine with your Fish Pocket account in the voice input or voice call settings, the recordings of hold-to-talk and voice calls, and the text of voice messages and of call replies to be spoken, are forwarded through the Fish Pocket servers to Volcengine's Doubao speech service and handled under Volcengine's privacy policy. The Fish Pocket servers read the length of the recordings and the number of characters for billing only and do not keep recordings or text; text recognized from speech and sent as a message is kept as described under Conversations.
+- **Image generation:** when you set "Fish Pocket Account (Seedream)" as the default in the image generation settings, your prompts and reference images are forwarded through the Fish Pocket servers to Volcengine Ark's Seedream model and handled under Volcengine's privacy policy; the images it makes are downloaded by the app directly from Volcengine, not through the Fish Pocket servers. The Fish Pocket servers keep your prompts and record how many reference images there were; they do not keep the reference images or the images made.
+- **Content safety review:** the text of the messages you send is sent to Tencent Cloud's text content safety service for review, and handled under Tencent Cloud's privacy policy; so are earlier messages in the same conversation that have not been reviewed yet. Images, audio and files are not sent for review. A message that fails the review is not sent to the model: that time you get a reply saying it can't be processed, and from then on it is replaced in that conversation by a note saying it was removed. A record of each review (including the text reviewed and the result) is kept for six months and then deleted. So that the same message is not reviewed twice, the servers also keep, per account, a digest of each message's text (the text cannot be recovered from it) and its result, for six months; it is deleted when you delete your account. For a message judged violating the text itself is kept too, to remove it from what is later sent to the model, for the same period.
+- **Access logs:** when you sign in, sign out, delete your account or a device receives its key for model calls, and each time you send a message, generate a picture or use voice, the Fish Pocket servers record the account, the time, the kind of operation, the IP address and port, the device model and the client identifier.
+
+To offer this kind of service in mainland China, we have to pass the security assessment required by the Provisions on the Security Assessment of Internet Information Services with Public Opinion Attributes or Social Mobilization Capability, and one of its requirements is keeping the information users publish and access logs; the Cybersecurity Law of the People's Republic of China also requires network logs to be kept for at least six months. To comply, message text, prompts and access logs are kept for six months and deleted after that. They cannot be changed in the meantime, and deleting your account does not delete them early. They are used for security compliance, for handling illegal and harmful content, and for lawful requests from the authorities. They are not sold, and are not shared with third parties except where the law requires.
+
+If you would rather they were not kept or reviewed, use your own DeepSeek account, an API key or another model provider instead of Fish Pocket credits: your messages then go straight to that provider, not through our servers.
 
 Sign-in tokens are kept in this device's Keychain. You can sign out or delete your account at any time in Settings → Fish Pocket credits; a deleted account cannot be restored and its remaining credits are forfeited.
 

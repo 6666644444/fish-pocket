@@ -24,6 +24,8 @@ struct SignInChoice: View {
     let title: LocalizedStringKey
     let detail: LocalizedStringKey
     var busy = false
+    /// The way in we offer first (Fish Pocket): drawn in ink, the others on grey.
+    var prominent = false
     let action: () -> Void
 
     var body: some View {
@@ -32,13 +34,13 @@ struct SignInChoice: View {
                 Image(systemName: icon)
                     .font(.system(size: 18, weight: .semibold))
                     .frame(width: 40, height: 40)
-                    .foregroundStyle(Palette.onInk)
-                    .background(Palette.ink, in: Circle())
+                    .foregroundStyle(prominent ? Palette.ink : Palette.onInk)
+                    .background(prominent ? Palette.onInk : Palette.ink, in: Circle())
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.headline)
                     Text(detail)
                         .font(.subheadline)
-                        .foregroundStyle(Palette.secondary)
+                        .foregroundStyle(prominent ? Palette.onInk.opacity(0.75) : Palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -48,10 +50,10 @@ struct SignInChoice: View {
                 }
                 .frame(height: 40)
             }
-            .foregroundStyle(Palette.ink)
+            .foregroundStyle(prominent ? Palette.onInk : Palette.ink)
             .multilineTextAlignment(.leading)
             .padding(16)
-            .background(Palette.control, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .background(prominent ? Palette.ink : Palette.control, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
         .buttonStyle(PressableCardStyle())
@@ -182,7 +184,8 @@ struct SignInSheet: View {
                 SignInChoice(
                     icon: "sparkles",
                     title: "Fish Pocket 账号",
-                    detail: "在 App 内购买额度，按用量扣费。"
+                    detail: "在 App 内购买额度，按用量扣费。",
+                    prominent: true
                 ) { dismiss(); useFishPocket() }
             }
             SignInChoice(
@@ -271,9 +274,9 @@ struct SignInSheet: View {
     }
 }
 
-/// 设置 → 账号与余额 (`settings.section#account`): identity, wallet balances,
+/// 探索 → 模型设置 → DeepSeek 账号 (`settings.section#account`): identity, wallet balances,
 /// usage and top-up, with the API Key alternative and sign-out below.
-/// The DeepSeek API key as a way in of its own (设置 › 连接方式): set, replaced or cleared in an alert.
+/// The DeepSeek API key as a way in of its own (模型设置 › 连接方式): set, replaced or cleared in an alert.
 struct DeepSeekKeyRow: View {
     @Environment(AppModel.self) private var app
     @State private var keySet = false
