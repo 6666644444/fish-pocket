@@ -39,8 +39,15 @@ struct RoomRelayView: View {
         let speaking = (book?["speaking"].array ?? live?["speaking"].array ?? []).compactMap { $0.string.flatMap(team.bot) }
         let working = book.map { $0["active"].bool == true } ?? (running && !relay.settled)
         // A round nobody spoke in (a notice the group took in) draws nothing, as an older empty one.
+        let roomId = timeline?.sessionId
+        let refused = roomId.map { id in replies.contains { $0["kind"].isNull && team.refusedLine($0, roomId: id) } } ?? false
         if !team.rowsEmpty(relay) {
             rows(replies, speaking: speaking, working: working, animated: live != nil || working)
+                // The refusals are in the members' own Sessions: read them as the round's lines change.
+                .task(id: replies.count) {
+                    if let roomId, !replies.isEmpty { await team.loadModerationMarks(roomId: roomId) }
+                }
+                .onChange(of: refused, initial: true) { if refused { team.markModerated(relay: relay.call.id) } }
                 // A closed round's rows do not change. The open one is read again on every team
                 // revision, and every second while its members work.
                 .task(id: relay.range == nil ? nil : team.team["revision"].double) {
@@ -60,6 +67,9 @@ struct RoomRelayView: View {
                 let reply = block.reply
                 let bot = reply["botId"].string.flatMap(team.bot)
                 switch reply["kind"].string {
+                case nil where timeline.map { team.refusedLine(reply, roomId: $0.sessionId) } == true:
+                    // The member's answer was the Fish Pocket service's refusal of the user's message.
+                    ModeratedNotice(name: bot?.name ?? reply["name"].string ?? "?")
                 case nil:
                     RoomMessage(bot: bot, name: bot?.name ?? reply["name"].string ?? "?", texts: block.texts,
                                 reactionKey: timeline.map { BotReactions.key(session: $0.sessionId, call: relay.call.id, index: block.id) })

@@ -1101,6 +1101,7 @@ private struct TimelineFollow: View {
 /// redraw `ConversationView`, do not re-diff every row.
 private struct TimelineList: View {
     let model: SessionModel
+    @Environment(AppModel.self) private var app
     @Environment(\.botTimeline) private var bot
     @Environment(\.botComposer) private var botChat
 
@@ -1115,6 +1116,8 @@ private struct TimelineList: View {
         // A turn that has ended is not it: right after a send the session already runs while the new
         // message is still on its way, and the last reply would open up as if it were being written.
         let activeTurn: String? = if model.running, case .assistant(_, _, _, nil)? = items.last { items.last?.id } else { nil }
+        // In a group, the user's message whose round a member refused is hidden (`FishPocketModeration`).
+        let refusedInRoom = bot?.room == true ? Self.refusedMessages(in: items, relays: app.botTeam.moderatedRelays) : []
         // Not lazy: a lazy stack estimates the heights of rows it has not laid out, and when a long
         // timeline grows the estimate leaves the bottom-anchored viewport past the real end (a blank page
         // after sending). The snapshot holds only the recent history and rows skip unchanged redraws.
@@ -1130,6 +1133,8 @@ private struct TimelineList: View {
                 } else if bot?.room == true, case .trigger(let trigger) = item, trigger.post {
                     // A Bot's post into the group: a message of the group, unless its round shows it already.
                     if !trigger.postShown { RoomPostView(trigger: trigger).id(item.id) }
+                } else if refusedInRoom.contains(item.id) {
+                    ModeratedNotice().id(row.id)
                 } else if item.id == activeTurn, case .assistant(let turn, let blocks, let started, _) = item {
                     ActiveTurn(model: model, turn: turn, blocks: blocks, startedAt: started)
                 } else {
@@ -1174,6 +1179,18 @@ private struct TimelineList: View {
         .padding(.top, 20)
         .padding(.bottom, 12)
         .readableWidth()
+    }
+
+    /// The user's messages in a group whose round has a refused line.
+    private static func refusedMessages(in items: [TimelineItem], relays: Set<String>) -> Set<String> {
+        guard !relays.isEmpty else { return [] }
+        var hidden: Set<String> = []
+        for (index, item) in items.enumerated() where index + 1 < items.count {
+            guard case .user = item, case .assistant(_, let blocks, _, _) = items[index + 1],
+                  let relay = RoomRelay(blocks: blocks), relays.contains(relay.call.id) else { continue }
+            hidden.insert(item.id)
+        }
+        return hidden
     }
 
     private struct Row: Identifiable {
@@ -1301,6 +1318,8 @@ private struct TimelineRow: View, Equatable {
             CompactionNotice(card: card)
         case .retry(let retry):
             RetryNotice(retry: retry)
+        case .moderated:
+            ModeratedNotice()
         }
     }
 }

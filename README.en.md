@@ -230,7 +230,7 @@ Fish Pocket is on the App Store. If you want new versions first, the TestFlight 
 
 Not to us unless you sign in to a Fish Pocket account. Sessions and workspaces stay on your device, and model requests go straight to the provider you choose. See the [privacy policy](PRIVACY.md).
 
-When you chat on Fish Pocket credits, requests pass through the Fish Pocket servers to the provider of the DeepSeek models; to comply with the government's security assessment rules, the servers have to keep the text of the messages you send and access logs for six months, but not the model's replies; see the [privacy policy](PRIVACY.md).
+When you chat on Fish Pocket credits, requests pass through the Fish Pocket servers to the provider of the DeepSeek models; to comply with the government's security assessment rules, the servers have to keep the text of the messages you send and access logs for six months, but not the model's replies, and the message text is also sent to Tencent Cloud for a content safety review; see the [privacy policy](PRIVACY.md).
 
 Remote control is the exception, and only once you sign in to it: sessions on your computers travel through an Agents Anywhere server (its cloud service or one you host). Sessions on the device are not affected. For connecting a computer or a cloud server, see the [remote control guide](docs/remote-control.md) (in Chinese).
 
