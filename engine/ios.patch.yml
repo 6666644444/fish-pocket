@@ -34,6 +34,11 @@
 # this build can reach the official collector.
 - id: session-telemetry-otel
   disabled: true
+# Adds the names and versions of the loaded plugin packages to every DeepSeek
+# request (`dsh_plugin_packages`), for the official API's diagnostics. The model
+# never sees it and nothing else reads it; without it the field is left out.
+- id: plugin-package-inventory-deepseek
+  disabled: true
 
 # Tells the model the user is in the DSH Web GUI at a 127.0.0.1 URL and how to
 # rebuild it from a source checkout (`pnpm run dev:web`). Here the user is in
