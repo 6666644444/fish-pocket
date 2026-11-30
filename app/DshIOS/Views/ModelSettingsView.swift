@@ -3,8 +3,9 @@ import SwiftUI
 /// 模型设置: the ways to reach a model and what is done with them, out of 设置 into a page of its
 /// own on the 探索 tab (a row of the sidebar on an iPad before iOS 18, opening as a sheet).
 /// The ways each on its own: Fish Pocket credits (when this build has the service), the DeepSeek
-/// account, an API key. Then 模型 (the default model and every provider), the voice pages (语音输入,
-/// 朗读和语音消息, 语音通话), 生图 (dsh-image-gen) and the access mode new sessions start with.
+/// account, an API key. Then the models new sessions and new Bots start on, 模型 (every provider),
+/// the voice pages (语音输入, 朗读和语音消息, 语音通话), 生图 (dsh-image-gen) and the access mode new
+/// sessions start with.
 struct ModelSettingsPage: View {
     @Environment(AppModel.self) private var app
     @State private var defaultModel: String?
@@ -33,8 +34,30 @@ struct ModelSettingsPage: View {
                 Text("几种方式相互独立，配置任意一种就能开始对话。")
             }
 
+            // Not on the web, which only remembers the last pick: one place to see and set both.
+            if mirror.serves(FishPocketEverywhere.modelNamespace) || app.botTeam.status == .ready {
+                Section {
+                    if mirror.serves(FishPocketEverywhere.modelNamespace) {
+                        NavigationLink { DefaultModelPage() } label: {
+                            LabeledContent { Text(defaultModel ?? "").lineLimit(1) } label: { Label { Text("会话") } icon: { Image("fp.message") } }
+                        }
+                    }
+                    if app.botTeam.status == .ready {
+                        NavigationLink { DefaultBotModelPage() } label: {
+                            LabeledContent {
+                                Text(app.botTeam.prefs["defaultBotModel"].string.flatMap(app.botTeam.modelName) ?? String(localized: "跟随会话")).lineLimit(1)
+                            } label: { Label { Text(verbatim: "Bot") } icon: { Image("fp.bot") } }
+                        }
+                    }
+                } header: {
+                    Text("默认模型")
+                } footer: {
+                    Text("新建会话和 Bot 时用的模型。在会话里换了模型，会话的默认也会跟着变；已有的会话和 Bot 不受影响。")
+                }
+            }
+
             Section {
-                NavigationLink { ModelProvidersPage() } label: { row("模型", "cpu", defaultModel ?? "") }
+                NavigationLink { ModelProvidersPage() } label: { row("模型", "cpu") }
                 NavigationLink { VoiceInputSettingsPage() } label: {
                     row("语音输入", "mic", VoicePreferences.shared.source == .volcengine && !VolcSpeech.shared.configured ? String(localized: "未设置") : VoiceService.current(VoicePreferences.shared.source).title)
                 }
@@ -65,6 +88,8 @@ struct ModelSettingsPage: View {
         .followSettings()
         .task { await app.account.refresh() }
         .task(id: app.settingsRevision) { await loadDefaultModel() }
+        // The Bot row's value and its page read the team's preferences and model list.
+        .task { if app.botTeam.status == .ready { await app.botTeam.refreshState() } }
         .task(id: app.revision("permission-presets/catalog-changed")) { await loadPermissions() }
     }
 
@@ -152,5 +177,16 @@ struct ModelSettingsPage: View {
             Haptics.error()
             app.showToast(describeFailure(error), duration: 5)
         }
+    }
+}
+
+/// 模型设置 → 默认模型 → 会话: the line list, writing the default new sessions start on.
+private struct DefaultModelPage: View {
+    @Environment(AppModel.self) private var app
+    @State private var context = ComposerContext()
+
+    var body: some View {
+        ModelSearchList(target: .newSessions, context: context)
+            .task { await context.loadCatalog(client: app.client) }
     }
 }

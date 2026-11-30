@@ -228,6 +228,14 @@ App 的链接前缀是 `fishpocket://`（`DSH_URL_SCHEME`）。早先用的 `dsh
 - **并排装的测试包把 `DSH_LEGACY_URL_SCHEME` 设成空**，否则它也注册 `dsh`，会抢走正式包的旧链接。空值时 `CFBundleURLSchemes` 里留下一个空字符串，系统不当成前缀，`DshLink` 也会跳过它。
 - 官网 `/add-to-home/` 页面按 `scheme=` 跳回 App，它对前缀的校验要同时认 `fishpocket`、`dsh` 和测试包的前缀。
 
+## 模型选择
+
+新会话顶栏的模型名（`ModelPicker`）点开是一个 Sheet（`ModelSearchList`，「＋」面板的「模型」页和「模型设置 → 默认模型 → 会话」也用它）：搜索框，下面每种连接方式一张卡片，Fish Pocket 排第一。用户反复改过，下面这些是定下来的，别改回去：
+
+- **选模型和选推理档位是一步**：点有档位的模型，档位以胶囊排在这一行下面，点档位就一起选好并关掉；当前模型的档位默认展开。试过把档位做成顶栏旁边单独的胶囊、做成标题菜单里和「模型」并列的一行，用户都不要。
+- **卡片朴素**：只有连接方式的名字和模型行，不放图标、按连接方式筛选的胶囊、「添加连接方式」入口。Fish Pocket 和别的卡片结构一样，没登录时卡里是一行普通黑字的「登录 Fish Pocket ›」，不加描边、大按钮、红字；唯一的强调色是选中它的模型时的对勾。
+- **默认模型**：在会话里换模型，引擎会顺手存成新会话的默认（`session/selectModel`，和网页版一样）。「模型设置」里另有「默认模型」一组（会话、Bot），不要做成任由输入的文本框（`agent-default-model` 的 schema 是三个字符串，网页版本身不生成这个表单，「全部设置」里也不列它）。
+
 ## Bot：只用 DS Bot 的后端
 
 Bot 功能的后台是内置的 ds-bot 插件，版本锁定在 `engine/plugins/ios-host/pins.json`。
@@ -247,7 +255,7 @@ Fish Pocket 账号除了积分包，还卖自动续期订阅（`Models/FishPocke
 - **购买带 `appAccountToken`**（`/v1/me` 给的，按账号生成），服务端靠它认出还没兑换过的订阅属于谁。兑换和积分包走同一个接口，`Transaction.updates` 里的续期也照此兑换；服务端回 409 表示订阅属于别的账号，直接 finish，不再每次启动重试。
 - **已有订阅时不再列出订阅商品**，只显示当前档位、每月额度、下次续费或到期时间和「管理订阅」（系统的 `manageSubscriptionsSheet`），换档、取消都在 App Store 的页面里做。
 - **积分明细按类型显示**：`/v1/usage` 每天和月合计带 `breakdown`（对话、生图、语音识别、语音合成）时，多出「对话 · 语音 · 生图 积分」和张数、分钟、字数两行，只有对话的日子和老服务端照旧只显示 Token 那行。解析在 `Models/FishPocketBilling.swift`，`scripts/test-swift-units.sh` 会测。
-- **一键全部使用 Fish Pocket**（`Models/FishPocketEverywhere.swift`，入口在模型设置「Fish Pocket 账号」那一行下面（登录后、还没全部切换时才出现）和 Fish Pocket 账号页余额下面）：把新会话的默认模型（`agent-default-model`）、新 Bot 的默认模型（改回跟随 DSH）、语音输入、朗读和语音消息、语音通话的接入方式、生图一次改成 Fish Pocket。只改全局默认，会话和 Bot 自己选过的模型、声音不动；要用户点了、确认了才改，不在登录、购买后自动改。以后新加能用 Fish Pocket 积分的功能，把它的全局默认也加进 `apply` 和 `applied`。
+- **一键全部使用 Fish Pocket**（`Models/FishPocketEverywhere.swift`）：把新会话的默认模型（`agent-default-model`）、新 Bot 的默认模型（改回跟随会话）、语音输入、朗读和语音消息、语音通话的接入方式、生图一次改成 Fish Pocket。只改全局默认，会话和 Bot 自己选过的模型、声音不动；要用户点了、确认了才改，不在登录、购买后自动改，也不弹窗问。入口留在登录、购买会经过的页面上，登录后、还没全部切换时才出现：模型设置「Fish Pocket 账号」那一行下面；Fish Pocket 账号页余额下面（各处的登录最后都落在这一页）；积分用完时打开的购买页（`FishPocketPage(topUp:)`）在积分包下面，先买再切。以后新加能用 Fish Pocket 积分的功能，把它的全局默认也加进 `apply` 和 `applied`。
 - **本地试购买**：`app/StoreKit/FishPocket.storekit` 有积分包和 Go、Plus 两个占位订阅，Xcode 里选 `DshIOS StoreKit` scheme 运行就用它，不用沙盒账号。这样买到的交易不是 App Store 签的，服务端会拒（App 照常 finish），所以只用来看界面和流程；正式价格、商品以 App Store Connect 和服务端为准，占位价改了不用同步到这里。
 
 ## 生图：内置 dsh-image-gen

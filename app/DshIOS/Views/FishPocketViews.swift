@@ -87,6 +87,9 @@ struct FishPocketPage: View {
                     } else {
                         FishPocketNoPurchaseNote()
                     }
+                    // Opened to buy more: the switch comes after what is for sale, there for
+                    // whoever has just bought and wants the credits used everywhere.
+                    if topUp, !FishPocketEverywhere.applied(app) { FishPocketEverywhereCard() }
                     FishPocketUses(rate: account.tokensPerCredit)
                     FishPocketRules(subscriptions: subscriptionsInPlay)
                     if !topUp { accountCard }
