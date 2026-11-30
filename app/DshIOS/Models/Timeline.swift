@@ -126,6 +126,9 @@ enum TimelineItem: Identifiable, Hashable {
     case command(CommandRun)
     case compaction(CompactionCard)
     case retry(RetryState)
+    /// The user's message the Fish Pocket service refused under its content safety review: neither
+    /// it nor the refusal is shown, only that it was hidden.
+    case moderated(seq: Int)
 
     var id: String {
         switch self {
@@ -141,6 +144,7 @@ enum TimelineItem: Identifiable, Hashable {
         case .command(let command): return "c\(command.id)"
         case .compaction(let card): return "k\(card.seq)"
         case .retry(let retry): return "r\(retry.id)"
+        case .moderated(let seq): return "u\(seq)"
         }
     }
 }
@@ -619,6 +623,9 @@ struct TimelineBuilder {
     private var lastTodos: [TodoItem]?
     /// Summaries by compaction, until its end adds the card.
     private var compactions: [String: (items: Int?, tokens: Int?, summary: String?)] = [:]
+    /// What the user sent in the turns the Fish Pocket service refused: sent again, it stays hidden
+    /// too (the service then only takes it out for the model, it does not refuse a second time).
+    private var moderatedTexts: Set<String> = []
     /// `/compact` runs replaced by their compaction card; their `command/done` adds nothing.
     private var replacedCommands: Set<String> = []
     private var commandOutcomes: [String: String] = [:]
@@ -741,6 +748,10 @@ struct TimelineBuilder {
         }
         // Taken from the next-step inbox: it joined a running turn.
         if let turn = currentTurn, let id, nextStepInbox.claimed.contains(id) { turnInfo[turn, default: TurnInfo()].steered = true }
+        if !text.isEmpty, moderatedTexts.contains(text) {
+            items.append(.moderated(seq: seq))
+            return true
+        }
         let attachments = content.filter { $0["type"].string != "text" }.map(Attachment.init(block:))
         items.append(.user(seq: seq, text: text, attachments: attachments, requestId: source["rpcId"].string))
         return true
@@ -797,6 +808,7 @@ struct TimelineBuilder {
 
     private mutating func applyAssistantMessage(_ data: JSON, seq: Int, time: Date) -> Bool {
         let turn = data["turn"].int ?? currentTurn ?? 0
+        if FishPocketModeration.refused(data["message"]) { return hideRefusedTurn() }
         var blocks: [AssistantBlock] = []
         var texts: [String] = []
         for (index, part) in data["message"]["content"].array.enumerated() {
@@ -855,6 +867,27 @@ struct TimelineBuilder {
             if case .tool(let call) = block { toolIndex[call.id] = (items.count - 1, offset + index) }
         }
         return true
+    }
+
+    /// The Fish Pocket service refused this turn: the user's messages that started it are hidden, and
+    /// the refusal itself is not shown (the hidden line says it all).
+    private mutating func hideRefusedTurn() -> Bool {
+        var index = items.count - 1
+        var changed = false
+        while index >= 0 {
+            switch items[index] {
+            case .user(let seq, let text, _, _):
+                if !text.isEmpty { moderatedTexts.insert(text) }
+                items[index] = .moderated(seq: seq)
+                changed = true
+            case .moderated:
+                break
+            default:
+                return changed
+            }
+            index -= 1
+        }
+        return changed
     }
 
     private mutating func applyToolResult(_ data: JSON) -> Bool {

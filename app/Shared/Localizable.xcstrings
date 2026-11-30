@@ -1524,6 +1524,40 @@
         }
       }
     },
+    "%@没有回复：内容未通过安全审核" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ didn't reply: the content didn't pass the safety review"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ no respondió: el contenido no superó la revisión de seguridad"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ は返信しませんでした：内容が安全審査を通りませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: 내용이 안전 심사를 통과하지 못해 답하지 않았어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@沒有回覆：內容未通過安全審核"
+          }
+        }
+      }
+    },
     "%@没有回答，也没有点名别人。用 @名字 直接叫某个成员" : {
       "localizations" : {
         "en" : {
@@ -7330,6 +7364,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的 Fish Pocket 來自 TestFlight，這一頁是給 App Store 使用者的。"
+          }
+        }
+      }
+    },
+    "你的消息未通过内容安全审核，已隐藏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your message didn't pass the content safety review and is hidden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu mensaje no superó la revisión de seguridad de contenido y está oculto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このメッセージは内容の安全審査を通らなかったため、非表示にしました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메시지가 콘텐츠 안전 심사를 통과하지 못해 숨겼어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的訊息未通過內容安全審核，已隱藏"
           }
         }
       }
@@ -15905,6 +15973,7 @@
       }
     },
     "登录信息只发给 Fish Pocket 服务器，用来识别账号和记录积分。对话、提示词和声音经服务器转给 DeepSeek 模型的服务商和火山引擎，服务器只记录用量，不保存内容。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -62275,6 +62344,40 @@
         }
       }
     },
+    "提示词和参考图经 Fish Pocket 的服务器转给火山方舟。按安全评估的规定，服务器保存提示词 6 个月，参考图不保存。生成的图都带「AI生成」水印，用 Fish Pocket 账号时不能关闭。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prompts and reference images go to Volcengine Ark through Fish Pocket's server. As China's security assessment rules require, the server keeps prompts for six months; reference images are not kept. Every image carries an “AI-generated” watermark, which can't be turned off with a Fish Pocket account."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las indicaciones y las imágenes de referencia llegan a Volcengine Ark a través del servidor de Fish Pocket. Según exigen las normas chinas de evaluación de seguridad, el servidor guarda las indicaciones durante seis meses; las imágenes de referencia no se guardan. Todas las imágenes llevan una marca de agua de «generado por IA», que no se puede desactivar con una cuenta de Fish Pocket."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プロンプトと参照画像は Fish Pocket のサーバーを経由して Volcengine Ark に送られます。中国の安全評価の規定に従い、サーバーはプロンプトを 6 か月間保存します。参照画像は保存しません。生成した画像にはすべて「AI 生成」の透かしが入り、Fish Pocket アカウントでは外せません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프롬프트와 참고 이미지는 Fish Pocket 서버를 거쳐 Volcengine Ark로 전송돼요. 중국의 안전 평가 규정에 따라 서버는 프롬프트를 6개월 동안 보관하고, 참고 이미지는 저장하지 않아요. 생성된 이미지에는 모두 'AI 생성' 워터마크가 들어가며, Fish Pocket 계정으로는 끌 수 없어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提示詞和參考圖經 Fish Pocket 的伺服器轉給火山方舟。依安全評估的規定，伺服器會保存提示詞 6 個月，參考圖不保存。生成的圖都帶「AI生成」浮水印，用 Fish Pocket 帳號時無法關閉。"
+          }
+        }
+      }
+    },
     "提醒事项" : {
       "localizations" : {
         "en" : {
@@ -72736,6 +72839,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未選擇"
+          }
+        }
+      }
+    },
+    "未通过内容审核的对话" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conversation that didn't pass content review"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conversación que no superó la revisión de contenido"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容審査を通らなかった会話"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "콘텐츠 심사를 통과하지 못한 대화"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未通過內容審核的對話"
           }
         }
       }
@@ -120553,6 +120690,40 @@
         }
       }
     },
+    "登录信息只发给 Fish Pocket 服务器，用来识别账号和记录积分。对话、提示词和声音经服务器转给 DeepSeek 模型的服务商和火山引擎，你发出的消息文字还会送腾讯云做内容安全审核。按安全评估的规定，服务器保存你发出的消息文字、生图提示词和访问日志 6 个月；模型的回复、图片、文件和录音不保存。详见隐私政策。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign-in details go only to the Fish Pocket servers, to identify your account and keep track of credits. Chats, prompts and voice pass through the servers to the provider serving the DeepSeek models and to Volcengine, and the text of the messages you send is also checked by Tencent Cloud's content safety service. As China's security assessment rules require, the servers keep the text of the messages you send, image prompts and access logs for six months; model replies, images, files and recordings are not kept. See the Privacy Policy for details."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los datos de inicio de sesión solo se envían a los servidores de Fish Pocket, para identificar tu cuenta y llevar la cuenta de los créditos. Los chats, las indicaciones y la voz pasan por los servidores hasta el proveedor que sirve los modelos de DeepSeek y hasta Volcengine, y el texto de los mensajes que envías también lo revisa el servicio de seguridad de contenido de Tencent Cloud. Según exigen las normas chinas de evaluación de seguridad, los servidores guardan durante seis meses el texto de los mensajes que envías, las indicaciones de imágenes y los registros de acceso; las respuestas del modelo, las imágenes, los archivos y las grabaciones no se guardan. Consulta la Política de privacidad para más detalles."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サインイン情報は Fish Pocket のサーバーにのみ送信され、アカウントの識別とクレジットの記録に使われます。会話、プロンプト、音声はサーバーを経由して DeepSeek モデルの提供元と Volcengine に転送され、あなたが送ったメッセージのテキストは Tencent Cloud のコンテンツ安全審査にもかけられます。中国の安全評価の規定に従い、サーバーはあなたが送ったメッセージのテキスト、画像生成のプロンプト、アクセスログを 6 か月間保存します。モデルの返答、画像、ファイル、録音は保存しません。詳しくはプライバシーポリシーをご覧ください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로그인 정보는 Fish Pocket 서버로만 전송되며, 계정 식별과 크레딧 기록에 사용돼요. 대화, 프롬프트, 음성은 서버를 거쳐 DeepSeek 모델 제공업체와 Volcengine으로 전달되고, 보낸 메시지의 텍스트는 텐센트 클라우드의 콘텐츠 안전 심사도 거쳐요. 중국의 안전 평가 규정에 따라 서버는 보낸 메시지의 텍스트, 이미지 생성 프롬프트, 접속 기록을 6개월 동안 보관해요. 모델의 답변, 이미지, 파일, 녹음은 저장하지 않아요. 자세한 내용은 개인정보 처리방침을 확인하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登入資訊只傳給 Fish Pocket 伺服器，用來識別帳號和記錄積分。對話、提示詞和聲音經伺服器轉送給 DeepSeek 模型的服務商和火山引擎，你傳送的訊息文字還會送騰訊雲做內容安全審核。依安全評估的規定，伺服器會將你傳送的訊息文字、生圖提示詞和存取記錄保存 6 個月；模型的回覆、圖片、檔案和錄音不保存。詳見隱私權政策。"
+          }
+        }
+      }
+    },
     "登录信息只发给 Fish Pocket 服务器，用来识别账号和记录额度。用额度对话时，消息经 Fish Pocket 服务器转发给 DeepSeek 模型的服务商，服务器只记录用量，不保存对话内容。" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -130650,6 +130821,7 @@
       }
     },
     "提示词和参考图经 Fish Pocket 的服务器转给火山方舟，服务器不保存。生成的图都带「AI生成」水印，用 Fish Pocket 账号时不能关闭。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {

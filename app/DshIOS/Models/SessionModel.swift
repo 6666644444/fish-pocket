@@ -287,6 +287,19 @@ final class SessionModel {
         hasItems = !items.isEmpty
         if turnInfo != timeline.turnInfo { turnInfo = timeline.turnInfo }
         publishTimelineState()
+        retitleIfFirstTurnRefused()
+    }
+
+    /// A conversation whose first message the Fish Pocket service refused gets a neutral title in
+    /// place of the automatic one, which would come from that message. A rename also supersedes an
+    /// automatic title still on its way. Not for Bots and groups, whose titles are their names.
+    private func retitleIfFirstTurnRefused() {
+        guard subagentAddress == nil, title != FishPocketModeration.neutralTitle,
+              FishPocketModeration.firstTurnRefused(items),
+              !app.botTeam.teamSessionIds.contains(sessionId),
+              FishPocketModeration.claimRetitle(sessionId) else { return }
+        let app = app, sessionId = sessionId
+        Task { try? await app.rename(session: sessionId, to: FishPocketModeration.neutralTitle) }
     }
 
     private func publishTimelineState() {

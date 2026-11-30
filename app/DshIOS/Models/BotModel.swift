@@ -148,6 +148,13 @@ final class BotModel {
     /// `{rows, open, active, speaking}`. `open` is the newest round, whose rows grow as the group
     /// goes on; `active` says its members are at work, `speaking` who is answering.
     private(set) var relayRows: [String: JSON] = [:]
+    /// The Fish Pocket service's refusals found in each group's member Sessions, by the group's id:
+    /// when each came and what it said. A member's line in the group's book is one of them when it
+    /// says the same at about the same time (the book keeps no more of the answer than its text).
+    private(set) var moderationMarks: [String: [ModerationMark]] = [:]
+    /// Group rounds with a refused line, by the round's relay call id: their message from the user
+    /// is hidden (`TimelineList`).
+    private(set) var moderatedRelays: Set<String> = []
     /// Open the scheduled tasks of the Bot or group whose chat asked (its ＋ tray).
     var scheduleRequest: BotComposer?
     /// Open a side question on the Bot whose chat asked (its ＋ tray).
@@ -606,6 +613,52 @@ final class BotModel {
     }
 
     func round(_ callId: String) -> JSON? { rounds.first { $0["callId"].string == callId } }
+
+    struct ModerationMark: Hashable {
+        let time: Double
+        let text: String
+    }
+
+    /// Read the refusals in a group's member Sessions (`FishPocketModeration`): their latest
+    /// snapshot each, the way a conversation opens.
+    func loadModerationMarks(roomId: String) async {
+        guard let room = rooms.first(where: { $0.id == roomId || $0.sessionId == roomId }) else { return }
+        var marks: [ModerationMark] = []
+        for sessionId in room.sessions where sessionId != room.sessionId {
+            for event in await snapshotEvents(sessionId) where event["type"].string == "assistant/message" {
+                let message = event["data"]["message"]
+                guard FishPocketModeration.refused(message) else { continue }
+                let text = message["content"].array.filter { $0["type"].string == "text" }.compactMap { $0["text"].string }.joined()
+                marks.append(ModerationMark(time: event["time"].double ?? 0, text: text))
+            }
+        }
+        if moderationMarks[room.id] != marks { moderationMarks[room.id] = marks }
+    }
+
+    private func snapshotEvents(_ sessionId: String) async -> [JSON] {
+        let stream = app.mux.open("session/follow", ["request": [
+            "address": ["kind": "session", "sessionId": .string(sessionId)],
+            "maxMessages": 200,
+            "turnWindow": ["minMessages": 20, "minTurns": 2],
+        ]])
+        do {
+            for try await frame in stream where frame["type"].string == "snapshot" {
+                return frame["records"].array.map { $0["event"] }
+            }
+        } catch {}
+        return []
+    }
+
+    /// Whether a member's line in a group round is the Fish Pocket service's refusal.
+    func refusedLine(_ reply: JSON, roomId: String) -> Bool {
+        guard let text = reply["text"].string, let time = reply["time"].double,
+              let room = rooms.first(where: { $0.id == roomId || $0.sessionId == roomId }) else { return false }
+        return moderationMarks[room.id]?.contains { $0.text == text && abs($0.time - time) < 60_000 } ?? false
+    }
+
+    func markModerated(relay callId: String) {
+        if !moderatedRelays.contains(callId) { moderatedRelays.insert(callId) }
+    }
 
     /// Read a ranged round's rows from the group's book. `roomId` may be the group's Session.
     func loadRows(of relay: RoomRelay, roomId: String) async {
