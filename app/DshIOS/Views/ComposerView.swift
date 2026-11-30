@@ -45,17 +45,9 @@ struct ModelPicker: View {
         .contentShape(Rectangle())
     }
 
-    private func level(_ choice: ModelChoice) -> String? { context.selection(model)?.effort ?? choice.defaultEffort }
-
-    private func levelName(_ choice: ModelChoice) -> String? {
-        let id = level(choice)
-        return choice.reasoningEfforts.first { $0.id == id }?.name
-    }
-
     /// 「DeepSeek 账号 · Low」: the line, then the level when the model has levels.
     private var detail: String? {
-        let effort = context.currentChoice(model).flatMap { $0.reasoningEfforts.isEmpty ? nil : levelName($0) }
-        let parts = [context.lineName(model), effort].compactMap { $0 }
+        let parts = [context.lineName(model), context.effortName(model)].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 

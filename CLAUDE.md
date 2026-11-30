@@ -230,9 +230,9 @@ App 的链接前缀是 `fishpocket://`（`DSH_URL_SCHEME`）。早先用的 `dsh
 
 ## 模型选择
 
-新会话顶栏的模型名（`ModelPicker`）点开是一个 Sheet（`ModelSearchList`，「＋」面板的「模型」页和「模型设置 → 默认模型 → 会话」也用它）：搜索框，下面每种连接方式一张卡片，Fish Pocket 排第一。用户反复改过，下面这些是定下来的，别改回去：
+换模型的地方都用同一个列表（`ModelSearchList`）：新会话顶栏的模型名（`ModelPicker`）、聊过之后标题菜单的第一项「模型」（`SessionTitleMenu`）、「＋」面板的「模型」页、「模型设置 → 默认模型 → 会话」，以及 Bot：资料页的「模型」一行和 Bot 聊天右上角菜单的「模型」（`CatalogModelPage`，存进 Bot 的 `model`、`effort`，引用写成 `连接方式/模型`）。搜索框，下面每种连接方式一张卡片，Fish Pocket 排第一。用户反复改过，下面这些是定下来的，别改回去：
 
-- **选模型和选推理档位是一步**：点有档位的模型，档位以胶囊排在这一行下面，点档位就一起选好并关掉；当前模型的档位默认展开。试过把档位做成顶栏旁边单独的胶囊、做成标题菜单里和「模型」并列的一行，用户都不要。
+- **选模型和选推理档位是一步**：点有档位的模型，档位以胶囊排在这一行下面，点档位就一起选好并关掉；当前模型的档位默认展开。试过把档位做成顶栏旁边单独的胶囊、做成标题菜单里和「模型」并列的一行，用户都不要。Bot 也一样，不再单独有「思考强度」页。
 - **卡片朴素**：只有连接方式的名字和模型行，不放图标、按连接方式筛选的胶囊、「添加连接方式」入口。Fish Pocket 和别的卡片结构一样，没登录时卡里是一行普通黑字的「登录 Fish Pocket ›」，不加描边、大按钮、红字；唯一的强调色是选中它的模型时的对勾。
 - **默认模型**：在会话里换模型，引擎会顺手存成新会话的默认（`session/selectModel`，和网页版一样）。「模型设置」里另有「默认模型」一组（会话、Bot），不要做成任由输入的文本框（`agent-default-model` 的 schema 是三个字符串，网页版本身不生成这个表单，「全部设置」里也不列它）。
 
@@ -332,6 +332,7 @@ AI 可以像微信那样回一条语音：对话里是一个语音气泡，点�
 iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是 `sidebarAdaptable`（`MainView.tabLayout`）：「会话 · Bot · 探索」三个 Tab，模型设置、设置和 Mini Apps 都是探索页的一页：模型设置和 Mini Apps 从页面最上面的「通用」「创作」两组进入（`ModelSettingsPage`、`MiniAppsPage`），设置从探索页右上角的齿轮进入（`SettingsView(pushed: true)`），窄屏在底部，宽屏由系统放到顶部或换成侧边栏，Duo 展开时是右侧的竖条。宽窄切换（Duo 开合、iPad 拖窗口）不换布局，Tab 保持不变。iOS 17 的 iPhone 用同样三个 Tab，只是换成旧写法（`TabView` 加 `.tabItem`，`MainView.phoneTabLayout`），Tab 栏始终在底部，页面和行为与 iOS 18 起的一致。iOS 17 的 iPad 仍是旧布局：常驻侧边栏，窄窗口是抽屉（`DrawerView` 的 `sidebar` 样式，`MainView.split` / `drawerLayout`）；旧写法的 Tab 栏在 iPad 上也只能放底部，所以没改。iPhone Duo 只有 iOS 27，不涉及旧版本。
 
 - **iPhone 只支持竖屏**（`app/project.yml` 的 `UISupportedInterfaceOrientations`，iPad 四个方向照旧）。大屏 iPhone 横屏时会话 Tab 是分栏，会话页旁边的工作台在 iOS 26 起用的是系统的 inspector；切到别的 Tab 再转回竖屏，后台那个 inspector 在系统的转屏动画里被重排，App 闪退（`UISplitViewController internal inconsistency: unexpected column dimension for resizing`，栈里没有我们的代码）。横屏用得少，所以直接不支持。Duo 展开时系统不理会方向锁，照样会转，走长一点的路径（开过工作台、切过 Bot Tab、回过主屏）再转屏同样闪退，所以 Duo 上完全不用 inspector，工作台在会话旁边自己占一栏（`WorkbenchBeside` 的 `inspector`，和 iOS 26 以前的 iPad 同一套）。iPad 转屏、拖窄窗口按同样的长路径实测不会触发。不要再把 iPhone 横屏打开，要开先解决这个闪退。
+- **从一条会话换到另一条，不要原地替换导航栈里的那一页。**会话 Tab 窄屏时，在会话里点「新会话」（或分叉、从通知打开别的会话），把 `sessionsPath` 从 `[旧会话]` 直接换成 `[新会话]`，真机上（iPhone 14 Pro Max、iOS 27.2.1）有时不重画，旧页面一直留在屏幕上，新页面要等别的操作触发刷新才出来，看起来像点了没反应；模拟器上没出现过。现在是先把新会话推到上面、显示出来后再把下面的旧会话去掉（`MainView.showInTabs`），返回仍回到列表。
 - **会话 Tab**：窄屏是列表，点开会话推入新页面；宽屏是列表和会话并排的分栏（`sessionsSplit`），没有选中时自动开一个空白会话，和旧分栏一样。这层分栏照旧分栏的规矩：列宽固定、从 27.1 起保留系统侧栏按钮（`systemSidebarButton`，否则 Duo 会卡死）、Duo 半开时避开折痕（`PastTheFold`）。
 - **新增一个全局入口**（像插件、连接器、操控手机、远程控制、网页版这类），要同时加到 `ExploreTabView` 和 `DrawerView` 侧边栏的那几行里：后者是 iOS 17 上 iPad 的入口，漏了 iOS 17 的 iPad 用户就找不到。
 - **文案和给模型的说明里写入口位置时**，写成「探索 → …（iOS 17 的 iPad 上在侧边栏）」。原生拒绝消息（`native/ios-native`）和 ios-environment skill 里用的是英文 "the app's Explore tab (in the sidebar on an iPad before iOS 18)"。

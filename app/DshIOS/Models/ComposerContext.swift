@@ -144,8 +144,13 @@ final class ComposerContext {
     /// while a new session starts on the new default and works. And a conversation that
     /// has sent nothing runs on the default: signing in to Fish Pocket offers its models
     /// but leaves the default on DeepSeek official, where the first message would fail.
-    /// The target is the catalog default, else the first offered model (the account's
-    /// first, as `session/initializeDefaultModel` picks it, when that call has not landed yet).
+    /// The target is the catalog default, else the first model of a line signing in or a key
+    /// opens (Fish Pocket, the DeepSeek account, DeepSeek's own API), as
+    /// `session/initializeDefaultModel` picks the account's first when that call has not landed
+    /// yet. Never a provider the person added: signed out of everything with only such a one
+    /// left (a test entry, an address that no longer answers), the message went there and
+    /// retried for a minute. Left on the gone model instead, the turn fails at once as signed
+    /// out, and that opens the sign-in sheet (`credentialProblem == .missing`).
     func adoptRoutableModel(_ model: SessionModel) async {
         guard model.subagentAddress == nil, let chosen = selection(model),
               choice(chosen.provider, chosen.model) == nil else { return }
@@ -159,7 +164,7 @@ final class ComposerContext {
         if let fallback = catalogDefault, let found = choice(fallback.provider, fallback.model) {
             next = found
             effort = fallback.effort
-        } else if let first = catalog.first?.models.first {
+        } else if let first = catalog.first(where: { Self.signInLines.contains($0.id) })?.models.first {
             next = first
         } else {
             return
@@ -173,6 +178,9 @@ final class ComposerContext {
             // The prompt goes out as before and its turn reports why.
         }
     }
+
+    /// The lines a sign-in or the official key opens: the only ones a conversation is moved to unasked.
+    static let signInLines: Set<String> = [FishPocketAPI.provider, "deepseek-account", "deepseek-official"]
 
     func currentChoice(_ model: SessionModel) -> ModelChoice? {
         guard let selection = selection(model) else { return nil }
@@ -190,6 +198,18 @@ final class ComposerContext {
     func lineName(_ model: SessionModel) -> String? {
         guard let provider = selection(model)?.provider else { return nil }
         return catalog.first { $0.id == provider }?.name
+    }
+
+    /// The reasoning level in force, named as the catalog names it; nil when the model has none.
+    func effortName(_ model: SessionModel) -> String? {
+        guard let choice = currentChoice(model), !choice.reasoningEfforts.isEmpty,
+              let current = selection(model)?.effort ?? choice.defaultEffort else { return nil }
+        return choice.reasoningEfforts.first { $0.id == current }?.name
+    }
+
+    /// 「DeepSeek-V4-Pro · High」: the model and its level, for a menu row's subtitle.
+    func modelSummary(_ model: SessionModel) -> String {
+        [modelName(model), effortName(model)].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// 「思考」maps to the adapter's `off` level and the model's default level.

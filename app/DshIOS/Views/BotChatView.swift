@@ -295,9 +295,11 @@ private struct BotModelPicker: View {
     }
 }
 
-/// The chat's menu in the bar: what the chat can do beyond sending a message.
+/// The chat's menu in the bar: what the chat can do beyond sending a message. A Bot's starts with
+/// its model and level, which open the same model list as a conversation's.
 struct BotChatMenu: View {
     @Environment(AppModel.self) private var app
+    @State private var choosingModel = false
     let target: BotComposer
     let model: SessionModel
     /// The conversation's tools, for a chat that has them.
@@ -316,6 +318,11 @@ struct BotChatMenu: View {
             switch target {
             case .bot(let id):
                 if let bot = team.bot(id) {
+                    Button { choosingModel = true } label: {
+                        Text("模型")
+                        Text(team.modelName(bot.model).map { name in [name, team.effortName(of: bot)].compactMap { $0 }.joined(separator: " · ") } ?? String(localized: "未选择"))
+                        Image(systemName: "cpu")
+                    }
                     Button { team.sideChatRequest = id } label: { Label("旁支提问", systemImage: "arrow.triangle.branch") }
                     Button { BotAutoRead.shared.toggle(bot.sessionId, team: team) } label: {
                         Label(BotAutoRead.shared.isOn(bot.sessionId) ? "停止自动朗读" : "自动朗读回复", systemImage: BotAutoRead.shared.isOn(bot.sessionId) ? "speaker.slash" : "speaker.wave.2")
@@ -343,5 +350,8 @@ struct BotChatMenu: View {
             Image(systemName: "ellipsis")
         }
         .accessibilityLabel("更多操作")
+        .sheet(isPresented: $choosingModel) {
+            if case .bot(let id) = target { CatalogModelSheet(target: .bot(id)) }
+        }
     }
 }

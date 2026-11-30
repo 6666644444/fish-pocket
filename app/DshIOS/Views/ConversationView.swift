@@ -363,6 +363,8 @@ struct ConversationView: View {
                             // 新会话 sits beside the drawer button on every started conversation,
                             // so on a phone the title always makes room for it.
                             sessionId: sessionId, streamTitle: model.title, catalog: presets, crowded: true,
+                            modelSummary: context.modelSummary(model),
+                            chooseModel: { headerSheet = .model },
                             shareImage: { sharing = ShareFocus(turn: nil) },
                             chooseVoice: { headerSheet = .voice }
                         ) { headerSheet = .logExport }
@@ -452,6 +454,7 @@ struct ConversationView: View {
                 case .voice:
                     SheetStack { VoicePickerPage(owner: .session(sessionId)) }
                         .settingsStyle()
+                case .model: ModelSearchSheet(model: model, context: context)
                 }
             }
             .sheetNotices()

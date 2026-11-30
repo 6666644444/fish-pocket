@@ -487,7 +487,19 @@ struct MainView: View {
         remember(workspaceOf: id)
         launchedUnderBot = false
         tab = .sessions
-        if sessionsPath.last != .session(id) { sessionsPath = [.session(id)] }
+        guard sessionsPath.last != .session(id) else { return }
+        guard !sessionsPath.isEmpty else {
+            sessionsPath = [.session(id)]
+            return
+        }
+        // Over a conversation (新会话 in its bar), swapping the stack's one page for another in place
+        // leaves the old page on screen on a device: the new one showed only when something else
+        // redrew, half a minute later. A push always shows, so push it, then drop what is under it.
+        sessionsPath.append(.session(id))
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(700))
+            if sessionsPath.last == .session(id), sessionsPath.count > 1 { sessionsPath = [.session(id)] }
+        }
     }
 
     #if DEBUG
