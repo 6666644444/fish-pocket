@@ -1524,6 +1524,40 @@
         }
       }
     },
+    "%@没有回复：内容未通过安全审核" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ didn't reply: the content didn't pass the safety review"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ no respondió: el contenido no superó la revisión de seguridad"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ は返信しませんでした：内容が安全審査を通りませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: 내용이 안전 심사를 통과하지 못해 답하지 않았어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@沒有回覆：內容未通過安全審核"
+          }
+        }
+      }
+    },
     "%@没有回答，也没有点名别人。用 @名字 直接叫某个成员" : {
       "localizations" : {
         "en" : {
@@ -7330,6 +7364,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的 Fish Pocket 來自 TestFlight，這一頁是給 App Store 使用者的。"
+          }
+        }
+      }
+    },
+    "你的消息未通过内容安全审核，已隐藏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your message didn't pass the content safety review and is hidden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu mensaje no superó la revisión de seguridad de contenido y está oculto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このメッセージは内容の安全審査を通らなかったため、非表示にしました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메시지가 콘텐츠 안전 심사를 통과하지 못해 숨겼어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的訊息未通過內容安全審核，已隱藏"
           }
         }
       }
@@ -72771,6 +72839,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未選擇"
+          }
+        }
+      }
+    },
+    "未通过内容审核的对话" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conversation that didn't pass content review"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conversación que no superó la revisión de contenido"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容審査を通らなかった会話"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "콘텐츠 심사를 통과하지 못한 대화"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未通過內容審核的對話"
           }
         }
       }
