@@ -401,7 +401,9 @@ private struct AllSettingsPage: View {
             (String(localized: "模型"), { $0.hasPrefix("llm-") || $0.contains("model") }),
             (String(localized: "智能体与工具"), { ["agent-loop", "subagent", "bash-sandbox", "web", "agent-preset-registry", "session-log-deepseek"].contains($0) || $0.hasPrefix("web-") }),
         ]
-        var used = Set<String>()
+        // The default model has no form of its own, as on the web: picking a model in a
+        // session saves it, so a typed-in provider or model id never reaches it.
+        var used: Set<String> = ["agent-default-model"]
         var result: [(String, [JSON])] = []
         for (title, match) in groups {
             let items = mirror.namespaces.filter { match($0["ns"].string ?? "") && !used.contains($0["ns"].string ?? "") }
