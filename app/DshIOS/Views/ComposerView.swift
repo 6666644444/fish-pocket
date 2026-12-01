@@ -159,6 +159,7 @@ struct ComposerView: View {
                 .animation(voice.holding ? nil : .snappy(duration: 0.18), value: voice.phase)
                 .animation(.snappy(duration: 0.18), value: voice.cancelArmed)
                 .composerSurface()
+                .deskPetObstacle()
         }
         .task(id: pendingDraft) {
             guard let pendingDraft else { return }
@@ -356,7 +357,7 @@ struct ComposerView: View {
     private var input: some View {
         // Between three lines and four, whatever the text size.
         let threeLines = UIFont.preferredFont(forTextStyle: .body).lineHeight * 3.5
-        return TextField(placeholder, text: Bindable(composer).text, axis: .vertical)
+        return TextField(placeholder, text: composerDraftBinding(composer), axis: .vertical)
             .font(.body)
             .lineLimit(1...5)
             .focused($focused)
@@ -874,6 +875,10 @@ struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 
+private func composerDraftBinding(_ composer: ComposerModel) -> Binding<String> {
+    Binding(get: { composer.text }, set: { composer.editDraft($0) })
+}
+
 /// The draft on a page of its own, for text too long for the input.
 private struct DraftEditor: View {
     @Bindable var composer: ComposerModel
@@ -887,7 +892,8 @@ private struct DraftEditor: View {
                 QuoteRail(quotes: composer.quotes) { composer.removeQuote(at: $0) }
                     .padding(.horizontal, 17)
                     .padding(.top, composer.quotes.isEmpty ? 0 : 8)
-                TextEditor(text: $composer.text)
+                DraftDeskPet(composer: composer)
+                TextEditor(text: composerDraftBinding(composer))
                     .font(.body)
                     .inkTint()
                     .focused($focused)
@@ -895,6 +901,7 @@ private struct DraftEditor: View {
                     .padding(.horizontal, 12)
                     .scrollContentBackground(.hidden)
             }
+                .modifier(DeskPetTouchTracking())
                 .background(Palette.background)
                 .navigationTitle("编辑消息")
                 .navigationBarTitleDisplayMode(.inline)

@@ -409,7 +409,7 @@ struct MainView: View {
                 }
                 let target = request.workspaceId.flatMap { id in app.workspaces.first { $0.id == id } } ?? workspace
                 if let target { workspaceId = target.id }
-                newConversation(in: target, agentPreset: request.agentPreset, draft: request.draft, prompt: request.prompt)
+                newConversation(in: target, agentPreset: request.agentPreset, draft: request.draft, prompt: request.prompt, createsDeskPet: request.createsDeskPet)
             }
         }
         .onChange(of: app.credentialRequest?.token) { _, token in
@@ -595,6 +595,9 @@ struct MainView: View {
             case .key(let ref):
                 OnboardingKeySheet(ref: ref) { onboarding = nil }
             }
+        }
+        .sheet(item: Binding(get: { DeskPetLibrary.shared.preview }, set: { DeskPetLibrary.shared.preview = $0 })) { pet in
+            SheetStack { DeskPetPreview(pet: pet) }
         }
         .sheet(item: $whatsNew) { WhatsNewSheet(release: $0) }
         .modifier(ShellDialogs())
@@ -1327,13 +1330,14 @@ struct MainView: View {
     }
 
     /// Open a blank conversation in `workspace` (the engine reuses a blank one there).
-    private func newConversation(in workspace: Workspace?, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false) {
+    private func newConversation(in workspace: Workspace?, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false, createsDeskPet: Bool = false) {
         guard let workspace, !creating else { return }
         creating = true
         Task {
             defer { creating = false }
             do {
-                let id = try await app.createSession(in: workspace, agentPreset: agentPreset)
+                let id = try await app.createSession(in: workspace, agentPreset: agentPreset, reuseBlank: !createsDeskPet)
+                if createsDeskPet, !id.isEmpty { app.deskPetCreation.register(id) }
                 if let draft { app.pendingDrafts[id] = draft }
                 if let files { app.pendingFiles[id] = files }
                 if let prompt { app.pendingPrompts[id] = prompt }

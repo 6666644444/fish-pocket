@@ -192,6 +192,47 @@ final class ComposerModel {
     @ObservationIgnored let app: AppModel
 
     var text: String { didSet { if text != oldValue { persistDraft() } } }
+    private(set) var kuroCatStroke = KuroCatStroke()
+    private(set) var deskPetInputRevision = 0
+
+    func recordDeskPetInput() {
+        if UserDefaults.standard.bool(forKey: PetDefaults.enabled) { deskPetInputRevision &+= 1 }
+    }
+    @ObservationIgnored private var hardwareStroke: (key: KuroCatKey, time: ContinuousClock.Instant)?
+    @ObservationIgnored private var observedStroke: (key: KuroCatKey, time: ContinuousClock.Instant)?
+
+    func showKuroCatKey(_ key: KuroCatKey) {
+        recordDeskPetInput()
+        guard PetDefaults.kuroCatEnabled else { return }
+        hardwareStroke = (key, .now)
+        observedStroke = (key, .now)
+        kuroCatStroke.append(key)
+    }
+
+    func showKuroCatCompositionKeys(_ keys: [KuroCatKey]) {
+        guard PetDefaults.kuroCatEnabled else { return }
+        for key in keys {
+            if let stroke = hardwareStroke, stroke.key == key, stroke.time.duration(to: .now) < .milliseconds(80) {
+                hardwareStroke = nil
+                continue
+            }
+            observedStroke = (key, .now)
+            kuroCatStroke.append(key)
+        }
+    }
+
+    func editDraft(_ value: String) {
+        let previous = text
+        guard value != previous else { return }
+        text = value
+        recordDeskPetInput()
+        guard PetDefaults.kuroCatEnabled, let key = KuroCatKey.singleEdit(from: previous, to: value) else { return }
+        if let stroke = observedStroke, stroke.key == key, stroke.time.duration(to: .now) < .milliseconds(80) {
+            observedStroke = nil
+            return
+        }
+        kuroCatStroke.append(key)
+    }
     /// Text quoted from the conversation, in the order added. Each is sent as a blockquote ahead of
     /// the text (`MessageQuotes.compose`) and kept with the draft (C-92).
     private(set) var quotes: [String] = [] { didSet { if quotes != oldValue { persistDraft() } } }
@@ -502,6 +543,7 @@ final class ComposerModel {
             app.bubbleRises()
         }
         pending.append(submission)
+        session?.clearDeskPetCompletion()
         // Sending the restored text consumes the failures it held.
         if restoredText != nil { failedDrafts.removeAll(); restoredText = nil; restoredQuotes = [] }
         sendSeq += 1
@@ -516,6 +558,7 @@ final class ComposerModel {
                 guard let session else { throw CancellationError() }
                 var content = try Self.content(for: sent)
                 if !trimmed.isEmpty { content.append(["type": "text", "text": .string(trimmed)]) }
+                app.deskPetCreation.follow(session, in: app)
                 try await session.prompt(content: content, steer: steer, requestId: requestId)
                 ShareSuggestions.didSend(in: sessionId, app: app)
                 mentions = [:]

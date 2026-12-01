@@ -229,7 +229,7 @@ function appLayer() {
   const watch = { x: col(3), y: sysY, w: w4, h: 60, kind: 'low', title: '手表 App', lines: ['`app/Watch`'] };
   const state = { x: 56, y: 228, w: 788, h: 56, kind: 'app', title: '把状态交给系统扩展', lines: ['App Group 里的快照和列表（会话 · Bot · Mini Apps · 分享目标）· WatchConnectivity'] };
   const rowY = 304;
-  const views = { x: col(0), y: rowY, w: w4, h: 60, kind: 'app', title: 'SwiftUI 界面', lines: ['`app/DshIOS/Views`'] };
+  const views = { x: col(0), y: rowY, w: w4, h: 60, kind: 'app', title: 'SwiftUI 界面', lines: ['会话 · 探索 · 本地桌宠'] };
   const models = { x: col(1), y: rowY, w: w4, h: 60, kind: 'app', title: '状态模型', lines: ['SessionModel · BotModel…'] };
   const client = { x: col(2), y: rowY, w: w4, h: 60, kind: 'app', title: 'EngineClient', lines: ['HTTP + 一条 WebSocket'] };
   const web = { x: col(3), y: rowY, w: w4, h: 60, kind: 'app', title: '网页版（备用入口）', lines: ['WKWebView'] };

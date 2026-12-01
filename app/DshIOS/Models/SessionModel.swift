@@ -16,6 +16,23 @@ final class SessionModel {
     private(set) var hasItems = false
     private(set) var live: [AssistantBlock] = []
     private(set) var running = false
+    private(set) var deskPetCompletion: Int?
+    private(set) var deskPetLiveAfter = -1
+    @ObservationIgnored private var seenDeskPetCompletion = -1
+
+    func consumeDeskPetCompletion(_ seq: Int) -> Bool {
+        guard seq > seenDeskPetCompletion else { return false }
+        seenDeskPetCompletion = seq
+        return true
+    }
+
+    var deskPetWorking: Bool {
+        running || !queued.isEmpty || !composer.pending.isEmpty
+    }
+
+    func clearDeskPetCompletion() {
+        if deskPetCompletion != nil { deskPetCompletion = nil }
+    }
     private(set) var title: String?
     private(set) var todos: [TodoItem] = []
     /// Rows of the `userQuestions` projection that continued unanswered.
@@ -156,12 +173,15 @@ final class SessionModel {
             // A long turn's start can lie before the window: the session list still knows it runs.
             refold(running: app.sessions[sessionId]?.running ?? false)
             cursor = frame["cursor"].int ?? -1
+            deskPetLiveAfter = cursor
+            clearDeskPetCompletion()
             applyProjections(frame["projections"]["values"])
             resetLive()
             snapshotThrough = timeline.items.reduce(0) { last, item in if case .user(let seq, _, _, _) = item { max(last, seq) } else { last } }
             publishTimeline()
             loaded = true
             error = nil
+            app.deskPetCreation.inspect(self, in: app)
         case "event":
             let event = frame["event"]
             guard let seq = event["seq"].int, seq > cursor else { return }
@@ -169,6 +189,19 @@ final class SessionModel {
             composer.observe(event)
             events.append(event)
             if timeline.apply(event) { publishTimeline() } else { publishTimelineState() }
+            switch event["type"].string {
+            case "turn/start", "agent/inbox/spliced":
+                clearDeskPetCompletion()
+                app.deskPetCreation.inspect(self, in: app)
+            case "turn/end":
+                if turnInfo != timeline.turnInfo { turnInfo = timeline.turnInfo }
+                resetLive()
+                publishTimelineState()
+                deskPetCompletion = event["data"]["reason"]["kind"].string == "completed" ? seq : nil
+                app.deskPetCreation.inspect(self, in: app)
+            default:
+                break
+            }
             // Live only: recording what the agent does in other apps starts and stops with its turn.
             if subagentAddress == nil {
                 PhoneRecorder.shared.observe(event, session: sessionId, request: items.lastUserText)
@@ -216,6 +249,7 @@ final class SessionModel {
     private func applyStream(_ frame: JSON) {
         switch frame["type"].string {
         case "start":
+            clearDeskPetCompletion()
             resetLive()
             liveAttempt = frame["attemptId"].string
             running = true

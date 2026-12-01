@@ -9,7 +9,7 @@ import SwiftUI
 /// Every icon is drawn on a 38-point grid and scaled to `size`.
 struct ExploreGlyph: View {
     enum Kind {
-        case models, miniApps, plugins, connectors, phoneControl, remote, watch, shortcuts, web, share, settings, shop
+        case models, deskPet, miniApps, plugins, connectors, phoneControl, remote, watch, shortcuts, web, share, settings, shop
         case rate, site, feedback, wechat, discord, follow
         /// What Fish Pocket credits are spent on.
         case chat, imageGen, voice
@@ -24,6 +24,7 @@ struct ExploreGlyph: View {
             var pen = Pen(context: context)
             switch kind {
             case .models: pen.models()
+            case .deskPet: pen.deskPet()
             case .miniApps: pen.miniApps()
             case .plugins: pen.plugins()
             case .connectors: pen.connectors()
@@ -75,6 +76,22 @@ private struct Pen {
                 path.addLines(run.map { CGPoint(x: $0.0, y: $0.1) })
             }
         }
+    }
+
+    mutating func deskPet() {
+        stroke(dot(8, 17, 3.2))
+        stroke(dot(14.5, 10, 3.2))
+        stroke(dot(23.5, 10, 3.2))
+        stroke(dot(30, 17, 3.2))
+        fill(Path { path in
+            path.move(to: CGPoint(x: 19, y: 18))
+            path.addQuadCurve(to: CGPoint(x: 9.5, y: 28), control: CGPoint(x: 14.5, y: 18))
+            path.addQuadCurve(to: CGPoint(x: 14, y: 32), control: CGPoint(x: 8, y: 32))
+            path.addQuadCurve(to: CGPoint(x: 24, y: 32), control: CGPoint(x: 19, y: 29))
+            path.addQuadCurve(to: CGPoint(x: 28.5, y: 28), control: CGPoint(x: 30, y: 32))
+            path.addQuadCurve(to: CGPoint(x: 19, y: 18), control: CGPoint(x: 23.5, y: 18))
+            path.closeSubpath()
+        })
     }
 
     /// A square on a circle, as the Mini Apps tab's symbol was: something made, set on a round.
