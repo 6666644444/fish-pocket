@@ -126,6 +126,19 @@ test('workers default to untracked fds, explicit options win', async () => {
   assert.equal(await new Promise((r) => w.on('exit', r)), 0);
 });
 
+test('a worker keeps its own repeated options next to the preload', async () => {
+  const { installWorkerDefaults } = await import('../runtime/worker-defaults.mjs');
+  installWorkerDefaults();
+  const { Worker } = await import('node:worker_threads');
+  const dir = tmp();
+  for (const name of ['a', 'b']) fs.writeFileSync(path.join(dir, `${name}.cjs`), `globalThis.${name} = 1;`);
+  const w = new Worker('require("node:worker_threads").parentPort.postMessage([globalThis.a, globalThis.b])', {
+    eval: true,
+    execArgv: ['--require', path.join(dir, 'a.cjs'), '--require', path.join(dir, 'b.cjs')],
+  });
+  assert.deepEqual(await new Promise((resolve, reject) => { w.once('message', resolve); w.once('error', reject); }), [1, 1]);
+});
+
 test('spawnSync runs shell, node and pnpm synchronously', () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'f.txt'), 'b\na\n');

@@ -3,6 +3,7 @@ import { Duplex, PassThrough, Writable } from 'node:stream';
 import { Worker } from 'node:worker_threads';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import v8 from 'node:v8';
 import { PRELOAD } from './real-paths.mjs';
 
 const require = createRequire(import.meta.url);
@@ -52,20 +53,22 @@ export function parseNodeArgv(args, cwd) {
 // throw. Add the ones the emulation can honor, never the whole argv.
 const WORKER_FLAGS = new Set(['--experimental-vm-modules']);
 
-/** The worker's own heap cap (`resourceLimits`), from the child's `--max-old-space-size`. */
+/**
+ * The worker's own heap cap (`resourceLimits`), from the child's `--max-old-space-size`.
+ * Only a cap below this isolate's limit applies: a worker's default is already
+ * about that, and a larger one would let a runaway child grow until iOS kills
+ * the whole app, where the default makes only the child fail.
+ */
 function workerLimits(flags) {
-  for (let i = 0; i < flags.length; i++) {
+  let mb;
+  for (let i = 0; i < flags.length && mb === undefined; i++) {
     const inline = /^--max-old-space-size=(\d+)$/.exec(flags[i]);
-    if (inline) {
-      const mb = Number(inline[1]);
-      if (mb > 0) return { maxOldGenerationSizeMb: mb };
-    }
-    if (flags[i] === '--max-old-space-size' && /^\d+$/.test(flags[i + 1] ?? '')) {
-      const mb = Number(flags[i + 1]);
-      if (mb > 0) return { maxOldGenerationSizeMb: mb };
-    }
+    if (inline) mb = Number(inline[1]);
+    else if (flags[i] === '--max-old-space-size' && /^\d+$/.test(flags[i + 1] ?? '')) mb = Number(flags[i + 1]);
   }
-  return undefined;
+  if (!(mb > 0)) return undefined;
+  const ceiling = v8.getHeapStatistics().heap_size_limit / 2 ** 20;
+  return mb < ceiling ? { maxOldGenerationSizeMb: mb } : undefined;
 }
 
 /**
