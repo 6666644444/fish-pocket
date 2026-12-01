@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import IosCall, { LEASE_MS, NOTE, SOURCE, onCall, setCall } from '../plugins/ios-call/index.mjs';
+import IosCall, { ENDED, LEASE_MS, NOTE, SOURCE, onCall, setCall } from '../plugins/ios-call/index.mjs';
 
 /** A context that keeps the routes and the pre-step handler the plugin registers. */
 function fakeContext() {
@@ -20,12 +20,22 @@ const state = (routes, body) => routes.get('/api/ios-call/state').fetch(
   new Request('http://x/api/ios-call/state', { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) }),
 );
 
-/** One pre-step pass for `sessionId` with the given proposal. */
-const step = (preStep, sessionId, { number = 1, messages = [{ role: 'user', content: [] }], kind = 'proceed', aborted = false } = {}) =>
+/** One pre-step pass for `sessionId` with the given proposal; `history` is what the model sees. */
+const step = (preStep, sessionId, { number = 1, messages = [{ role: 'user', content: [] }], kind = 'proceed', aborted = false, history } = {}) =>
   preStep(
-    { agent: { session: { id: sessionId } }, step: number, signal: { aborted } },
+    { agent: { session: history === undefined ? { id: sessionId } : { id: sessionId, deriveMessages: () => history } }, step: number, signal: { aborted } },
     async () => ({ kind, messages }),
   );
+
+/** A conversation that keeps what each turn added, as the session's history would. */
+function conversation(preStep, sessionId) {
+  const history = [];
+  return async () => {
+    const decision = await step(preStep, sessionId, { history });
+    history.push(...decision.messages);
+    return decision.messages.slice(1).map((message) => message.content[0].text);
+  };
+}
 
 let dispose = () => {};
 afterEach(() => dispose());
@@ -81,4 +91,32 @@ test('a malformed request is refused', async () => {
   assert.equal((await state(plugin.routes, 'not json')).status, 400);
   assert.equal((await state(plugin.routes, { sessionId: '', active: true })).status, 400);
   assert.equal((await state(plugin.routes, { sessionId: 's1' })).status, 400);
+});
+
+test('one note per call, again only when condensed away, and one line when it is over', async () => {
+  const plugin = fakeContext();
+  dispose = plugin.dispose;
+  const turn = conversation(plugin.preStep, 's4');
+  assert.deepEqual(await turn(), [], 'no call, nothing added');
+  await state(plugin.routes, { sessionId: 's4', active: true });
+  assert.deepEqual(await turn(), [NOTE]);
+  assert.deepEqual(await turn(), [], 'the note is still in the history');
+  assert.deepEqual(await turn(), []);
+  await state(plugin.routes, { sessionId: 's4', active: false });
+  assert.deepEqual(await turn(), [ENDED]);
+  assert.deepEqual(await turn(), []);
+  await state(plugin.routes, { sessionId: 's4', active: true });
+  assert.deepEqual(await turn(), [NOTE], 'a new call after the end line gets the note again');
+});
+
+test('a note condensed out of the history comes back', async () => {
+  const plugin = fakeContext();
+  dispose = plugin.dispose;
+  await state(plugin.routes, { sessionId: 's5', active: true });
+  const history = [];
+  const first = await step(plugin.preStep, 's5', { history });
+  history.push(...first.messages);
+  assert.equal(first.messages.length, 2);
+  history.length = 0; // a checkpoint replaced everything
+  assert.equal((await step(plugin.preStep, 's5', { history })).messages.length, 2);
 });

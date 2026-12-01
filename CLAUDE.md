@@ -131,7 +131,9 @@ App Store 上有两个 App：大陆版（`com.wsw.dsh-ios`，ICP 备案在它上
 它按标准的 skill 格式分成两层，免得每次加载都把三万字全塞给模型：
 
 - `SKILL.md`：每次加载都会读到的主文件。放随时要查的东西：有哪些命令、缺的命令用什么代替、shell 的行为、文件布局、Node、Python、包管理、git。
-- `references/`：篇幅大、只在特定任务里才用得上的专题，Agent 按主文件的指引再去读。现在有 `plugins.md`（写或改 DSH 插件之前读）和 `device-capabilities.md`（用本机能力之前读）。
+- `references/`：篇幅大、只在特定任务里才用得上的专题，Agent 按主文件的指引再去读。现在有 `plugins.md`（写或改 DSH 插件之前读）和 `phone-control.md`（操作别的 App 之前读）。
+
+本机能力（`device` 命令）有自己的小 skill `engine/skills/device/`，不放在这里：主文件两万字，模型为了跑一条 `device` 命令把它整篇读进历史，实测比命令本身省下的还多。`device/SKILL.md` 只有一张能力表（能力、动作、用途）和不读也必须知道的规则，细节在它的 `references/device-capabilities.md`。`engine/test/device-skill.test.mjs` 检查这张表和 `ios-native` 登记的能力、动作一一对应。
 
 拆出去的专题，主文件里要留一段：一句话说清是什么、什么时候去读哪个文件（写成 `references/<名字>.md`），再加上不读也必须知道的硬规则。Agent 没读子文档时，只知道主文件里的内容。App 里技能目录映射在只读的 `/opt/dsh/` 下，Agent 读得到。
 
@@ -144,7 +146,7 @@ App Store 上有两个 App：大陆版（`com.wsw.dsh-ios`，ICP 备案在它上
 - Node 和包管理：`scripts/fetch-nodejs-mobile.sh` 的 Node 版本、pnpm 版本、`engine/runtime/node-worker.mjs`、`engine/shims`（比如 `sharp` 替身支持的方法）。
 - 文件系统布局：`native/root`、`app/DshIOS/EnginePaths.swift`、`engine/main.mjs` 里的 `HOME`、`TMPDIR`、工作区位置。
 - 插件在原生界面和网页版里的可见范围，以及设置里相关入口的名字（`references/plugins.md`，主文件里的摘要也要对得上）。
-- 本机能力增减、改名或行为变化（`references/device-capabilities.md`，主文件里列的工具名也要跟着改）。
+- 本机能力增减、改名或行为变化（`engine/skills/device/` 的能力表和 `references/device-capabilities.md`）。
 
 改完跑 `cd engine && node --test test/ios-environment.test.mjs`：它检查 frontmatter、description 不超过 500 字、「Commands that exist」里列的每个命令都真实存在，以及主文件里提到的子文档和 `references/` 下的文件一一对应。在没有 git 原生插件的机器上（比如 Linux），`git` 会被报成不存在，这一项可以忽略；macOS 上先跑 `scripts/build-git-addon.sh`。
 
@@ -159,15 +161,25 @@ App Store 上有两个 App：大陆版（`com.wsw.dsh-ios`，ICP 备案在它上
 - 公式图平时按文字颜色染色显示。带自己颜色的（`\color`、`\colorbox`，以及 KaTeX 标红的不支持命令）一律交给 KaTeX，按原色显示，深色模式另画一份；彩色底框里没指定颜色的字，按底色深浅选深色或浅色墨水。
 - KaTeX 的文件在 `Math/KaTeX`，由 `scripts/build-katex.sh` 生成并提交。**升级 `@deepseek-ai/dsh` 后看一眼网页版用的 KaTeX 版本**（`dsh-web-frontend/dist/assets/vendor-*.js` 里的 `"0.x.y"`），变了就改脚本里的版本重跑，更新 `THIRD_PARTY_NOTICES.md`，再用 `-dshOpen timeline` 看一遍样例里的公式，iOS 17 也看（字体没加载完时 iOS 17 会漏画字符）。
 
+## 模型的工具列表：整个会话固定不变
+
+工具定义排在每次请求的最前面，中途哪怕增减一个，后面的整段对话都要按未命中价重读一遍。陪伴用户常常一个会话用很久，几十万 token 的历史断一次缓存，比工具定义本身贵得多。所以我们自己注入的东西照这三条做（DSH 和 DS Bot 自带的不动）：
+
+- **工具列表在会话里不变。**一个工具出不出现，只能看在会话里不会变的条件（设置开关、群聊、子智能体）。每轮都可能变的条件（通话中、这一轮从 IM 来）不决定出不出现，而是在调用时拒绝。
+- **本机能力走命令，不做成工具。**手机能力是 `bash` 里的 `device` 命令，浏览器是 `browser` 命令，模型从 skill 目录里的一句话知道有它们，用到时再看帮助。例外只有「模型做决定时必须看得到、否则会被别的工具抢走」的小能力，比如 `notify`（不然「20 分钟后提醒我」会被 `schedule_create` 抢走），它们常驻在列表里。见 `docs/action-catalog.md`。
+- **一次性的提示只加一次。**加进历史的东西以后每次请求都要带着，不要每轮重复加（比如通话提示）。
+
+改工具描述、加减常驻工具都会让所有老会话断一次缓存，攒在同一个版本里改。
+
 ## 浏览器能力
 
-Agent 用的 `browser` 工具有哪些动作、各要什么参数、给模型看的说明，全写在 `app/DshIOS/Browser/BrowserCatalog.swift` 一处：引擎按它生成工具（`describe`），原生层按它放行动作，参数也按它检查。
+Agent 通过 `bash` 里的 `browser` 命令操作工作台浏览器（用法在 `browser-cli` Skill），不是一个模型看得到的工具，原因见「模型的工具列表」一节。`browser` 有哪些动作、各要什么参数、给模型看的说明，全写在 `app/DshIOS/Browser/BrowserCatalog.swift` 一处：引擎按它生成定义（`describe`）和命令的帮助，原生层按它放行动作，参数也按它检查。
 
 - 加一个浏览器能力：在 `BrowserCatalog` 里登记动作和参数，在 `BrowserAgent.perform` 里接上实现（多数写在 `BrowserAbilities.swift`）。引擎的 `tools.mjs` 和 `caps_browser.m` 都不用改。
 - 返回值里带 `image: {data, mediaType}` 的，引擎会自动存成附件给模型看；会出图的动作在清单里标 `image`，引擎先确认模型能看图再执行。
 - 注入网页的脚本（`scripts/page-controller/entry.js`）改了要跑 `scripts/build-page-controller.sh` 重新打包，产物 `PageController.js` 一起提交。
 - 新动作在聊天里的显示文字在 `ToolCards.swift` 的 `browserLine`，没写的会直接显示动作名。
-- 改完照「内置 skill」一节更新 ios-environment skill。
+- 改完照「内置 skill」一节更新 `browser-cli` 和 ios-environment 两份 skill。
 
 ## Mini Apps（小应用）
 
@@ -300,7 +312,7 @@ Bot 没有照片时显示的角色是 App 自己画的，形状和动作都写�
 - **判断交给火山，不加规则**：一句话说没说完是火山识别的分句（`definite`），附和、打断也只看火山认出了什么字（单独一个「嗯」它不出字）。不加附和词表、打断词表，也不在 App 里跑判停模型；火山以后升级了直接受益。火山的判停只看静音时长，不懂语义，半句停久了会被切开，这是已知限制。
 - **一轮怎么走**（`VoiceCall`）：火山认定一句说完，就像输入框发消息一样发进对话；回答的文字一边流出来一边喂给合成（`SessionModel.callListener`），火山自己切句、边合成边返回；用户开口（火山认出了字）就停掉播放、取消合成和这一轮，新的话作为下一条消息。只念回答正文，工具调用和思考不念。
 - **AI 主动挂断**：模型先用文字道别，再跑 `end-call`（经本机能力 `call.end` 到 `VoiceCall.endAfterSpeaking`）：之后的文字不念，道别念完就挂（「对方已挂断」），道别时用户开口就接着聊。用法写在 `ios-call` 的通话提示里。
-- **告诉模型这是通话**：引擎插件 `engine/plugins/ios-call` 给通话中的会话每轮第一步加一条隐藏的提示（简短口语、不出 Markdown、别调 `speak`），和时间上下文一样是单独来源的消息，时间线不显示。App 每 30 秒续一次，90 秒没续就失效，App 崩了也不会让以后的回合以为还在通话。
+- **告诉模型这是通话**：引擎插件 `engine/plugins/ios-call` 在通话开始后的第一轮加一条隐藏的提示（简短口语、不出 Markdown、不发语音消息），和时间上下文一样是单独来源的消息，时间线不显示。提示留在历史里，同一通电话后面的轮次不再加；被压缩掉了才补一条，挂断后的第一轮加一句「通话结束了」。App 每 30 秒续一次，90 秒没续就失效，App 崩了也不会让以后的回合以为还在通话。
 - **声音**（`CallAudio`）：一个音频引擎同时收音和放音，她说话时麦克风一直开着，回声由 App 自己的回声消除去掉（见下一条）。通话期间后台照常（`audio` 后台模式），`BackgroundKeeper` 的静音音频让开；朗读和按住说话在通话中不可用。
 - **开始时像打电话，之后和别的 App 混放**（`CallAudio.configureSession`）：先用不混放的会话激活，正在放的音乐、视频随之停下（不然它们进麦克风，回声消除只认得她自己的声音，会被识别成用户在说话），激活后再把会话改成 `.mixWithOthers`，这样通话中用户自己去别的 App 放视频、音乐，两边一起出声，不会把通话打断（#317）。挂断时 `notifyOthersOnDeactivation`，开头停下的音乐会接着放。通话中外放别的 App 的声音仍会进麦克风、可能打断她，这是用户自己选的，戴耳机就没事。电话、FaceTime、Siri、闹钟这类仍会打断：通话先暂停，提示「通话被系统暂停，结束后自动继续」；打断结束时系统给了 `shouldResume` 才重新接上音频，没给（用户转去放别的了）或接不上就照旧挂断。暂停期间「没人说话自动挂断」照常计时，暂停太久（比如接了个长电话）照样会挂。
 - **界面**：跟 App 的设计语言走（单色加一种朱红 `Palette.spot`，跟随 App 的浅色 / 深色）。中间偏上是大头像（Bot 是它自己的形象，普通会话是 App 的形象），两个人的声音和「在想」都由它周围一圈短刻度表现（`CallDial`）：安静时是一圈淡淡的细点，她说话时刻度变朱红、按声音长短不一地伸出去，用户说话时是墨色；刻度跟着一个个字的起落走（音量来了立刻伸出、停顿时缩回，字头再多弹一下，整圈也跟着往外鼓），不只是整体音量大小，用户嫌只随音量大小起伏「不动感」，在想时刻度不动、一束亮光绕圈扫过，接通中刻度从顶端一格格亮起。以前的朱红模糊光晕用户嫌丑，换掉了，别再用模糊光晕。头像本身只有 Bot 选了内置画的形象时才会呼吸、跟着她说话起伏；照片（用户上传的图、内置的大肥鱼）一动不动，用户嫌照片弹来弹去难看；下面是名字和状态，底部三个圆按钮，有事要用户处理时按钮上方出一张卡片。没有声线和字幕：这两样都试过，用户嫌丑、嫌乱，去掉了，以后别加回来。通话页是独立的窗口，盖在所有弹窗之上；最小化后是可拖动的悬浮小头像（`CallBubbleWindow`），不挤占页面布局。
@@ -321,8 +333,8 @@ Bot 没有照片时显示的角色是 App 自己画的，形状和动作都写�
 
 AI 可以像微信那样回一条语音：对话里是一个语音气泡，点了才念。引擎不出声音，插件 `engine/plugins/ios-voice-message` 只提供 `send_voice_message` 工具（参数是要念的文字，发完这一轮就结束）；App 把这个工具调用画成气泡（`VoiceMessageBubble`），点的时候合成、播放（`Models/VoiceMessages.swift`）。
 
-- **在哪能发由用户定，什么时候发由 AI 定**：探索 → 模型设置 → 朗读和语音消息（和朗读同一页，在朗读的设置下面），会话和 Bot 聊天各一个开关，Bot 默认开、会话默认关（会话里多是干活）。下面那段「什么时候发」是给 AI 的规则，用户可以改，默认写的是闲聊时偶尔发、干活不发、用户要就发。App 连上引擎、开关或规则变了、Bot 列表变了、合成服务变了时，把这些发给插件，插件存在 `$DSH_IOS_DATA/voice-message.json`，引擎重启后照旧。不允许的地方工具根本不出现，模型看不到。
-- **永远不发的地方**：群聊（成员的话从 ds-bot 的群聊账本读，工具调用不在里面）、子智能体、语音通话中、IM 渠道（微信、Telegram 等）发来的消息开的那一轮（ds-bot 只往回转文字），以及没有可用合成服务时。
+- **在哪能发由用户定，什么时候发由 AI 定**：探索 → 模型设置 → 朗读和语音消息（和朗读同一页，在朗读的设置下面），会话和 Bot 聊天各一个开关，Bot 默认开、会话默认关（会话里多是干活）。下面那段「什么时候发」是给 AI 的规则，用户可以改，默认写的是闲聊时偶尔发、干活不发、用户要就发。App 连上引擎、开关或规则变了、Bot 列表变了、合成服务变了时，把这些发给插件，插件存在 `$DSH_IOS_DATA/voice-message.json`，引擎重启后照旧。开关关着的地方工具根本不出现，模型看不到；开着的地方它在整个会话里一直在（见「模型的工具列表」）。
+- **永远不发的地方**：群聊（成员的话从 ds-bot 的群聊账本读，工具调用不在里面）、子智能体，以及没有可用合成服务时，这几处工具不出现。语音通话中、IM 渠道（微信、Telegram 等）发来的消息开的那一轮（ds-bot 只往回转文字），工具照样在列表里，调用时拒绝并让模型改用文字：这两个条件每轮都可能变，让工具跟着出现、消失会打断缓存。
 - **合成和朗读用同一家**：用户在「朗读和语音消息」页选的服务（`VoicePreferences.readingSource`，`SynthesisVoice.chosen` 直接取 `reading`），同一个 Bot 念回复和发语音是同一个声音。火山用通话的声音，接入方式（自己的 Key 或 Fish Pocket 账号）和通话共用；DeepSeek 用朗读的声音。选的那家没接好就算没有可用合成服务，不改用另一家；一家失败就报错，不换另一家重念：同一个对话里声音突然变了很割裂。
 - **声音跟着 Bot 和会话走**：用的是这个 Bot 或会话在「声音」页里单独选的通话声音（火山）或朗读声音（DeepSeek），没选才用全局的（`VoiceChoices`）。缓存按声音区分，改了声音会重新合成。
 - **边合成边播**：第一次点时一边合成一边播放，播完存成缓存里的 WAV，再点立刻播；秒数在合成完之前按字数估。试过「语音到达时先合成好再出气泡」，等得太久，用户不要。

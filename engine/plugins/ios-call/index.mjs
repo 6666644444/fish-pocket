@@ -4,11 +4,13 @@
 //
 //   POST /api/ios-call/state  { sessionId, active }  → { ok: true }
 //
-// While a session is on a call, each turn's first step gets one note for the model, recorded
-// like the time context: a user message of its own source kind, which the app's timeline never
-// shows. The app renews the call every `RENEW_MS` and ends it on hang-up; a call the app stopped
-// renewing (a crash, a lost connection) lapses after `LEASE_MS`, so no later turn is told it is
-// on a call that is over.
+// When a session goes on a call, the next turn gets one note for the model, recorded like the
+// time context: a user message of its own source kind, which the app's timeline never shows. It
+// stays in the history, so later turns of the same call get nothing new; only when it is no
+// longer in what the model sees (condensed away) is it added again. The first turn after the call
+// gets a one-line note that the call is over. The app renews the call every `RENEW_MS` and ends
+// it on hang-up; a call the app stopped renewing (a crash, a lost connection) lapses after
+// `LEASE_MS`, so no later turn is told it is on a call that is over.
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 
 export const ROUTE = '/api/ios-call';
@@ -29,7 +31,11 @@ export const NOTE = 'The user is talking with you on a live voice call. Their wo
   + 'Ending the call is your job. When the user says goodbye or asks you to hang up, finish any work '
   + 'they asked for, then write a short spoken goodbye, and after it, in the same answer, call bash with '
   + 'the command `end-call` (no arguments). Both are needed: a goodbye alone leaves the line open, and '
-  + '`end-call` alone hangs up without a word. The call ends once your goodbye has been heard.';
+  + '`end-call` alone hangs up without a word. The call ends once your goodbye has been heard. '
+  + 'Do not send voice messages during the call.';
+
+/** The first turn after a call: its note above no longer holds. */
+export const ENDED = 'The voice call is over. Your replies are read as text again.';
 
 /** Session id → the time its call lapses. */
 const calls = new Map();
@@ -49,13 +55,31 @@ export function setCall(sessionId, active, now = Date.now()) {
   else calls.delete(sessionId);
 }
 
-/** The note as a message of its own source kind. */
-export function noteMessage() {
+/** A note as a message of its own source kind. */
+export function noteMessage(text = NOTE) {
   return createUserMessage({
-    content: [{ type: 'text', text: NOTE }],
-    source: { kind: SOURCE, form: 'snapshot', sections: [{ name: SOURCE, text: NOTE }] },
+    content: [{ type: 'text', text }],
+    source: { kind: SOURCE, form: 'snapshot', sections: [{ name: SOURCE, text }] },
   });
 }
+
+/**
+ * The text of the latest call note the model still sees in `session`, or undefined when there
+ * is none (never added, condensed away, or a session that cannot say, which then gets the note
+ * every turn as before).
+ */
+export function latestNote(session) {
+  if (typeof session?.deriveMessages !== 'function') return undefined;
+  const messages = session.deriveMessages();
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message?.source?.kind === SOURCE) return message.content?.find((block) => block.type === 'text')?.text;
+  }
+  return undefined;
+}
+
+/** Sessions told about a call that has not been told it is over. */
+const told = new Set();
 
 const json = (value, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
@@ -80,15 +104,22 @@ export default class IosCall {
       },
     }), 'ios-call: state');
 
-    // Only a turn's first step, and only one that brings new messages: the note is in the
-    // history from then on, and a retry (no messages) already has it.
+    // Only a turn's first step, and only one that brings new messages: a retry (no messages)
+    // already has what its first attempt added.
     ctx.on('agent/pre-step', async ({ agent, step, signal }, next) => {
       const decision = await next();
       if (decision.kind === 'reject' || signal?.aborted || step !== 1 || decision.messages.length === 0) return decision;
-      if (!onCall(agent.session.id)) return decision;
-      return { ...decision, messages: [...decision.messages, noteMessage()] };
+      const session = agent.session;
+      let text;
+      if (onCall(session.id)) {
+        told.add(session.id);
+        if (latestNote(session) !== NOTE) text = NOTE;
+      } else if (told.delete(session.id) && latestNote(session) === NOTE) {
+        text = ENDED;
+      }
+      return text === undefined ? decision : { ...decision, messages: [...decision.messages, noteMessage(text)] };
     });
 
-    ctx.effect(() => () => calls.clear(), 'ios-call: calls');
+    ctx.effect(() => () => { calls.clear(); told.clear(); }, 'ios-call: calls');
   }
 }

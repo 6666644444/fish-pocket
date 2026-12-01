@@ -23,7 +23,7 @@ Fish Pocket 是一个 App 进程，里面分三层：上层是我们自己写的
 Agent 能用的命令和本机工具，按「调用最后落到哪里」分成两种：
 
 - **内嵌运行时**：命令在 App 里自己跑完，不碰界面。`bash` 是 JavaScript 写的解释器，`node`、`pnpm` 是 Worker 线程，`python3` 和 `ffmpeg` 是链进 App 的框架、跑在自己的线程上，`git` 是静态链接的 libgit2。
-- **本机桥**：入口看上去和别的命令、工具一样，实现却在 iOS 系统框架或 App 里。`open`、`xdg-open` 把链接交给系统；日历、健康、照片这些本机能力调系统框架；`browser` 直接驱动 App 里的浏览器；写日历时的确认框、闹钟、天气也由 App 实现。
+- **本机桥**：入口看上去和别的命令、工具一样，实现却在 iOS 系统框架或 App 里。`open`、`xdg-open` 把链接交给系统；日历、健康、照片这些本机能力是 `device` 命令，调系统框架；`browser` 命令直接驱动 App 里的浏览器；写日历时的确认框、闹钟、天气也由 App 实现。本机能力做成命令而不是工具，是为了让模型的工具列表在整个会话里不变（`docs/action-catalog.md`）。
 
 两种都算底层。分层看的是接口：DSH 调 `open` 和调 `git` 没有区别，它不知道、也不该知道后面是不是 Swift。本机桥背后用到的那部分 App 代码（`BrowserAgent`、写操作确认的 `NativeBridge`、`AlarmProvider`、`WeatherProvider`）是 App 在给底层提供服务，所以总图里那条虚线是从底层回到上层的。
 
@@ -34,8 +34,9 @@ Agent 能用的命令和本机工具，按「调用最后落到哪里」分成�
 | `python3`、`pip`、`ffmpeg` | shell 命令 | 链进 App 的框架，一个「进程」一个线程（`native/python`、`native/ffmpeg`） | 内嵌运行时 |
 | `git` | shell 命令 | libgit2，经 N-API（`native/git`） | 内嵌运行时 |
 | `open`、`xdg-open` | shell 命令 | 本机桥 → 系统打开链接（`caps_open.m`） | 本机桥 |
-| `calendar`、`health`、`photos`… | 工具（中层的 `ios-native` 插件登记） | 本机桥 → 系统框架；写操作的确认框在 App | 本机桥 |
-| `browser` | 工具 | 本机桥 → App 里的浏览器（`app/DshIOS/Browser`） | 本机桥 |
+| `device calendar`、`device health`、`device photos`… | shell 命令（定义由中层的 `ios-native` 插件登记，经 DSH 的工具流水线执行） | 本机桥 → 系统框架；写操作的确认框在 App | 本机桥 |
+| `notify` | 常驻工具 | 本机桥 → 系统通知 | 本机桥 |
+| `browser` | shell 命令 | 本机桥 → App 里的浏览器（`app/DshIOS/Browser`） | 本机桥 |
 
 还有第三种「我们注入的东西」，不在底层：**给 App 用的中层插件**，比如 `ios-call`、`ios-speech`、`ios-voice-message`、`fish-pocket`。它们是普通的 DSH 插件，给 App 开 HTTP 接口、给模型加提示或工具，由 App 来调用或画出来（见「上层」和「语音」两张子图）。
 
