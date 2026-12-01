@@ -21,7 +21,7 @@ struct ChatFishToneSettings: View {
             }
         }
         .groupedList()
-        .task { await load() }
+        .task { if !draft.ready { await load() } }
     }
 
     private var settings: some View {

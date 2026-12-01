@@ -82,7 +82,11 @@ struct ChatMemeWikiSettings: View {
             async let prefs = learning.call("chatPlugins.preferences.get", as: JSON.self)
             async let sync = engine.chatPluginRequest(base + "/sync")
             let (config, preferences, progress) = try await (status, prefs, sync)
-            draft.replace(with: config)
+            if draft.ready {
+                for (key, value) in config.object { draft.updateUnedited(key, value: value) }
+            } else {
+                draft.replace(with: config)
+            }
             allowPrefetch = preferences["memePrefetch"].bool == true && config["自动思考梗"].bool == true
             syncStatus = progress
             trackingSync = progress["状态"].string == "running"

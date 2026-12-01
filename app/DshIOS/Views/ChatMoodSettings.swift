@@ -41,7 +41,7 @@ struct ChatMoodSettings: View {
             }
         }
         .groupedList()
-        .task { await load() }
+        .task { if !draft.ready { await load() } }
         .alert("重置这份心情？", isPresented: $confirmingReset) {
             Button("取消", role: .cancel) {}
             Button("重置", role: .destructive) { Task { await reset() } }
@@ -232,9 +232,6 @@ struct ChatMoodSettings: View {
         await draft.perform {
             let client = app.client
             let config = try await client.chatPluginRequest(base + "/config")
-            draft.replace(with: config["config"])
-            followedBots = app.moodBindings.bots
-            if !slots.contains(where: { $0["id"].string == selected }) { selected = slots.first?["id"].string ?? "" }
             async let sessionList = client.chatPluginRequest(base + "/sessions")
             async let workspaceList = client.chatPluginRequest(base + "/workspaces")
             async let modelList = client.chatPluginRequest(base + "/models")
@@ -244,6 +241,9 @@ struct ChatMoodSettings: View {
             workspaces = availableWorkspaces["workspaces"].array
             providers = availableModels["providers"].array
             await botList
+            draft.replace(with: config["config"])
+            followedBots = app.moodBindings.bots
+            if !slotIDs.contains(selected) { selected = slotIDs.first ?? "" }
             preview = try await readPreview(selected)
         }
     }

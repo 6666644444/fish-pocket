@@ -175,7 +175,7 @@ struct ChatMoodOrnament: View {
                     case .loaded(nil):
                         ContentUnavailableView(
                             "未绑定心情", systemImage: "link",
-                            description: Text("在网页版的心情插件设置中绑定当前 Bot 或会话。")
+                            description: Text("在「设置 → 插件 → 鱼的心情」中绑定当前 Bot 或会话。")
                         )
                     case .loaded(let snapshot?):
                         moodDetails(snapshot)

@@ -142003,36 +142003,36 @@
         }
       }
     },
-    "在网页版的心情插件设置中绑定当前 Bot 或会话。" : {
+    "在「设置 → 插件 → 鱼的心情」中绑定当前 Bot 或会话。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Link the current Bot or conversation in the mood plugin settings on the web."
+            "value" : "Link the current Bot or conversation under Settings → Plugins → Fish Mood."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vincula el bot o la conversación actual en los ajustes del complemento de ánimo de la versión web."
+            "value" : "Vincula el bot o la conversación actual en Ajustes → Complementos → Ánimo del pez."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Web 版の気分プラグイン設定で、現在の Bot または会話を紐づけてください。"
+            "value" : "「設定 → プラグイン → 魚の気分」で現在の Bot または会話を紐づけてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "웹 버전의 기분 플러그인 설정에서 현재 봇이나 대화를 연결하세요."
+            "value" : "설정 → 플러그인 → 물고기의 기분에서 현재 봇이나 대화를 연결하세요."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在網頁版的心情外掛設定中綁定目前的 Bot 或對話。"
+            "value" : "在「設定 → 外掛 → 魚的心情」中綁定目前的 Bot 或對話。"
           }
         }
       }
