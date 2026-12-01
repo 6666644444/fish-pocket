@@ -334,7 +334,11 @@ private struct AboutPage: View {
             }
             Section {
                 LabeledContent("连接状态", value: app.connected ? String(localized: "已连接") : String(localized: "重新连接中"))
-                LabeledContent("存储", value: storage.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "…")
+                NavigationLink {
+                    StoragePage()
+                } label: {
+                    LabeledContent("存储", value: storage.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "…")
+                }
             }
         }
         .navigationTitle("关于")
