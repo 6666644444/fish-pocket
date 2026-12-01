@@ -17,12 +17,13 @@
 #import "DshNativeCapabilities.h"
 #import "DshNativeAudit.h"
 #import "eventkit_shared.h"
-// alarm, weather and browser are the capabilities implemented in Swift (AlarmKit and
-// WeatherKit have no ObjC surface; the browser is a SwiftUI view), so their declarations live with
-// their bridges, not in the shared header the other capabilities use.
+// alarm, weather, browser and call are the capabilities implemented in Swift (AlarmKit and
+// WeatherKit have no ObjC surface; the browser and the voice call are the app's), so their
+// declarations live with their bridges, not in the shared header the other capabilities use.
 #import "DshAlarmBridge.h"
 #import "DshWeatherBridge.h"
 #import "DshBrowserBridge.h"
+#import "DshCallBridge.h"
 #import <node_api.h>
 
 /// A capability may put a one-line account of what it did under this key. The
@@ -150,6 +151,9 @@ static const dsh_capability CAPABILITIES[] = {
   // permission and no write policy. Swift behind DshBrowserBridge.h, which also
   // lists the operations (`catalog`): a new one is added there and nowhere else.
   {"browser",  dsh_native_browser, {NULL}, NULL, {NULL}, false, DshBrowserCatalog},
+  // Hang up the voice call once her goodbye has been heard (the `end-call`
+  // command). This app's own call, nothing of the user's. Swift behind DshCallBridge.h.
+  {"call",     dsh_native_call,    {"end", NULL}, NULL, {NULL}, false},
 };
 static const size_t CAPABILITY_COUNT = sizeof(CAPABILITIES) / sizeof(CAPABILITIES[0]);
 

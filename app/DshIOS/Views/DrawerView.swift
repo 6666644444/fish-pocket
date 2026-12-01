@@ -114,6 +114,7 @@ struct DrawerView: View {
                 BotDrawerEntry()
                     .padding(.top, 4)
                     .plainRow()
+                modelSettingsRow
                 pluginsRow
                 miniAppsRow
                 phoneControlRow
@@ -357,6 +358,24 @@ struct DrawerView: View {
 
     private func startLocalConversation() {
         if let target = workspace ?? app.workspaces.first { newConversation(target) }
+    }
+
+    /// 模型设置: the accounts, the API key, the models, voice, 生图 and the access mode, out of 设置 as on the 探索 tab.
+    private var modelSettingsRow: some View {
+        Button { Haptics.tap(); app.modelSettingsRequest = UUID() } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "cpu").font(.callout).foregroundStyle(Palette.ink).frame(width: 22)
+                Text("模型设置").font(.subheadline).foregroundStyle(Palette.ink)
+                Spacer()
+                Text("账号、模型、语音、生图和访问模式").font(.footnote).foregroundStyle(Palette.secondary)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, 2)
+        .plainRow()
     }
 
     /// Plugins are found here rather than three levels down in settings.

@@ -55,7 +55,7 @@ final class VoiceInput {
     /// Shorter than this is a tap, not speech.
     static let minDuration: TimeInterval = 0.6
 
-    /// The service chosen in 设置 → 语音输入: DeepSeek with the models' key, or Volcengine the way
+    /// The service chosen in 模型设置 → 语音输入: DeepSeek with the models' key, or Volcengine the way
     /// picked there (nil until that way is set up).
     @ObservationIgnored var makeTranscriber: () -> SpeechTranscriber? = {
         #if DEBUG

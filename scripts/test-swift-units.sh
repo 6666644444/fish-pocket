@@ -13,3 +13,8 @@ run() {
 }
 
 run BrowserOwnershipTests app/DshIOS/Browser/BrowserOwnership.swift
+run FishPocketBillingTests app/DshIOS/Core/JSON.swift app/DshIOS/Models/FishPocketBilling.swift
+run BrowserPreviewSettingTests app/DshIOS/Browser/BrowserPreviewSetting.swift
+run OutputCutTests app/DshIOS/Core/OutputCut.swift
+run BottomDocksTests app/DshIOS/Core/BottomDocks.swift
+run CallFarewellTests app/DshIOS/Call/CallFarewell.swift

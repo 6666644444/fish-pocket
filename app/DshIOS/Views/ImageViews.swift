@@ -104,6 +104,10 @@ private struct ThumbRows: Layout {
 struct ReplyImage: View {
     let alt: String
     let destination: String
+    /// Fills whatever box it is given, cropped, instead of sizing itself to the picture.
+    var fills = false
+    /// Shown instead of the alt text when the file is not a readable image.
+    var fallback: AnyView?
     @Environment(\.fileLinkScope) private var scope
     @State private var image: UIImage?
     @State private var failed = false
@@ -125,18 +129,22 @@ struct ReplyImage: View {
                 let size = ImageGroup.singleSize(image.size)
                 Button { viewing = true } label: {
                     Picture(image: image)
-                        .frame(width: size.width, height: size.height)
+                        .frame(width: fills ? nil : size.width, height: fills ? nil : size.height)
+                        .frame(minWidth: fills ? 0 : nil, maxWidth: fills ? .infinity : nil, minHeight: fills ? 0 : nil, maxHeight: fills ? .infinity : nil)
                         .clipped()
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .accessibilityLabel(Text(name))
                 .accessibilityHint("查看大图")
             } else if failed {
-                Text(name).foregroundStyle(Palette.secondary)
+                if let fallback { fallback } else { Text(name).foregroundStyle(Palette.secondary) }
             } else {
                 let size = ImageGroup.singleSize(nil)
-                Palette.field.overlay(ProgressView()).frame(width: size.width, height: size.height)
+                Palette.field.overlay(ProgressView())
+                    .frame(width: fills ? nil : size.width, height: fills ? nil : size.height)
+                    .frame(minWidth: fills ? 0 : nil, maxWidth: fills ? .infinity : nil, minHeight: fills ? 0 : nil, maxHeight: fills ? .infinity : nil)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
         }

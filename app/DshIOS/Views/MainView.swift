@@ -12,7 +12,7 @@ struct MainView: View {
     /// The phone's tabs.
     enum HomeTab: Hashable { case sessions, bot, explore }
 
-    enum Sheet: String, Identifiable { case settings, plugins, store, schedules, signIn, cordis, share, watch, capabilities, connectors, phoneControl, remote, fishPocket, deepSeekAccount, miniApps, imageGen, shortcuts, mistakeReview; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case settings, modelSettings, plugins, store, schedules, signIn, cordis, share, watch, capabilities, connectors, phoneControl, remote, fishPocket, deepSeekAccount, miniApps, imageGen, shortcuts, callDial, mistakeReview; var id: String { rawValue } }
 
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -33,6 +33,8 @@ struct MainView: View {
     /// The sidebar, in regular width.
     @State private var sidebar = NavigationSplitViewVisibility.all
     @State private var windowWidth: CGFloat = 0
+    /// Where this window's page in front has its composer, for the notices above it.
+    @State private var docks = BottomDocks()
     /// The window's width as the app left the screen: the split view keeps it while out of sight (`split`).
     @State private var widthOnLeaving: CGFloat?
     @State private var searchRequest = 0
@@ -250,6 +252,11 @@ struct MainView: View {
         // Its computer was taken off the account: the same.
         .onChange(of: app.remote.departed) { _, gone in
             if let id = RemoteStore.sessionId(of: selection), gone.contains(id) { selection = nil }
+        }
+        .onChange(of: app.modelSettingsRequest) { _, token in
+            guard token != nil, scenePhase != .background else { return }
+            app.modelSettingsRequest = nil
+            sheet = .modelSettings
         }
         .onChange(of: app.connectorsRequest) { _, token in
             guard token != nil, scenePhase != .background else { return }
@@ -487,11 +494,23 @@ struct MainView: View {
         remember(workspaceOf: id)
         launchedUnderBot = false
         tab = .sessions
-        if sessionsPath.last != .session(id) { sessionsPath = [.session(id)] }
+        guard sessionsPath.last != .session(id) else { return }
+        guard !sessionsPath.isEmpty else {
+            sessionsPath = [.session(id)]
+            return
+        }
+        // Over a conversation (新会话 in its bar), swapping the stack's one page for another in place
+        // leaves the old page on screen on a device: the new one showed only when something else
+        // redrew, half a minute later. A push always shows, so push it, then drop what is under it.
+        sessionsPath.append(.session(id))
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(700))
+            if sessionsPath.last == .session(id), sessionsPath.count > 1 { sessionsPath = [.session(id)] }
+        }
     }
 
     #if DEBUG
-    /// Screenshots and UI checks: `simctl launch … -dshOpen drawer|workbench|approval|question|timeline|settings|imagegen|plugins|store|schedules|signin|support|share|watch|connectors|whatsnew|capabilities|phonecontrol|shortcuts|remote|start|fishpocket|credits|topup|miniapps|miniapp`.
+    /// Screenshots and UI checks: `simctl launch … -dshOpen drawer|workbench|approval|question|timeline|settings|modelsettings|imagegen|plugins|store|schedules|signin|support|share|watch|connectors|whatsnew|capabilities|phonecontrol|shortcuts|remote|start|fishpocket|credits|topup|miniapps|miniapp`.
     /// `miniapp` opens the tool `-dshApp <id>` names.
     /// The conversation takes `workbench|filesearch|approval|question|timeline` itself; `filesearch` is the workbench's
     /// file search, with `-dshQuery <text>` to start it on a search.
@@ -499,6 +518,7 @@ struct MainView: View {
         switch UserDefaults.standard.string(forKey: "dshOpen") {
         case "drawer": drawerOpen = true
         case "settings": sheet = .settings
+        case "modelsettings": sheet = .modelSettings
         case "plugins": sheet = .plugins
         case "store": openPlugins()
         case "schedules": sheet = .schedules
@@ -525,6 +545,8 @@ struct MainView: View {
                 try? await Task.sleep(for: .seconds(2))
                 CallCenter.shared.start(sessionId: "call-screen-check", botId: nil, title: String(localized: "语音通话"), app: app)
             }
+        // The call's ring of ticks moving with a recorded voice, without a call.
+        case "calldial": sheet = .callDial
         default: break
         }
     }
@@ -535,6 +557,8 @@ struct MainView: View {
     private func page(of sheet: Sheet) -> some View {
         switch sheet {
         case .settings: SettingsView()
+        // 探索 → 模型设置: from the iPad's sidebar before iOS 18, and wherever a conversation needs a credential.
+        case .modelSettings: SheetStack { ModelSettingsPage() }.settingsStyle()
         // Pages 设置 also holds look the same opened from here: the system's lists.
         case .plugins: SheetStack { PluginsView() }.environment(\.systemLists, true)
         case .store: SheetStack { PluginStoreView() }
@@ -548,11 +572,17 @@ struct MainView: View {
         case .connectors: SheetStack { BotConnectorsPage() }.settingsStyle()
         case .phoneControl: SheetStack { PhoneControlView() }.environment(\.systemLists, true)
         case .remote: SheetStack { RemoteControlPage() }.environment(\.systemLists, true)
+        case .callDial:
+            #if DEBUG
+            CallDialDemo()
+            #else
+            EmptyView()
+            #endif
         case .fishPocket: SheetStack { FishPocketPage() }
-        // 设置 → DeepSeek 账号, opened from Shortcuts' 查看余额.
+        // 探索 → 模型设置 → DeepSeek 账号, opened from Shortcuts' 查看余额.
         case .deepSeekAccount: SheetStack { AccountPage() }.settingsStyle()
         case .miniApps: SheetStack { MiniAppsPage() }
-        // 设置 → 生图, opened straight from a failed image in a conversation.
+        // 探索 → 模型设置 → 生图, opened straight from a failed image in a conversation.
         case .imageGen: SheetStack { ImageGenSettingsPage() }.settingsStyle()
         case .shortcuts: SheetStack { ShortcutsGuidePage() }
         // The 错题复习 widget (D53).
@@ -610,6 +640,8 @@ struct MainView: View {
             Text(app.lastError ?? "")
         }
         .environment(\.openSession, OpenSessionAction(openSessionBox) { open(session: $0) })
+        // This window's own: its pages' docks report here and its notices read here.
+        .environment(docks)
     }
 
     // MARK: Credentials
@@ -617,11 +649,11 @@ struct MainView: View {
     /// Without a reference (the official route is off) the key lives in settings, and signing in is all that is left.
     private func openCredentials(_ step: AppModel.CredentialStep) async {
         sheet = nil
-        if case .settings = step { sheet = .settings; return }
+        if case .settings = step { sheet = .modelSettings; return }
         if case .fishPocket = step { sheet = .fishPocket; return }
         if case .imageGen = step { sheet = .imageGen; return }
         guard let ref = await app.officialKeyRef() else {
-            if case .officialKey = step { sheet = .settings } else { sheet = .signIn }
+            if case .officialKey = step { sheet = .modelSettings } else { sheet = .signIn }
             return
         }
         switch step {
@@ -896,19 +928,19 @@ struct MainView: View {
     private var tabLayout: some View {
         TabView(selection: $tab) {
             Tab(value: HomeTab.sessions) {
-                if sessionsSideBySide { sessionsSplit } else { sessionsStack }
+                Group { if sessionsSideBySide { sessionsSplit } else { sessionsStack } }.tabBarEdgeForNotices()
             } label: {
                 tabLabel(Text(DrawerView.sessionsTitle), "fp.message", custom: true)
             }
             .badge(badges.waiting)
             Tab(value: HomeTab.bot) {
-                if sessionsSideBySide { botSplit } else { botStack(openDrawer: nil) }
+                Group { if sessionsSideBySide { botSplit } else { botStack(openDrawer: nil) } }.tabBarEdgeForNotices()
             } label: {
                 tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true)
             }
             .badge(badges.botPending)
             Tab(value: HomeTab.explore) {
-                ExploreTabView(path: $explorePath)
+                ExploreTabView(path: $explorePath).tabBarEdgeForNotices()
             } label: {
                 tabLabel(Text("探索"), "square.grid.2x2")
             }
@@ -929,14 +961,17 @@ struct MainView: View {
     private var phoneTabLayout: some View {
         TabView(selection: $tab) {
             Group { if sessionsSideBySide { sessionsSplit } else { sessionsStack } }
+                .tabBarEdgeForNotices()
                 .tabItem { tabLabel(Text(DrawerView.sessionsTitle), "fp.message", custom: true) }
                 .tag(HomeTab.sessions)
                 .badge(badges.waiting)
             Group { if sessionsSideBySide { botSplit } else { botStack(openDrawer: nil) } }
+                .tabBarEdgeForNotices()
                 .tabItem { tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true) }
                 .tag(HomeTab.bot)
                 .badge(badges.botPending)
             ExploreTabView(path: $explorePath)
+                .tabBarEdgeForNotices()
                 .tabItem { tabLabel(Text("探索"), "square.grid.2x2") }
                 .tag(HomeTab.explore)
         }
@@ -1670,7 +1705,7 @@ private struct PastTheFold: ViewModifier {
             .onGeometryChange(for: CGFloat.self) { proxy in
                 guard let fold = proxy.fold, fold.height > fold.width, fold.midX < proxy.size.width / 2 else { return 0 }
                 return max(0, fold.maxX)
-            } action: { inset = $0 }
+            } action: { LayoutLoopGuard.tick("PastTheFold.inset"); inset = $0 }
     }
 }
 

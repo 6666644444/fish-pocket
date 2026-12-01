@@ -471,9 +471,6 @@ private struct BrowserPageView: View {
     @State private var confirmingClear = false
     @State private var showingTabs = false
 
-    /// Where dev servers usually listen; the agent's own port goes in the bar.
-    private static let commonPorts = [3000, 5173, 8000, 8080]
-
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
@@ -590,6 +587,13 @@ private struct BrowserPageView: View {
             .disabled(page.page == nil)
             if let url = page.page { ShareLink("分享", item: url) }
             Divider()
+            // The way back for the chat's picture the user closed (`BrowserPreviewSetting`). A menu's
+            // own checkmark: the window's switch style draws it greyed out here.
+            Toggle(isOn: Binding(get: { model.previewShown }, set: { model.showPreview($0) })) {
+                Label("在聊天中显示预览", systemImage: "pip")
+            }
+            .toggleStyle(.automatic)
+            Divider()
             Button(role: .destructive) { confirmingClear = true } label: {
                 Label("清除网站数据", systemImage: "trash")
             }
@@ -624,40 +628,185 @@ private struct BrowserPageView: View {
             .padding(.top, 8)
     }
 
-    /// A tab before its first page: the tabs open when the app last ran, and the local ports.
+    /// A tab before its first page: the tabs open when the app last ran, and what this browser is for.
     private var start: some View {
+        BrowserStartPage(model: model)
+    }
+}
+
+/// A blank tab's page. The browser is the user's and the agent's alike, and most people meet it
+/// here first: it says what the agent can do in it, with requests to try, rather than how to reach a
+/// dev server. A request tapped goes into the conversation's input, to send as is or to change first.
+private struct BrowserStartPage: View {
+    let model: BrowserModel
+    @Environment(\.sessionModel) private var session
+    @Environment(\.browserLinks) private var links
+    @Environment(\.dismiss) private var dismiss
+
+    /// Things people ask an agent to do in a browser, each a request that works when sent as is.
+    private struct Idea: Identifiable {
+        let icon: String
+        let title: LocalizedStringResource
+        let request: LocalizedStringResource
+        var id: String { icon }
+    }
+
+    private static let ideas: [Idea] = [
+        Idea(icon: "play.rectangle", title: "刷视频", request: "打开哔哩哔哩，帮我挑几个这周值得看的科技视频"),
+        Idea(icon: "bubble.left.and.bubble.right", title: "看社交媒体", request: "打开 X，看看我关注的人今天都在聊什么"),
+        Idea(icon: "cart", title: "购物比价", request: "帮我比一比 AirPods Pro 在几家购物网站上的价格"),
+        Idea(icon: "hammer", title: "测试和调试网页", request: "打开你刚做的网页，帮我从头到尾测一遍，有问题直接修"),
+    ]
+
+    var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                if !model.restorable.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("上次打开").font(.footnote).foregroundStyle(Palette.secondary)
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(Array(model.restorable.prefix(3).enumerated()), id: \.offset) { _, saved in
-                                Text(saved.title ?? saved.url).font(.callout).lineLimit(1).truncationMode(.middle)
-                            }
-                            if model.restorable.count > 3 {
-                                Text("还有 \(model.restorable.count - 3) 个标签页").font(.footnote).foregroundStyle(Palette.secondary)
-                            }
-                        }
-                        Button(model.restorable.count == 1 ? "恢复页面" : "恢复 \(model.restorable.count) 个标签页") { model.restore() }
-                            .buttonStyle(.capsule(height: 44, fill: false))
-                    }
+            VStack(alignment: .leading, spacing: 28) {
+                hero
+                if !model.restorable.isEmpty { restore }
+                ideas
+                notes
+            }
+            .frame(maxWidth: 560, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 28)
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Image(systemName: "globe")
+                .font(.system(size: 26, weight: .regular))
+                .foregroundStyle(Palette.ink)
+                .frame(width: 52, height: 52)
+                .background(Palette.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "sparkle")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Palette.onInk)
+                        .frame(width: 22, height: 22)
+                        .background(Palette.spot, in: Circle())
+                        .overlay(Circle().strokeBorder(Palette.background, lineWidth: 2))
+                        .offset(x: 6, y: 6)
                 }
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("本机服务").font(.footnote).foregroundStyle(Palette.secondary)
-                    Text("智能体在这台设备上启动的开发服务器，用 localhost 打开。").font(.footnote).foregroundStyle(Palette.secondary)
-                    HStack(spacing: 8) {
-                        ForEach(Self.commonPorts, id: \.self) { port in
-                            Button(":\(String(port))") { page.go("localhost:\(port)") }
-                                .buttonStyle(.capsule(.secondary, height: 44, fill: false))
-                        }
+                .accessibilityHidden(true)
+                .padding(.bottom, 4)
+            Text("你和 Agent 共用的浏览器")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(Palette.ink)
+            Text("在聊天里说一声，Agent 就会在这里替你打开网页、点按、输入、整理信息。它做事时你可以在这里看着，也可以随时让它停下。")
+                .font(.subheadline)
+                .foregroundStyle(Palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var restore: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("上次打开").font(.footnote.weight(.medium)).foregroundStyle(Palette.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(model.restorable.prefix(3).enumerated()), id: \.offset) { _, saved in
+                    Text(saved.title ?? saved.url).font(.callout).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
+                }
+                if model.restorable.count > 3 {
+                    Text("还有 \(model.restorable.count - 3) 个标签页").font(.footnote).foregroundStyle(Palette.secondary)
+                }
+            }
+            Button(model.restorable.count == 1 ? "恢复页面" : "恢复 \(model.restorable.count) 个标签页") { model.restore() }
+                .buttonStyle(.capsule(height: 44, fill: false))
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.field, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var ideas: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("可以让 Agent 帮你").font(.footnote.weight(.medium)).foregroundStyle(Palette.secondary)
+                if session != nil {
+                    Text("点一下，这句话会放进输入框，改一改再发也行。").font(.footnote).foregroundStyle(Palette.faint)
+                }
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 10)], spacing: 10) {
+                ForEach(Self.ideas) { idea in
+                    if session != nil {
+                        Button { ask(String(localized: idea.request)) } label: { card(idea, tappable: true) }
+                            .buttonStyle(.plain)
+                    } else {
+                        card(idea, tappable: false)
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(24)
         }
-        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func card(_ idea: Idea, tappable: Bool) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: idea.icon)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(Palette.ink)
+                .frame(width: 34, height: 34)
+                .background(Palette.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(idea.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                // Quoted as each language quotes speech: 「」 in Japanese and Taiwan's Chinese.
+                Text("“\(String(localized: idea.request))”")
+                    .font(.footnote)
+                    .foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if tappable {
+                Image(systemName: "arrow.up.left")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Palette.faint)
+                    .padding(.top, 2)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
+        .background(Palette.field, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var notes: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            note("person.crop.circle.badge.checkmark", "要用你的账号？先在这里登录，Agent 就能接着用。所有会话的浏览器共用登录状态。")
+            // For people building sites with the agent; out of the way of everyone else.
+            note("chevron.left.forwardslash.chevron.right", "Agent 在这台设备上启动的网页服务，地址栏输入 localhost 加端口即可打开。")
+        }
+    }
+
+    private func note(_ icon: String, _ text: LocalizedStringKey) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: icon).font(.footnote).foregroundStyle(Palette.faint).accessibilityHidden(true)
+            Text(text).font(.footnote).foregroundStyle(Palette.faint).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Into the conversation's input. A browser over the conversation steps aside so the input shows;
+    /// one beside it stays.
+    private func ask(_ text: String) {
+        guard let session else { return }
+        Haptics.tap()
+        let composer = session.composer
+        composer.text = text
+        guard links?.beside != true else {
+            composer.requestFocus()
+            return
+        }
+        dismissKeyboard()
+        dismiss()
+        Task { @MainActor in
+            // Once the sheet is down, or the field would not take the keyboard.
+            try? await Task.sleep(for: .milliseconds(450))
+            composer.requestFocus()
+        }
     }
 }
 

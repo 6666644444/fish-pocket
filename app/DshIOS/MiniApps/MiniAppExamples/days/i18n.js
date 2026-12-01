@@ -14,6 +14,7 @@ const strings = {
     save: '保存', cancel: '取消', remove: '删除这个日子', removeSure: '再点一次确认删除',
     empty: '还没有日子。添加一个生日、旅行或纪念日。',
     seedNewYear: '新年', seedWeekend: '这个周末', seedThisYear: '今年的第一天',
+    soundOn: '打开音效', soundOff: '关闭音效',
   },
   'zh-Hant': {
     future: '還有', past: '已經', today: '就是今天', unit: '天',
@@ -23,6 +24,7 @@ const strings = {
     save: '儲存', cancel: '取消', remove: '刪除這個日子', removeSure: '再點一次確認刪除',
     empty: '還沒有日子。加入一個生日、旅行或紀念日。',
     seedNewYear: '新年', seedWeekend: '這個週末', seedThisYear: '今年的第一天',
+    soundOn: '開啟音效', soundOff: '關閉音效',
   },
   en: {
     future: 'In', past: 'It’s been', today: 'It’s today', unit: 'days', unitOne: 'day',
@@ -32,6 +34,7 @@ const strings = {
     save: 'Save', cancel: 'Cancel', remove: 'Delete This Date', removeSure: 'Tap Again to Delete',
     empty: 'No dates yet. Add a birthday, a trip or an anniversary.',
     seedNewYear: 'New Year', seedWeekend: 'This weekend', seedThisYear: 'First day of the year',
+    soundOn: 'Turn Sound On', soundOff: 'Turn Sound Off',
   },
   ja: {
     future: 'あと', past: 'これまで', today: '今日です', unit: '日',
@@ -41,6 +44,7 @@ const strings = {
     save: '保存', cancel: 'キャンセル', remove: 'この日付を削除', removeSure: 'もう一度タップで削除',
     empty: 'まだ日付がありません。誕生日や旅行、記念日を追加しましょう。',
     seedNewYear: 'お正月', seedWeekend: '今週末', seedThisYear: '今年の最初の日',
+    soundOn: '効果音をオン', soundOff: '効果音をオフ',
   },
   ko: {
     future: '앞으로', past: '벌써', today: '바로 오늘', unit: '일',
@@ -50,6 +54,7 @@ const strings = {
     save: '저장', cancel: '취소', remove: '이 날짜 삭제', removeSure: '한 번 더 탭하면 삭제',
     empty: '아직 날짜가 없어요. 생일, 여행, 기념일을 추가해 보세요.',
     seedNewYear: '새해', seedWeekend: '이번 주말', seedThisYear: '올해의 첫날',
+    soundOn: '효과음 켜기', soundOff: '효과음 끄기',
   },
   es: {
     future: 'Faltan', past: 'Han pasado', today: 'Es hoy', unit: 'días', unitOne: 'día',
@@ -59,6 +64,7 @@ const strings = {
     save: 'Guardar', cancel: 'Cancelar', remove: 'Eliminar esta fecha', removeSure: 'Toca otra vez para eliminar',
     empty: 'Aún no hay fechas. Añade un cumpleaños, un viaje o un aniversario.',
     seedNewYear: 'Año Nuevo', seedWeekend: 'Este fin de semana', seedThisYear: 'Primer día del año',
+    soundOn: 'Activar sonido', soundOff: 'Desactivar sonido',
   },
 };
 

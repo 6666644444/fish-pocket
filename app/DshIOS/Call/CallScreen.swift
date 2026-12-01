@@ -395,9 +395,14 @@ struct CallAvatar: View {
 /// The ring of ticks round the call's face. Quiet, it is a faint ring of dots; with a voice the
 /// ticks stretch out by different lengths, mirrored left and right (hers vermilion and longer, the
 /// user's ink); while she thinks they hold still and a light runs round them with a tail; while
-/// the call connects they light up one by one from the top. Each tick eases to where it should
-/// be, so the levels' twenty readings a second come out smooth. It keeps that state between
-/// frames, so one dial belongs to one face.
+/// the call connects they light up one by one from the top. It keeps state between frames, so one
+/// dial belongs to one face.
+///
+/// A voice moves the dial by its syllables, not just by how loud it is overall: the level is
+/// followed the way a meter does, rising at once and falling back over a syllable's length, so
+/// each word starts with a beat. The whole ring swells out with it, the ticks' pattern runs while
+/// someone talks and stands still in the pauses, and the start of each syllable throws the ticks a
+/// little further and brighter.
 final class CallDial {
     private static let count = 96
     private var length = [CGFloat](repeating: 3, count: count)
@@ -405,35 +410,55 @@ final class CallDial {
     /// 0 ink … 1 vermilion.
     private var warmth = [CGFloat](repeating: 0, count: count)
     private var last: TimeInterval?
+    /// The voice as the ticks follow it, and a slower average of that, which a syllable's start
+    /// stands out against.
+    private var envelope: CGFloat = 0
+    private var steady: CGFloat = 0
+    /// How far the ticks' pattern has run: it runs with the voice.
+    private var run: Double = 0
+    /// How far the whole ring has swelled out.
+    private var swell: CGFloat = 0
 
     func draw(in context: inout GraphicsContext, size: CGSize, radius: CGFloat, time: TimeInterval,
               phase: VoiceCall.Phase, level: CGFloat, still: Bool) {
         let dt = min(0.05, max(0, time - (last ?? time)))
         last = time
         // With reduced motion the clock stands still: the ticks go straight to where they belong.
-        let ease = still ? 1 : 1 - CGFloat(exp(-dt * 14))
+        func follow(_ seconds: Double) -> CGFloat { still ? 1 : 1 - CGFloat(exp(-dt / seconds)) }
+        let ease = follow(0.07)
+        let speaking = phase == .speaking
+        envelope += (level - envelope) * (level > envelope ? follow(0.025) : follow(0.1))
+        steady += (envelope - steady) * follow(0.3)
+        // 0…1 for the ring, across the levels a voice moves through (−46 to −14 dB for the user):
+        // below that nothing moves, and only the loudest reaches the top, so it keeps rising and falling.
+        let drive = min(1, max(0, (envelope - (speaking ? 0.06 : 0.1)) / (speaking ? 0.84 : 0.8)))
+        let beat = min(1, max(0, (envelope - steady) * 4))
+        if !still { run += dt * Double(0.25 + drive + beat * 1.5) }
+
         let scale = radius / 94
         let centre = CGPoint(x: size.width / 2, y: size.height / 2)
-        let inner = radius + 12 * scale
         let n = Self.count
         let turn = 2 * Double.pi
         let head = (time * 1.5).truncatingRemainder(dividingBy: turn)
         let filled = (time * 0.9).truncatingRemainder(dividingBy: 1.25)
         let breath = still ? 0 : 0.06 * CGFloat(sin(time * 1.6))
         let style = StrokeStyle(lineWidth: 2.2 * scale, lineCap: .round)
+        // The whole ring swells with a voice.
+        swell += ((phase == .listening ? 6 : speaking ? 4 : 0) * drive - swell) * ease
+        let inner = radius + (12 + swell) * scale
 
         for i in 0..<n {
             let around = Double(i) / Double(n) * turn
             var reach: CGFloat = 3, light: CGFloat = 0.18, warm: CGFloat = 0
             switch phase {
             case .speaking, .listening:
-                let speaking = phase == .speaking
                 // 0 at the top, 1 at the bottom, the same on both sides.
                 let u = Double(min(i, n - i)) / Double(n / 2)
-                let t = still ? 0 : time
-                let wave = 0.55 + 0.45 * sin(u * 9 + t * 7.1) * sin(u * 4.3 - t * 3.7 + 1.3) + 0.25 * sin(u * 17 + t * 11)
-                reach = 3 + (speaking ? 30 : 18) * level * max(0.08, CGFloat(wave))
-                light = speaking ? 0.3 + level * 0.7 : 0.18 + breath + level * 0.82
+                let wave = 0.55 + 0.45 * sin(u * 9 + run * 7.1) * sin(u * 4.3 - run * 3.7 + 1.3) + 0.25 * sin(u * 17 + run * 11)
+                // Part of each tick's reach is the same all round, so the ring moves as one.
+                let shape = 0.35 + 0.65 * CGFloat(min(1, max(0, wave)))
+                reach = 3 + (speaking ? 24 : 22) * drive * shape + 9 * beat
+                light = min(1, speaking ? 0.3 + drive * 0.7 : 0.18 + breath + drive * 0.82 + beat * 0.3)
                 warm = speaking ? 1 : 0
             case .thinking:
                 var behind = (around - head).truncatingRemainder(dividingBy: turn)
@@ -449,7 +474,8 @@ final class CallDial {
                 reach = 3 + lit * 3
                 light = 0.15 + lit * 0.55 * fade
             }
-            length[i] += (reach - length[i]) * ease
+            // Out quickly with a syllable, back a little slower.
+            length[i] += (reach - length[i]) * (reach > length[i] ? follow(0.03) : ease)
             alpha[i] += (light - alpha[i]) * ease
             warmth[i] += (warm - warmth[i]) * ease
 

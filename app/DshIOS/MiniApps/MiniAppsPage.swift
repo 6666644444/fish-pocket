@@ -27,7 +27,9 @@ struct MiniAppsPage: View {
                     section(String(localized: "我做的"), mine, grid)
                 }
                 if !samples.isEmpty {
-                    section(String(localized: "示例"), samples, grid)
+                    // They are ours to change: a later version may redo or drop one.
+                    section(String(localized: "示例"), samples, grid,
+                            note: String(localized: "可能随版本更新或下架"))
                 }
                 if store.loaded && store.apps.isEmpty {
                     empty
@@ -35,7 +37,7 @@ struct MiniAppsPage: View {
                 // Out of the apps' way: at the foot of the page, just over the bar, and after the
                 // last of them once they fill it.
                 Spacer(minLength: 0)
-                Text("Mini App 只在这台设备上运行，彼此隔离，读不到你的文件和对话，可以联网。")
+                Text("Mini App 只保存在你的设备上")
                     .font(.caption)
                     .foregroundStyle(Palette.secondary)
                     .multilineTextAlignment(.center)
@@ -51,7 +53,7 @@ struct MiniAppsPage: View {
         // The page's own size, not its content's: a grid laid out for a wider page (a sheet's first
         // pass at the window's width, an iPad turned upright) would hold the content at that width.
         // The size is already what shows between the bars and beside the screen's edges.
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { page = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { LayoutLoopGuard.tick("MiniAppsPage.size"); page = $0 }
         // As in a conversation: any drag on the page or a tap on it puts the bar's keyboard away.
         // The tap a moment later, so an icon under the finger opens first.
         .scrollDismissesKeyboard(.immediately)
@@ -82,13 +84,21 @@ struct MiniAppsPage: View {
         String(localized: "tab.apps", defaultValue: "Mini Apps", comment: "Tab and page title: the small tools and games the user had the agent make")
     }
 
-    private func section(_ title: String, _ apps: [MiniApp], _ grid: IconGrid) -> some View {
+    private func section(_ title: String, _ apps: [MiniApp], _ grid: IconGrid, note: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             // On the first icon's edge, as everything on the page is.
-            Text(title)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(Palette.secondary)
-                .padding(.horizontal, grid.gap)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Palette.secondary)
+                if let note {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, grid.gap)
             LazyVGrid(columns: grid.columns, alignment: .leading, spacing: 22) {
                 ForEach(apps) { app in
                     Button { open(app) } label: { tile(app, grid) }

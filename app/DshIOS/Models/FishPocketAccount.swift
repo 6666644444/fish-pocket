@@ -13,8 +13,21 @@ struct FishPocketPack: Identifiable {
     var id: String { product.id }
 }
 
+/// One monthly subscription tier on sale (Go, Plus): the App Store product and the credits it
+/// grants each month. The tiers share one subscription group, so the App Store switches between them.
+struct FishPocketPlan: Identifiable {
+    let product: Product
+    let offer: FishPocketPlanOffer
+    var id: String { product.id }
+    var monthlyAllowance: Int { offer.monthlyAllowance }
+    /// The tier's name as the App Store sells it, or as its product code says.
+    var name: String {
+        product.displayName.isEmpty ? FishPocketPlanOffer.tierName(offer.productCode) : product.displayName
+    }
+}
+
 /// The Fish Pocket account: sign-in (Apple or a phone code), the credit balance,
-/// credit packs bought through In-App Purchase, and the runtime key the
+/// credit packs and subscriptions bought through In-App Purchase, and the runtime key the
 /// engine's `fish-pocket` model route spends credits with.
 ///
 /// The session (1 h) and refresh token (30 d) stay in the Keychain and only go
@@ -64,9 +77,18 @@ final class FishPocketAccount {
     private(set) var sandboxPurchases = false
     private(set) var packs: [FishPocketPack] = []
     private(set) var packsFailed = false
+    /// Subscriptions on sale; none while the service sells none.
+    private(set) var plans: [FishPocketPlan] = []
+    /// The account's subscription, current or lapsed; nil without one.
+    private(set) var subscription: FishPocketSubscription?
+    /// What purchases carry so the App Store's notices about them name this account, even
+    /// before the app has redeemed them (a renewal while the app is closed). Nil from an older service.
+    private(set) var appAccountToken: UUID?
+    /// Restoring purchases.
+    private(set) var restoring = false
     /// What one credit buys, as the server states it with the packs: tokens of input, and of output.
     private(set) var tokensPerCredit: (input: Int, output: Int)?
-    /// A pack purchase in progress.
+    /// A purchase in progress (a pack or a subscription).
     private(set) var purchasing: String?
     /// The packs, about buying more: opened from a conversation's out-of-balance card.
     var quotaPrompt = false
@@ -233,12 +255,14 @@ final class FishPocketAccount {
         user = User(reply["user"])
         balance = reply["balance"]["total"].int
         sandboxPurchases = reply["sandboxPurchases"].bool ?? false
+        subscription = FishPocketSubscription(reply["subscription"])
+        appAccountToken = reply["appAccountToken"].string.flatMap(UUID.init(uuidString:))
     }
 
     /// A purchase in a TestFlight build is a sandbox one. The service credits those only to
-    /// the accounts it names (App Review's, which buys in the sandbox too), so packs are sold
-    /// there to them alone. Signing in is open to everyone: credits bought in the App Store
-    /// version are spent here as well.
+    /// the accounts it names (App Review's, which buys in the sandbox too), so packs and
+    /// subscriptions are sold there to them alone. Signing in is open to everyone: credits
+    /// bought in the App Store version are spent here as well.
     var canPurchase: Bool { AppDistribution.channel != .testFlight || sandboxPurchases }
 
     /// Sign out this device: the server revokes its session and runtime key, the engine forgets the key.
@@ -271,6 +295,8 @@ final class FishPocketAccount {
         user = nil
         balance = nil
         sandboxPurchases = false
+        subscription = nil
+        appAccountToken = nil
         quotaPrompt = false
         _ = try? await engine.call("credentials/unset", ["ref": .string(FishPocketAPI.runtimeKeyRef)])
     }
@@ -349,6 +375,27 @@ final class FishPocketAccount {
         phoneSignIn = reply["phone"].bool ?? false
     }
 
+    // MARK: App options
+
+    /// Whether the 探索 tab shows 实物小店, the link to the goods sold on Chinese shopping platforms.
+    /// The service decides (`GET /v1/app/options`), so the row comes and goes without an update;
+    /// remembered so it is there from the first frame. Builds without the service never show it.
+    private(set) var shopEntry = UserDefaults.standard.bool(forKey: FishPocketAccount.shopEntryKey)
+    private static let shopEntryKey = "fishPocketShopEntry"
+
+    func loadAppOptions() async {
+        let shop: Bool
+        if let http {
+            guard let reply = try? await http.send("GET", "v1/app/options") else { return }
+            shop = reply["shop"].bool ?? false
+        } else {
+            shop = false
+        }
+        guard shop != shopEntry else { return }
+        shopEntry = shop
+        UserDefaults.standard.set(shop, forKey: Self.shopEntryKey)
+    }
+
     // MARK: Credit packs
 
     func loadPacks() async {
@@ -364,11 +411,18 @@ final class FishPocketAccount {
                 guard let id = item["appleProductId"].string, let credits = item["credits"].int else { return nil }
                 return (id, credits)
             }
-            let products = try await Product.products(for: offers.map(\.0))
+            let planOffers = FishPocketPlanOffer.all(in: reply)
+            let products = try await Product.products(for: offers.map(\.0) + planOffers.map(\.appleProductId))
             packs = offers.compactMap { id, credits in
                 products.first { $0.id == id }.map { FishPocketPack(product: $0, credits: credits) }
             }
             .sorted { $0.credits < $1.credits }
+            // Cheapest first; only those the App Store sells as subscriptions.
+            plans = planOffers.compactMap { offer in
+                products.first { $0.id == offer.appleProductId && $0.type == .autoRenewable }
+                    .map { FishPocketPlan(product: $0, offer: offer) }
+            }
+            .sorted { $0.product.price < $1.product.price }
             packsFailed = packs.isEmpty
         } catch {
             packsFailed = true
@@ -378,11 +432,25 @@ final class FishPocketAccount {
     /// Buy a pack. Credits land once the server has verified the transaction;
     /// only then is the transaction finished, so a failure retries at next launch.
     func purchase(_ pack: FishPocketPack) async {
+        await purchase(pack.product)
+    }
+
+    /// Subscribe. The first period's credits land as a pack's do; each renewal comes through
+    /// `Transaction.updates` (and the App Store tells the service directly too).
+    func subscribe(_ plan: FishPocketPlan) async {
+        guard subscription?.current != true else { return }
+        await purchase(plan.product)
+    }
+
+    private func purchase(_ product: Product) async {
         guard signedIn, canPurchase, purchasing == nil else { return }
-        purchasing = pack.id
+        purchasing = product.id
         defer { purchasing = nil }
+        // The token ties the purchase to this account on the App Store's side as well.
+        var options: Set<Product.PurchaseOption> = []
+        if let appAccountToken { options.insert(.appAccountToken(appAccountToken)) }
         do {
-            switch try await pack.product.purchase() {
+            switch try await product.purchase(options: options) {
             case .success(let verification):
                 await handle(verification)
             case .pending:
@@ -397,21 +465,58 @@ final class FishPocketAccount {
         }
     }
 
-    /// Redeem one transaction with the server, then finish it. Unverified
-    /// transactions and other products are left alone; signed out, it waits.
-    private func handle(_ verification: VerificationResult<Transaction>) async {
-        guard case .verified(let transaction) = verification, transaction.productType == .consumable, signedIn,
+    /// Restore purchases: sync with the App Store, then hand the server every subscription this
+    /// Apple ID holds (it credits each period once, so one already redeemed changes nothing).
+    /// Packs are consumed, so there is nothing of theirs to restore.
+    func restorePurchases() async {
+        guard signedIn, !restoring else { return }
+        restoring = true
+        defer { restoring = false }
+        do {
+            try await AppStore.sync()
+        } catch StoreKitError.userCancelled {
+            return
+        } catch {
+            toast = String(localized: "无法连接 App Store，请稍后再试")
+            return
+        }
+        var found = false
+        for await entitlement in Transaction.currentEntitlements {
+            guard case .verified(let transaction) = entitlement, transaction.productType == .autoRenewable else { continue }
+            found = true
+            await handle(entitlement, quiet: true)
+        }
+        await refresh()
+        toast = found ? String(localized: "已恢复购买") : String(localized: "这个 Apple 账号没有可恢复的订阅")
+    }
+
+    /// Redeem one transaction with the server, then finish it. Unverified transactions and
+    /// products other than packs and subscriptions are left alone; signed out, it waits.
+    /// `quiet` leaves the toast to the caller (restoring several at once).
+    private func handle(_ verification: VerificationResult<Transaction>, quiet: Bool = false) async {
+        guard case .verified(let transaction) = verification,
+              [.consumable, .autoRenewable].contains(transaction.productType), signedIn,
               !redeeming.contains(transaction.id) else { return }
         redeeming.insert(transaction.id)
         defer { redeeming.remove(transaction.id) }
+        let subscribing = transaction.productType == .autoRenewable
         do {
             let reply = try await authorized("POST", "v1/purchases/apple", body: ["signedTransaction": .string(verification.jwsRepresentation)])
             await transaction.finish()
             if let total = reply["balance"].int { balance = total }
-            if let granted = reply["granted"].int, granted > 0, reply["alreadyProcessed"].bool != true {
+            if let granted = reply["granted"].int, granted > 0, reply["alreadyProcessed"].bool != true, !quiet {
                 toast = String(localized: "已到账 \(granted) 积分")
                 quotaPrompt = false
             }
+            // The page shows the plan and when it renews.
+            if subscribing, !quiet { await refresh() }
+        } catch let error as FishPocketError where subscribing && error.status == 409 {
+            // A subscription another Fish Pocket account already holds (409,
+            // `subscription_owned_by_other_account`: the same Apple ID signed in to two accounts). Its renewals keep coming to this device; left unfinished, each
+            // launch would bring it back. The service follows the subscription through the App
+            // Store's notices, so finishing it here loses nothing.
+            await transaction.finish()
+            if !quiet { toast = String(localized: "这个订阅属于另一个 Fish Pocket 账号") }
         } catch let error as FishPocketError where error.status == 400 && transaction.environment != .production {
             // A sandbox purchase (a development or TestFlight build) the server turned down: the
             // production service credits only real ones (and App Review's demo account). Nothing
@@ -420,9 +525,10 @@ final class FishPocketAccount {
             await transaction.finish()
         } catch {
             // Left unfinished: StoreKit hands it back at the next launch or sign-in, and the
-            // server's redemption is idempotent. Every consumable here is a Fish Pocket pack,
-            // so even "unknown product" (a catalog not yet seeded) must not drop a paid purchase.
-            toast = String(localized: "额度暂未到账，稍后会自动重试")
+            // server's redemption is idempotent. Every consumable and subscription here is
+            // Fish Pocket's, so even "unknown product" (a catalog not yet seeded) must not drop a
+            // paid purchase.
+            if !quiet { toast = String(localized: "额度暂未到账，稍后会自动重试") }
         }
     }
 

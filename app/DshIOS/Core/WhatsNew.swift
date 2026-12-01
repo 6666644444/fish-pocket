@@ -44,9 +44,58 @@ enum WhatsNew {
         ]
     }
 
+    /// The account's credit details, said only where the account is (see `fishPocketAccount`).
+    private static var creditDetails: [Feature] {
+        guard FishPocketAPI.available else { return [] }
+        return [
+            Feature(symbol: "chart.bar",
+                    title: "积分明细",
+                    detail: "每天用量和充值记录，对话、语音、生图分开算"),
+        ]
+    }
+
+    /// The shop sells in mainland China only and its page is Simplified Chinese, so like its row
+    /// on the 探索 tab this is said only in Simplified Chinese (its strings are marked not to translate).
+    private static var shop: [Feature] {
+        guard AppLinks.shopsHere else { return [] }
+        return [
+            Feature(symbol: "bag",
+                    title: "实物小店",
+                    detail: "探索 → 其他，碰一下就打开 App 的 NFC 卡片"),
+        ]
+    }
+
     /// Newest first. Until the app reaches an entry's version (and build, when it names one),
     /// the entry is not shown. Entries of one version are shown together, newest first.
     static let releases: [Release] = [
+        Release(version: "1.2.2", build: 127, features: [
+            Feature(symbol: "phone.down",
+                    title: "说完再挂",
+                    detail: "和智能体通话时，你可以请它做完事情再挂断。它说完道别后才挂，你在道别时开口就能接着聊。"),
+        ]),
+        Release(version: "1.2.2", build: 126, features: [
+            Feature(symbol: "waveform.circle",
+                    title: "AI 会发语音了",
+                    detail: "聊天时偶尔回一条语音，点了才播"),
+            Feature(symbol: "person.wave.2",
+                    title: "每个 Bot 一个声音",
+                    detail: "· 通话、朗读、语音消息可以单独选声音\n· 朗读也能用火山引擎"),
+            Feature(symbol: "phone.circle",
+                    title: "通话更顺手",
+                    detail: "· 头像的刻度跟着说话节奏动\n· 听歌、看视频不会把通话挂断\n· 外放时回声更少"),
+            Feature(symbol: "photo.on.rectangle",
+                    title: "对话里看得更舒服",
+                    detail: "· Agent 做的图片直接显示\n· GIF 会动了\n· 代码长行自动换行"),
+            Feature(symbol: "desktopcomputer",
+                    title: "远程文件点开就看",
+                    detail: "电脑上的文档、表格、PDF 直接预览"),
+            Feature(symbol: "globe",
+                    title: "网页预览可以关",
+                    detail: "点 ✕ 关掉，页面还在工作台的浏览器里"),
+            Feature(symbol: "square.grid.2x2",
+                    title: "新的 Mini App 示例",
+                    detail: "日记、习惯打卡；倒数日和水果翻翻有了音效"),
+        ] + creditDetails + shop),
         Release(version: "1.2.2", build: 125, features: [
             Feature(symbol: "phone.and.waveform",
                     title: "和智能体打电话",
