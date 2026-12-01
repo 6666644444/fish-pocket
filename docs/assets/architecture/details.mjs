@@ -236,7 +236,7 @@ function appLayer() {
   const engY = 468;
   const api = { x: col(0), y: engY, w: w4, h: 64, kind: 'eng', title: 'DSH Web 接口', lines: ['`/api/<方法>`', '`/api/remote.mux`'] };
   const bot = { x: col(1), y: engY, w: w4, h: 64, kind: 'eng', title: 'DS Bot', lines: ['`/api/bot`'] };
-  const ios = { x: col(2), y: engY, w: w4, h: 64, kind: 'eng', title: '原生功能的插件接口', lines: ['/api/ios-call 等', '心情 · 人味语气 · 梗百科'] };
+  const ios = { x: col(2), y: engY, w: w4, h: 64, kind: 'eng', title: '原生功能的插件接口', lines: ['/api/ios-call 等', '心情 · 语气／性格 · 梗百科'] };
   const webui = { x: col(3), y: engY, w: w4, h: 64, kind: 'eng', title: '官方网页界面', lines: ['引擎自己提供'] };
   return {
     h: 570,

@@ -105,6 +105,48 @@ test('only the mood judge request receives the extra evidence rule', async (t) =
   assert.equal((await result(ordinary))[0].text, 'judge');
 });
 
+test('Fish Tone Flavor follows the resolved chat and pauses for learning even without a voice section', async (t) => {
+  const { ctx, store, agent, admit } = await setup(t);
+  for (const name of ['fish_flavor', 'fish_meme']) {
+    ctx.tools.register(defineTool({
+      name, description: name, parameters: {}, output: { schema: { type: 'string' } },
+      execute: () => name,
+    }));
+  }
+  const bot = { kind: 'bot', id: 'bird' };
+  const room = { kind: 'room', id: 'group' };
+  ctx.systemPrompt.section({ name: 'fish-tone:flavor', order: 921, text: 'stock flavor' });
+  const inspect = async (id, origin) => {
+    const owner = agent(id, origin);
+    const toolSet = await admit(owner);
+    try {
+      const { sections } = await ctx.systemPrompt.assemble({ agent: owner, scope: owner, toolSet });
+      return {
+        flavor: sections.find(({ name }) => name === 'fish-tone:flavor')?.text,
+        voice: sections.find(({ name }) => name === 'fish-tone:voice')?.text,
+        tools: [...toolSet.view(owner).keys()].filter((name) => name === 'fish_flavor' || name === 'fish_meme'),
+      };
+    } finally { toolSet.dispose(); }
+  };
+  const off = { flavor: undefined, voice: undefined, tools: [] };
+  assert.deepEqual(await inspect('bird-now'), off);
+  setTonePreference(store, { ...bot, enabled: true });
+  setTonePreference(store, { ...room, enabled: true });
+  for (const id of ['bird-now', 'bird-old', 'bird-group']) {
+    const active = await inspect(id);
+    assert.equal(active.flavor, 'stock flavor');
+    assert.deepEqual(active.tools.sort(), ['fish_flavor', 'fish_meme']);
+  }
+  assert.deepEqual(await inspect('plain'), off);
+  assert.deepEqual(await inspect('bird-now', 'subagent'), off);
+  store.setOwnerMode({ ...room, mode: 'qa' });
+  assert.deepEqual(await inspect('bird-group'), off);
+  ctx.systemPrompt.section({ name: 'fish-tone:voice', order: 920, text: 'stock voice' });
+  assert.match((await inspect('bird-now')).voice, /enabled personality style sparingly/);
+  store.setOwnerMode({ ...bot, mode: 'qa' });
+  assert.deepEqual(await inspect('bird-now'), off);
+});
+
 test('native settings restore the stock tone and opt in to prefetch without changing learning', async (t) => {
   const { ctx, store, agent, admit } = await setup(t);
   const bot = { kind: 'bot', id: 'bird' };

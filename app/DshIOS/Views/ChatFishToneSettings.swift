@@ -19,6 +19,10 @@ struct ChatFishToneSettings: View {
                 }
                 .groupedRow()
             }
+            Section {
+                NavigationLink("性格扩展") { ChatFishToneFlavorSettings() }
+            }
+            .groupedRow()
         }
         .groupedList()
         .task { if !draft.ready { await load() } }
