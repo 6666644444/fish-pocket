@@ -95,7 +95,7 @@ export function dumpLibrary(store) {
     })),
     mistakes: db.prepare('SELECT * FROM quiz_mistakes ORDER BY added_at, question_id').all()
       .map((m) => ({ question: q.get(m.question_id), streak: m.streak, addedAt: m.added_at, updatedAt: m.updated_at, dueAt: m.due_at ?? null })),
-    // Firefly 伙伴 (schema 10): what the companion lived through and has seen; not the reaches or cursors.
+    // Compatibility with D55–D57 exports. The app no longer uses these records in chat.
     companionEpisodes: db.prepare('SELECT * FROM companion_episodes ORDER BY happened_at, id').all().map((e) => ({
       botId: e.bot_id, text: e.text, cues: JSON.parse(e.cues), importance: e.importance, emotion: e.emotion, mood: e.mood, key: e.fact_key,
       followUp: e.follow_up, happenedAt: e.happened_at, createdAt: e.created_at, recalls: e.recalls, hidden: Boolean(e.hidden), superseded: e.superseded_by !== null, scope: e.scope ?? 'dm',

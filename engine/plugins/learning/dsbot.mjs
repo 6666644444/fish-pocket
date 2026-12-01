@@ -40,14 +40,7 @@ export function indexTeam(state) {
   for (const [key, bot] of Object.entries(state?.bots ?? {})) {
     if (!bot || typeof bot !== 'object') continue;
     const botId = sessionIdOf(bot.id) ?? key;
-    // Firefly 伙伴 (D55) reads the current Session, and the Bot's own description for its voice.
-    bots.set(botId, {
-      id: botId,
-      name: typeof bot.name === 'string' ? bot.name : botId,
-      sessionId: sessionIdOf(bot.sessionId),
-      role: typeof bot.role === 'string' ? bot.role : '',
-      instructions: typeof bot.instructions === 'string' ? bot.instructions.slice(0, 1200) : '',
-    });
+    bots.set(botId, { id: botId, name: typeof bot.name === 'string' ? bot.name : botId });
     const owner = { kind: 'bot', botId };
     put(bot.sessionId, owner);
     for (const s of segmentsOf(bot.segments)) put(s, owner);
@@ -71,7 +64,6 @@ export function indexTeam(state) {
     for (const [botId, sid] of Object.entries(room.sessions ?? {})) put(sid, { kind: 'member', botId, roomId });
     for (const [botId, list] of Object.entries(room.segments ?? {})) for (const s of segmentsOf(list)) put(s, { kind: 'member', botId, roomId });
     const own = { kind: 'room', roomId };
-    rooms.get(roomId).sessionId = sessionIdOf(room.sessionId) ?? roomId;
     put(room.sessionId ?? roomId, own);
     for (const s of segmentsOf(room.parts)) put(s, own);
   }
@@ -110,7 +102,6 @@ export class TeamIndex {
 
   bot(botId) { return this.current().bots.get(botId); }
   room(roomId) { return this.current().rooms.get(roomId); }
-  rooms() { return [...this.current().rooms.values()]; }
 }
 
 /**

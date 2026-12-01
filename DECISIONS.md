@@ -387,6 +387,11 @@
 - 召回改进：不再按文本长度打折；命中一个罕见的线索词、或两个以上不常见的共同词才想起；加了常用词表（今天、我们、觉得……不算证据）。
 - 测试：`learning-companion-group.test.mjs` 7 条（轮次文本解析、谁受影响、私聊不进群/开关、群往事带场景并在单聊想起、学习模式不提往事、群主以 quiet 群消息开口、单聊和群每天合计一次且先开口即取消）；`CompanionTests` 加群的解码。
 
+### D58 移除 Firefly 内置 AI 伙伴
+
+- 移除学习设置里的 AI 伙伴页、引擎的伙伴提示和主动开口。新版启动时撤掉旧版已排程或已送达的伙伴通知。
+- 保留学习库 schema 10/11 和导入导出兼容性，已有伙伴历史数据留在存档中。Bot、群聊、ds-bot 自带记忆和学习模式照常使用。
+
 ## 改过的上游文件
 
 | 文件 | 改了什么 | 为什么 |
@@ -423,12 +428,10 @@
 | `app/DshIOS/Views/MainView.swift` | `receive` 加 `.session`：放进那个会话的输入框并打开 | D51 |
 | `app/DshIOS/Views/MainView.swift`（第二处） | `Sheet` 加 `.mistakeReview`；`follow` 加 `.review`；回到前台和冷启动后刷新小组件的复习数据 | D53 |
 | `app/Shared/DshLink.swift` | 加 `.review`（`fishpocket://review`） | D53 |
+| `app/DshIOS/DshIOSApp.swift`（第三处） | 启动时撤掉旧版伙伴通知 | D58 |
 | `app/LiveActivity/DshLiveActivity.swift` | `DshWidgets` 加 `ReviewWidget()` 一行 | D53 |
 | `app/DshIOS/Models/BotModel.swift` | 加 `preview`；`refreshState` 里 `team = value` 后存一份 | D54 |
 | `app/DshIOS/Views/BotViews.swift` | `BotHomeView` 状态未知且有缓存时显示 `BotPreviewList` | D54 |
-| `app/DshIOS/DshIOSApp.swift`（第三处） | `init` 里加一行 `CompanionNotifications.install()`（通知委托，只处理伙伴自己的通知） | D55 |
-| `app/DshIOS/Views/MainView.swift`（第三处） | 进后台时 `CompanionNotifications.leaving`，回前台和冷启动时 `CompanionNotifications.back` | D55 |
-| `engine/plugins/learning/dsbot.mjs` | `bots` 多存 `sessionId`、`role`、`instructions`（这是 fork 自己的文件） | D55 |
 | `app/DshIOS/Models/PluginPins.swift` | 1b 批量换名误改了匹配引擎英文报错的正则，已改回 "in Fish Pocket" 并加测试 `PluginPinsTests` | D36（1b） |
 | `HomeScreenShortcut.swift`、`WhatsNew.swift`、`PluginPins.swift`、`PhoneRecordingExport.swift`、`PhoneRecordingViews.swift`、`BotIMPage.swift`、`BotViews.swift`、`ConversationShare.swift`、`DrawerView.swift`、`NativeCapabilitiesView.swift`、`PluginStoreView.swift`、`ShortcutsGuidePage.swift`、`WatchSetupPage.swift`、`SettingsView.swift`（第五处）、`DshIOSApp.swift`（第二处）、`LiveActivity/*Widget*.swift`、`NewConversationControl.swift`、`DshLiveActivity.swift`、`Shared/NewConversationIntent.swift`、`Shared/OpenWebIntent.swift`、`Watch/Views/HomeView.swift`、`app/Watch/Localizable.xcstrings`（末尾 1 条） | 字符串里的 App 名 Fish Pocket → Firefly，只换名字；同步上游冲突时保留上游改动，再把名字换回来 | D36（1b） |
 
