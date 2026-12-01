@@ -6125,6 +6125,40 @@
         }
       }
     },
+    "Fish Pocket 导出 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish Pocket Export %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exportación de Fish Pocket %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish Pocket 書き出し %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish Pocket 내보내기 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish Pocket 匯出 %@"
+          }
+        }
+      }
+    },
     "Fish Pocket 的引擎要用到处理器的一组指令，A10 系列芯片的设备没有，比如 iPad（第 6、7 代）和 iPad Pro（第 2 代）。引擎在这类设备上一启动就会闪退，所以这次没有启动它。" : {
       "localizations" : {
         "en" : {
@@ -6406,6 +6440,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ZIP 含目前對話、子對話和附件，可能有個人資訊。分享前請先檢查，只傳給你信任的人。"
+          }
+        }
+      }
+    },
+    "[图片 ×%lld]" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "[%lld images]"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "[%lld imágenes]"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "[画像 ×%lld]"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "[이미지 ×%lld]"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "[圖片 ×%lld]"
           }
         }
       }
@@ -7878,6 +7946,40 @@
         }
       }
     },
+    "准备中…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Getting ready…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparando…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "準備中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "준비 중…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "準備中…"
+          }
+        }
+      }
+    },
     "几个智能体分工协作" : {
       "localizations" : {
         "en" : {
@@ -8044,6 +8146,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "分享錄影"
+          }
+        }
+      }
+    },
+    "分享或存储到「文件」" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share or Save to Files"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compartir o guardar en Archivos"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共有または「ファイル」に保存"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "공유하거나 파일에 저장"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分享或儲存到「檔案」"
           }
         }
       }
@@ -9568,6 +9704,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "對話看起來更舒服"
+          }
+        }
+      }
+    },
+    "导出" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exportar"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書き出す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내보내기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出"
+          }
+        }
+      }
+    },
+    "导出 Bot" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export Bots"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exportar Bots"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot を書き出す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot 내보내기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出 Bot"
+          }
+        }
+      }
+    },
+    "导出失败：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export failed: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo exportar: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書き出せませんでした：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내보내지 못했어요: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出失敗：%@"
           }
         }
       }
@@ -11098,6 +11336,40 @@
         }
       }
     },
+    "把 Bot 的人设、形象、声音、记忆和它们的聊天导出成一个文件，可以存起来，也可以在支持的 App 里打开。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export your Bots' personas, looks, voices, memories and chats as one file. Keep it, or open it in an app that supports it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exporta en un solo archivo la personalidad, el aspecto, la voz, los recuerdos y las conversaciones de tus Bots. Guárdalo o ábrelo en una app compatible."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot の性格設定、見た目、声、記憶、チャットを 1 つのファイルに書き出します。保存しておくことも、対応する App で開くこともできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot의 캐릭터 설정, 모습, 목소리, 기억, 대화를 파일 하나로 내보내요. 보관해 두거나 지원하는 앱에서 열 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把 Bot 的人設、形象、聲音、記憶和它們的聊天匯出成一個檔案，可以存起來，也可以在支援的 App 裡打開。"
+          }
+        }
+      }
+    },
     "把 DeepSeek 的聊天记录搬过来" : {
       "localizations" : {
         "en" : {
@@ -12052,6 +12324,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "改用 Fish Pocket 傳送"
+          }
+        }
+      }
+    },
+    "文件里有你和 Bot 的全部聊天、记忆，只发给你信任的地方。密钥和令牌会被遮住。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The file holds all your chats with your Bots and their memories. Only send it somewhere you trust. Keys and tokens are masked."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El archivo contiene todas tus conversaciones con los Bots y sus recuerdos. Envíalo solo a lugares de confianza. Las claves y los tokens se ocultan."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルには Bot とのすべてのチャットと記憶が入っています。信頼できる相手や場所にだけ送ってください。キーやトークンは伏せられます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일에는 Bot과 나눈 모든 대화와 기억이 들어 있어요. 믿을 수 있는 곳에만 보내 주세요. 키와 토큰은 가려져요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檔案裡有你和 Bot 的全部聊天、記憶，只發給你信任的地方。金鑰和權杖會被遮住。"
           }
         }
       }
@@ -14206,6 +14512,40 @@
         }
       }
     },
+    "正在写入文件…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Writing the file…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escribiendo el archivo…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルを書き込み中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 쓰는 중…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在寫入檔案…"
+          }
+        }
+      }
+    },
     "正在发语音…" : {
       "localizations" : {
         "en" : {
@@ -14304,6 +14644,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在接通…"
+          }
+        }
+      }
+    },
+    "正在整理%@…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gathering %@…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reuniendo %@…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@をまとめています…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 정리 중…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在整理%@…"
           }
         }
       }

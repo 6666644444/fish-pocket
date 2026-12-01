@@ -231,6 +231,14 @@ targets:
         BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).task.*"]
         # Agent status on the lock screen and in the Dynamic Island (LiveActivityController).
         NSSupportsLiveActivities: true
+        # What 设置 → 导出 Bot writes (DataExport, docs/export-format.md): JSON with its own
+        # extension, declared here so other apps can offer to open it.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.wsw.fishpocket.export
+            UTTypeDescription: Fish Pocket Export
+            UTTypeConformsTo: [public.json, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [fishpocket]
         # fishpocket://session/<id>, fishpocket://new and the rest (Shared/DshLink.swift); `dsh` only
         # for old links. An empty legacy scheme (a test build) registers nothing.
         CFBundleURLTypes:

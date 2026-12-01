@@ -171,6 +171,7 @@ private struct SettingsList: View {
                     let count = DrawerView.archivedCount(app)
                     row("已归档会话", "archivebox", count > 0 ? "\(count)" : "")
                 }
+                NavigationLink { DataExportPage() } label: { row("导出 Bot", "square.and.arrow.up") }
             }
 
             // On the 探索 tab when there is one; an iPad before iOS 18 has 设置 as a sheet and no such tab.
