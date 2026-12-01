@@ -91,7 +91,7 @@ final class LearningModes {
 
     func refresh(_ owner: LearningOwner, client: LearningClient) async {
         // Written only when it changed: every view that reads `now` is drawn again on a write.
-        if let value = try? await client.now(of: owner), now[owner] != value { now[owner] = value }
+        if let value = try? await client.now(of: owner), !Task.isCancelled, now[owner] != value { now[owner] = value }
     }
 
     /// Switch `owner` to `mode` (nil: back to normal), then read it again.
@@ -152,15 +152,18 @@ struct LearningModeMenu: View {
 // the @ row, a Bot's own chat has a small mark in its title. The teacher and the choices are in the
 // menu. Nothing shows while no mode is on.
 
-/// Keeps the cache fresh for a chat's menu, chip and mark: read when the chat opens and when a
-/// group's admin changes.
+/// Refresh on open, after Bot turns, and when a group posts or changes admin.
 struct LearningModeRefresh: ViewModifier {
     @Environment(AppModel.self) private var app
+    @Environment(\.sessionModel) private var session
     let owner: LearningOwner
 
     private var key: String {
-        if case .room(let id) = owner { return "room:\(id):\(app.botTeam.room(id)?.admin ?? "")" }
-        return "\(owner)"
+        switch owner {
+        case .bot(let id): return "bot:\(id):\(session?.running == true)"
+        case .room(let id): return "room:\(id):\(app.botTeam.room(id)?.admin ?? ""):\(app.botTeam.relayRowCount)"
+        case .session(let id): return "session:\(id)"
+        }
     }
 
     func body(content: Content) -> some View {

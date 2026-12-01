@@ -13,7 +13,6 @@ struct ConversationView: View {
     var switchWorkspace: (Workspace) -> Void = { _ in }
     /// A Bot's chat or a group chat: its own title in the bar and its cards above the composer.
     var bot: BotChrome?
-    var moodBotID: String? = nil
     @AppStorage("dsh.chat.mood.ornamentVisible") private var moodOrnamentVisible = true
     @Environment(\.botTimeline) private var botTimeline
     /// The global automation page (the reminders sheet leads there).
@@ -227,6 +226,7 @@ struct ConversationView: View {
             // A group round's replies are rows of the group's book (ds-bot 0.3.8), not events of this
             // session, whose own turn ends at once: follow them as a running turn is followed.
             .onChange(of: botTimeline?.room == true ? app.botTeam.relayRowCount : 0) { _, _ in if atBottom { scrollToBottom(proxy) } }
+            .overlay { if blank { hero(model) } }
             .overlay(alignment: .bottomTrailing) {
                 // Animated here, not on the scroll view: its rows must not animate with the buttons.
                 VStack(spacing: 8) {
@@ -244,8 +244,9 @@ struct ConversationView: View {
                         }
                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
                     }
-                    if let moodBotID, moodOrnamentVisible, ChatPlugin.mood.enabled(in: app.plugins), !keyboardUp {
-                        ChatMoodOrnament(sessionID: sessionId, botID: moodBotID, available: timelineSize)
+                    if moodOrnamentVisible, ChatPlugin.mood.enabled(in: app.plugins),
+                       let botID = app.botTeam.botOwning(sessionId)?.id {
+                        ChatMoodOrnament(sessionID: sessionId, botID: botID, available: timelineSize)
                             .id(sessionId)
                     }
                 }
@@ -279,7 +280,6 @@ struct ConversationView: View {
             }
         }
         .background(Palette.background)
-        .overlay { if blank { hero(model) } }
         // Above the composer: the transcript and the ✕ while the bar is held to talk.
         .overlay { VoiceHoldOverlay(voice: model.composer.voice) }
         .conversationDock {

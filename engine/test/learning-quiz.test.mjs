@@ -312,8 +312,7 @@ const agent = (id) => ({ session: { id, header: {} } });
 
 test('the learning_quiz tool is offered only in learning sessions, saves and grades', async () => {
   const p = plugin();
-  assert.deepEqual(p.tools.map((t) => t.tool.name), [TOOL, 'deep_research']);
-  const { tool, options } = p.tools[0];
+  const { tool, options } = p.tools.find((entry) => entry.tool.name === TOOL);
   assert.equal(tool.name, TOOL);
   assert.equal(options.when({ agent: agent('plain') }), false);
   await p.post('sessions.setMode', { sessionId: 'quiz-1', mode: 'quiz' });
@@ -347,7 +346,7 @@ test('the learning_quiz tool is offered only in learning sessions, saves and gra
 test('every learning_quiz result is lossless JSON', async () => {
   let clock = T0;
   const p = plugin({ now: () => clock });
-  const { tool } = p.tools[0];
+  const { tool } = p.tools.find((entry) => entry.tool.name === TOOL);
   await p.post('sessions.setMode', { sessionId: 'quiz-json', mode: 'quiz' });
   const ctx = { agent: agent('quiz-json') };
   const lossless = (value, what) => assert.ok(isRemoteJsonValue(value), `${what}: ${JSON.stringify(value)}`);

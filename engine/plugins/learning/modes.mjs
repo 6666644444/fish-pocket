@@ -241,13 +241,17 @@ export function memberSections({ mode, announce, roomName, teacher }) {
 }
 
 /** The once-only note after the user ended learning mode `mode` in a session. */
-export function leftSections(mode) {
+export function leftSections(mode, { announce = true } = {}) {
   const spec = MODES[mode];
   return [{
     name: 'learning-mode',
-    text: `The user ended learning mode${spec ? ` "${spec.title}"` : ''} for this session. From this turn on, answer as in `
-      + 'an ordinary conversation: do not keep quizzing, do not hold back answers or ask one guiding question at a time, '
-      + 'unless the user asks for that again.',
+    text: `Learning mode${spec ? ` "${spec.title}"` : ''} ended for this chat. The change is already saved. From now on, `
+      + 'use your ordinary chat voice and follow the current chat style. Stop the lesson, quiz, or guiding questions '
+      + 'unless the user asks for them again. '
+      + (announce
+        ? 'In your next visible reply, say briefly and naturally in the user\'s language that learning is over '
+          + '(for example, “学习结束啦” in Chinese), then respond to anything else they said. Say it only once.'
+        : 'The group admin gives the closing acknowledgment; continue the conversation normally.'),
   }];
 }
 

@@ -233,8 +233,9 @@ test('after ending a mode the next turn is told once that learning is over', () 
   assert.ok(turnNote(store, 's1', []));
   store.setSessionMode({ sessionId: 's1', mode: null });
   const note = turnNote(store, 's1', []);
-  assert.match(note.content[0].text, /ended learning mode/);
-  assert.match(note.content[0].text, /ordinary conversation/);
+  assert.match(note.content[0].text, /Learning mode "Guide" ended/);
+  assert.match(note.content[0].text, /ordinary chat voice/);
+  assert.match(note.content[0].text, /学习结束啦/);
   assert.equal(turnNote(store, 's1', []), undefined, 'only once');
   store.setSessionMode({ sessionId: 's1', mode: 'quiz' });
   store.setSessionMode({ sessionId: 's1', mode: 'qa' });

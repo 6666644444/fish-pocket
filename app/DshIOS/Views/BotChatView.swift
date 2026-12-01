@@ -23,7 +23,7 @@ struct BotChatView: View {
                 accessory: AnyView(BotPending(bot: bot).learningModeRefresh(.bot(bot.id))),
                 menu: { model, tools in AnyView(BotChatMenu(target: .bot(bot.id), model: model, tools: tools)) },
                 tools: true
-            ), moodBotID: bot.id)
+            ))
             .id(bot.sessionId)
             .environment(\.botTimeline, BotTimeline(hiddenTurns: team.hiddenTurns(of: bot), earlierFrom: bot.parts.isEmpty ? nil : bot.sessionId, showsThinking: team.showsThinking, sessionId: bot.sessionId))
             .environment(\.botComposer, .bot(bot.id))

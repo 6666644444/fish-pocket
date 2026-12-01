@@ -49,7 +49,7 @@ const writeTeam = (dir, state) => {
   fs.utimesSync(teamFile(dir), later, later);
 };
 
-function plugin(dir) {
+function plugin(dir, options = {}) {
   const routes = new Map();
   const handlers = new Map();
   const tools = [];
@@ -59,16 +59,18 @@ function plugin(dir) {
     connection: { fetch: { register: (route) => { routes.set(route.path, route); return () => {}; } } },
     tools: { register: (tool, options) => { tools.push({ tool, options }); return () => {}; } },
   };
-  const instance = new Learning(ctx, { file: path.join(dir, 'learning', 'learning.db'), embedder: null, services: {} });
+  const instance = new Learning(ctx, { file: path.join(dir, 'learning', 'learning.db'), embedder: null, services: {}, ...options });
   const post = async (method, body) => {
     const response = await routes.get(`${ROUTE}/${method}`).fetch(new Request(`http://x${ROUTE}/${method}`, { method: 'POST', body: JSON.stringify(body ?? {}) }));
     return { status: response.status, body: await response.json() };
   };
   const preStep = handlers.get('agent/pre-step');
-  const step = (sessionId, messages) => preStep({ agent: { session: { id: sessionId, header: {} } }, step: 1, signal: { aborted: false } }, async () => ({ kind: 'proceed', messages }));
+  const step = (sessionId, messages, agent = { session: { id: sessionId, header: {} } }, number = 1) =>
+    preStep({ agent, messages, step: number, signal: { aborted: false } }, async () => ({ kind: 'proceed', messages }));
   const notes = async (sessionId, messages) => (await step(sessionId, messages)).messages.slice(messages.length);
   const quizWhen = tools.find((t) => t.tool.name === QUIZ).options.when;
-  return { instance, post, notes, quizWhen };
+  const modeTool = tools.find((t) => t.tool.name === 'learning_mode');
+  return { instance, post, notes, quizWhen, modeTool, step };
 }
 
 const user = (text) => ({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] });
@@ -228,7 +230,9 @@ test('ending a Bot\'s or a group\'s mode: each Session that had it is told once;
   await p.post('owners.set', { kind: 'room', id: 'room-g3', mode: null });
   for (const id of ['s-g3-hei', 's-g3-test']) {
     const told = await p.notes(id, round);
-    assert.match(text(told), /ended learning mode/, id);
+    assert.match(text(told), /Learning mode "Quiz" ended/, id);
+    if (id === 's-g3-hei') assert.match(text(told), /学习结束啦/);
+    else assert.match(text(told), /group admin gives the closing acknowledgment/);
     assert.deepEqual(await p.notes(id, round), [], `${id}: only once`);
   }
   const history = (await p.post('owners.history')).body.result;
@@ -239,6 +243,68 @@ test('ending a Bot\'s or a group\'s mode: each Session that had it is told once;
   await p.post('owners.set', { kind: 'room', id: 'room-g3', mode: 'qa' });
   assert.ok(names(await p.notes('s-g3-hei', round)).includes('learning-teacher'), 'started again: the full note again');
   assert.equal((await p.post('owners.list')).body.result.length, 1);
+});
+
+test('the Bot switches the same mode the app reads and receives a same-turn closing note', async () => {
+  const p = plugin(home());
+  const id = 's-hei-2';
+  const agent = { session: { id, header: {} } };
+  const notes = [];
+  const change = (mode) => p.modeTool.tool.execute({ mode }, { agent, deferContext: (note) => notes.push(note) });
+  const owner = { kind: 'bot', id: 'bot-hei' };
+  assert.equal(p.modeTool.options.when({ agent }), true);
+  await p.step(id, [user('用提问一步步教我导数')], agent);
+  assert.deepEqual(await change('socratic'), { mode: 'socratic', changed: true });
+  assert.match(text(notes), /learning-socratic/);
+  assert.equal((await p.post('owners.get', owner)).body.result.mode, 'socratic');
+  await p.step(id, [user('换成小测验')], agent);
+  assert.deepEqual(await change('quiz'), { mode: 'quiz', changed: true });
+  assert.match(text(notes), /learning-quiz/);
+  assert.equal(p.quizWhen({ agent }), true);
+  await p.step(id, [user('今天学到这儿，聊点别的')], agent);
+  await p.step(id, [], agent, 2); // Ordinary tool steps carry the same learner turn.
+  assert.deepEqual(await change('normal'), { mode: null, changed: true });
+  assert.match(text(notes), /ordinary chat voice/);
+  assert.match(text(notes), /学习结束啦/);
+  assert.equal((await p.post('owners.get', owner)).body.result.mode, null);
+  assert.equal(p.quizWhen({ agent }), false);
+  assert.deepEqual(await p.notes(id, [user('刚才说到哪里了？')]), [], 'the same Session does not close twice');
+  assert.deepEqual(await change('normal'), { mode: null, changed: false });
+  assert.equal(notes.length, 3);
+  await p.step(id, [reminder()], agent);
+  await assert.rejects(change('qa'), /needs a current message/);
+});
+
+test('the group admin switches learning on a new user round, while other agents and old context cannot', async () => {
+  const p = plugin(home());
+  const id = 's-g3-hei';
+  const agent = { session: { id, header: {} } };
+  const change = () => p.modeTool.tool.execute({ mode: 'qa' }, { agent, deferContext() {} });
+  const round = (line, extra) => relay('room', '[Group chat "高三" · your turn]\nMembers: the user and you (admin).\n\n'
+    + 'Earlier in the group, before this round (context only):\nUser: 上课\n\n'
+    + `This round so far, starting with the new message (oldest first):\n${line}\n\nReply to the group.`,
+    { roomId: 'room-g3', ...extra });
+  assert.equal(p.modeTool.options.when({ agent }), true);
+  for (const sessionId of ['s-g3-test', 's-room', 'plain']) {
+    assert.equal(p.modeTool.options.when({ agent: { session: { id: sessionId } } }), false);
+  }
+  assert.equal(p.modeTool.options.when({ agent: { session: { id: 's-hei-2', header: { origin: 'subagent' } } } }), false);
+  await p.step(id, [round('测试: 上课')], agent);
+  await assert.rejects(change(), /needs a current message/);
+  await p.step(id, [round('User: 上课', { askedBy: 'bot-test' })], agent);
+  await assert.rejects(change(), /needs a current message/);
+  await p.step(id, [round('User: 开始上课')], agent);
+  assert.deepEqual(await change(), { mode: 'qa', changed: true });
+  assert.equal((await p.post('owners.get', { kind: 'room', id: 'room-g3' })).body.result.mode, 'qa');
+});
+
+test('the tool leaves the saved mode alone if its instructions cannot be loaded', async () => {
+  const p = plugin(home(), { skillDir: temp('no-learning-skills-') });
+  const id = 's-hei-2';
+  const agent = { session: { id, header: {} } };
+  await p.step(id, [user('开始测验')], agent);
+  await assert.rejects(p.modeTool.tool.execute({ mode: 'quiz' }, { agent, deferContext() {} }), /ENOENT/);
+  assert.equal((await p.post('owners.get', { kind: 'bot', id: 'bot-hei' })).body.result.mode, null);
 });
 
 test('a group member\'s note follows the mode: add to answers, hint only, or leave the quiz to the teacher', async () => {

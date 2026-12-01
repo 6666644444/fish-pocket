@@ -28,6 +28,7 @@ import { chatPluginPreferences, installChatPluginPolicies, setChatPluginPreferen
 import { SkillFiles, skillsDir } from './skills.mjs';
 import { appleEmbedder, appleQueryVectors, embedPending } from './embed.mjs';
 import { quizTool } from './quiz-tool.mjs';
+import { learnerCanSwitch, learningModeTool, switchOwner } from './mode-tool.mjs';
 import { ResearchRunner, backgroundOnly, researchTool } from './research-tool.mjs';
 import {
   BEFORE_RESTORE, backupLibrary, deleteBackup, deleteLearningData, exportLibrary, importExport, importLibrary, listBackups, restoreLibrary,
@@ -297,7 +298,8 @@ function ownerNote(store, owner, sessionId, messages, { skillDir, team }) {
   if (record.endedAt !== null) {
     if (!seen?.announced || seen.toldEndAt === record.endedAt) return undefined;
     store.markOwnerSession({ ...owner, sessionId, announced: null, toldEndAt: record.endedAt });
-    return noteMessage(leftSections(record.mode));
+    const announce = owner.kind === 'bot' || team?.room(owner.id)?.admin === owner.botId;
+    return noteMessage(leftSections(record.mode, { announce }));
   }
   let role = 'bot';
   let room;
@@ -457,11 +459,34 @@ export default class Learning {
       }), `learning: ${method}`);
     }
 
-    // M4: the model's way into the question bank, offered only in learning sessions.
     // Sessions whose current turn a background-job notice opened (set at each turn's first step).
     const backgroundTurns = new Set();
+    const learnerTurns = new WeakSet();
     this.backgroundTurns = backgroundTurns;
     if (ctx.tools?.register) {
+      const modeTool = learningModeTool((mode, exec) => {
+        const { agent, signal } = exec;
+        signal?.throwIfAborted();
+        const owner = switchOwner(team, agent);
+        if (!owner || !learnerTurns.has(agent)) {
+          throw new LearningError('conflict', 'mode switching needs a current message from the learner in this chat');
+        }
+        const store = open();
+        const outcome = store.transaction(() => {
+          const previous = store.getOwnerMode(owner)?.mode ?? null;
+          if (previous === mode) return { changed: false };
+          store.setOwnerMode({ ...owner, mode });
+          const note = turnNote(store, agent.session.id, [], { skillDir: config.skillDir, team })
+            ?? (mode === null ? noteMessage(leftSections(previous)) : undefined);
+          return { changed: true, note };
+        });
+        // This lands after the tool result in the current turn. The next model step
+        // also reassembles the tool list and chat plugin prompts from the saved mode.
+        if (outcome.note) exec.deferContext(outcome.note);
+        return { mode, changed: outcome.changed };
+      });
+      ctx.effect(() => ctx.tools.register(modeTool, { when: ({ agent }) => Boolean(switchOwner(team, agent)) }), 'learning: mode tool');
+      // M4: the model's way into the question bank, offered only in learning sessions.
       const inLearning = ({ agent }) => {
         const sessionId = agent?.session?.id;
         if (typeof sessionId !== 'string' || !sessionId || agent?.session?.header?.origin === 'subagent') return false;
@@ -473,11 +498,16 @@ export default class Learning {
       ctx.effect(() => ctx.tools.register(researchTool(open, runner, { backgroundTurn: (id) => backgroundTurns.has(id) }), { when: ({ agent }) => agent?.session?.header?.origin !== 'subagent' }), 'learning: research tool');
     }
 
-    // Only a turn's first step, and only one that brings new messages: a retry (no
-    // messages) already has the note. Learning trouble never fails the turn.
+    // Track which turns can switch modes. Only add the usual learning note at the start
+    // of a turn with new messages: a retry already has it. Learning trouble never fails the turn.
     const toldPaused = new Set();
-    ctx.on('agent/pre-step', async ({ agent, step, signal }, next) => {
+    ctx.on('agent/pre-step', async ({ agent, messages, step, signal }, next) => {
       const decision = await next();
+      if (step === 1 && agent) learnerTurns.delete(agent);
+      if (agent && decision.kind !== 'reject' && !signal?.aborted) {
+        const claimed = messages ?? decision.messages ?? [];
+        if (learnerCanSwitch(switchOwner(team, agent), claimed)) learnerTurns.add(agent);
+      }
       if (decision.kind === 'reject' || signal?.aborted || step !== 1 || !decision.messages?.length) return decision;
       const sessionId = agent?.session?.id;
       if (typeof sessionId !== 'string' || !sessionId) return decision;
