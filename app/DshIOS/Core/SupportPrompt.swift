@@ -74,11 +74,10 @@ enum AppLinks {
     static let repository = URL(string: "https://github.com/\(UpdateChecker.repository)")!
     /// The website, which sends each reader on to the App Store or the public beta.
     static let site = URL(string: "https://fish.deepseek1024.com")!
-    /// The app's App Store page, with no storefront so each reader lands in their own. The share
-    /// poster's QR code is a picture of this link: scripts/make-share-qr.swift redraws it.
-    static let appStore = URL(string: "https://apps.apple.com/app/id6830703602")!
+    /// This edition's App Store page; the share poster's QR code points at it too.
+    static let appStore = AppStoreApp.page
     /// The same page with the App Store's review sheet already open.
-    static let appStoreReview = URL(string: "https://apps.apple.com/app/id6830703602?action=write-review")!
+    static let appStoreReview = appStore.appending(queryItems: [URLQueryItem(name: "action", value: "write-review")])
     /// The WeChat group's QR code at the foot of the 探索 tab. It expires every 7 days; the website swaps
     /// the picture at this same path, so the app always shows the current one without an update.
     static let wechatGroupCode = site.appending(path: "wechat-group.png")

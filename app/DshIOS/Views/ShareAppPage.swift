@@ -351,7 +351,7 @@ struct SharePoster: View {
 
     private var code: some View {
         HStack(spacing: 16) {
-            Image("ShareQRCode")
+            Image(uiImage: ShareQRCode.image)
                 .interpolation(.none)
                 .resizable()
                 .frame(width: 76, height: 76)

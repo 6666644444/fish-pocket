@@ -44,7 +44,8 @@ struct FishPocketError: LocalizedError {
 struct FishPocketHTTP: Sendable {
     let base: URL
 
-    func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: JSON? = nil, bearer: String? = nil) async throws -> JSON {
+    func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: JSON? = nil, bearer: String? = nil,
+              headers: [String: String] = [:]) async throws -> JSON {
         var url = base.appending(path: path)
         if !query.isEmpty { url.append(queryItems: query) }
         var request = URLRequest(url: url)
@@ -58,6 +59,7 @@ struct FishPocketHTTP: Sendable {
             request.httpBody = try JSONEncoder().encode(body)
         }
         if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "authorization") }
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         let data: Data, response: URLResponse
         do {
             (data, response) = try await URLSession.shared.data(for: request)

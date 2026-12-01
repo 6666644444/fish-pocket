@@ -38,11 +38,6 @@ final class UpdateChecker {
 
     static let shared = UpdateChecker()
 
-    /// The App Store app this build is (the mainland app or「Fish Pocket Global」), from the build's
-    /// own `DSH_BUNDLE_ID`, which the link registration carries (`CFBundleURLName`). Not the bundle
-    /// identifier: a sideloaded copy is re-signed under another id.
-    private static let bundleId = (Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]])?
-        .first?["CFBundleURLName"] as? String ?? "com.wsw.dsh-ios"
     /// Also where 设置 → 关于 sends people for the source.
     nonisolated static let repository = "imsai-sh/fish-pocket"
     private static let interval: TimeInterval = 24 * 60 * 60
@@ -106,7 +101,7 @@ final class UpdateChecker {
         var result = Latest.failed
         for country in [region, nil] {
             var components = URLComponents(string: Self.base("https://itunes.apple.com") + "/lookup")
-            components?.queryItems = [URLQueryItem(name: "bundleId", value: Self.bundleId)]
+            components?.queryItems = [URLQueryItem(name: "bundleId", value: AppStoreApp.bundleId)]
             if let country { components?.queryItems?.append(URLQueryItem(name: "country", value: country)) }
             guard let url = components?.url, let (data, code) = await Self.get(url), code == 200,
                   let lookup = try? JSONDecoder().decode(StoreLookup.self, from: data) else { continue }
