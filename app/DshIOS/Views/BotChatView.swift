@@ -156,26 +156,18 @@ struct BotCard<Content: View>: View {
     }
 }
 
-/// A question the Bot asked (ds-bot's `ask_user`): its options as buttons.
+/// A question the Bot asked (ds-bot's `ask_user`): its options as buttons. Every new question
+/// opens expanded; tapping the title folds it to one line, so the chat above can be read first.
 private struct BotQuestionCard: View {
-    private static let autoCollapseOptionCount = 4
-
     @Environment(AppModel.self) private var app
     let bot: BotInfo
     let question: JSON
-    private let options: [String]
-    @State private var collapsed: Bool
+    @State private var collapsed = false
     @State private var picked: Set<String> = []
     @State private var custom = ""
     @State private var sending = false
 
-    init(bot: BotInfo, question: JSON) {
-        self.bot = bot
-        self.question = question
-        let options = question["options"].array.compactMap { $0["label"].string ?? $0.string }
-        self.options = options
-        _collapsed = State(initialValue: options.count >= Self.autoCollapseOptionCount)
-    }
+    private var options: [String] { question["options"].array.compactMap { $0["label"].string ?? $0.string } }
 
     var body: some View {
         let title = question["question"].string ?? ""
