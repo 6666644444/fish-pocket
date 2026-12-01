@@ -37,6 +37,11 @@ settings:
     DSH_BUNDLE_ID: com.wsw.dsh-ios
     # The app's App Store id (AppStoreApp.swift): its page, where people rate it, the share poster's QR code.
     DSH_APP_STORE_ID: "6830703602"
+    # The name under the icon (also the share sheet's, the widgets' and the watch app's), and the main
+    # icon set (the watch app has one of the same name). The international app's are its own, so the
+    # two can be told apart on one home screen; docs/design/brand/make-icons.py draws AppIconGlobal.
+    DSH_DISPLAY_NAME: Fish Pocket
+    DSH_APP_ICON: AppIcon
     # The container the app and the widget extension share (widget snapshot). Rename it with the bundle ID.
     DSH_APP_GROUP: group.com.wsw.dsh-ios
     # The app's link scheme (Shared/DshLink.swift): every link the app makes uses it, the widgets and
@@ -54,6 +59,8 @@ settingGroups:
   GlobalEdition:
     DSH_BUNDLE_ID: com.wsw.fishpocket.global
     DSH_APP_STORE_ID: "6841116721"
+    DSH_DISPLAY_NAME: Fish Pocket Global
+    DSH_APP_ICON: AppIconGlobal
     DSH_APP_GROUP: group.com.wsw.fishpocket.global
     DSH_URL_SCHEME: fishpocketglobal
     DSH_LEGACY_URL_SCHEME: ""
@@ -177,7 +184,7 @@ targetTemplates:
     info:
       path: DshIOS/Info.plist
       properties:
-        CFBundleDisplayName: Fish Pocket
+        CFBundleDisplayName: $(DSH_DISPLAY_NAME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # The fallback when none of the reader's languages is translated: English, not the Chinese source.
@@ -289,6 +296,7 @@ targetTemplates:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(DSH_BUNDLE_ID)
+        ASSETCATALOG_COMPILER_APPICON_NAME: $(DSH_APP_ICON)
         # The Fish Pocket API origin (https://…). Empty in source builds: forks and local
         # builds run without the service; the release build sets it.
         FISH_POCKET_API_URL: ""
@@ -314,7 +322,7 @@ targetTemplates:
     info:
       path: LiveActivity/Info.plist
       properties:
-        CFBundleDisplayName: Fish Pocket
+        CFBundleDisplayName: $(DSH_DISPLAY_NAME)
         CFBundleDevelopmentRegion: en
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -349,7 +357,7 @@ targetTemplates:
     info:
       path: ShareExtension/Info.plist
       properties:
-        CFBundleDisplayName: Fish Pocket
+        CFBundleDisplayName: $(DSH_DISPLAY_NAME)
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [zh-Hans, zh-Hant, en, es, ja, ko]
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -390,7 +398,7 @@ targetTemplates:
     info:
       path: Watch/Info.plist
       properties:
-        CFBundleDisplayName: Fish Pocket
+        CFBundleDisplayName: $(DSH_DISPLAY_NAME)
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [zh-Hans, zh-Hant, en, es, ja, ko]
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -401,7 +409,7 @@ targetTemplates:
       base:
         # Must start with the iPhone app's bundle ID.
         PRODUCT_BUNDLE_IDENTIFIER: $(DSH_BUNDLE_ID).watchkitapp
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_APPICON_NAME: $(DSH_APP_ICON)
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         # Archived inside the iPhone app, not as a product of its own.
         SKIP_INSTALL: YES

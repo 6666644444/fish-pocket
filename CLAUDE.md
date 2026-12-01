@@ -12,7 +12,8 @@
 
 App Store 上有两个 App：大陆版（`com.wsw.dsh-ios`，ICP 备案在它上面）和国际版「Fish Pocket Global」（`com.wsw.fishpocket.global`）。它们是同一个 App，代码和仓库是同一套，功能一样，只是 Bundle ID 不同。
 
-- `app/project.yml` 把 App、灵动岛、分享扩展、手表四个 target 写成模板（`targetTemplates`），每个版本各生成一组。大陆版是 `DshIOS`、`DshLiveActivity`、`DshShare`、`DshWatch`，用工程级的设置，scheme `DshIOS`；国际版是同名加 `Global` 的一组，套设置组 `GlobalEdition`，scheme `DshIOSGlobal`。两组只差 `DSH_BUNDLE_ID`（扩展、手表在它后面加后缀）、`DSH_APP_STORE_ID`、`DSH_APP_GROUP`、`DSH_URL_SCHEME`、`DSH_LEGACY_URL_SCHEME`。
+- `app/project.yml` 把 App、灵动岛、分享扩展、手表四个 target 写成模板（`targetTemplates`），每个版本各生成一组。大陆版是 `DshIOS`、`DshLiveActivity`、`DshShare`、`DshWatch`，用工程级的设置，scheme `DshIOS`；国际版是同名加 `Global` 的一组，套设置组 `GlobalEdition`，scheme `DshIOSGlobal`。两组只差 `DSH_BUNDLE_ID`（扩展、手表在它后面加后缀）、`DSH_APP_STORE_ID`、`DSH_DISPLAY_NAME`、`DSH_APP_ICON`、`DSH_APP_GROUP`、`DSH_URL_SCHEME`、`DSH_LEGACY_URL_SCHEME`。
+- 国际版在主屏幕上叫「Fish Pocket Global」，主图标是珊瑚色的大肥鱼（`AppIconGlobal`，手机和手表各一份，由 `docs/design/brand/make-icons.py` 生成），装在同一台手机上能和大陆版分开。换图标页里「大肥鱼」显示的是本版本的主图标；代码里要用主图标的图时用 `AppStoreApp.iconName` / `iconImage`，不要写死 `"AppIcon"`。
 - 国际版有自己的 App Group 和链接前缀 `fishpocketglobal`，不注册旧的 `dsh`（老用户的图标和快捷指令指向大陆版）。两个版本能装在同一台手机上，数据互不相通。
 - **为什么是两组 target，不是一个 target 两套配置**：Xcode Cloud 按 App target 认 App，一个 target 只对应一个 App Store App，建工作流时只看 Release 配置的 Bundle ID。Xcode Cloud 上每个版本一条工作流，各选自己的 scheme。
 - **改 target 的东西改模板**（源码目录、依赖、Info.plist、权限），两个版本一起变；只给一个版本的值，大陆版放工程级 `settings`，国际版放 `GlobalEdition`。`DshRoot`、`DshAec3` 两个版本共用一份。动了模板或工程级设置后，对比一下大陆版四个 target 改前改后的 `xcodebuild -showBuildSettings`，确认大陆版没被带着变。
