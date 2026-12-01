@@ -14,7 +14,7 @@ struct ConversationView: View {
     /// A Bot's chat or a group chat: its own title in the bar and its cards above the composer.
     var bot: BotChrome?
     var moodBotID: String? = nil
-    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("dsh.chat.mood.ornamentVisible") private var moodOrnamentVisible = true
     @Environment(\.botTimeline) private var botTimeline
     /// The global automation page (the reminders sheet leads there).
     @Environment(AppModel.self) private var app
@@ -48,6 +48,7 @@ struct ConversationView: View {
     @State private var atBottom = true
     @State private var showTurns = false
     @State private var timelineTop: CGFloat = 0
+    @State private var timelineSize: CGSize = .zero
     /// What a timeline row opened. Up here, not on the row: a turn that closes folds its rows
     /// and would take the sheet along, and an approval arriving must be able to take over.
     @State private var detail: TimelineDetail?
@@ -70,20 +71,14 @@ struct ConversationView: View {
     @State private var demoQuestion: PendingQuestion?
     #endif
 
-    private var pluginAppearance: ChatPluginAppearance? {
-        guard bot != nil, ChatPlugin.claudeStyle.enabled(in: app.plugins) else { return nil }
-        return ChatPluginAppearance(colorScheme)
-    }
-
     var body: some View {
         Group {
             if let model {
                 content(model)
             } else {
-                ConversationLoading().background(pluginAppearance?.canvas ?? Palette.background)
+                ConversationLoading().background(Palette.background)
             }
         }
-        .environment(\.chatPluginAppearance, pluginAppearance)
         .task(id: app.revision("plugin-manager/changed")) {
             if bot != nil { await app.plugins.refresh(revision: app.revision("plugin-manager/changed")) }
         }
@@ -208,6 +203,7 @@ struct ConversationView: View {
                 }
             })
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { timelineTop = $0 }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { timelineSize = $0 }
             .modifier(TimelineAnchor())
             .modifier(BottomFollow(atBottom: $atBottom) { scrollToBottom(proxy, animated: $0) })
             // Any drag on the timeline hides the keyboard (`.interactively` only does when the finger reaches it),
@@ -248,8 +244,8 @@ struct ConversationView: View {
                         }
                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
                     }
-                    if let moodBotID, ChatPlugin.mood.enabled(in: app.plugins), !keyboardUp {
-                        ChatMoodOrnament(sessionID: sessionId, botID: moodBotID)
+                    if let moodBotID, moodOrnamentVisible, ChatPlugin.mood.enabled(in: app.plugins), !keyboardUp {
+                        ChatMoodOrnament(sessionID: sessionId, botID: moodBotID, available: timelineSize)
                             .id(sessionId)
                     }
                 }
@@ -282,7 +278,7 @@ struct ConversationView: View {
                 }
             }
         }
-        .background(pluginAppearance?.canvas ?? Palette.background)
+        .background(Palette.background)
         .overlay { if blank { hero(model) } }
         // Above the composer: the transcript and the ✕ while the bar is held to talk.
         .overlay { VoiceHoldOverlay(voice: model.composer.voice) }
@@ -881,10 +877,8 @@ struct BubbleTint: Equatable {
 /// In a Bot's chat it takes the colour the Bot was given (`userBubbleTint`).
 private struct UserBubbleStyle: ViewModifier {
     @Environment(\.userBubbleTint) private var tint
-    @Environment(\.chatPluginAppearance) private var appearance
 
     func body(content: Content) -> some View {
-        let tint = appearance?.userBubble ?? self.tint
         content
             // `.primary` is the inherited style: a plain bubble stays as it was.
             .foregroundStyle(tint.map { AnyShapeStyle($0.text) } ?? AnyShapeStyle(.primary))

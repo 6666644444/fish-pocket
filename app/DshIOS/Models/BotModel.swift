@@ -495,6 +495,9 @@ final class BotModel {
             for key in Self.liveKeys where !value[key].isNull && live[key] != value[key] { live[key] = value[key] }
             revision = value["revision"].double
             liveKey = value["liveKey"].string
+            if ChatPlugin.mood.enabled(in: app.plugins) {
+                app.moodBindings.synchronize(bots, engine: app.client)
+            }
         } catch is Unreachable {
             if reachable { reachable = false }
             revision = nil

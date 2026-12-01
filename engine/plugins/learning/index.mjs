@@ -24,7 +24,7 @@
 import { LearningError, LearningStore, libraryFile, SCHEMA_VERSION } from './store.mjs';
 import { MODES, MODE_IDS, botSections, learnerTextOf, leftSections, memberSections, modeInstructions, noteMessage, noteSections, pickMemories, teacherSections, userTextOf } from './modes.mjs';
 import { TeamIndex, learningOwner, learningTurn, ownerKey, teamFile } from './dsbot.mjs';
-import { installChatPluginPolicies, setTonePreference, tonePreference } from './chat-plugin-policy.mjs';
+import { chatPluginPreferences, installChatPluginPolicies, setChatPluginPreference, setTonePreference, tonePreference } from './chat-plugin-policy.mjs';
 import { SkillFiles, skillsDir } from './skills.mjs';
 import { appleEmbedder, appleQueryVectors, embedPending } from './embed.mjs';
 import { quizTool } from './quiz-tool.mjs';
@@ -95,6 +95,8 @@ export const METHODS = {
   'owners.hide': ({ store }, p) => store.hideOwnerHistory(p),
   'chatPlugins.tone.get': ({ store }, p) => tonePreference(store, p),
   'chatPlugins.tone.set': ({ store }, p) => setTonePreference(store, p),
+  'chatPlugins.preferences.get': ({ store }) => chatPluginPreferences(store),
+  'chatPlugins.preferences.set': ({ store }, p) => setChatPluginPreference(store, p),
   'skills.list': ({ skills }) => skills().list(),
   'skills.get': ({ skills }, p) => skills().get(p),
   'skills.create': ({ skills }, p) => skills().create(p),

@@ -5,7 +5,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
 import Tools, { defineTool } from '@deepseek-ai/dsh-tools';
 import * as Native from '@deepseek-ai/dsh-tool-executor-native';
 import SkillRegistry from '@deepseek-ai/dsh-skill';
-import { installChatPluginPolicies, setTonePreference, tonePreference } from '../plugins/learning/chat-plugin-policy.mjs';
+import { chatPluginPreferences, installChatPluginPolicies, setChatPluginPreference, setTonePreference, tonePreference } from '../plugins/learning/chat-plugin-policy.mjs';
 import { indexTeam } from '../plugins/learning/dsbot.mjs';
 import { LearningStore } from '../plugins/learning/store.mjs';
 
@@ -103,4 +103,33 @@ test('only the mood judge request receives the extra evidence rule', async (t) =
   store.setOwnerMode({ kind: 'bot', id: 'bird', mode: 'qa' });
   assert.equal((await result(request()))[0].reason.kind, 'aborted');
   assert.equal((await result(ordinary))[0].text, 'judge');
+});
+
+test('native settings restore the stock tone and opt in to prefetch without changing learning', async (t) => {
+  const { ctx, store, agent, admit } = await setup(t);
+  const bot = { kind: 'bot', id: 'bird' };
+  setTonePreference(store, { ...bot, enabled: true });
+  ctx.systemPrompt.section({ name: 'fish-tone:voice', order: 920, text: 'stock voice' });
+  let lookups = 0;
+  ctx.systemPrompt.context({ name: 'memewiki:prefetch', order: 950, text: () => { lookups += 1; return 'stock entry'; } });
+  const inspect = async (origin) => {
+    const owner = agent('bird-now', origin);
+    const toolSet = await admit(owner);
+    try { return await ctx.systemPrompt.assemble({ agent: owner, scope: owner, toolSet }); }
+    finally { toolSet.dispose(); }
+  };
+  assert.deepEqual(chatPluginPreferences(store), { memePrefetch: false, toneOriginal: false });
+  assert.throws(() => setChatPluginPreference(store, { key: 'other', enabled: true }), /choose a chat plugin setting/);
+  setChatPluginPreference(store, { key: 'memePrefetch', enabled: true });
+  setChatPluginPreference(store, { key: 'toneOriginal', enabled: true });
+  const original = await inspect();
+  assert.equal(original.sections.find(({ name }) => name === 'fish-tone:voice')?.text, 'stock voice');
+  assert.equal(original.contexts.find(({ name }) => name === 'memewiki:prefetch')?.text, 'stock entry');
+  assert.equal(lookups, 1);
+  assert.equal((await inspect('subagent')).contexts.length, 0);
+  store.setOwnerMode({ ...bot, mode: 'qa' });
+  const learning = await inspect();
+  assert.equal(learning.sections.find(({ name }) => name === 'fish-tone:voice'), undefined);
+  assert.equal(learning.contexts.length, 0);
+  assert.equal(lookups, 1);
 });

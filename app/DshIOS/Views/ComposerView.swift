@@ -85,7 +85,6 @@ struct ModelSearchSheet: View {
 /// modes). The main button is send / queue or steer (long press: the other) /
 /// stop. Typing `/` or `@` opens the candidate panel above it.
 struct ComposerView: View {
-    @Environment(\.chatPluginAppearance) private var pluginAppearance
     let model: SessionModel
     let context: ComposerContext
     /// Text the shell put here (创建你的插件…): added to the draft, not sent.
@@ -159,7 +158,7 @@ struct ComposerView: View {
                 // The bar turns at the touch; only letting go eases back.
                 .animation(voice.holding ? nil : .snappy(duration: 0.18), value: voice.phase)
                 .animation(.snappy(duration: 0.18), value: voice.cancelArmed)
-                .composerSurface(appearance: pluginAppearance)
+                .composerSurface()
         }
         .task(id: pendingDraft) {
             guard let pendingDraft else { return }
@@ -635,7 +634,7 @@ struct ComposerView: View {
             }
             .foregroundStyle(ready || working ? Palette.onInk : Palette.faint)
             .frame(width: 38, height: 38)
-            .background(ready || working ? (pluginAppearance?.accent ?? Palette.ink) : Palette.control, in: Circle())
+            .background(ready || working ? Palette.ink : Palette.control, in: Circle())
             .hitTarget()
         }
         // Pending uploads still answer a tap, with the reason (C-87).

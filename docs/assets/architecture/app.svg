@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 570" role="img" aria-label="上层：SwiftUI 界面经 EngineClient 调引擎、DS Bot 和原生功能的插件接口，包括心情状态；状态经 App Group 和 WatchConnectivity 交给小组件、分享扩展、Siri 和手表">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 570" role="img" aria-label="上层：SwiftUI 界面经 EngineClient 调引擎、DS Bot 和原生插件设置接口；状态经 App Group 和 WatchConnectivity 交给小组件、分享扩展、Siri 和手表">
 <style>text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei','Segoe UI',Helvetica,Arial,sans-serif;fill:#1f2328}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}</style>
 <defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#59636e"/></marker><marker id="u" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9a6700"/></marker></defs>
 <rect width="900" height="570" fill="#ffffff"/>
@@ -67,7 +67,7 @@
 <g class="n"><rect x="456" y="468" width="188" height="64" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
 <text x="550.0" y="487.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">原生功能的插件接口</text>
 <text x="550.0" y="508.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">/api/ios-call 等</text>
-<text x="550.0" y="526.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">心情插件状态接口</text>
+<text x="550.0" y="526.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">心情 · 人味语气 · 梗百科</text>
 </g>
 <g class="n"><rect x="656" y="468" width="188" height="64" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
 <text x="750.0" y="496.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">官方网页界面</text>

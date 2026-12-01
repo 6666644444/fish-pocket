@@ -108,6 +108,7 @@ final class AppModel {
     /// The Fish Pocket account and credits (the `fish-pocket` model route).
     let fishPocket: FishPocketAccount
     let cordis = CordisModel()
+    let moodBindings = MoodBotBindings()
     /// Agent sessions on the user's computers, through Agents Anywhere; idle until signed in.
     let remote = RemoteStore.shared
     /// This engine's conversations opened in this run (DSH's own, a Bot's chat, a group's), kept

@@ -5,6 +5,7 @@ const TONE_TOOLS = new Set(['fish_tone', 'fish_grammar', 'fish_judge']);
 const TONE_SKILL = 'fish-sense';
 const MEME_LOOKUP = 'search_meme_wiki';
 const MEME_FEEDBACK = 'feedback_meme_wiki';
+const OPTIONS = ['memePrefetch', 'toneOriginal'];
 
 const TONE_PROMPT = [
   'Use the bot’s established voice and the user’s language. Make ordinary chat natural and direct.',
@@ -34,6 +35,24 @@ export function setTonePreference(store, target) {
   return { enabled: target.enabled };
 }
 
+function chatOption(store, key) {
+  return store.db.prepare('SELECT value FROM meta WHERE key = ?').get(`chat_plugin_option:${key}`)?.value === '1';
+}
+
+export function chatPluginPreferences(store) {
+  return Object.fromEntries(OPTIONS.map((key) => [key, chatOption(store, key)]));
+}
+
+export function setChatPluginPreference(store, { key, enabled }) {
+  if (!OPTIONS.includes(key) || typeof enabled !== 'boolean') {
+    throw new LearningError('invalid', 'choose a chat plugin setting and a boolean value');
+  }
+  const record = `chat_plugin_option:${key}`;
+  if (enabled) store.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)').run(record, '1');
+  else store.db.prepare('DELETE FROM meta WHERE key = ?').run(record);
+  return chatPluginPreferences(store);
+}
+
 function pausedForLearning(store, team, owner) {
   if (owner.kind === 'session') return Boolean(store.getSessionMode({ sessionId: owner.id }));
   if (owner.kind === 'bot') return Boolean(store.getOwnerMode(owner));
@@ -47,6 +66,9 @@ async function* pausedMoodStream() {
 }
 
 export function installChatPluginPolicies(ctx, open, team) {
+  const option = (key) => {
+    try { return chatOption(open(), key); } catch { return false; }
+  };
   const learning = (sessionId) => {
     if (!sessionId) return false;
     try { return pausedForLearning(open(), team, learningOwner(team, sessionId)); } catch { return false; }
@@ -63,6 +85,11 @@ export function installChatPluginPolicies(ctx, open, team) {
       return false;
     }
   };
+  const memePrefetch = (agent) => {
+    const session = agent?.session;
+    return Boolean(session?.id && session.header?.origin !== 'subagent'
+      && option('memePrefetch') && !learning(session.id));
+  };
 
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const accepted = await next();
@@ -74,23 +101,29 @@ export function installChatPluginPolicies(ctx, open, team) {
     if (!voice && !moodContext && !prefetch && !meme) return accepted;
     const sections = accepted.sections.flatMap((section) => {
       if (section !== voice) return [section];
-      return tone(agent) ? [{ ...section, text: TONE_PROMPT, interpolate: false }] : [];
+      if (!tone(agent)) return [];
+      return [option('toneOriginal') ? section : { ...section, text: TONE_PROMPT, interpolate: false }];
     });
     if (meme) sections.push({ name: 'firefly:memewiki', text: MEME_PROMPT, interpolate: false });
     const pauseMood = moodContext && learning(agent?.session?.id);
-    const contexts = accepted.contexts.filter((entry) => entry.name !== 'memewiki:prefetch'
+    const contexts = accepted.contexts.filter((entry) => (entry.name !== 'memewiki:prefetch' || memePrefetch(agent))
       && !(pauseMood && entry.name === 'feiyu-mood'));
     return { ...accepted, sections, contexts };
   });
 
-  // MemeWiki's public provider would still run before the assembly waterfall.
-  // Keep its registered name but avoid automatic lookups on every assembly.
+  // Check the setting before running the original provider, which queries the
+  // dictionary before the assembly waterfall.
   ctx.inject(['systemPrompt'], (scope) => {
     scope.effect(() => {
       const prompt = scope.systemPrompt;
       const original = prompt.context;
       prompt.context = function (entry) {
-        return original.call(this, entry.name === 'memewiki:prefetch' ? { ...entry, text: '' } : entry);
+        if (entry.name !== 'memewiki:prefetch') return original.call(this, entry);
+        const source = entry.text;
+        return original.call(this, { ...entry, text: function (context) {
+          if (!memePrefetch(context.agent)) return '';
+          return typeof source === 'function' ? source.call(this, context) : source;
+        } });
       };
       return () => { prompt.context = original; };
     }, 'Firefly MemeWiki prefetch');

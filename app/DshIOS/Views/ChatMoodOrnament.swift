@@ -80,10 +80,17 @@ struct ChatMoodSnapshot: Decodable, Equatable {
 struct ChatMoodOrnament: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("dsh.chat.mood.ornamentScale") private var scale = 1.0
+    @AppStorage("dsh.chat.mood.ornamentCompact") private var compact = false
+    @AppStorage("dsh.chat.mood.ornamentX") private var positionX = 0.0
+    @AppStorage("dsh.chat.mood.ornamentY") private var positionY = 0.0
+    @GestureState private var drag: CGSize = .zero
     @State private var reading = Reading.loading
     @State private var showingDetails = false
+    @State private var artwork: (name: String, image: UIImage)?
     let sessionID: String
     let botID: String?
+    let available: CGSize
 
     private enum Reading: Equatable {
         case loading
@@ -94,6 +101,19 @@ struct ChatMoodOrnament: View {
     private var snapshot: ChatMoodSnapshot? {
         if case .loaded(let snapshot) = reading { return snapshot }
         return nil
+    }
+
+    private var artworkSize: CGFloat {
+        let target = compact ? 64 : 180 * scale
+        guard available.width > 32, available.height > 24 else { return target }
+        return min(target, available.width - 32, available.height - 24)
+    }
+
+    private func dragOffset(_ translation: CGSize) -> CGSize {
+        CGSize(
+            width: max(-max(0, available.width - artworkSize - 32), min(0, positionX + translation.width)),
+            height: max(-max(0, available.height - artworkSize - 24), min(0, positionY + translation.height))
+        )
     }
 
     private var spokenState: Text {
@@ -110,17 +130,40 @@ struct ChatMoodOrnament: View {
     }
 
     var body: some View {
-        Button {
-            showingDetails = true
-        } label: {
-            Text(verbatim: snapshot.flatMap { $0.emoji.isEmpty ? nil : $0.emoji } ?? "🐟")
-                .font(.title3)
-                .frame(width: 44, height: 44)
-                .floatingGlass(in: Circle())
+        Group {
+            if let artwork {
+                Button {
+                    showingDetails = true
+                } label: {
+                    Image(uiImage: artwork.image)
+                        .renderingMode(.original)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: artworkSize, height: artworkSize)
+                        .overlay(alignment: .bottomTrailing) {
+                            if compact, let snapshot {
+                                Text(snapshot.mood, format: .number)
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 24, height: 24)
+                                    .background(Color(white: 0.11).opacity(0.94), in: Circle())
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("鱼的心情"))
+                .accessibilityValue(spokenState)
+                .simultaneousGesture(DragGesture(minimumDistance: 12)
+                    .updating($drag) { value, state, _ in state = value.translation }
+                    .onEnded { value in
+                        let offset = dragOffset(value.translation)
+                        positionX = offset.width
+                        positionY = offset.height
+                    })
+                .offset(dragOffset(drag))
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text("鱼的心情"))
-        .accessibilityValue(spokenState)
         .sheet(isPresented: $showingDetails) {
             NavigationStack {
                 Group {
@@ -146,21 +189,44 @@ struct ChatMoodOrnament: View {
         .onChange(of: app.generation) {
             reading = .loading
             showingDetails = false
+            artwork = nil
         }
         .task(id: "\(sessionID)/\(botID ?? "")/\(app.generation)/\(scenePhase)") {
             guard scenePhase == .active else { return }
+            let engine = app.client
             while !Task.isCancelled {
                 do {
-                    let next = try await ChatMoodSnapshot.read(engine: app.client, sessionID: sessionID, botID: botID)
+                    let next = try await ChatMoodSnapshot.read(engine: engine, sessionID: sessionID, botID: botID)
                     guard !Task.isCancelled else { return }
                     if reading != .loaded(next) { reading = .loaded(next) }
                 } catch {
                     guard !Task.isCancelled else { return }
                     if reading == .loading { reading = .unavailable }
                 }
+                await loadArtwork(mood: snapshot?.mood ?? 50, engine: engine)
                 do { try await Task.sleep(for: .seconds(6)) } catch { return }
             }
         }
+    }
+
+    private func loadArtwork(mood: Int, engine: EngineClient) async {
+        // Use the installed plugin's original PNGs and the thresholds in its widget.js.
+        let name = switch mood {
+        case 80...: "feiyu-great.png"
+        case 62...: "feiyu-good.png"
+        case 42...: "feiyu.png"
+        case 25...: "feiyu-worry.png"
+        default: "feiyu-sad.png"
+        }
+        guard artwork?.name != name else { return }
+
+        let url = engine.origin.appendingPathComponent("dsh-feiyu-mood/\(name)")
+        var request = engine.request(url)
+        request.timeoutInterval = 8
+        guard let (data, response) = try? await engine.session.data(for: request),
+              !Task.isCancelled, (response as? HTTPURLResponse)?.statusCode == 200,
+              let image = UIImage(data: data) else { return }
+        artwork = (name, image)
     }
 
     private func moodDetails(_ snapshot: ChatMoodSnapshot) -> some View {
