@@ -19,6 +19,7 @@ App Store 上有两个 App：大陆版（`com.wsw.dsh-ios`，ICP 备案在它上
 - **改 target 的东西改模板**（源码目录、依赖、Info.plist、权限），两个版本一起变；只给一个版本的值，大陆版放工程级 `settings`，国际版放 `GlobalEdition`。`DshRoot`、`DshAec3` 两个版本共用一份。动了模板或工程级设置后，对比一下大陆版四个 target 改前改后的 `xcodebuild -showBuildSettings`，确认大陆版没被带着变。
 - 代码要知道自己是哪个 App Store App 时（更新检查、评价和分享用的 App Store 页面、分享海报的二维码），用 `Core/AppStoreApp.swift`：它从构建设置读 Bundle ID 和 App Store ID，不读运行时的 Bundle ID，侧载的包会被重签成别的 ID。不要在代码里再写死哪个版本的 ID。分享海报的二维码按它现场生成，不是图片素材。
 - **积分两个版本通用**：同一个 Fish Pocket 账号，余额、订阅是一份。App Store 的商品 ID 只属于一个 App，国际版的积分包和订阅用自己的商品 ID，后端按 `/v1/products` 请求头 `x-client-bundle`（签名的 Bundle ID）给它国际版的 ID，收到国际版的交易时换回大陆版的商品处理。商品 ID 对照表和开关写在后端的 API 说明里。以后加积分包或订阅档位，两个 App 在 App Store Connect 上都要建。
+- **发给 Fish Pocket 服务的每个请求都带 `x-client-bundle`**（签名的 Bundle ID，`FishPocketAPI.clientBundle`）：`FishPocketHTTP` 和语音中转的握手自动带上。后端靠它记下每个请求来自哪个 App，签发 runtime key 时也记下，引擎拿 key 发的请求（对话、生图）按 key 记的算。它只是标签，后端不按它改变任何行为。以后新加直连服务的请求，也要带上它。
 
 ## 「新功能」弹窗：每次发版怎么更新内容
 
