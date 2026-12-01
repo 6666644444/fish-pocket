@@ -24,6 +24,13 @@ enum FishPocketAPI {
     static let runtimeKeyRef = "FISH_POCKET_RUNTIME_KEY"
     /// The engine's model route id.
     static let provider = "fish-pocket"
+
+    /// Which app is asking, named on every call to the service: the two editions of this app have
+    /// their own bundle IDs and share the service. It files each call under the app that made it
+    /// (a runtime key under the app that asked for it) and answers the product list with that app's
+    /// own App Store product IDs. The signed bundle, which is what StoreKit sells for.
+    static let clientBundleHeader = "x-client-bundle"
+    static let clientBundle = Bundle.main.bundleIdentifier ?? ""
 }
 
 /// A failed Fish Pocket call: the server's `{error: {code, message}}`, or a transport failure.
@@ -44,8 +51,7 @@ struct FishPocketError: LocalizedError {
 struct FishPocketHTTP: Sendable {
     let base: URL
 
-    func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: JSON? = nil, bearer: String? = nil,
-              headers: [String: String] = [:]) async throws -> JSON {
+    func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: JSON? = nil, bearer: String? = nil) async throws -> JSON {
         var url = base.appending(path: path)
         if !query.isEmpty { url.append(queryItems: query) }
         var request = URLRequest(url: url)
@@ -59,7 +65,7 @@ struct FishPocketHTTP: Sendable {
             request.httpBody = try JSONEncoder().encode(body)
         }
         if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "authorization") }
-        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        request.setValue(FishPocketAPI.clientBundle, forHTTPHeaderField: FishPocketAPI.clientBundleHeader)
         let data: Data, response: URLResponse
         do {
             (data, response) = try await URLSession.shared.data(for: request)
