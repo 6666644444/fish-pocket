@@ -148,9 +148,10 @@ final class PluginInstallTask {
     // MARK: Opening
 
     /// 添加插件: a new dialog starts from the registry last used; a hidden install reopens as it is.
-    func openDialog() {
+    func openDialog(spec initialSpec: String = "") {
         if requestId == nil && !busy {
             reset()
+            spec = initialSpec
             transientRegistry = false
             registry = Self.remembered ?? .offered(nil)
             readRegistries()

@@ -236,11 +236,11 @@ function appLayer() {
   const engY = 468;
   const api = { x: col(0), y: engY, w: w4, h: 64, kind: 'eng', title: 'DSH Web 接口', lines: ['`/api/<方法>`', '`/api/remote.mux`'] };
   const bot = { x: col(1), y: engY, w: w4, h: 64, kind: 'eng', title: 'DS Bot', lines: ['`/api/bot`'] };
-  const ios = { x: col(2), y: engY, w: w4, h: 64, kind: 'eng', title: '我们的 iOS 插件接口', lines: ['/api/ios-call 等'] };
+  const ios = { x: col(2), y: engY, w: w4, h: 64, kind: 'eng', title: '原生功能的插件接口', lines: ['/api/ios-call 等', '心情插件状态接口'] };
   const webui = { x: col(3), y: engY, w: w4, h: 64, kind: 'eng', title: '官方网页界面', lines: ['引擎自己提供'] };
   return {
     h: 570,
-    label: '上层：SwiftUI 界面经状态模型和 EngineClient 调引擎的接口、DS Bot 和我们的 iOS 插件；状态经 App Group 和 WatchConnectivity 交给小组件、分享扩展、Siri 和手表',
+    label: '上层：SwiftUI 界面经 EngineClient 调引擎、DS Bot 和原生功能的插件接口，包括心情状态；状态经 App Group 和 WatchConnectivity 交给小组件、分享扩展、Siri 和手表',
     groups: [
       { x: 40, y: 20, w: 820, h: 124, title: '系统里的扩展（各自是独立进程，不跑引擎）' },
       { x: 40, y: 184, w: 820, h: 200, title: '上层 · App' },

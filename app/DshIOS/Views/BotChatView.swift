@@ -23,7 +23,7 @@ struct BotChatView: View {
                 accessory: AnyView(BotPending(bot: bot).learningModeRefresh(.bot(bot.id))),
                 menu: { model, tools in AnyView(BotChatMenu(target: .bot(bot.id), model: model, tools: tools)) },
                 tools: true
-            ))
+            ), moodBotID: bot.id)
             .id(bot.sessionId)
             .environment(\.botTimeline, BotTimeline(hiddenTurns: team.hiddenTurns(of: bot), earlierFrom: bot.parts.isEmpty ? nil : bot.sessionId, showsThinking: team.showsThinking, sessionId: bot.sessionId))
             .environment(\.botComposer, .bot(bot.id))
@@ -302,10 +302,27 @@ private struct BotModelPicker: View {
 struct BotChatMenu: View {
     @Environment(AppModel.self) private var app
     @State private var choosingModel = false
+    @State private var toneEnabled: Bool?
+    @State private var savingTone = false
     let target: BotComposer
     let model: SessionModel
     /// The conversation's tools, for a chat that has them.
     var tools: BotChatTools?
+
+    private struct TonePreference: Decodable {
+        let enabled: Bool
+    }
+
+    private var toneTarget: (kind: String, id: String) {
+        switch target {
+        case .bot(let id): ("bot", id)
+        case .room(let id): ("room", id)
+        }
+    }
+
+    private var toneParams: [String: JSON] {
+        ["kind": .string(toneTarget.kind), "id": .string(toneTarget.id)]
+    }
 
     var body: some View {
         let team = app.botTeam
@@ -354,13 +371,46 @@ struct BotChatMenu: View {
                 case .bot(let id): LearningModeMenu(owner: .bot(id))
                 case .room(let id): LearningModeMenu(owner: .room(id))
                 }
+                if ChatPlugin.fishTone.enabled(in: app.plugins), let toneEnabled {
+                    Button {
+                        Task { await saveTone(!toneEnabled) }
+                    } label: {
+                        Label("人味语气", systemImage: toneEnabled ? "checkmark" : "text.bubble")
+                    }
+                    .disabled(savingTone)
+                    .accessibilityValue(toneEnabled ? Text("已开启") : Text("已关闭"))
+                }
             }
         } label: {
             Image(systemName: "ellipsis")
         }
         .accessibilityLabel("更多操作")
+        .task(id: "\(toneTarget.kind)/\(toneTarget.id)/\(app.generation)/\(ChatPlugin.fishTone.enabled(in: app.plugins))") {
+            toneEnabled = nil
+            guard ChatPlugin.fishTone.enabled(in: app.plugins) else { return }
+            let state = try? await LearningClient(engine: app.client).call(
+                "chatPlugins.tone.get", toneParams, as: TonePreference.self
+            )
+            if !Task.isCancelled { toneEnabled = state?.enabled }
+        }
         .sheet(isPresented: $choosingModel) {
             if case .bot(let id) = target { CatalogModelSheet(target: .bot(id)) }
+        }
+    }
+
+    private func saveTone(_ enabled: Bool) async {
+        guard !savingTone else { return }
+        savingTone = true
+        defer { savingTone = false }
+        do {
+            var params = toneParams
+            params["enabled"] = .bool(enabled)
+            let state = try await LearningClient(engine: app.client).call(
+                "chatPlugins.tone.set", params, as: TonePreference.self
+            )
+            toneEnabled = state.enabled
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
         }
     }
 }

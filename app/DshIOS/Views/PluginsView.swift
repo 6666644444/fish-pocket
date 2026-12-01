@@ -299,6 +299,7 @@ struct PluginsView: View {
                 }
                 .groupedRow()
             default:
+                ChatPluginPresets()
                 officialSection
                 extensionsSection
                 installedSection

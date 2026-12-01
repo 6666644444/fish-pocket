@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Context } from '@deepseek-ai/cordis';
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
+import Tools, { defineTool } from '@deepseek-ai/dsh-tools';
+import * as Native from '@deepseek-ai/dsh-tool-executor-native';
+import SkillRegistry from '@deepseek-ai/dsh-skill';
+import { installChatPluginPolicies, setTonePreference, tonePreference } from '../plugins/learning/chat-plugin-policy.mjs';
+import { indexTeam } from '../plugins/learning/dsbot.mjs';
+import { LearningStore } from '../plugins/learning/store.mjs';
+
+async function setup(t) {
+  const store = new LearningStore(':memory:');
+  const indexed = indexTeam({
+    bots: { bird: { sessionId: 'bird-now', segments: [{ sessionId: 'bird-old' }] } },
+    rooms: { group: { members: ['bird'], admin: 'bird', sessions: { bird: 'bird-group' } } },
+  });
+  const team = { ownerOf: (sessionId) => indexed.sessions.get(sessionId), room: (id) => indexed.rooms.get(id) };
+  const ctx = new Context();
+  const fibers = [ctx.plugin(SystemPrompt), ctx.plugin(Tools), ctx.plugin(SkillRegistry), ctx.plugin(Native)];
+  await new Promise(setImmediate);
+  const policy = ctx.plugin({
+    name: 'test-chat-plugin-policy', inject: ['tools'],
+    apply: (scope) => installChatPluginPolicies(scope, () => store, team),
+  });
+  t.after(async () => {
+    await policy.dispose();
+    for (const fiber of fibers.reverse()) await fiber.dispose();
+    store.close();
+  });
+  await new Promise(setImmediate);
+  const agent = (id, origin) => ({ session: { id, header: { origin } } });
+  const admit = (agent) => ctx.tools.resolve({ agent, signal: new AbortController().signal });
+  return { ctx, store, agent, admit };
+}
+
+test('Fish Tone follows each Bot or group across their parts, and learning pauses it', async (t) => {
+  const { ctx, store, agent, admit } = await setup(t);
+  for (const name of ['fish_tone', 'fish_grammar', 'fish_judge', 'search_meme_wiki', 'feedback_meme_wiki', 'other']) {
+    ctx.tools.register(defineTool({
+      name, description: name, parameters: {}, output: { schema: { type: 'string' } },
+      execute: () => name,
+    }));
+  }
+  ctx.systemPrompt.section({ name: 'fish-tone:voice', order: 920, text: 'stock voice' });
+  ctx.systemPrompt.context({ name: 'feiyu-mood', order: 900, text: 'mood context' });
+  let prefetchRuns = 0;
+  ctx.systemPrompt.context({ name: 'memewiki:prefetch', order: 950, text: () => { prefetchRuns += 1; return 'stock prefetch'; } });
+  const inspect = async (id, origin) => {
+    const owner = agent(id, origin);
+    const toolSet = await admit(owner);
+    const names = [...toolSet.view(owner).keys()];
+    const prompt = await ctx.systemPrompt.assemble({ agent: owner, scope: owner, toolSet });
+    toolSet.dispose();
+    assert.equal(toolSet.view(owner).size, 0);
+    return { names, prompt, voice: prompt.sections.find(({ name }) => name === 'fish-tone:voice')?.text };
+  };
+
+  const bot = { kind: 'bot', id: 'bird' };
+  assert.deepEqual(tonePreference(store, bot), { enabled: false });
+  assert.equal((await inspect('bird-now')).voice, undefined);
+  setTonePreference(store, { ...bot, enabled: true });
+  const oldPart = await inspect('bird-old');
+  assert.match(oldPart.voice, /established voice/);
+  assert.ok(oldPart.names.includes('fish_tone'));
+  assert.ok(oldPart.names.includes('search_meme_wiki'));
+  assert.ok(oldPart.names.includes('other'));
+  assert.ok(!oldPart.names.includes('feedback_meme_wiki'));
+  assert.ok(oldPart.prompt.sections.some(({ text }) => text.includes('only if the user explicitly asks')));
+  assert.deepEqual(oldPart.prompt.contexts.map(({ name }) => name), ['feiyu-mood']);
+  assert.equal(prefetchRuns, 0);
+  assert.equal((await inspect('plain')).voice, undefined);
+  assert.equal((await inspect('bird-now', 'subagent')).voice, undefined);
+  assert.equal((await inspect('bird-group')).voice, undefined);
+
+  const group = { kind: 'room', id: 'group' };
+  setTonePreference(store, { ...group, enabled: true });
+  assert.ok((await inspect('bird-group')).names.includes('fish_tone'));
+  store.setOwnerMode({ ...group, mode: 'qa' });
+  const studying = await inspect('bird-group');
+  assert.equal(studying.voice, undefined);
+  assert.ok(!studying.names.includes('fish_tone'));
+  assert.deepEqual(studying.prompt.contexts, []);
+  assert.equal((await inspect('bird-now')).voice, oldPart.voice);
+  store.setOwnerMode({ ...group, mode: null });
+  assert.ok((await inspect('bird-group')).names.includes('fish_tone'));
+  setTonePreference(store, { ...bot, enabled: false });
+  assert.ok(!(await inspect('bird-now')).names.includes('fish_tone'));
+});
+
+test('only the mood judge request receives the extra evidence rule', async (t) => {
+  const { ctx, store } = await setup(t);
+  const request = () => ({ sessionId: 'bird-now', system: 'judge', messages: [{
+    source: { kind: 'plugin', plugin: 'dsh-feiyu-mood' },
+  }] });
+  const stream = (options) => ctx.waterfall('llm/stream', options, async function* () {
+    yield { type: 'text-delta', text: options.system };
+  });
+  const result = (options) => Array.fromAsync(stream(options));
+  const ordinary = Object.freeze({ ...request(), messages: Object.freeze([{ source: { kind: 'user' } }]) });
+  assert.equal((await result(ordinary))[0].text, 'judge');
+  assert.match((await result(request()))[0].text, /不单独作为情绪变化的证据/);
+  store.setOwnerMode({ kind: 'bot', id: 'bird', mode: 'qa' });
+  assert.equal((await result(request()))[0].reason.kind, 'aborted');
+  assert.equal((await result(ordinary))[0].text, 'judge');
+});

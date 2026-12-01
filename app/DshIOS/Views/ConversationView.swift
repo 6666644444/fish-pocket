@@ -13,6 +13,8 @@ struct ConversationView: View {
     var switchWorkspace: (Workspace) -> Void = { _ in }
     /// A Bot's chat or a group chat: its own title in the bar and its cards above the composer.
     var bot: BotChrome?
+    var moodBotID: String? = nil
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.botTimeline) private var botTimeline
     /// The global automation page (the reminders sheet leads there).
     @Environment(AppModel.self) private var app
@@ -68,13 +70,22 @@ struct ConversationView: View {
     @State private var demoQuestion: PendingQuestion?
     #endif
 
+    private var pluginAppearance: ChatPluginAppearance? {
+        guard bot != nil, ChatPlugin.claudeStyle.enabled(in: app.plugins) else { return nil }
+        return ChatPluginAppearance(colorScheme)
+    }
+
     var body: some View {
         Group {
             if let model {
                 content(model)
             } else {
-                ConversationLoading().background(Palette.background)
+                ConversationLoading().background(pluginAppearance?.canvas ?? Palette.background)
             }
+        }
+        .environment(\.chatPluginAppearance, pluginAppearance)
+        .task(id: app.revision("plugin-manager/changed")) {
+            if bot != nil { await app.plugins.refresh(revision: app.revision("plugin-manager/changed")) }
         }
         .task {
             // A child opens by its parent's address, which the list knows.
@@ -222,7 +233,7 @@ struct ConversationView: View {
             .onChange(of: botTimeline?.room == true ? app.botTeam.relayRowCount : 0) { _, _ in if atBottom { scrollToBottom(proxy) } }
             .overlay(alignment: .bottomTrailing) {
                 // Animated here, not on the scroll view: its rows must not animate with the buttons.
-                ZStack {
+                VStack(spacing: 8) {
                     if !atBottom && !blank {
                         VStack(spacing: 8) {
                             // The web's turn rail needs a wide window; here it is a list one tap away.
@@ -235,11 +246,15 @@ struct ConversationView: View {
                                 scrollToBottom(proxy)
                             }
                         }
-                        .padding(.trailing, 16)
-                        .padding(.bottom, 12)
                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
                     }
+                    if let moodBotID, ChatPlugin.mood.enabled(in: app.plugins), !keyboardUp {
+                        ChatMoodOrnament(sessionID: sessionId, botID: moodBotID)
+                            .id(sessionId)
+                    }
                 }
+                .padding(.trailing, 16)
+                .padding(.bottom, 12)
                 .animation(.snappy(duration: 0.18), value: atBottom)
             }
             // Opposite the scroll buttons: the agent's page and its background jobs, one tap from the chat.
@@ -267,7 +282,7 @@ struct ConversationView: View {
                 }
             }
         }
-        .background(Palette.background)
+        .background(pluginAppearance?.canvas ?? Palette.background)
         .overlay { if blank { hero(model) } }
         // Above the composer: the transcript and the ✕ while the bar is held to talk.
         .overlay { VoiceHoldOverlay(voice: model.composer.voice) }
@@ -866,8 +881,10 @@ struct BubbleTint: Equatable {
 /// In a Bot's chat it takes the colour the Bot was given (`userBubbleTint`).
 private struct UserBubbleStyle: ViewModifier {
     @Environment(\.userBubbleTint) private var tint
+    @Environment(\.chatPluginAppearance) private var appearance
 
     func body(content: Content) -> some View {
+        let tint = appearance?.userBubble ?? self.tint
         content
             // `.primary` is the inherited style: a plain bubble stays as it was.
             .foregroundStyle(tint.map { AnyShapeStyle($0.text) } ?? AnyShapeStyle(.primary))

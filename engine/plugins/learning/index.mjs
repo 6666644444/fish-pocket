@@ -24,6 +24,7 @@
 import { LearningError, LearningStore, libraryFile, SCHEMA_VERSION } from './store.mjs';
 import { MODES, MODE_IDS, botSections, learnerTextOf, leftSections, memberSections, modeInstructions, noteMessage, noteSections, pickMemories, teacherSections, userTextOf } from './modes.mjs';
 import { TeamIndex, learningOwner, learningTurn, ownerKey, teamFile } from './dsbot.mjs';
+import { installChatPluginPolicies, setTonePreference, tonePreference } from './chat-plugin-policy.mjs';
 import { SkillFiles, skillsDir } from './skills.mjs';
 import { appleEmbedder, appleQueryVectors, embedPending } from './embed.mjs';
 import { quizTool } from './quiz-tool.mjs';
@@ -92,6 +93,8 @@ export const METHODS = {
   'owners.list': ({ store, team }) => store.listOwnerModes().map((o) => ownerStatus(store, team, o, o)),
   'owners.history': ({ store, team }) => store.listOwnerHistory().map((o) => ownerStatus(store, team, o, o)),
   'owners.hide': ({ store }, p) => store.hideOwnerHistory(p),
+  'chatPlugins.tone.get': ({ store }, p) => tonePreference(store, p),
+  'chatPlugins.tone.set': ({ store }, p) => setTonePreference(store, p),
   'skills.list': ({ skills }) => skills().list(),
   'skills.get': ({ skills }, p) => skills().get(p),
   'skills.create': ({ skills }, p) => skills().create(p),
@@ -383,6 +386,7 @@ export default class Learning {
     // ds-bot's saved team, read only (dsbot.mjs): which Bot or group a Session belongs to.
     const team = new TeamIndex(() => config.teamFile ?? teamFile(path.dirname(path.dirname(config.file ?? libraryFile()))));
     this.team = team;
+    if (typeof ctx.tools?.resolve === 'function') installChatPluginPolicies(ctx, open, team);
     // One research at a time per Bot or group, not per Session (a group runs one per member).
     runner.keyOf = (sessionId) => ownerKey(team, sessionId);
     // M6: the library's own folder, and the operations that close and replace or remove it.

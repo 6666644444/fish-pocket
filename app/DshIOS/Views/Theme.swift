@@ -293,9 +293,12 @@ extension View {
     /// The composer's own surface. From iOS 26 the system's glass, so the messages it floats
     /// over show through it as they do through the bars. Before, the field's fill.
     @ViewBuilder
-    func composerSurface() -> some View {
+    func composerSurface(appearance: ChatPluginAppearance? = nil) -> some View {
         let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
-        if #available(iOS 26.0, *) {
+        if let appearance {
+            background(appearance.field, in: shape)
+                .overlay { shape.strokeBorder(appearance.border).allowsHitTesting(false) }
+        } else if #available(iOS 26.0, *) {
             glassEffect(.regular, in: shape)
         } else {
             background(Palette.field, in: shape)
