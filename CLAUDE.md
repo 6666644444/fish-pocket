@@ -369,6 +369,16 @@ iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是
 - **导入一个新图标**：从 Simple Icons 的 npm 包里取 `icons/<名字>.svg` 的那一条路径，写成 24×24 的单路径 SVG，配一个模板渲染的 `Contents.json`（照现有的抄）；品牌色在它的 `data/simple-icons.json` 里。只读这两处的数据，不要运行包里的脚本。换了 Simple Icons 的版本，记得改 `THIRD_PARTY_NOTICES.md` 里的版本号。
 - 近乎纯黑的品牌色（GitHub、Notion、Vercel）在深色模式下会自动反成白底黑标，不用单独处理。
 
+## 导出 Bot
+
+「设置 → 导出 Bot」（`DataExportPage`、`Models/DataExport.swift`）把选中的 Bot（人设、形象、声音、记忆、私聊）写成一个 `.fishpocket` 文件，用分享面板交出去，可以存进「文件」，也可以交给登记了这种文件的 App。格式写在 `docs/export-format.md`，类型 `com.wsw.fishpocket.export` 在 `app/project.yml` 里声明。
+
+- **格式是对外的约定**：别的 App 照它读，所以改格式先改文档。只加字段不改 `version`；已有字段的含义或形状变了才加 1，读的一方见到不认识的版本会拒绝。
+- 只导出 Bot，不导出普通会话。私聊用 `chat` 一页页往前翻，所有的段都带上；网页版里 Bot 忙时另开的后台那条线（`openParts`）DS Bot 没有不切换就能读的接口，不导出。
+- 数据都走 App 自己页面用的接口（`state`、`memory-view` 不带 `summarize`、`chat` 分页），不跑模型，不读引擎的文件。
+- 文字过一遍 `SecretMask`，和分享对话时一样；图片和文件只留标记。
+- 以后 Bot 多了用户能感知的数据（比如新的形象、声音设置），同时考虑要不要加进导出，加了就更新文档。
+
 ## 微信交流群二维码
 
 群二维码在 README 和官网上，App 设置页里是一个打开官网图片的链接。它是企业微信的客户群活码，长期有效，群满了自动建新群，平时不用换。图有两份，真要换时一起换：

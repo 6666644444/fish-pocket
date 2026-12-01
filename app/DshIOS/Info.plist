@@ -131,5 +131,26 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Fish Pocket Export</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.wsw.fishpocket.export</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>fishpocket</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 </dict>
 </plist>
