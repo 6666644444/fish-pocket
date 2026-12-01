@@ -151,6 +151,12 @@ final class BotModel {
     /// `{rows, open, active, speaking}`. `open` is the newest round, whose rows grow as the group
     /// goes on; `active` says its members are at work, `speaking` who is answering.
     private(set) var relayRows: [String: JSON] = [:]
+    private struct GroupRead<Value: Hashable>: Hashable {
+        let generation: Int
+        let value: Value
+    }
+    @ObservationIgnored private var rowReads: [GroupRead<JSON>: Task<Void, Never>] = [:]
+    @ObservationIgnored private var moderationReads: [GroupRead<String>: Task<Void, Never>] = [:]
     /// The Fish Pocket service's refusals found in each group's member Sessions, by the group's id:
     /// when each came and what it said. A member's line in the group's book is one of them when it
     /// says the same at about the same time (the book keeps no more of the answer than its text).
@@ -630,6 +636,20 @@ final class BotModel {
     /// snapshot each, the way a conversation opens.
     func loadModerationMarks(roomId: String) async {
         guard let room = rooms.first(where: { $0.id == roomId || $0.sessionId == roomId }) else { return }
+        let key = GroupRead(generation: app.generation, value: room.id)
+        if let pending = moderationReads[key] {
+            await pending.value
+            return
+        }
+        let pending = Task {
+            defer { moderationReads[key] = nil }
+            await readModerationMarks(room, generation: key.generation)
+        }
+        moderationReads[key] = pending
+        await pending.value
+    }
+
+    private func readModerationMarks(_ room: RoomInfo, generation: Int) async {
         var marks: [ModerationMark] = []
         for sessionId in room.sessions where sessionId != room.sessionId {
             for event in await snapshotEvents(sessionId) where event["type"].string == "assistant/message" {
@@ -639,6 +659,7 @@ final class BotModel {
                 marks.append(ModerationMark(time: event["time"].double ?? 0, text: text))
             }
         }
+        guard generation == app.generation else { return }
         if moderationMarks[room.id] != marks { moderationMarks[room.id] = marks }
     }
 
@@ -669,10 +690,23 @@ final class BotModel {
 
     /// Read a ranged round's rows from the group's book. `roomId` may be the group's Session.
     func loadRows(of relay: RoomRelay, roomId: String) async {
-        guard var payload = relay.range else { return }
+        let callId = relay.call.id
+        guard relayRows[callId]?["open"].bool != false, var payload = relay.range else { return }
         payload["roomId"] = .string(roomId)
-        guard let value = try? await call("group-rows", .object(payload)), value != relayRows[relay.call.id] else { return }
-        relayRows[relay.call.id] = value
+        let request = JSON.object(payload)
+        let key = GroupRead(generation: app.generation, value: request)
+        if let pending = rowReads[key] {
+            await pending.value
+            return
+        }
+        let pending = Task {
+            defer { rowReads[key] = nil }
+            guard let value = try? await call("group-rows", request), key.generation == app.generation,
+                  value != relayRows[callId] else { return }
+            relayRows[callId] = value
+        }
+        rowReads[key] = pending
+        await pending.value
     }
 
     /// What a round shows: its rows from the book, or the replies an older result carries.

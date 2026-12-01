@@ -1,6 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { learningOwner } from './dsbot.mjs';
 import { MODES, MODE_IDS } from './modes.mjs';
+import { roomUserText } from '../../runtime/chat-plugin-support.mjs';
 
 export function switchOwner(team, agent) {
   const session = agent?.session;
@@ -21,8 +22,7 @@ export function learnerCanSwitch(owner, messages) {
       || source.roomId !== owner.id || source.askedBy || source.resumed || source.deferred || source.retried) return false;
     const transcript = message.content?.[0]?.text;
     if (typeof transcript !== 'string') return false;
-    const current = transcript.match(/\n\nThis round so far[^\n]*\(oldest first\):\n(.*?)(?=\n\n|$)/s)?.[1];
-    return /^User: /m.test(current ?? '');
+    return Boolean(roomUserText(source, transcript));
   });
 }
 

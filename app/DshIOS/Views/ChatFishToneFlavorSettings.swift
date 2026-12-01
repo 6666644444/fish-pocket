@@ -148,6 +148,7 @@ struct ChatFishToneFlavorSettings: View {
         await draft.perform {
             let result = try await app.client.chatPluginRequest(base + "/memes", query: [
                 .init(name: "q", value: query), .init(name: "limit", value: "30"),
+                .init(name: "random", value: random ? "1" : "0"),
             ])
             let entries = result["memes"].array
             if random { matches = entries.randomElement().map { [$0] } ?? [] }

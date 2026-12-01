@@ -57,9 +57,9 @@ struct BotDetailView: View {
                 case .profile: EmptyView()
                 }
             }
-            // Inside the stack: the new-task sheet is one of this page's, drawn as it is.
-            .botSchedules(schedules, app: app)
         }
+        // The root does not appear when the chat opens straight on 定时任务.
+        .botSchedules(schedules, app: app)
         .settingsStyle()
     }
 

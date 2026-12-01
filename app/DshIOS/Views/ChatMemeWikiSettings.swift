@@ -29,7 +29,7 @@ struct ChatMemeWikiSettings: View {
     }
 
     private var settings: some View {
-        Section("聊天设置") {
+        Section {
             Toggle("在聊天中自动预查", isOn: Binding(get: { allowPrefetch }, set: { enabled in
                 Task { await setPrefetch(enabled) }
             }))
@@ -43,6 +43,10 @@ struct ChatMemeWikiSettings: View {
             }
             Button("保存设置") { Task { await draft.save(using: app.client, to: base + "/config") } }
                 .disabled(draft.changes.isEmpty)
+        } header: {
+            Text("聊天设置")
+        } footer: {
+            Text("玩梗尺度只在自动预查命中时生效。")
         }
         .groupedRow()
     }

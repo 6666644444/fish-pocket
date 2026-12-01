@@ -10,6 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { isOfficial } from './stale-official.mjs';
+import { patchInstalledModule } from './package-compatibility.mjs';
 
 export const REDIRECTS = {
   '@deepseek-ai/node-addon-system/flock': new URL('../shims/flock.mjs', import.meta.url).href,
@@ -37,6 +38,9 @@ export function installModuleRedirects() {
   if (installed) return;
   installed = true;
   registerHooks({
+    load(url, context, nextLoad) {
+      return patchInstalledModule(url, nextLoad(url, context));
+    },
     resolve(specifier, context, nextResolve) {
       const url = REDIRECTS[specifier];
       if (url) return { url, format: 'module', shortCircuit: true };

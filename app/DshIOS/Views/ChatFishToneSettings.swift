@@ -116,6 +116,7 @@ struct ChatFishToneSettings: View {
             result = try await app.client.chatPluginRequest("api/fish-tone/preview", body: [
                 "text": .string(input), "strength": draft.values["strength"] ?? "light",
                 "seed": draft.values["seed"] ?? 7,
+                "marks": draft.values["marks"] ?? "light", "grammar": draft.values["grammar"] ?? true,
             ])
         }
     }

@@ -50,7 +50,9 @@ struct ChatMoodSnapshot: Decodable, Equatable {
     static func read(engine: EngineClient, sessionID: String, botID: String?) async throws -> ChatMoodSnapshot? {
         let endpoint = engine.origin.appendingPathComponent("dsh-feiyu-mood/state")
         var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
-        components?.queryItems = [URLQueryItem(name: "key", value: sessionID)]
+        components?.queryItems = [
+            URLQueryItem(name: "summary", value: "1"), URLQueryItem(name: "key", value: sessionID),
+        ]
         guard let url = components?.url else { return nil }
         var request = engine.request(url)
         request.timeoutInterval = 8
@@ -64,7 +66,9 @@ struct ChatMoodSnapshot: Decodable, Equatable {
         // slot by its exact key when it is present elsewhere in the list.
         guard state.ok, let slot = state.slots.first(where: { $0.matches(session: sessionID, botID: botID) }),
               slot.id != state.key else { return nil }
-        components?.queryItems = [URLQueryItem(name: "key", value: slot.id)]
+        components?.queryItems = [
+            URLQueryItem(name: "summary", value: "1"), URLQueryItem(name: "key", value: slot.id),
+        ]
         guard let boundURL = components?.url else { return nil }
         request = engine.request(boundURL)
         request.timeoutInterval = 8

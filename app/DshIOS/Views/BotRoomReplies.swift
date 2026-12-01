@@ -44,13 +44,13 @@ struct RoomRelayView: View {
         if !team.rowsEmpty(relay) {
             rows(replies, speaking: speaking, working: working, animated: live != nil || working)
                 // The refusals are in the members' own Sessions: read them as the round's lines change.
-                .task(id: replies.count) {
+                .task(id: "\(app.generation)/\(replies.count)") {
                     if let roomId, !replies.isEmpty { await team.loadModerationMarks(roomId: roomId) }
                 }
                 .onChange(of: refused, initial: true) { if refused { team.markModerated(relay: relay.call.id) } }
                 // A closed round's rows do not change. The open one is read again on every team
                 // revision, and every second while its members work.
-                .task(id: relay.range == nil ? nil : team.team["revision"].double) {
+                .task(id: relay.range == nil ? nil : "\(app.generation)/\(team.team["revision"].double ?? 0)") {
                     guard relay.range != nil, let roomId = timeline?.sessionId, team.relayRows[relay.call.id]?["open"].bool != false else { return }
                     repeat {
                         await team.loadRows(of: relay, roomId: roomId)

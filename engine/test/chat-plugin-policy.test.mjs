@@ -43,7 +43,8 @@ test('Fish Tone follows each Bot or group across their parts, and learning pause
     }));
   }
   ctx.systemPrompt.section({ name: 'fish-tone:voice', order: 920, text: 'stock voice' });
-  ctx.systemPrompt.context({ name: 'feiyu-mood', order: 900, text: 'mood context' });
+  let moodRuns = 0;
+  ctx.systemPrompt.context({ name: 'feiyu-mood', order: 900, text: () => { moodRuns += 1; return 'mood context'; } });
   let prefetchRuns = 0;
   ctx.systemPrompt.context({ name: 'memewiki:prefetch', order: 950, text: () => { prefetchRuns += 1; return 'stock prefetch'; } });
   const inspect = async (id, origin) => {
@@ -76,14 +77,17 @@ test('Fish Tone follows each Bot or group across their parts, and learning pause
   const group = { kind: 'room', id: 'group' };
   setTonePreference(store, { ...group, enabled: true });
   assert.ok((await inspect('bird-group')).names.includes('fish_tone'));
+  const moodBeforeLearning = moodRuns;
   store.setOwnerMode({ ...group, mode: 'qa' });
   const studying = await inspect('bird-group');
   assert.equal(studying.voice, undefined);
   assert.ok(!studying.names.includes('fish_tone'));
   assert.deepEqual(studying.prompt.contexts, []);
+  assert.equal(moodRuns, moodBeforeLearning);
   assert.equal((await inspect('bird-now')).voice, oldPart.voice);
   store.setOwnerMode({ ...group, mode: null });
   assert.ok((await inspect('bird-group')).names.includes('fish_tone'));
+  assert.ok(moodRuns > moodBeforeLearning);
   setTonePreference(store, { ...bot, enabled: false });
   assert.ok(!(await inspect('bird-now')).names.includes('fish_tone'));
 });
