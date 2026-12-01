@@ -401,7 +401,9 @@ final class FishPocketAccount {
     func loadPacks() async {
         guard let http else { return }
         do {
-            let reply = try await http.send("GET", "v1/products")
+            // App Store product ids belong to one app: the service answers with the ids this app sells
+            // them under (Fish Pocket Global's are its own). The signed bundle, which is what StoreKit sells for.
+            let reply = try await http.send("GET", "v1/products", headers: ["x-client-bundle": Bundle.main.bundleIdentifier ?? ""])
             // The first rate is the model this route offers.
             if let rate = reply["rates"].array.first, let input = rate["inputTokensPerCredit"].int,
                let output = rate["outputTokensPerCredit"].int, input > 0, output > 0 {

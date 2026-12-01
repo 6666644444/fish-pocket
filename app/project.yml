@@ -31,6 +31,12 @@ settings:
     # UI strings: SwiftUI literals and String(localized:) go to the String Catalog at build time.
     SWIFT_EMIT_LOC_STRINGS: YES
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+    # The app's bundle ID; its extensions and the watch app add a suffix to it. These settings are the
+    # mainland China app's (its ICP filing names this ID); the international app's targets replace
+    # them with the GlobalEdition group below.
+    DSH_BUNDLE_ID: com.wsw.dsh-ios
+    # The app's App Store id (AppStoreApp.swift): its page, where people rate it, the share poster's QR code.
+    DSH_APP_STORE_ID: "6830703602"
     # The container the app and the widget extension share (widget snapshot). Rename it with the bundle ID.
     DSH_APP_GROUP: group.com.wsw.dsh-ios
     # The app's link scheme (Shared/DshLink.swift): every link the app makes uses it, the widgets and
@@ -41,8 +47,21 @@ settings:
     # (`scheme=dsh`), Shortcuts, NFC automations, links in old chats. The app never makes one.
     # A side-by-side test build sets it empty, or it takes `dsh://` links from the installed app.
     DSH_LEGACY_URL_SCHEME: dsh
-targets:
-  DshIOS:
+# The international edition, App Store app「Fish Pocket Global」: the same app under another bundle ID.
+# Its own App Group and link scheme, since both editions can be installed side by side; no legacy
+# `dsh` scheme, which stays with the mainland app that old icons and shortcuts point at.
+settingGroups:
+  GlobalEdition:
+    DSH_BUNDLE_ID: com.wsw.fishpocket.global
+    DSH_APP_STORE_ID: "6841116721"
+    DSH_APP_GROUP: group.com.wsw.fishpocket.global
+    DSH_URL_SCHEME: fishpocketglobal
+    DSH_LEGACY_URL_SCHEME: ""
+# The app, its two extensions and the watch app, once per edition (targets below): each edition is
+# its own App Store app, and Xcode Cloud ties one App Store app to one app target. The sources are
+# the same; `${edition}` is empty for the mainland targets and `Global` for the international ones.
+targetTemplates:
+  App:
     type: application
     platform: iOS
     # A shared scheme in the generated project: Xcode Cloud builds only those.
@@ -138,11 +157,11 @@ targets:
       - sdk: libiconv.tbd
       - package: SwiftTerm
       - package: SwiftMath
-      - target: DshLiveActivity
+      - target: DshLiveActivity${edition}
       # 系统分享面板里的 Fish Pocket：别的 App 分享的内容进新对话或某个 Bot 的输入框。
-      - target: DshShare
+      - target: DshShare${edition}
       # The watch app rides inside the iPhone app and is installed with it.
-      - target: DshWatch
+      - target: DshWatch${edition}
     postBuildScripts:
       # CPython's standard library into the bundle (python/lib), and each extension
       # module turned into a framework under Frameworks, as App Store binaries must be:
@@ -242,7 +261,7 @@ targets:
         # fishpocket://session/<id>, fishpocket://new and the rest (Shared/DshLink.swift); `dsh` only
         # for old links. An empty legacy scheme (a test build) registers nothing.
         CFBundleURLTypes:
-          - CFBundleURLName: com.wsw.dsh-ios
+          - CFBundleURLName: $(DSH_BUNDLE_ID)
             CFBundleURLSchemes: ["$(DSH_URL_SCHEME)", "$(DSH_LEGACY_URL_SCHEME)"]
         # Fish Pocket credits (FishPocketAPI): the service's https origin; empty hides the feature.
         FishPocketAPIURL: $(FISH_POCKET_API_URL)
@@ -250,6 +269,7 @@ targets:
         DshAppGroup: $(DSH_APP_GROUP)
         DshURLScheme: $(DSH_URL_SCHEME)
         DshLegacyURLScheme: $(DSH_LEGACY_URL_SCHEME)
+        DshAppStoreID: $(DSH_APP_STORE_ID)
         # 本机能力 → 操控其他 App asks whether iCTRL is installed (Views/PhoneControlView.swift).
         LSApplicationQueriesSchemes: [ictrl]
         # The messages it reports sending to Bots and groups (DshIOS/ShareSuggestions.swift).
@@ -268,7 +288,7 @@ targets:
         com.apple.developer.homekit: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.wsw.dsh-ios
+        PRODUCT_BUNDLE_IDENTIFIER: $(DSH_BUNDLE_ID)
         # The Fish Pocket API origin (https://…). Empty in source builds: forks and local
         # builds run without the service; the release build sets it.
         FISH_POCKET_API_URL: ""
@@ -283,48 +303,9 @@ targets:
         GCC_PREPROCESSOR_DEFINITIONS: ["$(inherited)", "DSH_GIT_LINKED=1", "DSH_IMAGE_LINKED=1", "DSH_IOS_NATIVE_LINKED=1"]
         # __FILE__ in native/git must not carry the build machine's home directory into the binary.
         OTHER_CFLAGS: ["$(inherited)", "-fmacro-prefix-map=$(SRCROOT:dir:standardizepath)=."]
-  # The engine's filesystem view (native/root): libc's path functions, and libSystem re-exported.
-  DshRoot:
-    type: framework
-    platform: iOS
-    sources:
-      - path: ../native/root/root.c
-      - path: ../native/root/root.h
-        headerVisibility: public
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.wsw.dsh-ios.root
-        GENERATE_INFOPLIST_FILE: YES
-        DEFINES_MODULE: NO
-        SKIP_INSTALL: YES
-        OTHER_LDFLAGS: ["$(inherited)", "-Wl,-reexport-lSystem"]
-  # WebRTC's echo canceller (AEC3) for the voice call: the sources scripts/vendor-aec3.sh copied
-  # into native/aec3 and the C bridge in front of them, linked into the app.
-  DshAec3:
-    type: library.static
-    platform: iOS
-    sources:
-      - path: ../native/aec3
-        # Headers stay where they are (the search paths below); a static library copies none.
-        headerVisibility: project
-        excludes:
-          - "**/LICENSE"
-          - "**/PATENTS"
-    settings:
-      base:
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/../native/aec3/include", "$(SRCROOT)/../native/aec3/webrtc", "$(SRCROOT)/../native/aec3/abseil"]
-        CLANG_CXX_LANGUAGE_STANDARD: c++17
-        # Release-grade in every configuration: WebRTC's debug checks are far too slow for real time.
-        GCC_PREPROCESSOR_DEFINITIONS: ["NDEBUG", "WEBRTC_POSIX", "WEBRTC_MAC", "WEBRTC_IOS", "WEBRTC_APM_DEBUG_DUMP=0", "RTC_DISABLE_LOGGING", "WEBRTC_LIBRARY_IMPL"]
-        "GCC_PREPROCESSOR_DEFINITIONS[arch=arm64]": ["NDEBUG", "WEBRTC_POSIX", "WEBRTC_MAC", "WEBRTC_IOS", "WEBRTC_APM_DEBUG_DUMP=0", "RTC_DISABLE_LOGGING", "WEBRTC_LIBRARY_IMPL", "WEBRTC_ARCH_ARM64", "WEBRTC_HAS_NEON"]
-        GCC_OPTIMIZATION_LEVEL: "2"
-        GCC_WARN_INHIBIT_ALL_WARNINGS: YES
-        # RTC_CHECK puts __FILE__ into the binary: not the build machine's home directory.
-        OTHER_CFLAGS: ["$(inherited)", "-fmacro-prefix-map=$(SRCROOT:dir:standardizepath)=."]
-        SKIP_INSTALL: YES
   # The widget extension: the Live Activity (the app starts and updates it) and the
   # home and lock screen widgets (they draw the snapshot the app writes).
-  DshLiveActivity:
+  LiveActivity:
     type: app-extension
     platform: iOS
     sources:
@@ -352,11 +333,11 @@ targets:
         com.apple.security.application-groups: ["$(DSH_APP_GROUP)"]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.wsw.dsh-ios.LiveActivity
+        PRODUCT_BUNDLE_IDENTIFIER: $(DSH_BUNDLE_ID).LiveActivity
   # The share extension: what another app shares (text, links, pictures, files) is copied into
   # the App Group container and the app is opened on the composer it goes to (Shared/ShareInbox.swift).
   # No engine here: nothing is sent from the extension.
-  DshShare:
+  Share:
     type: app-extension
     platform: iOS
     sources:
@@ -396,15 +377,13 @@ targets:
         com.apple.security.application-groups: ["$(DSH_APP_GROUP)"]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.wsw.dsh-ios.Share
+        PRODUCT_BUNDLE_IDENTIFIER: $(DSH_BUNDLE_ID).Share
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
   # The watch app: draws the snapshot the phone sends over WatchConnectivity (DshIOS/WatchLink.swift)
   # and sends back approvals and 「继续」. No engine, no network of its own.
-  DshWatch:
+  Watch:
     type: application
     platform: watchOS
-    # Its own shared scheme, to build and run it alone on a watch simulator.
-    scheme: {}
     sources:
       - path: Watch
       - path: WatchShared
@@ -417,14 +396,87 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         WKApplication: true
-        WKCompanionAppBundleIdentifier: com.wsw.dsh-ios
+        WKCompanionAppBundleIdentifier: $(DSH_BUNDLE_ID)
     settings:
       base:
         # Must start with the iPhone app's bundle ID.
-        PRODUCT_BUNDLE_IDENTIFIER: com.wsw.dsh-ios.watchkitapp
+        PRODUCT_BUNDLE_IDENTIFIER: $(DSH_BUNDLE_ID).watchkitapp
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         # Archived inside the iPhone app, not as a product of its own.
+        SKIP_INSTALL: YES
+targets:
+  # The mainland China edition: the project settings above.
+  DshIOS:
+    templates: [App]
+    templateAttributes:
+      edition: ""
+  DshLiveActivity:
+    templates: [LiveActivity]
+  DshShare:
+    templates: [Share]
+  DshWatch:
+    templates: [Watch]
+    # Its own shared scheme, to build and run it alone on a watch simulator.
+    scheme: {}
+  # The international edition: the same targets with the GlobalEdition settings. Archive the
+  # `DshIOSGlobal` scheme for「Fish Pocket Global」.
+  DshIOSGlobal:
+    templates: [App]
+    templateAttributes:
+      edition: Global
+    settings:
+      groups: [GlobalEdition]
+  DshLiveActivityGlobal:
+    templates: [LiveActivity]
+    settings:
+      groups: [GlobalEdition]
+  DshShareGlobal:
+    templates: [Share]
+    settings:
+      groups: [GlobalEdition]
+  DshWatchGlobal:
+    templates: [Watch]
+    settings:
+      groups: [GlobalEdition]
+  # The engine's filesystem view (native/root): libc's path functions, and libSystem re-exported.
+  DshRoot:
+    type: framework
+    platform: iOS
+    sources:
+      - path: ../native/root/root.c
+      - path: ../native/root/root.h
+        headerVisibility: public
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(DSH_BUNDLE_ID).root
+        GENERATE_INFOPLIST_FILE: YES
+        DEFINES_MODULE: NO
+        SKIP_INSTALL: YES
+        OTHER_LDFLAGS: ["$(inherited)", "-Wl,-reexport-lSystem"]
+  # WebRTC's echo canceller (AEC3) for the voice call: the sources scripts/vendor-aec3.sh copied
+  # into native/aec3 and the C bridge in front of them, linked into the app.
+  DshAec3:
+    type: library.static
+    platform: iOS
+    sources:
+      - path: ../native/aec3
+        # Headers stay where they are (the search paths below); a static library copies none.
+        headerVisibility: project
+        excludes:
+          - "**/LICENSE"
+          - "**/PATENTS"
+    settings:
+      base:
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/../native/aec3/include", "$(SRCROOT)/../native/aec3/webrtc", "$(SRCROOT)/../native/aec3/abseil"]
+        CLANG_CXX_LANGUAGE_STANDARD: c++17
+        # Release-grade in every configuration: WebRTC's debug checks are far too slow for real time.
+        GCC_PREPROCESSOR_DEFINITIONS: ["NDEBUG", "WEBRTC_POSIX", "WEBRTC_MAC", "WEBRTC_IOS", "WEBRTC_APM_DEBUG_DUMP=0", "RTC_DISABLE_LOGGING", "WEBRTC_LIBRARY_IMPL"]
+        "GCC_PREPROCESSOR_DEFINITIONS[arch=arm64]": ["NDEBUG", "WEBRTC_POSIX", "WEBRTC_MAC", "WEBRTC_IOS", "WEBRTC_APM_DEBUG_DUMP=0", "RTC_DISABLE_LOGGING", "WEBRTC_LIBRARY_IMPL", "WEBRTC_ARCH_ARM64", "WEBRTC_HAS_NEON"]
+        GCC_OPTIMIZATION_LEVEL: "2"
+        GCC_WARN_INHIBIT_ALL_WARNINGS: YES
+        # RTC_CHECK puts __FILE__ into the binary: not the build machine's home directory.
+        OTHER_CFLAGS: ["$(inherited)", "-fmacro-prefix-map=$(SRCROOT:dir:standardizepath)=."]
         SKIP_INSTALL: YES
 schemes:
   # The app with a local App Store (StoreKit/FishPocket.storekit): the Fish Pocket packs and

@@ -8,6 +8,17 @@
 - 图都不手改 SVG：总图改 `docs/assets/architecture.mjs`，子图改 `docs/assets/architecture/details.mjs`（框的位置、文字、连线都在里面），跑 `node docs/assets/architecture.mjs` 重新生成（每张一个白底 SVG，不做深色版），自己看一眼渲染结果（文字有没有出框、线有没有交叉）再提交。
 - 新的 Agent 可用命令或本机工具，按那份文档「内嵌 CLI 和本机桥」一节判断归在哪：命令自己跑完的是内嵌运行时，入口是命令或工具、实现落到 iOS 框架或 App 的是本机桥，两种都在底层。
 
+## 大陆版和国际版
+
+App Store 上有两个 App：大陆版（`com.wsw.dsh-ios`，ICP 备案在它上面）和国际版「Fish Pocket Global」（`com.wsw.fishpocket.global`）。它们是同一个 App，代码和仓库是同一套，功能一样，只是 Bundle ID 不同。
+
+- `app/project.yml` 把 App、灵动岛、分享扩展、手表四个 target 写成模板（`targetTemplates`），每个版本各生成一组。大陆版是 `DshIOS`、`DshLiveActivity`、`DshShare`、`DshWatch`，用工程级的设置，scheme `DshIOS`；国际版是同名加 `Global` 的一组，套设置组 `GlobalEdition`，scheme `DshIOSGlobal`。两组只差 `DSH_BUNDLE_ID`（扩展、手表在它后面加后缀）、`DSH_APP_STORE_ID`、`DSH_APP_GROUP`、`DSH_URL_SCHEME`、`DSH_LEGACY_URL_SCHEME`。
+- 国际版有自己的 App Group 和链接前缀 `fishpocketglobal`，不注册旧的 `dsh`（老用户的图标和快捷指令指向大陆版）。两个版本能装在同一台手机上，数据互不相通。
+- **为什么是两组 target，不是一个 target 两套配置**：Xcode Cloud 按 App target 认 App，一个 target 只对应一个 App Store App，建工作流时只看 Release 配置的 Bundle ID。Xcode Cloud 上每个版本一条工作流，各选自己的 scheme。
+- **改 target 的东西改模板**（源码目录、依赖、Info.plist、权限），两个版本一起变；只给一个版本的值，大陆版放工程级 `settings`，国际版放 `GlobalEdition`。`DshRoot`、`DshAec3` 两个版本共用一份。动了模板或工程级设置后，对比一下大陆版四个 target 改前改后的 `xcodebuild -showBuildSettings`，确认大陆版没被带着变。
+- 代码要知道自己是哪个 App Store App 时（更新检查、评价和分享用的 App Store 页面、分享海报的二维码），用 `Core/AppStoreApp.swift`：它从构建设置读 Bundle ID 和 App Store ID，不读运行时的 Bundle ID，侧载的包会被重签成别的 ID。不要在代码里再写死哪个版本的 ID。分享海报的二维码按它现场生成，不是图片素材。
+- **积分两个版本通用**：同一个 Fish Pocket 账号，余额、订阅是一份。App Store 的商品 ID 只属于一个 App，国际版的积分包和订阅用自己的商品 ID，后端按 `/v1/products` 请求头 `x-client-bundle`（签名的 Bundle ID）给它国际版的 ID，收到国际版的交易时换回大陆版的商品处理。商品 ID 对照表和开关写在后端的 API 说明里。以后加积分包或订阅档位，两个 App 在 App Store Connect 上都要建。
+
 ## 「新功能」弹窗：每次发版怎么更新内容
 
 用户升级后第一次打开 App，会弹出一个「新功能」页面；设置 → 关于 → 新功能 也能再看。内容全部写在 `app/DshIOS/Core/WhatsNew.swift` 的 `releases` 里，弹出逻辑不用改。

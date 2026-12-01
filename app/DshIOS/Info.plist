@@ -37,7 +37,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.wsw.dsh-ios</string>
+			<string>$(DSH_BUNDLE_ID)</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>$(DSH_URL_SCHEME)</string>
@@ -49,6 +49,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>DshAppGroup</key>
 	<string>$(DSH_APP_GROUP)</string>
+	<key>DshAppStoreID</key>
+	<string>$(DSH_APP_STORE_ID)</string>
 	<key>DshLegacyURLScheme</key>
 	<string>$(DSH_LEGACY_URL_SCHEME)</string>
 	<key>DshURLScheme</key>
