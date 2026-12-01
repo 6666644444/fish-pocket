@@ -1,23 +1,36 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import IosCall, { ENDED, LEASE_MS, NOTE, SOURCE, onCall, setCall } from '../plugins/ios-call/index.mjs';
+import IosCall, { ENDED, IDLE_PROMPT, IDLE_SOURCE, LEASE_MS, NOTE, SOURCE, onCall, setCall } from '../plugins/ios-call/index.mjs';
 
-/** A context that keeps the routes and the pre-step handler the plugin registers. */
+/** A context that keeps the routes and the pre-step handler the plugin registers, with live agents
+ * that record what is queued for them. */
 function fakeContext() {
   const routes = new Map();
   const handlers = new Map();
   const disposers = [];
+  const queued = [];
+  let initiated = false;
   const ctx = {
+    get: (name) => name === 'sessionController' ? {
+      resolveAgent: async (sessionId) => sessionId === 'gone'
+        ? { error: new Error('no such session') }
+        : { agent: { followup: (message) => queued.push({ sessionId, message, initiated }) } },
+    } : undefined,
+    agents: { withoutInitiator: (run) => { initiated = true; try { return run(); } finally { initiated = false; } } },
     effect: (run) => { const dispose = run(); if (typeof dispose === 'function') disposers.push(dispose); },
     on: (name, handler) => { handlers.set(name, handler); },
     connection: { fetch: { register: (route) => { routes.set(route.path, route); return () => routes.delete(route.path); } } },
   };
   new IosCall(ctx);
-  return { routes, preStep: handlers.get('agent/pre-step'), dispose: () => disposers.forEach((d) => d()) };
+  return { routes, queued, preStep: handlers.get('agent/pre-step'), dispose: () => disposers.forEach((d) => d()) };
 }
 
 const state = (routes, body) => routes.get('/api/ios-call/state').fetch(
   new Request('http://x/api/ios-call/state', { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) }),
+);
+
+const idle = (routes, body) => routes.get('/api/ios-call/idle').fetch(
+  new Request('http://x/api/ios-call/idle', { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) }),
 );
 
 /** One pre-step pass for `sessionId` with the given proposal; `history` is what the model sees. */
@@ -119,4 +132,33 @@ test('a note condensed out of the history comes back', async () => {
   assert.equal(first.messages.length, 2);
   history.length = 0; // a checkpoint replaced everything
   assert.equal((await step(plugin.preStep, 's5', { history })).messages.length, 2);
+});
+
+test('a quiet call wakes the model with a message of its own source kind, queued as a follow-up', async () => {
+  const plugin = fakeContext();
+  dispose = plugin.dispose;
+  await state(plugin.routes, { sessionId: 's1', active: true });
+  const response = await idle(plugin.routes, { sessionId: 's1' });
+  assert.equal(response.status, 200);
+  assert.equal(plugin.queued.length, 1);
+  const [{ sessionId, message, initiated }] = plugin.queued;
+  assert.equal(sessionId, 's1');
+  assert.equal(initiated, true, 'queued outside any initiator, as scheduled tasks queue theirs');
+  assert.equal(message.role, 'user');
+  assert.equal(message.source.kind, IDLE_SOURCE);
+  assert.equal(message.content[0].text, IDLE_PROMPT);
+
+  // The turn it starts is on the call: the note follows it.
+  const decision = await step(plugin.preStep, 's1', { messages: [message] });
+  assert.deepEqual(decision.messages.map((m) => m.source.kind), [IDLE_SOURCE, SOURCE]);
+});
+
+test('only a session on a call is woken', async () => {
+  const plugin = fakeContext();
+  dispose = plugin.dispose;
+  assert.equal((await idle(plugin.routes, { sessionId: 's1' })).status, 409);
+  await state(plugin.routes, { sessionId: 'gone', active: true });
+  assert.equal((await idle(plugin.routes, { sessionId: 'gone' })).status, 409);
+  assert.equal((await idle(plugin.routes, 'not json')).status, 400);
+  assert.equal(plugin.queued.length, 0);
 });

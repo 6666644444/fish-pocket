@@ -3,6 +3,7 @@
 // needs to know that a session is on a call, so the model answers the way a call needs.
 //
 //   POST /api/ios-call/state  { sessionId, active }  → { ok: true }
+//   POST /api/ios-call/idle   { sessionId }          → { ok: true }
 //
 // When a session goes on a call, the next turn gets one note for the model, recorded like the
 // time context: a user message of its own source kind, which the app's timeline never shows. It
@@ -11,6 +12,11 @@
 // gets a one-line note that the call is over. The app renews the call every `RENEW_MS` and ends
 // it on hang-up; a call the app stopped renewing (a crash, a lost connection) lapses after
 // `LEASE_MS`, so no later turn is told it is on a call that is over.
+//
+// When nobody has talked for a few minutes, the app asks for a turn (`idle`): a message of its own
+// source kind, queued the way scheduled tasks queue theirs, tells the model, which checks in with
+// the user in its own words. The app hides that message from the timeline; the model's question
+// is an ordinary answer, spoken by the call and kept in the conversation.
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 
 export const ROUTE = '/api/ios-call';
@@ -81,6 +87,16 @@ export function latestNote(session) {
 /** Sessions told about a call that has not been told it is over. */
 const told = new Set();
 
+/** The source kind of the message that wakes the model when the user has gone quiet. */
+export const IDLE_SOURCE = 'voice-call-idle';
+
+export const IDLE_PROMPT = 'Nothing has been heard from the user on this call for a few minutes. In one or two '
+  + 'short spoken sentences, in your own words and in keeping with the conversation, check whether they '
+  + 'are still there, then stop and wait for their answer: do not hang up in the same answer, since the '
+  + 'app hangs up on its own if nobody answers. Only if the conversation already shows they have left '
+  + '(they said goodbye or that they were going), skip the question, say a short goodbye and hang up '
+  + 'with `end-call`.';
+
 const json = (value, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
 
@@ -103,6 +119,24 @@ export default class IosCall {
         return json({ ok: true });
       },
     }), 'ios-call: state');
+
+    ctx.effect(() => ctx.connection.fetch.register({
+      path: `${ROUTE}/idle`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: async (request) => {
+        let body;
+        try { body = await request.json(); } catch { body = undefined; }
+        const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : '';
+        if (!sessionId) return json({ error: { kind: 'invalid', message: 'expected { sessionId }' } }, 400);
+        if (!onCall(sessionId)) return json({ error: { kind: 'not-on-call', message: 'the session is not on a call' } }, 409);
+        const resolved = await ctx.get('sessionController').resolveAgent(sessionId);
+        if ('error' in resolved) return json({ error: { kind: 'unavailable', message: String(resolved.error) } }, 409);
+        const message = createUserMessage({ content: [{ type: 'text', text: IDLE_PROMPT }], source: { kind: IDLE_SOURCE } });
+        ctx.agents.withoutInitiator(() => resolved.agent.followup(message));
+        return json({ ok: true });
+      },
+    }), 'ios-call: idle');
 
     // Only a turn's first step, and only one that brings new messages: a retry (no messages)
     // already has what its first attempt added.

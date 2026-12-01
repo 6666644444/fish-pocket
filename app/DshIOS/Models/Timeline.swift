@@ -738,6 +738,8 @@ struct TimelineBuilder {
         let kind = source["kind"].string
         let id = data["id"].string
         if kind == "compact-checkpoint" { return false }
+        // What woke the model on a quiet call (`ios-call`): its question is the turn, not this.
+        if kind == "voice-call-idle" { return false }
         // Replacements rewrite earlier history for the model; they are not new input.
         if !surfaceOp.isNull, surfaceOp.string != "append" { return false }
         if kind == "user-question-reply" {

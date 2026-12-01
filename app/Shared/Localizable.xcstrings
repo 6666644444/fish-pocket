@@ -118346,40 +118346,6 @@
         }
       }
     },
-    "还在吗？没声音的话我先挂了" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Still there? If I don't hear anything, I'll hang up."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "¿Sigues ahí? Si no oigo nada, voy a colgar."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "まだいますか？声が聞こえなければ切りますね。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "아직 계세요? 아무 소리가 없으면 끊을게요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "還在嗎？沒聲音的話我先掛了"
-          }
-        }
-      }
-    },
     "还有 %lld 个标签页" : {
       "localizations" : {
         "en" : {
