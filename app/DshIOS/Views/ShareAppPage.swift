@@ -251,7 +251,7 @@ struct SharePoster: View {
     private var header: some View {
         HStack(spacing: 8) {
             Group {
-                if let image = UIImage(named: "AppIcon") {
+                if let image = AppStoreApp.iconImage {
                     Image(uiImage: image).resizable()
                 } else {
                     Image("LaunchMark").resizable().scaledToFit()
