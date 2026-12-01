@@ -32,6 +32,6 @@
 	<key>WKApplication</key>
 	<true/>
 	<key>WKCompanionAppBundleIdentifier</key>
-	<string>com.wsw.dsh-ios</string>
+	<string>$(DSH_BUNDLE_ID)</string>
 </dict>
 </plist>

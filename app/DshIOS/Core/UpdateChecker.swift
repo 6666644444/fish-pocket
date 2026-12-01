@@ -38,8 +38,11 @@ final class UpdateChecker {
 
     static let shared = UpdateChecker()
 
-    /// Fixed rather than read from the bundle: a sideloaded copy is re-signed under another id.
-    private static let bundleId = "com.wsw.dsh-ios"
+    /// The App Store app this build is (the mainland app or「Fish Pocket Global」), from the build's
+    /// own `DSH_BUNDLE_ID`, which the link registration carries (`CFBundleURLName`). Not the bundle
+    /// identifier: a sideloaded copy is re-signed under another id.
+    private static let bundleId = (Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]])?
+        .first?["CFBundleURLName"] as? String ?? "com.wsw.dsh-ios"
     /// Also where 设置 → 关于 sends people for the source.
     nonisolated static let repository = "imsai-sh/fish-pocket"
     private static let interval: TimeInterval = 24 * 60 * 60
