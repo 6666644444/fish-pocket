@@ -40,37 +40,49 @@ function route(file, args, options, env) {
   return { kind: 'missing' };
 }
 
+/**
+ * stdin, stdout and stderr as the emulation serves them: 'pipe', 'ignore',
+ * `{ std: 1 | 2 }` for our own stdout or stderr, or `{ fd }` for a descriptor
+ * the caller opened. Stdin is piped or nothing: there is no stdin of ours to
+ * hand on.
+ */
 function normalizeStdio(stdio) {
   const all = typeof stdio === 'string' ? [stdio, stdio, stdio] : [...(stdio ?? [])];
   return [0, 1, 2].map((i) => {
     const value = all[i] ?? 'pipe';
     if (value === 'pipe' || value === 'overlapped') return 'pipe';
-    if (value === 'inherit' || value === i) return 'inherit';
-    // An open file descriptor (or a stream holding one): output is written to it.
+    if (i === 0) return 'ignore';
+    if (value === 'inherit') return { std: i };
+    // A descriptor, or a stream holding one (`process.stderr`).
     const fd = typeof value === 'number' ? value : value?.fd;
-    // Our own stdout or stderr (`process.stderr`, or 2 in the stdout slot): a real
-    // child would write where we do, so it goes through our stream, which also
-    // copies it into engine.log, not to the raw descriptor.
-    if (i > 0 && (fd === 1 || fd === 2)) return { std: fd };
-    if (i > 0 && Number.isInteger(fd) && fd >= 0) return { fd };
-    return 'ignore';
+    // Ours, in either slot: a real child would write where we do, so it goes
+    // through our stream, which also copies it into engine.log.
+    if (fd === 1 || fd === 2) return { std: fd };
+    return Number.isInteger(fd) && fd >= 0 ? { fd } : 'ignore';
   });
 }
 
+/** Our own stdout or stderr. */
+const ourStream = (std) => (std === 1 ? process.stdout : process.stderr);
+
+/** native/root's binding in the app; undefined on a development machine. */
+function linkedRoot() {
+  try { return process._linkedBinding('dsh_root'); } catch { return undefined; }
+}
+
 /**
- * A descriptor of our own for what `fd` refers to, or undefined. In the app,
- * dup() from native/root: the iOS sandbox refuses to open /dev/fd/N. On a
+ * A descriptor of our own for what `fd` refers to, or undefined. In the app it
+ * is native/root's dup(): the iOS sandbox refuses to open /dev/fd/N. On a
  * development machine opening /dev/fd/N duplicates N (Darwin) or reopens its
  * file (Linux).
  */
 function copyDescriptor(fd) {
-  let root;
-  try { root = process._linkedBinding('dsh_root'); } catch {}
-  if (typeof root?.dup === 'function') {
-    try { return root.dup(fd); } catch {}
+  const root = linkedRoot();
+  try {
+    return root ? root.dup(fd) : fs.openSync(`/dev/fd/${fd}`, fs.constants.O_WRONLY);
+  } catch {
+    return undefined;
   }
-  try { return fs.openSync(`/dev/fd/${fd}`, fs.constants.O_WRONLY); } catch {}
-  return undefined;
 }
 
 /**
@@ -105,10 +117,19 @@ function fdSink(fd) {
   let broken = false;
   return new Writable({
     write(chunk, encoding, callback) {
-      if (!broken) { try { fs.writeSync(fd, chunk); } catch { broken = true; } }
+      if (!broken) { try { writeAll(fd, chunk); } catch { broken = true; } }
       callback();
     },
   });
+}
+
+/** Write all of `data` to `fd`: one write to a pipe or socket may take less. */
+function writeAll(fd, data) {
+  for (let at = 0; at < data.length;) {
+    const written = fs.writeSync(fd, data, at);
+    if (written <= 0) break;
+    at += written;
+  }
 }
 
 function spawn(file, args, options) {
@@ -130,8 +151,7 @@ function spawn(file, args, options) {
   const sinks = [];
   const sink = (i) => {
     if (stdio[i] === 'pipe') return child.stdio[i];
-    if (stdio[i] === 'inherit') return i === 1 ? process.stdout : process.stderr;
-    if (stdio[i]?.std) return stdio[i].std === 1 ? process.stdout : process.stderr;
+    if (stdio[i]?.std) return ourStream(stdio[i].std);
     if (stdio[i]?.fd !== undefined) return (sinks[i] ??= fdSink(stdio[i].fd));
     return null;
   };
@@ -141,7 +161,7 @@ function spawn(file, args, options) {
   const plan = route(file, args, options, env);
   // DSH_IOS_TRACE_SPAWN=1 prints each spawn and how it is served (debugging aid).
   if (process.env.DSH_IOS_TRACE_SPAWN === '1') {
-    const streams = stdio.map((s) => (typeof s === 'string' ? s : s.fd !== undefined ? `fd ${s.fd}` : `our ${s.std}`)).join(', ');
+    const streams = stdio.map((s) => (typeof s === 'string' ? s : s.std ? `our ${s.std === 1 ? 'stdout' : 'stderr'}` : `fd ${s.fd}`)).join(', ');
     process.stderr.write(`[spawn] ${plan.kind} ${JSON.stringify([file, ...args]).slice(0, 300)} shell=${Boolean(options.shell)} stdio=[${streams}]\n`);
   }
   let stop = () => {};
@@ -363,12 +383,12 @@ function spawnSync(file, args, options) {
   const decode = (buffer) => (encoding && encoding !== 'buffer' ? Buffer.from(buffer).toString(encoding) : Buffer.from(buffer));
   const stdout = decode(result.stdout);
   const stderr = decode(result.stderr);
-  // 'inherit' streams receive the output once the command has finished.
+  // Output not piped back goes out once the command has finished: to our own
+  // stream, or to the caller's descriptor, still open since the caller was blocked.
   const stdio = normalizeStdio(options.stdio);
-  const own = (i) => (stdio[i] === 'inherit' ? i : stdio[i]?.std);
   for (const [i, data] of [[1, result.stdout], [2, result.stderr]]) {
-    if (own(i) === 1) process.stdout.write(data);
-    else if (own(i) === 2) process.stderr.write(data);
+    if (stdio[i].std) ourStream(stdio[i].std).write(data);
+    else if (stdio[i].fd !== undefined) { try { writeAll(stdio[i].fd, data); } catch {} }
   }
   const out = {
     pid: result.pid ?? 0,

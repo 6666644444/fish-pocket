@@ -9,11 +9,11 @@
 #include "root.h"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
 #include <node_api.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static napi_value convert(napi_env env, napi_callback_info info, int (*map)(const char *, char *, size_t)) {
   size_t count = 1;
@@ -33,17 +33,16 @@ static napi_value convert(napi_env env, napi_callback_info info, int (*map)(cons
 static napi_value real(napi_env env, napi_callback_info info) { return convert(env, info, dsh_root_real); }
 static napi_value engine(napi_env env, napi_callback_info info) { return convert(env, info, dsh_root_virtual); }
 
-/** dup(fd): a new descriptor for what `fd` refers to, the lowest free number. */
+/** dup(fd): a new descriptor for what `fd` refers to. */
 static napi_value duplicate(napi_env env, napi_callback_info info) {
   size_t count = 1;
   napi_value argument, result = NULL;
   int32_t fd;
   if (napi_get_cb_info(env, info, &count, &argument, NULL, NULL) != napi_ok || count != 1) return NULL;
   if (napi_get_value_int32(env, argument, &fd) != napi_ok) return NULL;
-  int copy = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+  int copy = dup(fd);
   if (copy < 0) {
-    int error = errno;
-    napi_throw_error(env, error == EBADF ? "EBADF" : error == EMFILE ? "EMFILE" : "EIO", strerror(error));
+    napi_throw_error(env, NULL, strerror(errno));
     return NULL;
   }
   napi_create_int32(env, copy, &result);

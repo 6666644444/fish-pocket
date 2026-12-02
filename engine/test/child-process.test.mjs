@@ -304,6 +304,24 @@ test('spawnSync reports missing commands and timeouts without throwing', () => {
   assert.equal(slow.error.code, 'ETIMEDOUT');
 });
 
+test('spawnSync writes to the descriptors it is given, and one it cannot write loses only the output', () => {
+  const dir = tmp();
+  const target = path.join(dir, 'sync.log');
+  const fd = fs.openSync(target, 'w');
+  try {
+    assert.equal(cp.spawnSync('/bin/bash', ['-c', 'echo out; echo err >&2'], { stdio: ['ignore', fd, fd] }).status, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  assert.deepEqual(fs.readFileSync(target, 'utf8').split('\n').filter(Boolean).sort(), ['err', 'out']);
+  const readOnly = fs.openSync(target, 'r');
+  try {
+    assert.equal(cp.spawnSync('node', ['-e', 'console.log("lost")'], { stdio: ['ignore', readOnly, readOnly] }).status, 0);
+  } finally {
+    fs.closeSync(readOnly);
+  }
+});
+
 test('execSync / execFileSync return stdout and throw on failure like Node', () => {
   const dir = tmp();
   assert.equal(cp.execSync('echo hi | tr a-z A-Z', { cwd: dir }).toString(), 'HI\n');
