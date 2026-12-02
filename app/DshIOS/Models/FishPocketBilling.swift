@@ -184,6 +184,32 @@ struct FishPocketPlanOffer: Equatable {
     }
 }
 
+/// A chat model the account pays for with credits, as `GET /v1/products` lists it under `rates`:
+/// its name and what one credit buys of it. The service lists the models this app's edition is
+/// offered (by the bundle every call names), so a model it adds shows here without an update.
+struct FishPocketChatRate: Equatable {
+    let model: String
+    /// The name to show; the model id from a service too old to say.
+    let name: String
+    let inputTokensPerCredit: Int
+    let outputTokensPerCredit: Int
+
+    init?(_ json: JSON) {
+        guard let model = json["model"].string, !model.isEmpty,
+              let input = json["inputTokensPerCredit"].int, input > 0,
+              let output = json["outputTokensPerCredit"].int, output > 0 else { return nil }
+        self.model = model
+        name = json["name"].string.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? model
+        inputTokensPerCredit = input
+        outputTokensPerCredit = output
+    }
+
+    /// The models in a `/v1/products` reply, in its order.
+    static func all(in reply: JSON) -> [FishPocketChatRate] {
+        reply["rates"].array.compactMap(FishPocketChatRate.init)
+    }
+}
+
 /// The account's subscription, as `GET /v1/me` reports it; nil there when it has none.
 struct FishPocketSubscription: Equatable {
     enum Status: String {

@@ -1,8 +1,8 @@
 import Foundation
 
 // What the app reads from the Fish Pocket service (`app/DshIOS/Models/FishPocketBilling.swift`):
-// the usage breakdown, the subscriptions on sale and the account's own, and what an older
-// service without them comes to. Run with `scripts/test-swift-units.sh`.
+// the usage breakdown, the subscriptions on sale and the account's own, the chat models' rates,
+// and what an older service without them comes to. Run with `scripts/test-swift-units.sh`.
 
 private func json(_ text: String) -> JSON {
     try! JSONDecoder().decode(JSON.self, from: Data(text.utf8))
@@ -81,6 +81,20 @@ enum FishPocketBillingTests {
         expect(FishPocketPlanOffer.tierName("plus_monthly"), "Plus", "tier name")
         expect(FishPocketPlanOffer.tierName("plus"), "Plus", "tier name without a period")
         expect(FishPocketPlanOffer.all(in: json(#"{"products":[]}"#)).isEmpty, true, "no subscriptions from an older service")
+
+        // The chat models, with what one credit buys of each.
+        let rates = FishPocketChatRate.all(in: json("""
+        {"rates":[{"model":"model-a","name":"Model A","inputTokensPerCredit":1250,"outputTokensPerCredit":312},
+                  {"model":"model-b","name":" ","inputTokensPerCredit":500,"outputTokensPerCredit":100},
+                  {"model":"model-c","inputTokensPerCredit":0,"outputTokensPerCredit":100},
+                  {"name":"No id","inputTokensPerCredit":10,"outputTokensPerCredit":10}]}
+        """))
+        expect(rates.map(\.model), ["model-a", "model-b"], "usable rates, in order")
+        expect(rates.first?.name, "Model A", "model name")
+        expect(rates.first?.inputTokensPerCredit, 1250, "input tokens per credit")
+        expect(rates.first?.outputTokensPerCredit, 312, "output tokens per credit")
+        expect(rates.last?.name, "model-b", "the id stands in for a missing name")
+        expect(FishPocketChatRate.all(in: json(#"{"products":[]}"#)).isEmpty, true, "no rates")
 
         // The account's subscription.
         let active = FishPocketSubscription(json("""
