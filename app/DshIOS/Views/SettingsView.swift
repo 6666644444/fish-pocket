@@ -314,7 +314,10 @@ private struct AboutPage: View {
         List {
             Section { EngineCard() }
             Section {
-                LabeledContent("引擎", value: "DeepSeek Harness")
+                Link(destination: AppLinks.harness) {
+                    LabeledContent("引擎", value: "DeepSeek Harness")
+                }
+                .foregroundStyle(Palette.ink)
                 if let engineVersion { LabeledContent("引擎版本", value: engineVersion) }
                 if let bot = app.botTeam.installedPackage {
                     Link(destination: BotModel.projectURL) {
