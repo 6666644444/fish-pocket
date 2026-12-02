@@ -217,6 +217,9 @@ enum ReturnKey {
         var composition = KuroCatComposition()
         var updatingMarkedText = false
         var lastMarkedText: String?
+        weak var input: UITextView?
+        private var pendingTextKey: KuroCatKey?
+        private var editRevision = 0
 
         func reportMarkedText(_ text: String?) {
             if lastMarkedText != text {
@@ -231,13 +234,37 @@ enum ReturnKey {
             if !keys.isEmpty { composer.showKuroCatCompositionKeys(keys) }
         }
 
+        @objc func textStorageDidEdit(_ notification: Notification) {
+            guard let storage = notification.object as? NSTextStorage,
+                  storage.editedMask.contains(.editedCharacters) else { return }
+            pendingTextKey = nil
+            guard let view = input, view.isFirstResponder, !updatingMarkedText, lastMarkedText == nil,
+                  view.markedTextRange == nil, PetDefaults.kuroCatEnabled, composer != nil,
+                  let key = KuroCatKey.edited(in: storage.mutableString, range: storage.editedRange,
+                                               changeInLength: storage.changeInLength) else { return }
+            pendingTextKey = key
+            editRevision &+= 1
+            let revision = editRevision
+            // A storage-only update expires unless UIKit reports a user edit.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.editRevision == revision else { return }
+                self.pendingTextKey = nil
+            }
+        }
+
         @objc func textDidChange(_ notification: Notification) {
+            let key = pendingTextKey
+            pendingTextKey = nil
             guard !updatingMarkedText, let view = notification.object as? UITextView,
                   view.isFirstResponder else { return }
-            reportMarkedText(view.markedTextRange.flatMap { view.text(in: $0) })
+            let wasComposing = lastMarkedText != nil
+            let marked = view.markedTextRange.flatMap { view.text(in: $0) }
+            reportMarkedText(marked)
+            if !wasComposing, marked == nil, let key { composer?.showKuroCatTextKey(key) }
         }
 
         @objc func editingDidEnd(_ notification: Notification) {
+            pendingTextKey = nil
             lastMarkedText = nil
             composition = KuroCatComposition()
         }
@@ -255,16 +282,15 @@ enum ReturnKey {
         let target = objc_getAssociatedObject(view, &targetKey) as? Target ?? Target()
         if let action { target.action = action }
         if let composer {
-            if target.composer !== composer {
+            if target.input == nil {
+                target.input = view
                 let center = NotificationCenter.default
-                center.removeObserver(target, name: UITextView.textDidChangeNotification, object: view)
-                center.removeObserver(target, name: UITextView.textDidEndEditingNotification, object: view)
+                center.addObserver(target, selector: #selector(Target.textStorageDidEdit(_:)),
+                                   name: NSTextStorage.didProcessEditingNotification, object: view.textStorage)
                 center.addObserver(target, selector: #selector(Target.textDidChange(_:)),
                                    name: UITextView.textDidChangeNotification, object: view)
                 center.addObserver(target, selector: #selector(Target.editingDidEnd(_:)),
                                    name: UITextView.textDidEndEditingNotification, object: view)
-                target.composition = KuroCatComposition()
-                target.lastMarkedText = nil
             }
             target.composer = composer
         }

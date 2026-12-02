@@ -199,39 +199,30 @@ final class ComposerModel {
         if UserDefaults.standard.bool(forKey: PetDefaults.enabled) { deskPetInputRevision &+= 1 }
     }
     @ObservationIgnored private var hardwareStroke: (key: KuroCatKey, time: ContinuousClock.Instant)?
-    @ObservationIgnored private var observedStroke: (key: KuroCatKey, time: ContinuousClock.Instant)?
 
     func showKuroCatKey(_ key: KuroCatKey) {
         recordDeskPetInput()
         guard PetDefaults.kuroCatEnabled else { return }
         hardwareStroke = (key, .now)
-        observedStroke = (key, .now)
         kuroCatStroke.append(key)
     }
 
     func showKuroCatCompositionKeys(_ keys: [KuroCatKey]) {
+        for key in keys { showKuroCatTextKey(key) }
+    }
+
+    func showKuroCatTextKey(_ key: KuroCatKey) {
         guard PetDefaults.kuroCatEnabled else { return }
-        for key in keys {
-            if let stroke = hardwareStroke, stroke.key == key, stroke.time.duration(to: .now) < .milliseconds(80) {
-                hardwareStroke = nil
-                continue
-            }
-            observedStroke = (key, .now)
-            kuroCatStroke.append(key)
-        }
+        let stroke = hardwareStroke
+        hardwareStroke = nil
+        if let stroke, stroke.key == key, stroke.time.duration(to: .now) < .milliseconds(80) { return }
+        kuroCatStroke.append(key)
     }
 
     func editDraft(_ value: String) {
-        let previous = text
-        guard value != previous else { return }
+        guard value != text else { return }
         text = value
         recordDeskPetInput()
-        guard PetDefaults.kuroCatEnabled, let key = KuroCatKey.singleEdit(from: previous, to: value) else { return }
-        if let stroke = observedStroke, stroke.key == key, stroke.time.duration(to: .now) < .milliseconds(80) {
-            observedStroke = nil
-            return
-        }
-        kuroCatStroke.append(key)
     }
     /// Text quoted from the conversation, in the order added. Each is sent as a blockquote ahead of
     /// the text (`MessageQuotes.compose`) and kept with the draft (C-92).

@@ -40,24 +40,16 @@ struct KuroCatKey: Equatable {
         }
     }
 
-    /// Compare an editor change at either end or in the middle of a draft. Multi-character
-    /// substitutions (candidate commits, dictation, paste) do not imply a specific key.
-    static func singleEdit(from previous: String, to next: String) -> Self? {
-        let delta = next.count - previous.count
-        guard delta == 1 || delta == -1 else { return nil }
-        let longer = delta == 1 ? next : previous
-        let shorter = delta == 1 ? previous : next
-        var position = longer.startIndex
-        var other = shorter.startIndex
-        while other != shorter.endIndex, longer[position] == shorter[other] {
-            longer.formIndex(after: &position)
-            shorter.formIndex(after: &other)
+    /// TextKit ranges index the updated text in UTF-16. A one-unit insertion or
+    /// replacement maps to a key even when the draft's length stays the same.
+    static func edited(in text: NSString, range: NSRange, changeInLength: Int) -> Self? {
+        if range.length == 0, changeInLength < 0 {
+            return Self(legend: "⌫")
         }
-        let changed = longer[position]
-        guard longer[longer.index(after: position)...] == shorter[other...] else { return nil }
-        return delta == 1 ? Self(character: changed) : Self(legend: "⌫")
+        guard range.length == 1, range.location >= 0, range.location < text.length,
+              let scalar = Unicode.Scalar(text.character(at: range.location)) else { return nil }
+        return Self(character: Character(scalar))
     }
-
 }
 
 /// The input method can rewrite syllable separators or deliver several letters in one update.
