@@ -129,10 +129,18 @@ final class SessionModel {
                 } catch {
                     if Task.isCancelled { return }
                     if (error as? EngineError)?.code == "session/not-found" {
-                        // A blank conversation the engine lost while it was on screen (the engine restarted as
-                        // it was being made: the first launch of an update installs its plugins and restarts
-                        // twice) gives way to a new one, and nothing shows.
-                        if await self.replaceLostBlank() { self.followTask = nil; return }
+                        if self.subagentAddress == nil, self.app.botTeam.teamSessionIds.contains(self.sessionId) {
+                            // The Bot team's: ds-bot knows its Bots and groups by these ids, so another
+                            // conversation in its place would leave the chat as broken. A Bot's chat is
+                            // made again under its own id (BotModel.restoreChat).
+                            if await self.app.botTeam.restoreChat(self.sessionId) { continue }
+                        } else if await self.replaceLostBlank() {
+                            // A blank conversation the engine lost while it was on screen (the engine
+                            // restarted as it was being made: the first launch of an update installs its
+                            // plugins and restarts twice) gives way to a new one, and nothing shows.
+                            self.followTask = nil
+                            return
+                        }
                         // Gone for good: said once. Asking again every second brought the alert back
                         // each time it was closed.
                         self.error = error.localizedDescription
@@ -749,6 +757,8 @@ final class SessionModel {
         if let effort { request["reasoningEffort"] = .string(effort) }
         try await client.call("session/selectModel", ["request": .object(request)])
         modelSelection = (provider, model, effort)
+        // The engine saves a pick as the default new sessions start on: 新会话 shows it now.
+        ModelCatalog.shared.adoptDefault((provider, model, effort))
         refreshProjections()
     }
 

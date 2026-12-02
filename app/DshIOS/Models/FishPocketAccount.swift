@@ -13,6 +13,61 @@ struct FishPocketPack: Identifiable {
     var id: String { product.id }
 }
 
+/// Invites, as `GET /v1/invites` reports them: this account's code, the friends it has brought in,
+/// and whether it may still enter someone else's. The rules and amounts are the service's; the
+/// app only shows what it returns.
+struct FishPocketInvites: Equatable {
+    enum Redeem: Equatable {
+        /// May enter a code, until the deadline (nil: none).
+        case open(deadline: Date?)
+        /// Entered one; `bonusWaiting`: the service still has credits to give this account for it.
+        case used(bonusWaiting: Bool)
+        case closed
+    }
+
+    let code: String
+    /// Friends who entered this code, then split into `unlocked` and `waiting` (the service's).
+    let invited: Int
+    let unlocked: Int
+    let waiting: Int
+    /// Credits this read just added to this account.
+    let justRewarded: Int
+    let limit: Int
+    /// The amounts to show (`entryReward`, `inviterReward`, `purchaseBonus`) and how long they last.
+    let entryReward: Int
+    let inviterReward: Int
+    let purchaseBonus: Int
+    let rewardDays: Int
+    let redeem: Redeem
+
+    init?(_ json: JSON) {
+        guard let code = json["code"].string, !code.isEmpty, let entryReward = json["entryReward"].int else { return nil }
+        self.code = code
+        invited = json["invited"].int ?? 0
+        unlocked = json["unlocked"].int ?? 0
+        waiting = json["waiting"].int ?? 0
+        justRewarded = json["justRewarded"].int ?? 0
+        limit = json["limit"].int ?? 0
+        self.entryReward = entryReward
+        inviterReward = json["inviterReward"].int ?? 0
+        purchaseBonus = json["purchaseBonus"].int ?? 0
+        rewardDays = json["rewardDays"].int ?? 0
+        switch json["redeem"]["status"].string {
+        case "open": redeem = .open(deadline: json["redeem"]["deadline"].double.map { Date(timeIntervalSince1970: $0 / 1000) })
+        case "used": redeem = .used(bonusWaiting: json["redeem"]["bonus"].string == "waiting")
+        default: redeem = .closed
+        }
+    }
+
+    /// Credits still to come to this account for the code it entered.
+    var bonusWaiting: Bool { redeem == .used(bonusWaiting: true) && purchaseBonus > 0 }
+
+    /// A typed code as the service reads it: case, spaces and dashes don't matter.
+    static func normalize(_ typed: String) -> String {
+        typed.uppercased().filter { $0.isLetter || $0.isNumber }
+    }
+}
+
 /// One monthly subscription tier on sale (Go, Plus): the App Store product and the credits it
 /// grants each month. The tiers share one subscription group, so the App Store switches between them.
 struct FishPocketPlan: Identifiable {
@@ -73,8 +128,20 @@ final class FishPocketAccount {
     private(set) var user: User?
     /// Spendable credits; nil until read.
     private(set) var balance: Int?
+    /// The part of the balance that expires soonest (invite rewards, a subscription month), when any does within a year.
+    private(set) var expiring: (credits: Int, date: Date)?
+    /// Invites, once read; nil while the service has them off.
+    private(set) var invites: FishPocketInvites?
+    /// The service has invites switched off (or has none): the entry is hidden and an open page says so.
+    private(set) var invitesOff = false
     /// The server credits this account's sandbox purchases.
     private(set) var sandboxPurchases = false
+    /// Whether the service takes invite codes, asked before signing in (`GET /v1/invites/status`).
+    private(set) var invitesOpen = false
+    /// A friend's code typed while signing in, entered for the account once it is in.
+    var signInInviteCode = ""
+    /// A code typed while signing in that did not go in: the invite page starts with it.
+    var inviteDraft: String?
     private(set) var packs: [FishPocketPack] = []
     private(set) var packsFailed = false
     /// Subscriptions on sale; none while the service sells none.
@@ -86,8 +153,9 @@ final class FishPocketAccount {
     private(set) var appAccountToken: UUID?
     /// Restoring purchases.
     private(set) var restoring = false
-    /// What one credit buys, as the server states it with the packs: tokens of input, and of output.
-    private(set) var tokensPerCredit: (input: Int, output: Int)?
+    /// The chat models this app is offered and what one credit buys of each, as the server states
+    /// them with the packs; empty until read.
+    private(set) var chatRates: [FishPocketChatRate] = []
     /// A purchase in progress (a pack or a subscription).
     private(set) var purchasing: String?
     /// The packs, about buying more: opened from a conversation's out-of-balance card.
@@ -202,6 +270,11 @@ final class FishPocketAccount {
         user = User(reply["user"])
         signedIn = true
         await refresh()
+        // A code typed while signing in goes in now, beside the sign-in: whatever comes of it, the
+        // account stays signed in.
+        let code = FishPocketInvites.normalize(signInInviteCode)
+        signInInviteCode = ""
+        if offersInviteAtSignIn, !code.isEmpty { Task { await redeemAtSignIn(code) } }
         // Purchases made before signing in are credited now.
         for await unfinished in Transaction.unfinished { await handle(unfinished) }
     }
@@ -254,9 +327,107 @@ final class FishPocketAccount {
         guard signedIn, let reply = try? await authorized("GET", "v1/me") else { return }
         user = User(reply["user"])
         balance = reply["balance"]["total"].int
+        expiring = Self.soonestExpiring(reply["balance"]["buckets"].array)
         sandboxPurchases = reply["sandboxPurchases"].bool ?? false
         subscription = FishPocketSubscription(reply["subscription"])
         appAccountToken = reply["appAccountToken"].string.flatMap(UUID.init(uuidString:))
+    }
+
+    /// Packs last for decades; what runs out within a year is a reward or a subscription month.
+    private static func soonestExpiring(_ buckets: [JSON]) -> (credits: Int, date: Date)? {
+        let horizon = Date().addingTimeInterval(365 * 24 * 3600)
+        let dated = buckets.compactMap { bucket -> (Int, Date)? in
+            guard let credits = bucket["remaining"].int, credits > 0, let ms = bucket["expiresAt"].double else { return nil }
+            let date = Date(timeIntervalSince1970: ms / 1000)
+            return date < horizon ? (credits, date) : nil
+        }
+        guard let soonest = dated.map(\.1).min() else { return nil }
+        // Rewards issued the same day expire within the same day: one line for them.
+        let day = Calendar.current.startOfDay(for: soonest)
+        let credits = dated.filter { Calendar.current.startOfDay(for: $0.1) == day }.reduce(0) { $0 + $1.0 }
+        return (credits, soonest)
+    }
+
+    // MARK: Invites
+
+    /// Read invites. Credits the read just added are announced (unless the caller says them) and
+    /// the balance is read again; returns how many.
+    @discardableResult
+    func loadInvites(announce: Bool = true) async -> Int {
+        guard signedIn else { return 0 }
+        do {
+            let read = FishPocketInvites(try await authorized("GET", "v1/invites"))
+            invites = read
+            invitesOff = false
+            guard let earned = read?.justRewarded, earned > 0 else { return 0 }
+            if announce { toast = String(localized: "邀请奖励已到账 \(earned.formatted()) 积分") }
+            await refresh()
+            return earned
+        } catch let error as FishPocketError where error.code == "unavailable" || error.status == 404 {
+            // Off on the service (or a service from before invites): no invite page.
+            invites = nil
+            invitesOff = true
+        } catch {
+            // A failed read keeps what was shown.
+        }
+        return 0
+    }
+
+    /// Where codes can be entered: the App Store version, and TestFlight for the accounts whose
+    /// sandbox purchases are credited. Seeing and sharing one's own code works everywhere.
+    var canEnterInviteCode: Bool { AppDistribution.channel == .appStore || sandboxPurchases }
+
+    /// The optional code while signing in. With no account yet, only the App Store version offers it.
+    var offersInviteAtSignIn: Bool { invitesOpen && AppDistribution.channel == .appStore }
+
+    /// Enter a friend's code. Throws with a message to show.
+    func redeemInvite(_ code: String) async throws {
+        // StoreKit's signed record of this install goes with the code: the service reads from it
+        // where the app came from.
+        guard let install = try? await AppTransaction.shared else {
+            throw FishPocketError(status: 0, code: "install_unknown", message: String(localized: "暂时无法领取，请稍后再试。"))
+        }
+        do {
+            let reply = try await authorized("POST", "v1/invites/redeem", body: [
+                "code": .string(code), "appTransaction": .string(install.jwsRepresentation),
+            ])
+            if let granted = reply["granted"].int { toast = String(localized: "已到账 \(granted) 积分") }
+            Haptics.success()
+        } catch let error as FishPocketError {
+            await loadInvites()
+            throw FishPocketError(status: error.status, code: error.code, message: Self.inviteMessage(error))
+        }
+        async let balance: Void = refresh()
+        async let invites = loadInvites()
+        _ = await (balance, invites)
+    }
+
+    /// The code typed while signing in. Whatever went wrong is said; the code waits on the invite
+    /// page for another try.
+    private func redeemAtSignIn(_ code: String) async {
+        do {
+            try await redeemInvite(code)
+        } catch {
+            toast = error.localizedDescription
+            inviteDraft = code
+        }
+    }
+
+    private static func inviteMessage(_ error: FishPocketError) -> String {
+        switch error.code {
+        case "app_store_only": String(localized: "请在 App Store 下载的 Fish Pocket 里填写邀请码。")
+        case "invalid_code": String(localized: "邀请码不存在，请检查后再试。")
+        case "own_code": String(localized: "不能填自己的邀请码。")
+        case "mutual": String(localized: "对方已经填过你的邀请码，不能互相填写。")
+        case "inviter_full": String(localized: "这个邀请码的邀请人数已满。")
+        case "already_redeemed": String(localized: "你已经填过邀请码了。")
+        case "not_eligible": String(localized: "只有新注册的账号能在期限内填写邀请码。")
+        case "daily_full": String(localized: "今天的邀请名额已经发完了，明天再来吧。")
+        case "unavailable": String(localized: "邀请活动暂未开放。")
+        case "network": error.message
+        // `grant_failed`, and anything else: entering it again may work.
+        default: String(localized: "暂时无法领取，请稍后再试。")
+        }
     }
 
     /// A purchase in a TestFlight build is a sandbox one. The service credits those only to
@@ -294,6 +465,10 @@ final class FishPocketAccount {
         signedIn = false
         user = nil
         balance = nil
+        expiring = nil
+        invites = nil
+        invitesOff = false
+        inviteDraft = nil
         sandboxPurchases = false
         subscription = nil
         appAccountToken = nil
@@ -371,8 +546,10 @@ final class FishPocketAccount {
     private(set) var phoneSignIn = false
 
     func loadSignInOptions() async {
-        guard let http, let reply = try? await http.send("GET", "v1/auth/options") else { return }
-        phoneSignIn = reply["phone"].bool ?? false
+        guard let http else { return }
+        if let reply = try? await http.send("GET", "v1/auth/options") { phoneSignIn = reply["phone"].bool ?? false }
+        // Whether signing in offers an optional invite code; unknown, it doesn't.
+        invitesOpen = (try? await http.send("GET", "v1/invites/status"))?["open"].bool ?? false
     }
 
     // MARK: App options
@@ -404,11 +581,8 @@ final class FishPocketAccount {
             // App Store product ids belong to one app: the service answers with the ids this app sells
             // them under (Fish Pocket Global's are its own), by the bundle every call names (FishPocketAPI.clientBundle).
             let reply = try await http.send("GET", "v1/products")
-            // The first rate is the model this route offers.
-            if let rate = reply["rates"].array.first, let input = rate["inputTokensPerCredit"].int,
-               let output = rate["outputTokensPerCredit"].int, input > 0, output > 0 {
-                tokensPerCredit = (input, output)
-            }
+            let rates = FishPocketChatRate.all(in: reply)
+            if !rates.isEmpty { chatRates = rates }
             let offers = reply["products"].array.compactMap { item -> (String, Int)? in
                 guard let id = item["appleProductId"].string, let credits = item["credits"].int else { return nil }
                 return (id, credits)
@@ -509,6 +683,12 @@ final class FishPocketAccount {
             if let granted = reply["granted"].int, granted > 0, reply["alreadyProcessed"].bool != true, !quiet {
                 toast = String(localized: "已到账 \(granted) 积分")
                 quotaPrompt = false
+                // Invite credits this account was waiting for may come with it: read them now,
+                // not the next time the page opens.
+                if invites?.bonusWaiting == true {
+                    let earned = await loadInvites(announce: false)
+                    if earned > 0 { toast = String(localized: "已到账 \(granted) 积分，邀请奖励 \(earned.formatted()) 积分也已到账") }
+                }
             }
             // The page shows the plan and when it renews.
             if subscribing, !quiet { await refresh() }
