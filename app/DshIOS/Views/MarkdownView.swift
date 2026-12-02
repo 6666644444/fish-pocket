@@ -207,7 +207,7 @@ enum MarkdownCache {
             string[run.range].backgroundColor = Palette.bubble
             string[run.range].font = .system(.callout, design: .monospaced)
         }
-        linkify(&string)
+        BareLinks.link(&string)
         // A link is blue text on nothing, in the reply's own font, even an address written as code.
         for run in string.runs where run.link != nil {
             string[run.range].backgroundColor = nil
@@ -222,24 +222,6 @@ enum MarkdownCache {
 
     private static func parse(_ text: String) -> AttributedString {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
-    }
-
-    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-
-    /// Foundation's parser only links `[text](url)` and `<url>`; replies
-    /// usually print bare addresses (`http://localhost:5173`, often in inline
-    /// code), so http(s) URLs not already linked become links too.
-    private static func linkify(_ string: inout AttributedString) {
-        let plain = String(string.characters)
-        guard let detector else { return }
-        for match in detector.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
-            guard let url = match.url, let range = Range(match.range, in: plain),
-                  plain[range].lowercased().hasPrefix("http://") || plain[range].lowercased().hasPrefix("https://") else { continue }
-            let lower = string.characters.index(string.startIndex, offsetBy: plain.distance(from: plain.startIndex, to: range.lowerBound))
-            let upper = string.characters.index(lower, offsetBy: plain[range].count)
-            guard !string[lower..<upper].runs.contains(where: { $0.link != nil }) else { continue }
-            string[lower..<upper].link = url
-        }
     }
 }
 
