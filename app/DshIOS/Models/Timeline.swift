@@ -43,6 +43,13 @@ enum AssistantBlock: Identifiable, Hashable {
         case .tool(let call): return "tool-\(call.id)"
         }
     }
+
+    /// A thinking block's id while it streams and after its message is kept, so an open
+    /// sheet stays on it: `<turn>:<step>-<index>`, the step key the web uses. Nil without a step.
+    static func reasoningId(turn: Int?, step: Int?, index: Int) -> String? {
+        guard let turn, let step else { return nil }
+        return "\(turn):\(step)-\(index)"
+    }
 }
 
 /// An image or file block: `{type, attachment: {attachmentId, mediaType, bytes, width, height, name?, originalDimensions?}}`.
@@ -824,7 +831,10 @@ struct TimelineBuilder {
             let id = "\(seq)-\(index)"
             switch part["type"].string {
             case "reasoning":
-                if let text = part["text"].string, !text.isEmpty { blocks.append(.reasoning(id: id, text: text)) }
+                if let text = part["text"].string, !text.isEmpty {
+                    let stepId = AssistantBlock.reasoningId(turn: data["turn"].int, step: data["step"].int, index: index)
+                    blocks.append(.reasoning(id: stepId ?? id, text: text))
+                }
             case "text":
                 if let text = part["text"].string, !text.isEmpty {
                     blocks.append(.text(id: id, text: text))

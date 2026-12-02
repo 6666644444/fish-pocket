@@ -78,6 +78,10 @@ struct MainView: View {
     /// The launch has gone back to the page the app was last on (`place`); from then on the page
     /// in front is kept for the next launch. A window opened on a session stays on it.
     @State private var placeRestored: Bool
+    /// The launch's blank conversation (`launched`) is not made yet: the engine restarting as it was
+    /// asked for (the first launch of an update installs its plugins and restarts twice) cut the
+    /// request, and it is asked for again once the engine is back.
+    @State private var launchConversationOwed = false
     /// The launch went back to a Bot page: the blank conversation made under it does not take its place.
     @State private var launchedUnderBot = false
 
@@ -375,6 +379,7 @@ struct MainView: View {
         .onChange(of: selection) { _, id in
             navigationMark += 1
             app.currentSession = shownSession
+            if id != nil { launchConversationOwed = false }
             if usesTabs {
                 showInTabs(id)
                 return
@@ -389,6 +394,13 @@ struct MainView: View {
         // An archived current session leaves the main view (here, the drawer, a follow push).
         .onChange(of: app.archived) { _, archived in
             if let selection, archived.contains(selection) { self.selection = nil }
+        }
+        // A blank conversation lost to an engine restart: its successor takes its place, the page
+        // staying where it is (no sheet closed, no tab changed).
+        .onReceive(NotificationCenter.default.publisher(for: .blankConversationReplaced)) { note in
+            guard let lost = note.userInfo?["lost"] as? String, let made = note.userInfo?["made"] as? String else { return }
+            if selection == lost { selection = made }
+            if pushedSession == lost { pushedSession = made }
         }
         // `app.open(session:)`: toasts, the subagent catalog, schedules…
         .onChange(of: app.openRequest?.token) { _, token in
@@ -443,10 +455,17 @@ struct MainView: View {
             restorePlace()
             // On the tab bar someone with no conversation yet has nothing to see in the list: the
             // new conversation page is where they start. Back from it is the (empty) list.
-            if usesTabs, selection == nil, tab == .sessions, !hasConversations, !app.startingSession { newConversation(in: workspace) }
+            launchConversationOwed = usesTabs && selection == nil && tab == .sessions && !hasConversations
         }
-        // Not while one is being made: it is shown when it is, and this one would only follow it.
-        if selection == nil, !usesTabs, !app.startingSession { newConversation(in: workspace) }
+        // Asked for again with each engine that comes up (a new `AppModel`, so new workspaces here)
+        // until it is made, while the list is still where they are; quietly: the failure is the
+        // restart's, not theirs. Not while one is being made: it is shown when it is, and this one
+        // would only follow it.
+        if launchConversationOwed, !app.startingSession {
+            if selection == nil, tab == .sessions, !hasConversations { newConversation(in: workspace, quietly: true) }
+            else { launchConversationOwed = false }
+        }
+        if selection == nil, !usesTabs, !app.startingSession { newConversation(in: workspace, quietly: true) }
     }
 
     /// Any conversation of the user's, archived ones and those on a computer included; the Bots' are not.
@@ -1347,16 +1366,17 @@ struct MainView: View {
     }
 
     /// Open a blank conversation in `workspace` (the engine reuses a blank one there).
-    private func newConversation(in workspace: Workspace?, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false) {
+    /// `quietly`: one the app makes by itself (at launch), which a failure leaves unsaid.
+    private func newConversation(in workspace: Workspace?, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false, quietly: Bool = false) {
         guard let workspace else { return }
         Task {
             app.sessionStarts += 1
             defer { app.sessionStarts -= 1 }
-            await startConversation(in: workspace, agentPreset: agentPreset, draft: draft, files: files, prompt: prompt, focus: focus)
+            await startConversation(in: workspace, agentPreset: agentPreset, draft: draft, files: files, prompt: prompt, focus: focus, quietly: quietly)
         }
     }
 
-    private func startConversation(in workspace: Workspace, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false) async {
+    private func startConversation(in workspace: Workspace, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false, quietly: Bool = false) async {
         // A second ask while one is out joins it (`createSession`): the same conversation shows.
         let mark = navigationMark
         do {
@@ -1382,7 +1402,7 @@ struct MainView: View {
         catch {
             if let files { try? FileManager.default.removeItem(at: files.folder) }
             // Somewhere else by now: what they asked for is no longer what they are looking at.
-            guard navigationMark == mark else { return }
+            guard navigationMark == mark, !quietly else { return }
             app.showToast(String(localized: "新建会话失败：\(error.localizedDescription)"), tone: .warning, duration: 6)
         }
     }

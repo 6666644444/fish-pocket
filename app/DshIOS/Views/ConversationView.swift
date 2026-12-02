@@ -1535,7 +1535,7 @@ private struct UserBubble: View {
 /// One assistant turn. Its work (reasoning and tool calls) sits under one grey line
 /// above the answer: what it is doing while it runs (open), and once done its title
 /// with 「已完成，用时…」 (folded, unless it failed, was stopped or was steered: C-32). A Bot's
-/// finished reply has no such line.
+/// finished reply has no such line, and what a Bot said is never folded into it.
 /// A finished turn adds its plan and file cards; its actions are a long press away (`TurnMenu`).
 struct AssistantTurnView: View {
     let blocks: [AssistantBlock]
@@ -1586,6 +1586,10 @@ struct AssistantTurnView: View {
         // wants is drawn in the reply (`BotTurnEvents`), and opened, the line held little else.
         // A reply cut short keeps it, for the 「已停止」「处理失败」 it carries.
         let botReply = bot != nil && !inProgress && !["aborted", "interrupted", "error"].contains(info?.closedKind ?? "")
+        // Everything a Bot said is its reply, as ds-bot draws each step's words: what it said before
+        // a tool call too, in order with what it did between, and never only inside the step line.
+        // A group's own turns are left as they are: its members' replies are drawn from its rounds.
+        let botWords = bot != nil && bot?.room != true && !inProgress
         if tailShown {
             VStack(alignment: .leading, spacing: 8) {
                 if botReply {
@@ -1599,7 +1603,6 @@ struct AssistantTurnView: View {
                             }
                         }
                     }
-                    ForEach(madePictures, id: \.id) { call in ImageGenCard(call: call, live: false) }
                 }
                 // While working the step line always shows (the one loading indicator of the turn);
                 // a streamed answer with no work before it needs none.
@@ -1625,7 +1628,9 @@ struct AssistantTurnView: View {
                     if showWork, finalStart > 0 {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(blocks.prefix(finalStart).enumerated()), id: \.element.id) { index, block in
-                                if bot?.hides(block) != true { BlockView(block: block, live: isLive(index)).equatable() }
+                                if bot?.hides(block) != true, !(botWords && Self.isText(block)) {
+                                    BlockView(block: block, live: isLive(index)).equatable()
+                                }
                             }
                             if let bot, bot.showsThinking, let turn, finished { BotThinkingTime(turn: turn) }
                         }
@@ -1638,9 +1643,22 @@ struct AssistantTurnView: View {
                     ForEach(madePictures, id: \.id) { call in ImageGenCard(call: call, live: false) }
                 }
                 // In a Bot's chat: what it did while working, above its words; a card it ended on, below them.
-                if bot != nil && !quiet { BotTurnEvents(blocks: Array(blocks.prefix(finalStart))) }
+                if bot != nil && !quiet && !botWords { BotTurnEvents(blocks: Array(blocks.prefix(finalStart))) }
                 if tailShown {
                     VStack(alignment: .leading, spacing: 8) {
+                        if botWords {
+                            // Its words before the last ones, each step's followed by what it did, and the
+                            // pictures a finished reply made where it made them. They arrive with the rest.
+                            let pictures: Set<String> = botReply ? Set(madePictures.map(\.id)) : []
+                            ForEach(Array(blocks.prefix(finalStart)), id: \.id) { block in
+                                switch block {
+                                case .text: BlockView(block: block, live: false).equatable()
+                                case .tool(let call) where pictures.contains(call.id): ImageGenCard(call: call, live: false)
+                                case .tool: BotTurnEvents(blocks: [block])
+                                default: EmptyView()
+                                }
+                            }
+                        }
                         ForEach(Array(blocks.enumerated().dropFirst(finalStart)), id: \.element.id) { index, block in
                             if case .tool(let call) = block {
                                 if VoiceMessageBubble.handles(call) { VoiceMessageBubble(call: call, live: isLive(index)) }
@@ -1725,6 +1743,10 @@ struct AssistantTurnView: View {
         }
         while index > 0, Self.isAnswer(blocks[index - 1]) { index -= 1 }
         return index
+    }
+
+    private static func isText(_ block: AssistantBlock) -> Bool {
+        if case .text = block { true } else { false }
     }
 
     /// Words of the reply: text, or a voice message.
