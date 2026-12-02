@@ -420,9 +420,10 @@ struct DrawerView: View {
         .plainRow()
     }
 
-    /// 待办 (the tab bar's tab): what keeps the app running off screen; it says how much is under way.
+    /// 待办 (the tab bar's tab): what is under way on this phone; it says how much.
     private var todoRow: some View {
-        let count = app.runningWork.count + app.liveJobs.count + app.armedSchedules.count + app.chatAppLinks.count
+        // Alarms need iOS 26, and this row is an iPad's before iOS 18: none to count.
+        let count = app.runningWork.count + app.liveJobs.count + app.armedSchedules.count + app.chatAppLinks.count + app.openBrowsers.count
         return Button { Haptics.tap(); app.todoRequest = UUID() } label: {
             HStack(spacing: 12) {
                 Image(systemName: "list.bullet.clipboard").font(.callout).foregroundStyle(Palette.ink).frame(width: 22)

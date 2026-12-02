@@ -71,7 +71,7 @@ enum WhatsNew {
         Release(version: "1.2.2", build: 129, features: [
             Feature(symbol: "list.bullet.clipboard",
                     title: "新的「待办」页",
-                    detail: "进行中的会话、后台任务、自动化和连着的聊天软件都在这里，看得出离开 App 后它还会不会接着跑"),
+                    detail: "后台任务、自动化、连着的聊天软件、打开的浏览器和设好的闹钟都列在这里"),
             Feature(symbol: "leaf",
                     title: "没事做时不再后台耗电",
                     detail: "「待办」空了就让系统照常暂停 App，回来时自动恢复"),

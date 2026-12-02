@@ -1,7 +1,9 @@
 import Foundation
 
-/// A conversation with an agent at work in it, as the 待办 tab lists it: one row per place the
-/// user would open (a conversation, a Bot's chat, a group), however many of its sessions run.
+/// A conversation with an agent at work in it: one per place the user would open (a conversation,
+/// a Bot's chat, a group), however many of its sessions run. The 待办 tab does not list them (the
+/// conversation list and the Bot tab do); they count toward keeping the app alive, and its top row
+/// says how many there are.
 struct RunningWork: Identifiable, Hashable {
     enum Place: Hashable {
         case session(String)
@@ -11,8 +13,6 @@ struct RunningWork: Identifiable, Hashable {
 
     let place: Place
     let title: String
-    /// Subagents at work under it (a group's members count here too).
-    let helpers: Int
     let updatedAt: Date
     var id: Place { place }
 }
@@ -35,37 +35,47 @@ extension AppModel {
     var runningWork: [RunningWork] {
         let running = sessions.values.filter(\.running)
         guard !running.isEmpty else { return [] }
-        let team = botTeam
-        let bots = team.bots, rooms = team.rooms
-        var found: [RunningWork.Place: (helpers: Int, updatedAt: Date)] = [:]
+        var found: [RunningWork.Place: Date] = [:]
         for session in running {
             let root = rootSession(of: session.id)
-            let place: RunningWork.Place
-            // The place's own session is not a helper; a subagent, or a group's member, is.
-            let own: Bool
-            if let bot = bots.first(where: { $0.sessionId == root || $0.parts.contains(root) }) {
-                place = .bot(bot.id)
-                own = session.id == root
-            } else if let room = rooms.first(where: { $0.sessionId == root || $0.sessions.contains(root) }) {
-                place = .room(room.id)
-                own = session.id == room.sessionId
-            } else {
-                place = .session(root)
-                own = session.id == root
-            }
+            let place = place(of: session.id)
             let updatedAt = sessions[root]?.updatedAt ?? session.updatedAt
-            let known = found[place]
-            found[place] = ((known?.helpers ?? 0) + (own ? 0 : 1), max(known?.updatedAt ?? updatedAt, updatedAt))
+            found[place] = max(found[place] ?? updatedAt, updatedAt)
         }
-        return found.map { place, entry in
-            let title = switch place {
-            case .session(let id): self.title(of: id)
-            case .bot(let id): team.bot(id)?.name ?? "Bot"
-            case .room(let id): team.room(id)?.name ?? String(localized: "群聊")
-            }
-            return RunningWork(place: place, title: title, helpers: entry.helpers, updatedAt: entry.updatedAt)
+        return found.map { place, updatedAt in RunningWork(place: place, title: title(of: place), updatedAt: updatedAt) }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// Where a session's work is seen: the conversation (a subagent's is the one that started it),
+    /// the Bot's chat, or the group.
+    func place(of session: String) -> RunningWork.Place {
+        let root = rootSession(of: session)
+        let team = botTeam
+        if let bot = team.bots.first(where: { $0.sessionId == root || $0.parts.contains(root) }) { return .bot(bot.id) }
+        if let room = team.rooms.first(where: { $0.sessionId == root || $0.sessions.contains(root) }) { return .room(room.id) }
+        return .session(root)
+    }
+
+    /// What the user calls a place.
+    func title(of place: RunningWork.Place) -> String {
+        switch place {
+        case .session(let id): title(of: id)
+        case .bot(let id): botTeam.bot(id)?.name ?? "Bot"
+        case .room(let id): botTeam.room(id)?.name ?? String(localized: "群聊")
         }
-        .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// Browsers with a page open, the one the agent works in first. Not work that needs the engine:
+    /// listed on the 待办 tab, not counted toward keeping the app alive.
+    var openBrowsers: [BrowserModel] {
+        BrowserModel.registry.models.values.filter(\.hasPages)
+            .sorted { ($0.agentBusy ? 0 : 1, $0.owner) < ($1.agentBusy ? 0 : 1, $1.owner) }
+    }
+
+    /// Where a browser's owner (`BrowserOwnership`) is seen.
+    func place(ofBrowser owner: String) -> RunningWork.Place {
+        if let bot = BrowserOwnership.bot(ofKey: owner) { return .bot(bot) }
+        return place(of: owner)
     }
 
     /// Switched-on automations, the next to run first: each needs the engine at its time.
@@ -108,7 +118,7 @@ extension AppModel {
     }
 
     /// A subagent's top session (subagents can nest).
-    private func rootSession(of id: String) -> String {
+    func rootSession(of id: String) -> String {
         var current = id
         var seen: Set<String> = []
         while let session = sessions[current], session.isSubagent, let parent = session.parentId, seen.insert(current).inserted {

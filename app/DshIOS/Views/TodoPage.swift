@@ -1,10 +1,13 @@
 import SwiftUI
 
-/// 待办: what the agents have under way on this phone. Its one kind so far is the work that
-/// needs the engine to keep running when the app is away (a running session, a background job,
-/// a switched-on automation, a connected chat app); the page reads the same lists as `BackgroundKeeper`, so its top
-/// row says exactly whether leaving the app keeps it running, and why. Kinds that do not keep
-/// the app alive can come later as sections of their own.
+/// 待办: what the agents have under way on this phone.
+///
+/// Most of it needs the engine to keep running when the app is away (a background job, a
+/// switched-on automation, a connected chat app, and running sessions, which the page only counts:
+/// the conversation list and the Bot tab already show them). The page reads the same lists as
+/// `BackgroundKeeper`, so its top row says exactly whether leaving the app keeps it running, and why.
+/// Below them come the things that do not need it: the browsers with a page open, and the system
+/// alarms the agent set (the Clock app does not show them).
 struct TodoPage: View {
     /// The 待办 tab, under a large title; otherwise a sheet (`SheetStack`, an iPad before iOS 18).
     var asTab = false
@@ -15,16 +18,21 @@ struct TodoPage: View {
     @AppStorage(BackgroundKeeper.enabledKey) private var keepAlive = true
     @State private var confirmingOff = false
     @State private var stopping: JobRow?
+    @State private var output: JobRow?
     @State private var catalog = ScheduleCatalog()
+    @State private var shownBrowser: BrowserModel?
+    @State private var alarms = AppAlarms()
+    @State private var removingAlarm: AppAlarm?
 
     var body: some View {
-        let work = app.runningWork
+        let sessions = app.runningWork.count
         let jobs = app.liveJobs.sorted { $0.startedAt < $1.startedAt }
         let schedules = app.armedSchedules
         let chatApps = app.chatAppLinks
+        let browsers = app.openBrowsers
         List {
             Section {
-                status(holds: !work.isEmpty || !jobs.isEmpty || !schedules.isEmpty || !chatApps.isEmpty)
+                status(sessions: sessions, holds: sessions > 0 || !jobs.isEmpty || !schedules.isEmpty || !chatApps.isEmpty)
                 Toggle(isOn: Binding(get: { keepAlive }, set: { on in
                     if on { keepAlive = true } else { confirmingOff = true }
                 })) {
@@ -33,15 +41,6 @@ struct TodoPage: View {
             } footer: {
                 Text([String(localized: "只算这台手机上要引擎才能进行的事。远程控制的会话在电脑上跑，不受影响。"),
                       app.chatAppsNote(keepingAlive: keepAlive)].compactMap { $0 }.joined(separator: "\n"))
-            }
-
-            if !work.isEmpty {
-                Section("进行中的会话") {
-                    ForEach(work) { item in
-                        Button { open(item.place) } label: { workRow(item) }
-                            .foregroundStyle(Palette.ink)
-                    }
-                }
             }
 
             if !jobs.isEmpty {
@@ -81,9 +80,30 @@ struct TodoPage: View {
                     Text("这些聊天软件发来的消息，要 App 在运行才收得到。")
                 }
             }
+
+            if !browsers.isEmpty {
+                Section {
+                    ForEach(browsers, id: \.owner) { browser in browserRow(browser) }
+                } header: {
+                    Text("打开的浏览器")
+                } footer: {
+                    Text("离开 App 后网页会暂停，回来时接着用，不需要 App 一直运行。")
+                }
+            }
+
+            if !alarms.alarms.isEmpty {
+                Section {
+                    ForEach(alarms.alarms) { alarm in alarmRow(alarm) }
+                } header: {
+                    Text("闹钟")
+                } footer: {
+                    Text("到点由系统响铃，不需要 App 在运行。这些闹钟在系统「时钟」App 里看不到。")
+                }
+            }
         }
         .navigationTitle(Self.title)
         .toolbarTitleDisplayMode(asTab ? .large : .inline)
+        .navigationDestination(item: $output) { job in TodoJobOutput(sessionId: job.owner ?? "", job: job) }
         .onChange(of: keepAlive) { BackgroundKeeper.shared.settingsChanged() }
         .alert("关闭后台保持运行？", isPresented: $confirmingOff) {
             Button("取消", role: .cancel) {}
@@ -93,8 +113,22 @@ struct TodoPage: View {
                   app.chatAppsOffWarning].compactMap { $0 }.joined(separator: "\n"))
         }
         .stopJobDialog($stopping) { job in Task { await stop(job) } }
+        .confirmationDialog("删除这个闹钟？", isPresented: Binding(get: { removingAlarm != nil }, set: { if !$0 { removingAlarm = nil } }),
+                            titleVisibility: .visible, presenting: removingAlarm) { alarm in
+            Button("删除", role: .destructive) { remove(alarm) }
+        } message: { alarm in
+            Text(verbatim: "\(time(of: alarm)) \(alarm.title ?? String(localized: "闹钟"))")
+        }
+        // A sheet, as a link from the chat opens it: a look at the page, put away with the chevron.
+        .sheet(isPresented: Binding(get: { shownBrowser != nil }, set: { if !$0 { shownBrowser = nil } })) {
+            if let shownBrowser {
+                FullScreenBrowser(model: shownBrowser) { self.shownBrowser = nil }
+                    .presentationDragIndicator(.visible)
+            }
+        }
         // The detail pages read and edit through the catalog; the rows come from the app's own copy.
         .task(id: app.revision("schedule/changed")) { await catalog.load(app.client) }
+        .task { await alarms.follow() }
     }
 
     /// The tab's name and the page's title.
@@ -104,15 +138,15 @@ struct TodoPage: View {
 
     // MARK: Rows
 
-    /// Whether leaving the app now keeps it running.
-    private func status(holds: Bool) -> some View {
+    /// Whether leaving the app now keeps it running, and how many conversations are at work.
+    private func status(sessions: Int, holds: Bool) -> some View {
         let (icon, title, detail): (String, String, String) =
             if !holds {
                 ("moon.zzz", String(localized: "没有需要后台运行的事"), String(localized: "离开 App 后，系统会照常暂停它，回来时自动恢复。"))
             } else if keepAlive {
-                ("bolt.horizontal.circle", String(localized: "离开 App 后会保持运行"), String(localized: "下面这些事需要引擎继续运行，会多耗一些电。"))
+                ("bolt.horizontal.circle", String(localized: "离开 App 后会保持运行"), String(localized: "这些事需要引擎继续运行，会多耗一些电。"))
             } else {
-                ("exclamationmark.triangle", String(localized: "后台保持运行已关闭"), String(localized: "离开 App 后，下面这些事可能被系统暂停。"))
+                ("exclamationmark.triangle", String(localized: "后台保持运行已关闭"), String(localized: "离开 App 后，这些事可能被系统暂停。"))
             }
         return HStack(spacing: 14) {
             Image(systemName: icon)
@@ -123,29 +157,18 @@ struct TodoPage: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.body).foregroundStyle(Palette.ink)
+                if sessions > 0 {
+                    HStack(spacing: 6) {
+                        StatusDot(state: .running)
+                        Text("\(sessions) 个会话进行中")
+                    }
+                    .font(.footnote).foregroundStyle(Palette.ink)
+                }
                 Text(detail).font(.footnote).foregroundStyle(Palette.secondary)
             }
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
-    }
-
-    private func workRow(_ item: RunningWork) -> some View {
-        let kind: String = switch item.place {
-        case .session: item.helpers > 0 ? String(localized: "会话 · \(item.helpers) 个子智能体") : String(localized: "会话")
-        case .bot: "Bot"
-        case .room: String(localized: "群聊")
-        }
-        return HStack(spacing: 10) {
-            StatusDot(state: .running).frame(width: 14)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(.subheadline).foregroundStyle(Palette.ink).lineLimit(2)
-                Text(kind).font(.caption).foregroundStyle(Palette.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-        }
-        .contentShape(Rectangle())
     }
 
     /// A connected chat app, and the Bot its messages go to.
@@ -158,13 +181,22 @@ struct TodoPage: View {
         }
     }
 
-    @ViewBuilder
+    /// The job (its output a tap away), and a way to the conversation or Bot it was started in, so
+    /// what it is for is not forgotten. A subagent's job names the conversation the subagent works
+    /// for, not the brief it was handed.
     private func jobRow(_ job: JobRow) -> some View {
-        Group {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { if job.owner != nil { output = job } } label: {
+                HStack(spacing: 8) {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in JobRowLabel(job: job, now: context.date) }
+                    Spacer(minLength: 8)
+                    if job.owner != nil { chevron }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             if let owner = job.owner {
-                NavigationLink { TodoJobOutput(sessionId: owner, job: job) } label: { jobLabel(job) }
-            } else {
-                jobLabel(job)
+                placeLink(app.place(of: owner), title: app.title(of: app.rootSession(of: owner)))
             }
         }
         .swipeActions {
@@ -181,15 +213,112 @@ struct TodoPage: View {
         }
     }
 
-    /// The job, and the conversation it was started in.
-    private func jobLabel(_ job: JobRow) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            TimelineView(.periodic(from: .now, by: 1)) { context in JobRowLabel(job: job, now: context.date) }
-            if let owner = job.owner {
-                Text(app.title(of: owner))
-                    .font(.caption).foregroundStyle(Palette.faint).lineLimit(1)
-                    .padding(.leading, 24)
+    /// A browser with a page open: the page in front (a tap shows it), how many tabs, whether the
+    /// agent is at work in it, and the way to its conversation or Bot.
+    private func browserRow(_ browser: BrowserModel) -> some View {
+        let place = app.place(ofBrowser: browser.owner)
+        let front = browser.selected.flatMap { $0.started ? $0 : nil } ?? browser.tabs.first(where: \.started)
+        let site = FullScreenBrowser.site(front?.url.flatMap(URL.init(string:)))
+        let pages = browser.tabs.filter(\.started).count
+        let detail = [site,
+                      pages > 1 ? String(localized: "\(pages) 个标签页") : nil,
+                      browser.agentBusy ? String(localized: "智能体正在用") : nil].compactMap { $0 }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 6) {
+            Button { shownBrowser = browser } label: {
+                HStack(spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Group {
+                            if browser.agentBusy { StatusDot(state: .running) } else { Image(systemName: "globe").font(.caption).foregroundStyle(Palette.secondary) }
+                        }
+                        .frame(width: 14)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(front?.title.flatMap { $0.isEmpty ? nil : $0 } ?? site ?? String(localized: "浏览器"))
+                                .font(.subheadline).foregroundStyle(Palette.ink).lineLimit(2)
+                            if !detail.isEmpty {
+                                Text(detail).font(.caption).foregroundStyle(Palette.secondary).lineLimit(1)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    chevron
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            placeLink(place, title: app.title(of: place))
+        }
+    }
+
+    /// A system alarm: when it rings, what for, and on which days. Swiping deletes it, as the Clock
+    /// app cannot.
+    private func alarmRow(_ alarm: AppAlarm) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(time(of: alarm))
+                .font(.title3.monospacedDigit())
+                .foregroundStyle(alarm.ringing ? Palette.waiting : Palette.ink)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(alarm.title ?? String(localized: "闹钟")).font(.subheadline).foregroundStyle(Palette.ink).lineLimit(2)
+                Text(alarm.ringing ? String(localized: "正在响") : repeats(of: alarm))
+                    .font(.caption).foregroundStyle(alarm.ringing ? Palette.waiting : Palette.secondary).lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .swipeActions {
+            Button { removingAlarm = alarm } label: { Label("删除", systemImage: "trash") }
+                .tint(Palette.removed)
+        }
+        .contextMenu {
+            Button(role: .destructive) { removingAlarm = alarm } label: { Label("删除", systemImage: "trash") }
+        }
+    }
+
+    /// The way from a row to the conversation, Bot or group it belongs to.
+    private func placeLink(_ place: RunningWork.Place, title: String) -> some View {
+        Button { open(place) } label: {
+            HStack(spacing: 4) {
+                switch place {
+                case .session: Image("fp.message")
+                case .bot: Image("fp.bot")
+                case .room: Image(systemName: "person.2")
+                }
+                Text(title).lineLimit(1)
+                Image(systemName: "chevron.forward").font(.caption2.weight(.semibold))
+            }
+            .font(.caption)
+            .foregroundStyle(Palette.secondary)
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 24)
+        .accessibilityLabel(Text("前往\(title)"))
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+    }
+
+    /// When an alarm rings: the time of day, or the date and time of one set to a fixed moment.
+    private func time(of alarm: AppAlarm) -> String {
+        if let hour = alarm.hour, let minute = alarm.minute,
+           let date = Calendar.current.date(from: DateComponents(hour: hour, minute: minute)) {
+            return date.formatted(date: .omitted, time: .shortened)
+        }
+        return alarm.date?.formatted(date: .abbreviated, time: .shortened) ?? ""
+    }
+
+    /// The days an alarm rings on.
+    private func repeats(of alarm: AppAlarm) -> String {
+        let days = Set(alarm.weekdays)
+        switch days {
+        case []: return String(localized: "只响一次")
+        case [.monday, .tuesday, .wednesday, .thursday, .friday, .saturday, .sunday]: return String(localized: "每天")
+        case [.monday, .tuesday, .wednesday, .thursday, .friday]: return String(localized: "工作日")
+        case [.saturday, .sunday]: return String(localized: "周末")
+        default:
+            let symbols = Calendar.current.shortWeekdaySymbols
+            let index: [Locale.Weekday: Int] = [.sunday: 0, .monday: 1, .tuesday: 2, .wednesday: 3, .thursday: 4, .friday: 5, .saturday: 6]
+            return alarm.weekdays.compactMap { index[$0].map { symbols[$0] } }.formatted(.list(type: .and))
         }
     }
 
@@ -203,6 +332,15 @@ struct TodoPage: View {
         } catch {
             Haptics.error()
             app.showToast(String(localized: "停止失败"), tone: .warning)
+        }
+    }
+
+    private func remove(_ alarm: AppAlarm) {
+        if alarms.cancel(alarm) {
+            Haptics.firm()
+        } else {
+            Haptics.error()
+            app.showToast(String(localized: "无法删除闹钟"), tone: .warning)
         }
     }
 

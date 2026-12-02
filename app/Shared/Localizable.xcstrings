@@ -8538,6 +8538,40 @@
         }
       }
     },
+    "到点由系统响铃，不需要 App 在运行。这些闹钟在系统「时钟」App 里看不到。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The system rings them on time, even when the app isn't running. These alarms don't appear in the Clock app."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El sistema las hace sonar a su hora, aunque la app no esté funcionando. Estas alarmas no aparecen en la app Reloj."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "時間になるとシステムが鳴らすので、App が動いていなくても大丈夫です。これらのアラームは「時計」App には表示されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시간이 되면 시스템이 울려 주니 앱이 실행 중일 필요는 없어요. 이 알람은 시계 앱에는 보이지 않아요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "時間到了由系統響鈴，不需要 App 在執行。這些鬧鐘在系統「時鐘」App 裡看不到。"
+          }
+        }
+      }
+    },
     "到 DeepSeek 充值后重新发送，或者改用 Fish Pocket 额度继续。" : {
       "localizations" : {
         "en" : {
@@ -8822,6 +8856,40 @@
         }
       }
     },
+    "只响一次" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Once"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una vez"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1回のみ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "한 번만"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只響一次"
+          }
+        }
+      }
+    },
     "只在闲聊时偶尔发，比如打招呼、聊天、安慰、开玩笑，觉得说出来比打字更合适的时候。干活时不发：做任务、写代码、查资料、给步骤或数据，以及我可能想回头再看的内容，都用文字。我让你发语音时就发。" : {
       "localizations" : {
         "en" : {
@@ -8852,6 +8920,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "只在閒聊時偶爾發，比如打招呼、聊天、安慰、開玩笑，覺得說出來比打字更合適的時候。做事時不發：做任務、寫程式碼、查資料、給步驟或數據，以及我可能想回頭再看的內容，都用文字。我要你發語音時就發。"
+          }
+        }
+      }
+    },
+    "后台任务、自动化、连着的聊天软件、打开的浏览器和设好的闹钟都列在这里" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Background jobs, automations, connected chat apps, open browsers and the alarms you've set are all listed here"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las tareas en segundo plano, las automatizaciones, las apps de chat conectadas, los navegadores abiertos y las alarmas que hayas puesto aparecen aquí"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドジョブ、オートメーション、接続中のチャットアプリ、開いているブラウザ、設定したアラームがすべてここに並びます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드 작업, 자동화, 연결된 채팅 앱, 열려 있는 브라우저, 설정한 알람이 모두 여기 표시돼요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "背景任務、自動化、連著的聊天軟體、開啟的瀏覽器和設好的鬧鐘都列在這裡"
           }
         }
       }
@@ -13145,6 +13247,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "AI 代理操作其他 App 時，把螢幕錄下來，放在對話裡那一輪的下面，可以倍速回看，也可以分享。錄影只存在這支手機上，沒有聲音。"
+          }
+        }
+      }
+    },
+    "智能体正在用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In use by the agent"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En uso por el agente"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが使用中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 사용 중"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 代理正在用"
           }
         }
       }
@@ -19877,40 +20013,6 @@
         }
       }
     },
-    "进行中的会话、后台任务、自动化和连着的聊天软件都在这里，看得出离开 App 后它还会不会接着跑" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Running sessions, background jobs, automations and connected chat apps are all here, so you can tell whether the app keeps going after you leave"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Las sesiones en curso, las tareas en segundo plano, las automatizaciones y las apps de chat conectadas están aquí, así sabes si la app sigue funcionando al salir"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "実行中のセッション、バックグラウンドジョブ、オートメーション、接続中のチャットアプリがここにまとまり、App を離れた後も動き続けるかがわかります"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "진행 중인 세션, 백그라운드 작업, 자동화, 연결된 채팅 앱이 모두 여기 있어서 앱을 떠난 뒤에도 계속 실행되는지 알 수 있어요"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "進行中的對話、背景任務、自動化和連著的聊天軟體都在這裡，看得出離開 App 後它還會不會接著跑"
-          }
-        }
-      }
-    },
     "远程文件点开就看" : {
       "localizations" : {
         "en" : {
@@ -25604,40 +25706,6 @@
         }
       }
     },
-    "下面这些事需要引擎继续运行，会多耗一些电。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The items below need the engine to keep running. This uses a bit more battery."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lo de abajo necesita que el motor siga funcionando. Consume un poco más de batería."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "以下の作業にはエンジンの実行継続が必要です。バッテリーの消費が少し増えます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "아래 항목은 엔진이 계속 실행되어야 해요. 배터리를 조금 더 사용해요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下面這些事需要引擎繼續執行，會多耗一些電。"
-          }
-        }
-      }
-    },
     "不允许" : {
       "localizations" : {
         "en" : {
@@ -29448,40 +29516,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "對話"
-          }
-        }
-      }
-    },
-    "会话 · %lld 个子智能体" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Session · %lld subagents"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sesión · %lld subagentes"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "セッション · サブエージェント %lld 件"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "세션 · 하위 에이전트 %lld개"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "對話 · %lld 個子代理"
           }
         }
       }
@@ -37553,6 +37587,40 @@
         }
       }
     },
+    "删除这个闹钟？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete this alarm?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Eliminar esta alarma?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このアラームを削除しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 알람을 삭제할까요?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除這個鬧鐘？"
+          }
+        }
+      }
+    },
     "删除这次提问" : {
       "localizations" : {
         "en" : {
@@ -37793,6 +37861,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "看影片"
+          }
+        }
+      }
+    },
+    "前往%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Go to %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ir a %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@を開く"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 열기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前往%@"
           }
         }
       }
@@ -43072,6 +43174,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "週一至週五"
+          }
+        }
+      }
+    },
+    "周末" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weekends"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fines de semana"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "週末"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주말"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "週末"
           }
         }
       }
@@ -51198,6 +51334,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工作方式"
+          }
+        }
+      }
+    },
+    "工作日" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weekdays"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entre semana"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "平日"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주중"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "平日"
           }
         }
       }
@@ -60410,6 +60580,40 @@
         }
       }
     },
+    "打开的浏览器" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Browsers"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Navegadores abiertos"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開いているブラウザ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "열려 있는 브라우저"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟的瀏覽器"
+          }
+        }
+      }
+    },
     "打开系统设置" : {
       "localizations" : {
         "en" : {
@@ -68724,6 +68928,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法刪除任務"
+          }
+        }
+      }
+    },
+    "无法删除闹钟" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't delete the alarm"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo eliminar la alarma"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アラームを削除できませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "알람을 삭제할 수 없어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法刪除鬧鐘"
           }
         }
       }
@@ -77867,6 +78105,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在和你確認"
+          }
+        }
+      }
+    },
+    "正在响" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ringing"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sonando"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鳴っています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "울리는 중"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在響"
           }
         }
       }
@@ -87101,6 +87373,40 @@
         }
       }
     },
+    "离开 App 后网页会暂停，回来时接着用，不需要 App 一直运行。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pages pause when you leave the app and pick up where they left off when you come back. The app doesn't need to keep running."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las páginas se pausan al salir de la app y siguen donde estaban cuando vuelves. No hace falta que la app siga funcionando."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App を離れるとページは一時停止し、戻ればそのまま続きから使えます。App を動かし続ける必要はありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱을 떠나면 웹 페이지는 일시정지되고, 돌아오면 이어서 쓸 수 있어요. 앱이 계속 실행될 필요는 없어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "離開 App 後網頁會暫停，回來時接著用，不需要 App 一直執行。"
+          }
+        }
+      }
+    },
     "离开 App 后，%@，之后引擎可能被系统暂停。" : {
       "localizations" : {
         "en" : {
@@ -87135,40 +87441,6 @@
         }
       }
     },
-    "离开 App 后，下面这些事可能被系统暂停。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "After you leave the app, the system may suspend the items below."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Al salir de la app, el sistema podría suspender lo de abajo."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "App を離れると、以下の作業はシステムによって一時停止されることがあります。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "앱을 떠나면 아래 항목이 시스템에 의해 일시정지될 수 있어요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "離開 App 後，下面這些事可能被系統暫停。"
-          }
-        }
-      }
-    },
     "离开 App 后，系统会照常暂停它，回来时自动恢复。" : {
       "localizations" : {
         "en" : {
@@ -87199,6 +87471,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "離開 App 後，系統會照常暫停它，回來時自動恢復。"
+          }
+        }
+      }
+    },
+    "离开 App 后，这些事可能被系统暂停。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After you leave the app, the system may suspend these."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al salir de la app, el sistema podría suspender esto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App を離れると、これらはシステムによって一時停止されることがあります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱을 떠나면 이 항목들이 시스템에 의해 일시정지될 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "離開 App 後，這些事可能被系統暫停。"
           }
         }
       }
@@ -104401,6 +104707,40 @@
         }
       }
     },
+    "这些事需要引擎继续运行，会多耗一些电。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These need the engine to keep running. This uses a bit more battery."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esto necesita que el motor siga funcionando. Consume un poco más de batería."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これらにはエンジンの実行継続が必要です。バッテリーの消費が少し増えます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 항목들은 엔진이 계속 실행되어야 해요. 배터리를 조금 더 사용해요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這些事需要引擎繼續執行，會多耗一些電。"
+          }
+        }
+      }
+    },
     "这些设置和网页版、桌面版共用同一份配置。" : {
       "localizations" : {
         "en" : {
@@ -105247,40 +105587,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "進行中的任務最多再跑約 30 秒"
-          }
-        }
-      }
-    },
-    "进行中的会话" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Running Sessions"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sesiones en curso"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "実行中のセッション"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "진행 중인 세션"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "進行中的對話"
           }
         }
       }
