@@ -118,7 +118,7 @@
     # (hold-to-talk, replies read aloud), sent with the stored DeepSeek key.
     - id: ios-speech
       name: ./plugins/ios-speech/index.mjs
-    # Every live background job across sessions, for the app's 待办 tab and for
+    # Every live background job across sessions, for the app's 活动 tab and for
     # keeping the app running off screen while a dev server is up.
     - id: ios-jobs
       name: ./plugins/ios-jobs/index.mjs

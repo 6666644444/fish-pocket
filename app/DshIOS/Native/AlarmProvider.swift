@@ -297,9 +297,9 @@ extension AlarmProvider {
     }
 }
 
-// MARK: - 待办
+// MARK: - 活动
 
-/// One of this app's system alarms, as the 待办 tab lists it. The Clock app does not show the alarms
+/// One of this app's system alarms, as the 活动 tab lists it. The Clock app does not show the alarms
 /// an app sets with AlarmKit, so the tab is where the user finds them.
 struct AppAlarm: Identifiable, Equatable {
     let id: UUID
@@ -320,7 +320,7 @@ struct AppAlarm: Identifiable, Equatable {
     }
 }
 
-/// The app's alarms, followed for as long as the 待办 tab shows. Reading them never asks for permission:
+/// The app's alarms, followed for as long as the 活动 tab shows. Reading them never asks for permission:
 /// before the user allowed alarms there are none.
 @MainActor
 @Observable
@@ -335,7 +335,7 @@ final class AppAlarms {
         }
     }
 
-    /// Turned off by the user on the 待办 tab; the list follows on the next update.
+    /// Turned off by the user on the 活动 tab; the list follows on the next update.
     func cancel(_ alarm: AppAlarm) -> Bool {
         guard #available(iOS 26.0, *) else { return false }
         do {

@@ -9,7 +9,7 @@ import UIKit
 ///
 /// - Always: a UIKit background task gives in-flight turns the usual ~30 s grace, ended early
 ///   once nothing is running.
-/// - The 设置 → 后台运行 →「有后台任务时保持运行」switch (on by default): while the 待办 tab
+/// - The 设置 → 后台运行 →「有后台任务时保持运行」switch (on by default): while the 活动 tab
 ///   lists work that needs this engine (a running session, a background job, a switched-on
 ///   automation; `AppModel.keepsAppAlive`), silent, mixable audio keeps the process alive (the
 ///   `audio` background mode). Once that list stays empty for `linger`, the audio stops and the
@@ -41,9 +41,9 @@ final class BackgroundKeeper {
     private var leaving = false
     /// Titles of the places with sessions at work (the continued task's subtitle).
     private var running: [String] = []
-    /// The 待办 tab lists work that needs the engine: sessions, jobs, automations, chat apps (`update`).
+    /// The 活动 tab lists work that needs the engine: sessions, jobs, automations, chat apps (`update`).
     private var listed = false
-    /// What the keeper goes by: the 待办 tab's verdict, or in a debug build the probe's.
+    /// What the keeper goes by: the 活动 tab's verdict, or in a debug build the probe's.
     private var busy: Bool {
         #if DEBUG
         if let probe = Self.probe {
@@ -56,7 +56,7 @@ final class BackgroundKeeper {
     }
     #if DEBUG
     /// `-dshKeepAliveProbe "<after>,<for>"` (debug builds, for a phone, where the system really
-    /// suspends the app): stands in for the 待办 tab with work that turns up `after` seconds after
+    /// suspends the app): stands in for the 活动 tab with work that turns up `after` seconds after
     /// the app leaves the screen and lasts `for` seconds, to watch the keeper in
     /// keepalive-diagnostics.log without making real work. `0,0` is never any work.
     private static let probe: (after: Double, length: Double)? = {
@@ -91,7 +91,7 @@ final class BackgroundKeeper {
         self.refresh = refresh
     }
 
-    /// After every change to what the 待办 tab lists: the places with sessions at work, and
+    /// After every change to what the 活动 tab lists: the places with sessions at work, and
     /// whether anything at all needs the engine. Each refresh follows engine activity, so while
     /// busy it also counts as progress.
     func update(running titles: [String], keepAlive: Bool) {
@@ -127,7 +127,7 @@ final class BackgroundKeeper {
 
     /// A voice call keeps the app running with its own audio session, which the silent audio's
     /// would replace: none while it lasts. Once it ends off screen, the silent audio is back only
-    /// if the 待办 tab still lists work; otherwise the system may suspend the app as usual.
+    /// if the 活动 tab still lists work; otherwise the system may suspend the app as usual.
     func setCallActive(_ active: Bool) {
         callActive = active
         KeepAliveDiagnostics.note("call \(active ? "on" : "off") busy=\(busy)")

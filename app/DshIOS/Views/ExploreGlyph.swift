@@ -4,7 +4,7 @@ import SwiftUI
 /// piece that says what the entry does: the part being plugged in, the node that is lit, the
 /// phone in front of the computer. Drawn here rather than taken from SF Symbols, so the page has
 /// a look of its own, and in one color for all of them, so the page stays black and white.
-/// The Fish Pocket account page draws what credits are spent on with the same pen, and the 待办
+/// The Fish Pocket account page draws what credits are spent on with the same pen, and the 活动
 /// page whether the app stays awake when it is left.
 ///
 /// Every icon is drawn on a 38-point grid and scaled to `size`.
@@ -14,7 +14,7 @@ struct ExploreGlyph: View {
         case rate, site, feedback, wechat, discord, follow
         /// What Fish Pocket credits are spent on.
         case chat, imageGen, voice
-        /// 待办: nothing to keep running; kept running; work to do, but the switch is off.
+        /// 活动: nothing to keep running; kept running; work to do, but the switch is off.
         case asleep, awake, paused
     }
 

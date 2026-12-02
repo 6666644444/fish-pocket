@@ -324,7 +324,7 @@ struct MainView: View {
         }
         // Which store this copy came from: only an App Store install is asked for a rating.
         .task { await AppDistribution.refresh() }
-        // The sidebar's 待办 row; on the tab bar the page is a tab.
+        // The sidebar's 活动 row; on the tab bar the page is a tab.
         .onChange(of: app.todoRequest) { _, token in
             guard token != nil, scenePhase != .background else { return }
             app.todoRequest = nil
@@ -611,8 +611,8 @@ struct MainView: View {
         // 探索 → 模型设置 → DeepSeek 账号, opened from Shortcuts' 查看余额.
         case .deepSeekAccount: SheetStack { AccountPage() }.settingsStyle()
         case .miniApps: SheetStack { MiniAppsPage() }
-        // 待办 from the sidebar (an iPad before iOS 18); elsewhere it is a tab.
-        case .todo: SheetStack { TodoPage(open: openWork) }
+        // 活动 from the sidebar (an iPad before iOS 18); elsewhere it is a tab.
+        case .todo: SheetStack { ActivityPage(open: openWork) }
         // 探索 → 模型设置 → 生图, opened straight from a failed image in a conversation.
         case .imageGen: SheetStack { ImageGenSettingsPage() }.settingsStyle()
         case .shortcuts: SheetStack { ShortcutsGuidePage() }
@@ -906,7 +906,7 @@ struct MainView: View {
         setDrawer(false)
     }
 
-    /// A row of the 待办 tab: the conversation, or the Bot's chat or the group it belongs to.
+    /// A row of the 活动 tab: the conversation, or the Bot's chat or the group it belongs to.
     private func openWork(_ place: RunningWork.Place) {
         switch place {
         case .session(let id): open(session: id)
@@ -978,11 +978,11 @@ struct MainView: View {
                 tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true)
             }
             .badge(badges.botPending)
-            // 待办: what keeps the app running off screen, and why (BackgroundWork.swift).
+            // 活动: what keeps the app running off screen, and why (BackgroundWork.swift).
             Tab(value: HomeTab.todo) {
-                NavigationStack { TodoPage(asTab: true, open: openWork) }.tabBarEdgeForNotices()
+                NavigationStack { ActivityPage(asTab: true, open: openWork) }.tabBarEdgeForNotices()
             } label: {
-                tabLabel(Text(TodoPage.title), "fp.todo", custom: true)
+                tabLabel(Text(ActivityPage.title), "fp.todo", custom: true)
             }
             Tab(value: HomeTab.explore) {
                 ExploreTabView(path: $explorePath).tabBarEdgeForNotices()
@@ -1015,9 +1015,9 @@ struct MainView: View {
                 .tabItem { tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true) }
                 .tag(HomeTab.bot)
                 .badge(badges.botPending)
-            NavigationStack { TodoPage(asTab: true, open: openWork) }
+            NavigationStack { ActivityPage(asTab: true, open: openWork) }
                 .tabBarEdgeForNotices()
-                .tabItem { tabLabel(Text(TodoPage.title), "fp.todo", custom: true) }
+                .tabItem { tabLabel(Text(ActivityPage.title), "fp.todo", custom: true) }
                 .tag(HomeTab.todo)
             ExploreTabView(path: $explorePath)
                 .tabBarEdgeForNotices()

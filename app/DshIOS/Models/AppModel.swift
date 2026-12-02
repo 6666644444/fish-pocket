@@ -183,7 +183,7 @@ final class AppModel {
     var shortcutsRequest: UUID?
     /// The drawer's 我的应用 row: the shell opens the page.
     var miniAppsRequest: UUID?
-    /// The drawer's 待办 row: the shell opens the page.
+    /// The drawer's 活动 row: the shell opens the page.
     var todoRequest: UUID?
     /// A credential step to open (set through `requestCredentials`; the root view consumes it).
     var credentialRequest: (step: CredentialStep, token: UUID)?
@@ -720,7 +720,7 @@ final class AppModel {
         reportRunning()
     }
 
-    /// The work the 待办 tab lists changed: the background keeper hears it (BackgroundWork.swift).
+    /// The work the 活动 tab lists changed: the background keeper hears it (BackgroundWork.swift).
     private func reportRunning() {
         let running = sessions.values.filter(\.running)
         // 我的应用: an app the agent changed is published once its turn is over.

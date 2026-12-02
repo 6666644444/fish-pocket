@@ -1,7 +1,7 @@
 import Foundation
 
 /// A conversation with an agent at work in it: one per place the user would open (a conversation,
-/// a Bot's chat, a group), however many of its sessions run. The 待办 tab does not list them (the
+/// a Bot's chat, a group), however many of its sessions run. The 活动 tab does not list them (the
 /// conversation list and the Bot tab do); they count toward keeping the app alive, and its top row
 /// says how many there are.
 struct RunningWork: Identifiable, Hashable {
@@ -27,7 +27,7 @@ struct ChatAppLink: Identifiable, Hashable {
     let bot: String?
 }
 
-/// What the 待办 tab shows and what keeps the app running off screen: the two read the same
+/// What the 活动 tab shows and what keeps the app running off screen: the two read the same
 /// lists, so the page says exactly why the app is (or is not) kept alive. Only work that needs
 /// this phone's engine counts: a session on a computer goes on without the phone.
 extension AppModel {
@@ -66,7 +66,7 @@ extension AppModel {
     }
 
     /// Browsers with a page open, the one the agent works in first. Not work that needs the engine:
-    /// listed on the 待办 tab, not counted toward keeping the app alive.
+    /// listed on the 活动 tab, not counted toward keeping the app alive.
     var openBrowsers: [BrowserModel] {
         BrowserModel.registry.models.values.filter(\.hasPages)
             .sorted { ($0.agentBusy ? 0 : 1, $0.owner) < ($1.agentBusy ? 0 : 1, $1.owner) }
@@ -91,7 +91,7 @@ extension AppModel {
             .map { ChatAppLink(id: $0["id"].string ?? "", app: IMPlatform.name($0["platform"].string), bot: $0["botId"].string.flatMap(team.bot)?.name) }
     }
 
-    /// Something on the 待办 tab needs the engine to keep running while the app is away.
+    /// Something on the 活动 tab needs the engine to keep running while the app is away.
     var keepsAppAlive: Bool {
         sessions.values.contains(where: \.running) || !liveJobs.isEmpty || scheduleCatalog.contains(where: ScheduleRule.isArmed)
             || !chatAppLinks.isEmpty

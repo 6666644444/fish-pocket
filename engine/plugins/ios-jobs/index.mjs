@@ -1,4 +1,4 @@
-// Every live background job, whichever session owns it, for the app's 待办 tab and
+// Every live background job, whichever session owns it, for the app's 活动 tab and
 // its background keeper. `job/list` only answers for one session at a time, and a
 // dev server goes on long after the turn that started it, in a session nobody has open.
 //

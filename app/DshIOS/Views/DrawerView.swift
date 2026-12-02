@@ -111,7 +111,7 @@ struct DrawerView: View {
                 BotDrawerEntry()
                     .padding(.top, 4)
                     .plainRow()
-                // As on the tab bar: 待办 after Bot, then what 探索 holds.
+                // As on the tab bar: 活动 after Bot, then what 探索 holds.
                 todoRow
                 modelSettingsRow
                 pluginsRow
@@ -420,14 +420,14 @@ struct DrawerView: View {
         .plainRow()
     }
 
-    /// 待办 (the tab bar's tab): what is under way on this phone; it says how much.
+    /// 活动 (the tab bar's tab): what is under way on this phone; it says how much.
     private var todoRow: some View {
         // Alarms need iOS 26, and this row is an iPad's before iOS 18: none to count.
         let count = app.runningWork.count + app.liveJobs.count + app.armedSchedules.count + app.chatAppLinks.count + app.openBrowsers.count
         return Button { Haptics.tap(); app.todoRequest = UUID() } label: {
             HStack(spacing: 12) {
                 Image("fp.todo").font(.callout).foregroundStyle(Palette.ink).frame(width: 22)
-                Text(TodoPage.title).font(.subheadline).foregroundStyle(Palette.ink)
+                Text(ActivityPage.title).font(.subheadline).foregroundStyle(Palette.ink)
                 Spacer()
                 Text(count == 0 ? String(localized: "后台运行的事") : String(localized: "\(count) 项")).font(.footnote).foregroundStyle(Palette.secondary)
             }

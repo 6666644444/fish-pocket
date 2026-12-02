@@ -354,7 +354,7 @@ AI 可以像微信那样回一条语音：对话里是一个语音气泡，点�
 
 ## 首页布局：系统的自适应 Tab
 
-iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是 `sidebarAdaptable`（`MainView.tabLayout`）：「会话 · Bot · 待办 · 探索」四个 Tab，模型设置、设置和 Mini Apps 都是探索页的一页：模型设置和 Mini Apps 从页面最上面的「通用」「创作」两组进入（`ModelSettingsPage`、`MiniAppsPage`），设置从探索页右上角的齿轮进入（`SettingsView(pushed: true)`），窄屏在底部，宽屏由系统放到顶部或换成侧边栏，Duo 展开时是右侧的竖条。宽窄切换（Duo 开合、iPad 拖窗口）不换布局，Tab 保持不变。iOS 17 的 iPhone 用同样四个 Tab，只是换成旧写法（`TabView` 加 `.tabItem`，`MainView.phoneTabLayout`），Tab 栏始终在底部，页面和行为与 iOS 18 起的一致。iOS 17 的 iPad 仍是旧布局：常驻侧边栏，窄窗口是抽屉（`DrawerView` 的 `sidebar` 样式，`MainView.split` / `drawerLayout`）；旧写法的 Tab 栏在 iPad 上也只能放底部，所以没改。iPhone Duo 只有 iOS 27，不涉及旧版本。
+iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是 `sidebarAdaptable`（`MainView.tabLayout`）：「会话 · Bot · 活动 · 探索」四个 Tab，模型设置、设置和 Mini Apps 都是探索页的一页：模型设置和 Mini Apps 从页面最上面的「通用」「创作」两组进入（`ModelSettingsPage`、`MiniAppsPage`），设置从探索页右上角的齿轮进入（`SettingsView(pushed: true)`），窄屏在底部，宽屏由系统放到顶部或换成侧边栏，Duo 展开时是右侧的竖条。宽窄切换（Duo 开合、iPad 拖窗口）不换布局，Tab 保持不变。iOS 17 的 iPhone 用同样四个 Tab，只是换成旧写法（`TabView` 加 `.tabItem`，`MainView.phoneTabLayout`），Tab 栏始终在底部，页面和行为与 iOS 18 起的一致。iOS 17 的 iPad 仍是旧布局：常驻侧边栏，窄窗口是抽屉（`DrawerView` 的 `sidebar` 样式，`MainView.split` / `drawerLayout`）；旧写法的 Tab 栏在 iPad 上也只能放底部，所以没改。iPhone Duo 只有 iOS 27，不涉及旧版本。
 
 - **iPhone 只支持竖屏**（`app/project.yml` 的 `UISupportedInterfaceOrientations`，iPad 四个方向照旧）。大屏 iPhone 横屏时会话 Tab 是分栏，会话页旁边的工作台在 iOS 26 起用的是系统的 inspector；切到别的 Tab 再转回竖屏，后台那个 inspector 在系统的转屏动画里被重排，App 闪退（`UISplitViewController internal inconsistency: unexpected column dimension for resizing`，栈里没有我们的代码）。横屏用得少，所以直接不支持。Duo 展开时系统不理会方向锁，照样会转，走长一点的路径（开过工作台、切过 Bot Tab、回过主屏）再转屏同样闪退，所以 Duo 上完全不用 inspector，工作台在会话旁边自己占一栏（`WorkbenchBeside` 的 `inspector`，和 iOS 26 以前的 iPad 同一套）。iPad 转屏、拖窄窗口按同样的长路径实测不会触发。不要再把 iPhone 横屏打开，要开先解决这个闪退。
 - **从一条会话换到另一条，导航栈不动，只换页里的内容。**会话 Tab 窄屏时推入的是固定的一页（`DrawerView.Route.conversation`），显示的是 `MainView.pushedSession`；在会话里点「新会话」（或分叉、从通知打开别的会话）只改 `pushedSession`，返回仍回到列表（`MainView.showInTabs`）。动导航栈的几种做法都试过，都不行：每条会话一页、把 `[旧会话]` 原地换成 `[新会话]`，真机上（iPhone 14 Pro Max、iOS 27.2.1）有时不重画，旧页面一直留着，像点了没反应；先推入新会话、再去掉下面的旧会话，去掉时系统会播一次返回动画，新页面闪出去又回来，不带动画则新页面被重建、空白一下；把下面那页换成列表的替身、返回后再清掉，清的那一步系统的栈没跟上，之后返回会落到空白页。会话页在会话已在列表里时，出现前就同步接上会话（`ConversationView.hold`），所以原地换内容时不会先空白一帧。
@@ -375,20 +375,22 @@ iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是
 - **并排在会话旁边的面板（工作台）不要自带 `NavigationStack`。**它已经在会话所在的导航栈里，再套一层会被 SwiftUI 并进外层的栈，连路径一起接管：外层是 Bot 页那种定类型路径时，路径下次变化就闪退（`AnyNavigationPath.Error.comparisonTypeMismatch`，TestFlight 上 iPad 的闪退就是它）；不闪退的布局里，之后推入的页面不显示。面板里的下级页面用 `NavigationLink { 页面 }` 直接推到会话的栈上，不用按值跳转（`NavigationLink(value:)`），值的类型和外层路径对不上。弹出层里的面板是另一棵视图树，可以有自己的栈（`WorkbenchView.beside`）。
 - **iOS 17 的 iPad 分栏详情栏里轮流出现的几个栈，路径要是同一种。**详情栏按状态放插件、Bot、会话三个栈之一，系统把它们当成同一个栈，换栈时会比较前后两个路径：Bot 栈带 `[BotRoute]` 路径、另两个不带路径时类型对不上，App 闪退（`AnyNavigationPath.Error.comparisonTypeMismatch`；在 Bot 页点侧边栏里另一条会话必现）。所以 Bot 栈在这里把路径包成 `NavigationPath` 交给系统（`MainView.botStackInSplit`）。路径同类之后，系统换栈时会把上一个栈里用链接推入的页面留下来（插件下级页盖在 Bot 列表上），所以换栈时先把详情栏退回根页（`SplitDetail.popToRoot`）。以后往详情栏里再加一个栈，也照这两条做，并在 iPadOS 17 上验证：Bot 页点另一条会话；插件下级页开着时点「Bot」。
 
-## 「待办」Tab 与后台保活
+## 「活动」Tab 与后台保活
 
-「待办」列出 Agent 在这台手机上有哪些事要做，分两类。
+「活动」（以前叫「待办」，代码里仍是 `tab.todo`、`fp.todo`、`-dshOpen todo`）列出 Agent 在这台手机上有哪些事，分两类。页面是 `ActivityPage.swift`。
 
-- **要引擎在后台继续运行的**：后台任务（开发服务器这类，经引擎插件 `engine/plugins/ios-jobs` 一次读全部会话的）、开启的自动化、连着的聊天软件（Bot 设置 → 聊天软件，ds-bot 的 IM 桥在引擎里跑，App 被挂起就收不到消息），以及进行中的会话（含子智能体、Bot、群聊）。会话不逐条列出，会话列表和 Bot 页里本来就看得到，列了是重复；页面最上面那行只写「N 个会话进行中」。这一类就是后台保活的唯一依据（`app/DshIOS/Models/BackgroundWork.swift`）：有内容且「有后台任务时保持运行」开着时，`BackgroundKeeper` 在后台播放静音音频；清单空了 75 秒后停掉音频，让系统照常挂起 App。语音通话期间不放静音音频（通话自己的音频会话让 App 保持运行），通话结束后清单还有内容才恢复。
+- **要引擎在后台继续运行的**：后台任务（开发服务器这类，经引擎插件 `engine/plugins/ios-jobs` 一次读全部会话的）、开启的自动化、连着的聊天软件（Bot 设置 → 聊天软件，ds-bot 的 IM 桥在引擎里跑，App 被挂起就收不到消息），以及进行中的会话（含子智能体、Bot、群聊）。这一类就是后台保活的唯一依据（`app/DshIOS/Models/BackgroundWork.swift`）：有内容且「有后台任务时保持运行」开着时，`BackgroundKeeper` 在后台播放静音音频；清单空了 75 秒后停掉音频，让系统照常挂起 App。语音通话期间不放静音音频（通话自己的音频会话让 App 保持运行），通话结束后清单还有内容才恢复。
 - **不用 App 一直运行、列出来方便找的**：打开的浏览器（离开 App 网页暂停，回来接着用，点开是浏览器）、App 设的闹钟（AlarmKit，iOS 26 起；到点由系统响铃，但系统「时钟」App 里看不到它们，所以列在这里，可以左滑删除）。它们不进 `keepsAppAlive`，每节的脚注写明不需要 App 一直运行。
 
 - **只算必须本机引擎活着才能进行的事。** 远程控制的会话在电脑上跑，不算；回到 App 时刷新就行。
-- 后台任务和浏览器每行下面是一个写着所在会话、Bot 或群聊的胶囊，点了跳过去，免得用户忘了这件事是谁起的（`AppModel.place(of:)`、`place(ofBrowser:)`，子智能体的算到发起它的会话上，显示会话标题，不显示子智能体的任务描述）。
-- **长相跟探索页走**（用户嫌原来的黑底图标块、剪贴板 Tab 图标难看）：Tab 图标是自己画的 `fp.todo`（圆角方块加对勾，和会话、Bot 的图标同一个脚本 `scripts/draw-tab-symbols.swift` 生成，大小、圆度对齐它们），最上面的状态用探索页的画笔画（`ExploreGlyph` 的 `asleep` 月亮、`awake` 慢慢转的太阳、`paused` 带橙点的月亮），标题和其他 Tab 一样是小标题。命令用等宽字，浏览器带页面缩略图，闹钟照「时钟」App 排成大号时间。
-- 以后新增一种要在后台继续跑的东西，加进 `BackgroundWork.swift` 的清单和「待办」页的一节，不要在 `BackgroundKeeper` 里另开判断，否则页面上说的和实际保活对不上。
+- **页面按「多了也一屏看得完」排**（用户定的方案，别改回一项一行全列出）：最上面的状态卡说离开后会不会保持运行，进行中的会话和连着的聊天软件是卡里的胶囊（「N 个会话进行中」「微信 → 大肥鱼」），不单独成节：会话列表和 Bot 页里本来就看得到会话。下面按用户定的先后：闹钟、自动化、打开的浏览器、后台任务。闹钟、自动化、后台任务各只列最近的三项，多了是一行「全部 N 个…」：闹钟和后台任务点进本页自己的完整列表（超过 6 项出搜索框），自动化点进自动化任务页、默认筛「已开启」。浏览器是横着滑的一排缩略图卡片。闹钟按下次响的先后排（正在响的最前），自动化按下次运行，后台任务新的在上。
+- **后台任务放最后，而且运行满 5 秒才列出来**（`ShownJobs`）：Agent 跑的命令大多一两秒就完，一闪而过的行会让页面跳，用户也来不及看。列出来的任务结束时，这一行变灰写「已结束」，停约两秒再淡出，不会在手指底下突然消失。只是显示规则：保活照样按全部后台任务算。
+- 后台任务和浏览器下面是一个写着所在会话、Bot 或群聊的胶囊，点了跳过去，免得用户忘了这件事是谁起的（`AppModel.place(of:)`、`place(ofBrowser:)`，子智能体的算到发起它的会话上，显示会话标题，不显示子智能体的任务描述）。
+- **长相跟探索页走**（用户嫌原来的黑底图标块、剪贴板 Tab 图标难看）：Tab 图标是自己画的 `fp.todo`（圆角方块加对勾，和会话、Bot 的图标同一个脚本 `scripts/draw-tab-symbols.swift` 生成，大小、圆度对齐它们；改名「活动」后先不换），最上面的状态用探索页的画笔画（`ExploreGlyph` 的 `asleep` 月亮、`awake` 慢慢转的太阳、`paused` 带橙点的月亮），标题和其他 Tab 一样是小标题。命令用等宽字，浏览器带页面缩略图，闹钟照「时钟」App 排成大号时间。
+- 以后新增一种要在后台继续跑的东西，加进 `BackgroundWork.swift` 的清单和「活动」页的一节，不要在 `BackgroundKeeper` 里另开判断，否则页面上说的和实际保活对不上。新的一节也照「最近三项 + 全部 N 个」的做法，不要一项一行全铺开。
 - 以后加不需要保活的类别（比如「等你处理的」），照浏览器、闹钟的做法在页面上单独一节，不进 `keepsAppAlive`。
 - 连着聊天软件时，开关旁边写明它们要 App 保持运行才收得到消息，关开关前的确认里也点名提醒（`chatAppsNote`、`chatAppsOffWarning`）。
-- 后台挂起只能在真机上看准，模拟器不按真机的规矩挂起 App。Debug 版把保活的每一步写进文档目录的 `keepalive-diagnostics.log`（用 `devicectl device copy from --domain-type appDataContainer` 取），在后台时每 10 秒一行 `awake`，行间的长空档就是被挂起的时间。真机上不方便造真实任务时，用启动参数 `-dshKeepAliveProbe "<离开后几秒>,<持续几秒>"` 代替「待办」清单（`0,0` 表示一直没事），比如 `15,60` 专门验证「离开时没事、宽限期内来了事、在后台补开音频」这条路径。用 `devicectl device process launch … com.wsw.dsh-ios -- -dshKeepAliveProbe 15,60` 启动，App 的参数前要有 `--`；每次启动日志先记一行 `launched pid=… probe=…`，据此分清是哪一次启动。真机可能同时被别的会话装包测试，装包会结束正在测的 App，日志里突然断掉先看是不是这个。
+- 后台挂起只能在真机上看准，模拟器不按真机的规矩挂起 App。Debug 版把保活的每一步写进文档目录的 `keepalive-diagnostics.log`（用 `devicectl device copy from --domain-type appDataContainer` 取），在后台时每 10 秒一行 `awake`，行间的长空档就是被挂起的时间。真机上不方便造真实任务时，用启动参数 `-dshKeepAliveProbe "<离开后几秒>,<持续几秒>"` 代替「活动」清单（`0,0` 表示一直没事），比如 `15,60` 专门验证「离开时没事、宽限期内来了事、在后台补开音频」这条路径。用 `devicectl device process launch … com.wsw.dsh-ios -- -dshKeepAliveProbe 15,60` 启动，App 的参数前要有 `--`；每次启动日志先记一行 `launched pid=… probe=…`，据此分清是哪一次启动。真机可能同时被别的会话装包测试，装包会结束正在测的 App，日志里突然断掉先看是不是这个。
 
 ## 连接器对谁生效
 
