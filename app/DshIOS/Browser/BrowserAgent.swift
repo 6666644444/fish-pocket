@@ -36,6 +36,8 @@ import WebKit
         // 子智能体用发起它的那个会话的浏览器，Bot 自己的聊天不论到了哪一段都用这个 Bot 的（BrowserOwnership）。
         let place = await BrowserOwnership.resolve(session, in: app)
         let browser = BrowserOwnership.browser(place, origin: app.client.origin)
+        // 群里成员的隐藏会话：顺便认出是哪个成员的，群聊里按成员显示（GroupBrowsers）。不耽误这次操作。
+        Task { await GroupBrowsers.identify(place.conversation, in: app) }
         let named = args["tab"] as? String
 
         // 整个浏览器的事和标签页本身的操作：不碰网页，不用排队。

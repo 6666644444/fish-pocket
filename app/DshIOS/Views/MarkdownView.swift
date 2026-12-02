@@ -267,6 +267,8 @@ struct BrowserLinks: Equatable {
     let origin: URL
     /// The workbench shows that browser beside the conversation, so the page opens there.
     var beside = false
+    /// A group chat's links: its browser switches between the group's own and its members'.
+    var roomId: String?
 }
 
 extension EnvironmentValues {
@@ -302,7 +304,7 @@ struct LinkOpening: ViewModifier {
             // not full screen: a glance at a page, with the chat still showing behind it.
             .sheet(isPresented: Binding(get: { browser != nil }, set: { if !$0 { browser = nil } })) {
                 if let browser {
-                    FullScreenBrowser(model: browser) { self.browser = nil }
+                    FullScreenBrowser(model: browser, roomId: browserLinks?.roomId) { self.browser = nil }
                         .presentationDragIndicator(.visible)
                 }
             }
