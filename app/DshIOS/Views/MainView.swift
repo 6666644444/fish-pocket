@@ -57,8 +57,8 @@ struct MainView: View {
     /// The tab bar's badges, as `HomeBadgeCounter` counts them.
     @State private var badges = HomeBadges()
     /// Moves on whenever the person goes somewhere (another conversation, back to the list, another
-    /// tab, the Bot pages): a new conversation still being made then leaves them where they went
-    /// (the web's `beginNavigation`).
+    /// tab, the Bot pages) or asks for another new conversation (`beginNavigation`): a new
+    /// conversation still being made then leaves them where they went, or gives way to the newer one.
     @State private var navigationMark = 0
     @State private var onboarding: Onboarding?
     /// 「添加 API Key」 was chosen in the sign-in sheet: its key editor follows once that sheet is gone.
@@ -423,6 +423,7 @@ struct MainView: View {
             botOpen = false
             launchedUnderBot = false
             setDrawer(false)
+            let mark = beginNavigation()
             Task {
                 // The button turns into a spinner from the tap, the wait for the engine included.
                 app.sessionStarts += 1
@@ -433,7 +434,7 @@ struct MainView: View {
                 let target = request.workspaceId.flatMap { id in app.workspaces.first { $0.id == id } } ?? workspace
                 guard let target else { return }
                 workspaceId = target.id
-                await startConversation(in: target, agentPreset: request.agentPreset, draft: request.draft, prompt: request.prompt)
+                await startConversation(in: target, mark: mark, agentPreset: request.agentPreset, draft: request.draft, prompt: request.prompt)
             }
         }
         .onChange(of: app.credentialRequest?.token) { _, token in
@@ -1369,20 +1370,31 @@ struct MainView: View {
     /// `quietly`: one the app makes by itself (at launch), which a failure leaves unsaid.
     private func newConversation(in workspace: Workspace?, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false, quietly: Bool = false) {
         guard let workspace else { return }
+        // One the app makes by itself never takes the place of one the person asked for.
+        let mark = quietly ? navigationMark : beginNavigation()
         Task {
             app.sessionStarts += 1
             defer { app.sessionStarts -= 1 }
-            await startConversation(in: workspace, agentPreset: agentPreset, draft: draft, files: files, prompt: prompt, focus: focus, quietly: quietly)
+            await startConversation(in: workspace, mark: mark, agentPreset: agentPreset, draft: draft, files: files, prompt: prompt, focus: focus, quietly: quietly)
         }
     }
 
-    private func startConversation(in workspace: Workspace, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false, quietly: Bool = false) async {
-        // A second ask while one is out joins it (`createSession`): the same conversation shows.
-        let mark = navigationMark
+    /// The web's `beginNavigation`: a new conversation asked for from now on is the one to show,
+    /// and any still on its way gives way to it.
+    private func beginNavigation() -> Int {
+        navigationMark += 1
+        return navigationMark
+    }
+
+    /// `mark`: the navigation this conversation is for (`beginNavigation`).
+    private func startConversation(in workspace: Workspace, mark: Int, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false, quietly: Bool = false) async {
         do {
+            // A second ask for the same workspace and preset while one is out joins it
+            // (`createSession`): both get the same conversation, and the newer one shows it.
             let id = try await app.createSession(in: workspace, agentPreset: agentPreset)
-            // Gone somewhere else meanwhile: they stay there. The session is made all the same
-            // (blank, out of the list), and the next 新会话 there hands it back.
+            // Gone somewhere else meanwhile, or a newer new conversation asked for: that stands.
+            // The session is made all the same (blank, out of the list), and the next 新会话
+            // there hands it back.
             guard navigationMark == mark || selection == id else {
                 if let files { try? FileManager.default.removeItem(at: files.folder) }
                 return
@@ -1401,7 +1413,7 @@ struct MainView: View {
         }
         catch {
             if let files { try? FileManager.default.removeItem(at: files.folder) }
-            // Somewhere else by now: what they asked for is no longer what they are looking at.
+            // Somewhere else by now, or a newer one asked for: this one is no longer what they want.
             guard navigationMark == mark, !quietly else { return }
             app.showToast(String(localized: "新建会话失败：\(error.localizedDescription)"), tone: .warning, duration: 6)
         }

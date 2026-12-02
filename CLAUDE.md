@@ -19,7 +19,7 @@ App Store 上有两个 App：大陆版（`com.wsw.dsh-ios`，ICP 备案在它上
 - **改 target 的东西改模板**（源码目录、依赖、Info.plist、权限），两个版本一起变；只给一个版本的值，大陆版放工程级 `settings`，国际版放 `GlobalEdition`。`DshRoot`、`DshAec3` 两个版本共用一份。动了模板或工程级设置后，对比一下大陆版四个 target 改前改后的 `xcodebuild -showBuildSettings`，确认大陆版没被带着变。
 - 代码要知道自己是哪个 App Store App 时（更新检查、评价和分享用的 App Store 页面、分享海报的二维码），用 `Core/AppStoreApp.swift`：它从构建设置读 Bundle ID 和 App Store ID，不读运行时的 Bundle ID，侧载的包会被重签成别的 ID。不要在代码里再写死哪个版本的 ID。分享海报的二维码按它现场生成，不是图片素材。
 - **积分两个版本通用**：同一个 Fish Pocket 账号，余额、订阅是一份。App Store 的商品 ID 只属于一个 App，国际版的积分包和订阅用自己的商品 ID，后端按 `/v1/products` 请求头 `x-client-bundle`（签名的 Bundle ID）给它国际版的 ID，收到国际版的交易时换回大陆版的商品处理。商品 ID 对照表和开关写在后端的 API 说明里。以后加积分包或订阅档位，两个 App 在 App Store Connect 上都要建。
-- **发给 Fish Pocket 服务的每个请求都带 `x-client-bundle`**（签名的 Bundle ID，`FishPocketAPI.clientBundle`）：`FishPocketHTTP` 和语音中转的握手自动带上。后端靠它记下每个请求来自哪个 App，签发 runtime key 时也记下，引擎拿 key 发的请求（对话、生图）按 key 记的算。它只是标签，后端不按它改变任何行为。以后新加直连服务的请求，也要带上它。
+- **发给 Fish Pocket 服务的每个请求都带 `x-client-bundle`**（签名的 Bundle ID，`FishPocketAPI.clientBundle`）：`FishPocketHTTP` 和语音中转的握手自动带上；引擎的 `fish-pocket` 线路从环境变量 `FISH_POCKET_CLIENT_BUNDLE` 读到它，对话和读模型列表时带上。后端靠它记下每个请求来自哪个 App，签发 runtime key 时也记下，引擎拿 key 发的请求（对话、生图）按 key 记的算。除了记录，后端只按它决定一件事：给这个版本哪些对话模型（见「模型选择」）。以后新加直连服务的请求，也要带上它。
 
 ## 「新功能」弹窗：每次发版怎么更新内容
 
@@ -103,6 +103,16 @@ App Store 上有两个 App：大陆版（`com.wsw.dsh-ios`，ICP 备案在它上
 - **云端构建失败不影响本地**：`scripts/run-sim.sh`、`scripts/run-device.sh` 和 GitHub 上的编译检查走的是各自的流程。
 - **GitHub 的编译检查**在合进 `main` 或 `release` 的 PR 上跑，合进 `main` 后再跑一次；推到 `release` 不跑，因为推上去的都是检查过的提交。
 - **GitHub 的编译检查用 Xcode 27.2**（`.github/workflows/ios-build.yml`，运行器是 `xcode-27`），和本机、Xcode Cloud 是同一代。它停在旧版本时出过一次事：本机和 Xcode Cloud 都能编的代码，旧编译器报「无法在合理时间内完成类型检查」。本机升级 Xcode 后，把工作流里的版本一起改；README「快速开始」里写的最低 Xcode 版本也跟着它走，因为没有别的地方验证更老的版本。
+
+## 本地编译缓存
+
+Debug 构建共用一份编译缓存（`app/project.yml` 的 `configs: Debug`），放在 Xcode 自己的默认位置 `~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex`，上限 20G。新开的 worktree 第一次编译时，别的 checkout 编过的直接拿来用，不用把源码全部再编一遍。Release（Xcode Cloud 的归档）不开。GitHub 的编译检查编的是 Debug，缓存也开着，但每次都是新机器、不做映射，实测冷编译开不开缓存耗时差不多。
+
+- **跨 worktree 命中要靠路径映射。**缓存按编译命令算键，命令里带着 checkout 的绝对路径就对不上。`scripts/local-env.sh` 的 `local_build_cache` 用环境变量打开映射：`app/` 映射成 `/^src`，`native/`、`vendor/` 映射成 `/^native`、`/^vendor`（这两条写在 `project.yml`）。用环境变量而不用工程设置，是因为工程设置管不到 SwiftPM 包：包的模块文件里带着绝对路径，依赖它的主 App 就全部不命中。`run-sim.sh`、`run-device.sh`、`sync-strings.sh` 都会调它；**手写 `xcodebuild` 时先 `source scripts/local-env.sh; local_env_load "$PWD"`**（顺带加载 `.env.local`），不然只能命中这个 checkout 自己以前编过的。
+- 实测（冷编译 `DshIOS` 模拟器版）：不开缓存 348 CPU 秒、45 秒；另一个 worktree 编过之后是 56 CPU 秒、23 秒，同时在跑的编译进程从十几个降到 2 个。
+- **映射过的构建，调试信息里的源码路径是 `/^src/...` 这样的前缀。**用 lldb 调试时先 `command source app/lldb/lldbinit`，它把这几个前缀映射回当前 checkout，按文件和行号下断点、列源码才正常。从 Xcode 里点运行的构建没有这些环境变量，路径是真实的，Xcode 的断点照常用。
+- **编译参数里不要带 checkout 的绝对路径**，带了各 checkout 的键就不同。`-fmacro-prefix-map`（不让 `__FILE__` 带出家目录）因此只在 Release 加（`DSH_MACRO_PREFIX_MAP`），映射过的 Debug 构建里 `__FILE__` 是 `/^native/...`。新加的源码目录不在 `app/`、`native/`、`vendor/` 下时，在 `project.yml` 的两条 `*_OTHER_PREFIX_MAPPINGS` 里加映射，`app/lldb/source_map.py` 里加回去。
+- 查命中：给 `xcodebuild` 加 `COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES`，日志里每个编译任务后面是 `Cache hit` 或 `Cache miss`。缓存出了问题或要腾空间，直接删掉那个目录，下次编译重建。
 
 ## 引擎或插件升级后的回归
 
@@ -259,6 +269,7 @@ App 的链接前缀是 `fishpocket://`（`DSH_URL_SCHEME`）。早先用的 `dsh
 
 - **选模型和选推理档位是一步**：点有档位的模型，档位以胶囊排在这一行下面，点档位就一起选好并关掉；当前模型的档位默认展开。试过把档位做成顶栏旁边单独的胶囊、做成标题菜单里和「模型」并列的一行，用户都不要。Bot 也一样，不再单独有「思考强度」页。
 - **卡片朴素**：只有连接方式的名字和模型行，不放图标、按连接方式筛选的胶囊、「添加连接方式」入口。Fish Pocket 和别的卡片结构一样，没登录时卡里是一行普通黑字的「登录 Fish Pocket ›」，不加描边、大按钮、红字；唯一的强调色是选中它的模型时的对勾。
+- **Fish Pocket 的模型由服务端下发**（`engine/plugins/fish-pocket`）：引擎读服务的 `GET /v1/models`，每个模型自带名称、上下文、输出上限、能不能看图、思考档位和请求写法（`compat`，不写就是 DeepSeek 的写法）；没写上下文的条目（生图模型）不是对话模型，跳过。服务按 `x-client-bundle` 给两个版本各自的模型，加模型、换模型都不用发版。列表存在 `$DSH_IOS_DATA/fish-pocket-models.json`，下次启动先用它，从没读到过时用内置的 `deepseek-flash`；目录被读到时，上次读满一小时（读失败后五分钟）或者运行时密钥换了就重读，请求了不认识的模型先重读一次（一分钟最多一次）。读到新列表发 `llm/models-updated`，模型列表和 Bot 的模型页跟着刷新。
 - **默认模型**：在会话里换模型，引擎会顺手存成新会话的默认（`session/selectModel`，和网页版一样）。「模型设置」里另有「默认模型」一组（会话、Bot），不要做成任由输入的文本框（`agent-default-model` 的 schema 是三个字符串，网页版本身不生成这个表单，「全部设置」里也不列它）。
 
 ## Bot：只用 DS Bot 的后端
@@ -279,6 +290,7 @@ Fish Pocket 账号除了积分包，还卖自动续期订阅（`Models/FishPocke
 - **审核要求写在购买处**：订阅的名字、周期、价格写在每个档位和底部按钮上，按钮下面注明每月自动续费、可在 App Store 取消。订阅说明（自动续费、怎么取消）和「恢复购买 · 隐私政策 · 用户协议（EULA，用 Apple 的标准协议）」放在整页最底部（积分包、规则和账号卡片之后），完整显示，不要挪走或折叠。「恢复购买」在页底和账号卡片里各有一个。
 - **购买带 `appAccountToken`**（`/v1/me` 给的，按账号生成），服务端靠它认出还没兑换过的订阅属于谁。兑换和积分包走同一个接口，`Transaction.updates` 里的续期也照此兑换；服务端回 409 表示订阅属于别的账号，直接 finish，不再每次启动重试。
 - **已有订阅时不再列出订阅商品**，只显示当前档位、每月额度、下次续费或到期时间和「管理订阅」（系统的 `manageSubscriptionsSheet`），换档、取消都在 App Store 的页面里做。
+- **「积分能用来」里对话那一行跟着服务端的模型走**（`FishPocketUses`，数据是 `/v1/products` 的 `rates`，服务端按版本给）：一个模型写它的名字和 1 积分约多少 Token；几个模型时只写个数和前两个名字，突出能随时切换，不逐个列模型和换算。购买页要简洁，以后加模型也不要在这里展开。
 - **积分明细按类型显示**：`/v1/usage` 每天和月合计带 `breakdown`（对话、生图、语音识别、语音合成）时，多出「对话 · 语音 · 生图 积分」和张数、分钟、字数两行，只有对话的日子和老服务端照旧只显示 Token 那行。解析在 `Models/FishPocketBilling.swift`，`scripts/test-swift-units.sh` 会测。
 - **一键全部使用 Fish Pocket**（`Models/FishPocketEverywhere.swift`）：把新会话的默认模型（`agent-default-model`）、新 Bot 的默认模型（改回跟随会话）、语音输入、朗读和语音消息、语音通话的接入方式、生图一次改成 Fish Pocket。只改全局默认，会话和 Bot 自己选过的模型、声音不动；要用户点了、确认了才改，不在登录、购买后自动改，也不弹窗问。入口留在登录、购买会经过的页面上，登录后、还没全部切换时才出现：模型设置「Fish Pocket 账号」那一行下面；Fish Pocket 账号页余额下面（各处的登录最后都落在这一页）；积分用完时打开的购买页（`FishPocketPage(topUp:)`）在积分包下面，先买再切。以后新加能用 Fish Pocket 积分的功能，把它的全局默认也加进 `apply` 和 `applied`。
 - **本地试购买**：`app/StoreKit/FishPocket.storekit` 有积分包和 Go、Plus 两个占位订阅，Xcode 里选 `DshIOS StoreKit` scheme 运行就用它，不用沙盒账号。这样买到的交易不是 App Store 签的，服务端会拒（App 照常 finish），所以只用来看界面和流程；正式价格、商品以 App Store Connect 和服务端为准，占位价改了不用同步到这里。

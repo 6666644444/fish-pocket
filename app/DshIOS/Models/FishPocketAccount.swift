@@ -86,8 +86,9 @@ final class FishPocketAccount {
     private(set) var appAccountToken: UUID?
     /// Restoring purchases.
     private(set) var restoring = false
-    /// What one credit buys, as the server states it with the packs: tokens of input, and of output.
-    private(set) var tokensPerCredit: (input: Int, output: Int)?
+    /// The chat models this app is offered and what one credit buys of each, as the server states
+    /// them with the packs; empty until read.
+    private(set) var chatRates: [FishPocketChatRate] = []
     /// A purchase in progress (a pack or a subscription).
     private(set) var purchasing: String?
     /// The packs, about buying more: opened from a conversation's out-of-balance card.
@@ -404,11 +405,8 @@ final class FishPocketAccount {
             // App Store product ids belong to one app: the service answers with the ids this app sells
             // them under (Fish Pocket Global's are its own), by the bundle every call names (FishPocketAPI.clientBundle).
             let reply = try await http.send("GET", "v1/products")
-            // The first rate is the model this route offers.
-            if let rate = reply["rates"].array.first, let input = rate["inputTokensPerCredit"].int,
-               let output = rate["outputTokensPerCredit"].int, input > 0, output > 0 {
-                tokensPerCredit = (input, output)
-            }
+            let rates = FishPocketChatRate.all(in: reply)
+            if !rates.isEmpty { chatRates = rates }
             let offers = reply["products"].array.compactMap { item -> (String, Int)? in
                 guard let id = item["appleProductId"].string, let credits = item["credits"].int else { return nil }
                 return (id, credits)
