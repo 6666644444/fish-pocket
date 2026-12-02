@@ -6,6 +6,7 @@ final class DeskPetCreation {
     private struct Request {
         let id = UUID()
         var lastTurn: Int?
+        var pendingAdmissions: Set<String> = []
         var following = false
         var saving = false
     }
@@ -25,17 +26,21 @@ final class DeskPetCreation {
 
         // Each send has its own temporary hold. A refusal releases it even if the page closed
         // during the RPC, without releasing an active turn's hold or another send's hold.
+        requests[sessionId]?.pendingAdmissions.insert(requestId)
         _ = app.localSessions.acquire(sessionId) { session }
         defer { app.localSessions.release(sessionId) }
-        try await session.prompt(content: content, steer: steer, requestId: requestId)
-
-        // The stream can finish a fast turn before the RPC reply arrives. Keep following if
-        // a turn is still active or this send is still waiting for its durable message.
-        guard let current = requests[sessionId], current.id == request.id else { return }
-        if session.running || !session.queued.isEmpty || current.lastTurn == request.lastTurn ||
-            session.composer.pending.contains(where: { $0.id == requestId }) {
-            follow(session, in: app)
+        do {
+            try await session.prompt(content: content, steer: steer, requestId: requestId)
+        } catch {
+            if requests[sessionId]?.id == request.id {
+                requests[sessionId]?.pendingAdmissions.remove(requestId)
+                inspect(session, in: app)
+            }
+            throw error
         }
+
+        // The RPC and its durable inbox event can arrive in either order.
+        if requests[sessionId]?.id == request.id { inspect(session, in: app) }
     }
 
     private func follow(_ session: SessionModel, in app: AppModel) {
@@ -46,21 +51,46 @@ final class DeskPetCreation {
         _ = app.localSessions.acquire(sessionId) { session }
     }
 
+    func observeAdmissions(_ messages: [JSON], sessionId: String) {
+        guard requests[sessionId]?.pendingAdmissions.isEmpty == false else { return }
+        for message in messages {
+            let source = message["source"]
+            if let id = source["rpcId"].string ?? source["requestId"].string {
+                requests[sessionId]?.pendingAdmissions.remove(id)
+            }
+        }
+    }
+
+    func observeAdmissions(in events: [JSON], inbox: JSON, sessionId: String) {
+        guard requests[sessionId]?.pendingAdmissions.isEmpty == false else { return }
+        observeAdmissions(inbox["next-turn"].array + inbox["next-step"].array, sessionId: sessionId)
+        for event in events where requests[sessionId]?.pendingAdmissions.isEmpty == false {
+            if event["type"].string == "agent/inbox/spliced" {
+                observeAdmissions(event["data"]["inserted"].array, sessionId: sessionId)
+            } else if event["type"].string == "user/message" {
+                observeAdmissions([event["data"]], sessionId: sessionId)
+            }
+        }
+    }
+
     func inspect(_ session: SessionModel, in app: AppModel) {
-        if session.running || !session.queued.isEmpty { follow(session, in: app) }
         let sessionId = session.sessionId
-        guard var request = requests[sessionId], !request.saving else { return }
-        guard
-              let turn = session.turnInfo.filter({ $0.value.closedKind != nil }).keys.max(),
-              request.lastTurn.map({ turn > $0 }) ?? true else { return }
-        request.lastTurn = turn
-        guard session.turnInfo[turn]?.closedKind == "completed" else {
-            requests[sessionId] = request
-            stopFollowing(sessionId, in: app)
+        guard let request = requests[sessionId], !request.saving else { return }
+        let closed = session.turnInfo.filter { turn, info in
+            info.closedKind != nil && (request.lastTurn.map { turn > $0 } ?? true)
+        }
+        guard let turn = closed.filter({ $0.value.closedKind == "completed" }).keys.min() else {
+            if let last = closed.keys.max() { requests[sessionId]?.lastTurn = last }
+            if session.hasDeskPetCreationWork || !request.pendingAdmissions.isEmpty {
+                follow(session, in: app)
+            } else {
+                stopFollowing(sessionId, in: app)
+            }
             return
         }
-        request.saving = true
-        requests[sessionId] = request
+        follow(session, in: app)
+        requests[sessionId]?.lastTurn = turn
+        requests[sessionId]?.saving = true
         let blocks = session.items.flatMap { item -> [AssistantBlock] in
             guard case .assistant(let number, let blocks, _, _) = item, number == turn else { return [] }
             return blocks
@@ -68,8 +98,9 @@ final class DeskPetCreation {
         Task { [weak app] in
             guard let app else { return }
             let saved = await collect(blocks, from: session, id: request.id)
-            stopFollowing(sessionId, in: app)
+            guard requests[sessionId]?.id == request.id else { return }
             if saved, let pet = DeskPetLibrary.shared.pets.first(where: { $0.id == request.id }) {
+                stopFollowing(sessionId, in: app)
                 requests[sessionId] = nil
                 app.showToast(String(localized: "宠物已加入桌宠外观"), tone: .success, actions: [
                     .init(label: String(localized: "预览宠物")) { DeskPetLibrary.shared.preview = pet },

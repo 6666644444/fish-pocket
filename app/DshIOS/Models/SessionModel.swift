@@ -19,6 +19,13 @@ final class SessionModel {
     private(set) var deskPetCompletion: Int?
     private(set) var deskPetLiveAfter = -1
     @ObservationIgnored private var seenDeskPetCompletion = -1
+    // Seed from the follow snapshot and fold splices in stream order. The queue shown in
+    // the composer comes from a separate projection read and can lag a turn boundary.
+    @ObservationIgnored private var creationInboxCounts = ["next-turn": 0, "next-step": 0]
+
+    var hasDeskPetCreationWork: Bool {
+        running || creationInboxCounts.values.contains(where: { $0 > 0 })
+    }
 
     func consumeDeskPetCompletion(_ seq: Int) -> Bool {
         guard seq > seenDeskPetCompletion else { return false }
@@ -175,12 +182,17 @@ final class SessionModel {
             cursor = frame["cursor"].int ?? -1
             deskPetLiveAfter = cursor
             clearDeskPetCompletion()
-            applyProjections(frame["projections"]["values"])
+            let projections = frame["projections"]["values"]
+            let inbox = projections["inbox"]
+            creationInboxCounts = ["next-turn": inbox["next-turn"].array.count,
+                                   "next-step": inbox["next-step"].array.count]
+            applyProjections(projections)
             resetLive()
             snapshotThrough = timeline.items.reduce(0) { last, item in if case .user(let seq, _, _, _) = item { max(last, seq) } else { last } }
             publishTimeline()
             loaded = true
             error = nil
+            app.deskPetCreation.observeAdmissions(in: events, inbox: inbox, sessionId: sessionId)
             app.deskPetCreation.inspect(self, in: app)
         case "event":
             let event = frame["event"]
@@ -190,8 +202,18 @@ final class SessionModel {
             events.append(event)
             if timeline.apply(event) { publishTimeline() } else { publishTimelineState() }
             switch event["type"].string {
-            case "turn/start", "agent/inbox/spliced":
+            case "agent/inbox/spliced":
+                let splice = event["data"]
+                if let lane = splice["target"].string, let previous = creationInboxCounts[lane] {
+                    creationInboxCounts[lane] = max(0, previous - (splice["removedCount"].int ?? 0)) + splice["inserted"].array.count
+                }
+                app.deskPetCreation.observeAdmissions(splice["inserted"].array, sessionId: sessionId)
+                fallthrough
+            case "turn/start":
                 clearDeskPetCompletion()
+                app.deskPetCreation.inspect(self, in: app)
+            case "user/message":
+                app.deskPetCreation.observeAdmissions([event["data"]], sessionId: sessionId)
                 app.deskPetCreation.inspect(self, in: app)
             case "turn/end":
                 if turnInfo != timeline.turnInfo { turnInfo = timeline.turnInfo }
