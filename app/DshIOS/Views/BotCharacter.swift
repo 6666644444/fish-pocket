@@ -369,7 +369,7 @@ struct BotMark: View {
 
     var body: some View {
         let moving = !reduceMotion && (lively || act != nil || (mood != .idle && mood != .alert))
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moving)) { timeline in
+        TimelineView(.animation(paused: !moving)) { timeline in
             drawing(pose(at: timeline.date))
         }
         // Room for a hop or a lean beyond the mark's own box.
@@ -488,7 +488,7 @@ struct BotPictureMotion: ViewModifier {
 
     func body(content: Content) -> some View {
         let busy = mood != .idle && mood != .alert
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || !(busy || hopsFrom != nil))) { timeline in
+        TimelineView(.animation(paused: reduceMotion || !(busy || hopsFrom != nil))) { timeline in
             let stance = pose(at: timeline.date, busy: busy)
             content
                 .scaleEffect(x: stance.stretchX, y: stance.stretchY, anchor: .bottom)

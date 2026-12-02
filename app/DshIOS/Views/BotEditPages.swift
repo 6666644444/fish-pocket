@@ -139,9 +139,9 @@ struct BotAppearanceSheet: View {
                     }
                     Section {
                         PhotosPicker(selection: $photo, matching: .images) { Label("选一张照片", systemImage: "photo") }
-                        if bot.avatarImage != nil || (team.isMain(bot) && !team.usesAppMark(bot)) {
-                            Button(team.isMain(bot) && bot.id == team.mainBotId ? "恢复默认形象" : "移除照片", role: .destructive) {
-                                save(bot, avatar: team.isMain(bot) && bot.id == team.mainBotId ? ["shape": "whale"] : .null)
+                        if bot.avatarImage != nil {
+                            Button("移除照片", role: .destructive) {
+                                save(bot, avatar: .null)
                             }
                         }
                     }
@@ -167,15 +167,6 @@ struct BotAppearanceSheet: View {
                         }
                         .groupedRow()
                     }
-                    Section {
-                        BotLookPicker(shape: Binding(get: {
-                            // A photo, or the main Bot's mascot, is none of these looks.
-                            bot.avatarImage != nil || team.usesAppMark(bot) ? nil : team.character(of: bot).id
-                        }, set: { shape in
-                            if let shape { save(bot, avatar: ["shape": .string(shape)]) }
-                        }), color: Binding(get: { bot.colorKey }, set: { key in if let key { colour(bot, key) } }))
-                    } header: { Text("内置形象") } footer: { Text("选一个形状，再配一个颜色。") }
-                    .groupedRow()
                 }
                 .groupedList()
                 .disabled(saving)
@@ -209,12 +200,6 @@ struct BotAppearanceSheet: View {
     private func remove(_ item: JSON) async {
         _ = try? await app.botTeam.call("avatar-delete", ["id": item["id"]])
         await loadLibrary()
-    }
-
-    private func colour(_ bot: BotInfo, _ key: String) {
-        guard key != bot.colorKey else { return }
-        Haptics.select()
-        Task { await app.botTeam.update(bot, ["color": .string(key)]) }
     }
 
     private func save(_ bot: BotInfo, avatar: JSON) {

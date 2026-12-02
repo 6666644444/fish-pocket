@@ -390,16 +390,14 @@ final class BotModel {
         Set(team["exchangeTurns"][bot.sessionId].array.compactMap(\.int))
     }
 
-    /// The main Bot keeps the app's mascot while it has the plugin's default look (the whale).
+    /// Built-in mascots are disabled: Bots show only user photos or initial monograms.
     func usesAppMark(_ bot: BotInfo) -> Bool {
-        let shape = bot.json["avatar"]["shape"].string
-        return bot.id == mainBotId && (shape == nil || shape == "whale") && bot.json["avatar"]["image"].isNull
+        false
     }
 
-    /// The Bot shows a picture (a photo the user gave it, or the app's own 大肥鱼), not one of the
-    /// drawn characters.
+    /// The Bot shows a user-uploaded photo.
     func showsPicture(_ bot: BotInfo) -> Bool {
-        usesAppMark(bot) || bot.avatarImage.flatMap(BotPicture.image) != nil
+        bot.avatarImage.flatMap(BotPicture.image) != nil
     }
 
     /// The card a Bot is waiting on, in its own chat: `{id, question, detail?, options:[{label, description?}], multiSelect}`.
@@ -408,10 +406,9 @@ final class BotModel {
     /// A form the Bot sent that waits for an answer (`show_view`): `{id, title, view}`.
     func pendingView(of bot: BotInfo) -> JSON? { team["views"][bot.sessionId].nonNull }
 
-    /// The user's messages in the Bot's chat take the colour the Bot was given; with none, the plain bubble.
+    /// Keep default chat bubble colours across Bot chats.
     func bubbleTint(of bot: BotInfo) -> BubbleTint? {
-        guard let fill = BotInk.color(bot.colorKey), let text = BotInk.textOn(bot.colorKey) else { return nil }
-        return BubbleTint(fill: fill, text: text)
+        nil
     }
 
     /// The Bot's display colour: one of the plugin's colour names, or a hex; with neither, one its id picks.

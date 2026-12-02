@@ -7,11 +7,11 @@ struct ChatMoodSettings: View {
     @AppStorage("dsh.chat.mood.ornamentCompact") private var ornamentCompact = false
     @AppStorage("dsh.chat.mood.ornamentX") private var ornamentX = 0.0
     @AppStorage("dsh.chat.mood.ornamentY") private var ornamentY = 0.0
+    @AppStorage("dsh.chat.mood.selectedSlot") private var selected = ""
     @State private var draft = ChatPluginSettingsDraft()
     @State private var sessions: [JSON] = []
     @State private var workspaces: [JSON] = []
     @State private var providers: [JSON] = []
-    @State private var selected = ""
     @State private var preview: JSON?
     @State private var confirmingReset = false
     @State private var followedBots: [String: String] = [:]

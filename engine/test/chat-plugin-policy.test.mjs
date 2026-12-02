@@ -8,8 +8,12 @@ import SkillRegistry from '@deepseek-ai/dsh-skill';
 import { chatPluginPreferences, installChatPluginPolicies, setChatPluginPreference, setTonePreference, tonePreference } from '../plugins/learning/chat-plugin-policy.mjs';
 import { indexTeam } from '../plugins/learning/dsbot.mjs';
 import { LearningStore } from '../plugins/learning/store.mjs';
+import { currentTurnUserText } from '../runtime/chat-plugin-support.mjs';
+import { patchInstalledModule } from '../runtime/package-compatibility.mjs';
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
-async function setup(t) {
+async function setup(t, promptConfig) {
   const store = new LearningStore(':memory:');
   const indexed = indexTeam({
     bots: {
@@ -20,7 +24,7 @@ async function setup(t) {
   });
   const team = { ownerOf: (sessionId) => indexed.sessions.get(sessionId), room: (id) => indexed.rooms.get(id) };
   const ctx = new Context();
-  const fibers = [ctx.plugin(SystemPrompt), ctx.plugin(Tools), ctx.plugin(SkillRegistry), ctx.plugin(Native)];
+  const fibers = [ctx.plugin(SystemPrompt, promptConfig), ctx.plugin(Tools), ctx.plugin(SkillRegistry), ctx.plugin(Native)];
   await new Promise(setImmediate);
   const policy = ctx.plugin({
     name: 'test-chat-plugin-policy', inject: ['tools'],
@@ -214,4 +218,87 @@ test('native settings default to stock tone and prefetch on, can turn both off, 
   assert.equal(learning.assembled.sections.find(({ name }) => name === 'fish-tone:voice'), undefined);
   assert.equal(learning.assembled.contexts.length, 0);
   assert.equal(moodPending, true, 'learning mode pauses mood before it consumes its one-shot state');
+});
+
+test('claimed turn messages feed MemeWiki prefetch before session log append and clear across turns', async (t) => {
+  const { ctx, agent } = await setup(t);
+  const owner = agent('bird-now');
+  ctx.emit('agent/inbox/claimed', {
+    agent: owner,
+    turn: 1,
+    message: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '蓝色大肥鱼是什么梗' }] },
+  });
+  assert.equal(currentTurnUserText('bird-now'), '蓝色大肥鱼是什么梗');
+
+  // A new turn opened by a schedule reminder clears stale text from turn 1.
+  ctx.emit('agent/inbox/claimed', {
+    agent: owner,
+    turn: 2,
+    message: { role: 'user', source: { kind: 'schedule' }, content: [{ type: 'text', text: '[SCHEDULE]' }] },
+  });
+  assert.equal(currentTurnUserText('bird-now'), '');
+
+  // Group relay extracts the user's line in the current round.
+  ctx.emit('agent/inbox/claimed', {
+    agent: owner,
+    turn: 3,
+    message: {
+      role: 'user',
+      source: { kind: 'bot', form: 'relay', role: 'room' },
+      content: [{ type: 'text', text: '[Group chat]\n\nThis round so far (oldest first):\nUser: 蓝色大肥鱼' }],
+    },
+  });
+  assert.equal(currentTurnUserText('bird-now'), '蓝色大肥鱼');
+
+  ctx.emit('agent/turn-stopping', { agent: owner });
+  assert.equal(currentTurnUserText('bird-now'), '');
+});
+
+test('DS Bot office tone is stripped from bot-identity while preserving collaboration protocols', async (t) => {
+  const { ctx, agent, admit } = await setup(t, { personaPrefix: 'You are a coding agent powered by the {{model}} model.' });
+  ctx.systemPrompt.section({
+    name: 'bot-identity',
+    order: 640,
+    interpolate: false,
+    text: [
+      '# Your identity',
+      "You are 小爱, a Bot on the user's team in DS Bot.",
+      '## You are the Main Bot (Chief of Staff)',
+      "- You run the user's Bot team: you decide who does what, create new Bots, and report back.",
+      '- Chat like a teammate texting: short sentences, often two or three short messages instead of one long one, no headings. When the user asks for a deliverable, write it out in full.',
+      '- Call list_bots whenever you need to know who exists.',
+    ].join('\n'),
+  });
+  const owner = agent('bird-now');
+  const toolSet = await admit(owner);
+  try {
+    const assembled = await ctx.systemPrompt.assemble({ agent: owner, scope: owner, toolSet });
+    const prefix = assembled.sections.find(({ name }) => name === 'deployment:persona-prefix')?.text;
+    const identity = assembled.sections.find(({ name }) => name === 'bot-identity')?.text;
+    assert.equal(prefix, 'You are a personal AI assistant powered by the {{model}} model.');
+    assert.doesNotMatch(identity, /Chief of Staff/);
+    assert.doesNotMatch(identity, /Chat like a teammate texting/);
+    assert.match(identity, /## You are the Main Bot\n/);
+    assert.match(identity, /Call list_bots whenever you need to know who exists\./);
+    assert.match(identity, /When the user asks for a deliverable, write it out in full\./);
+  } finally {
+    toolSet.dispose();
+  }
+});
+
+test('bundled chat plugin compatibility patches apply cleanly to feiyu-mood and memewiki', () => {
+  const root = new URL('../../app/build/nodejs-project/chat-plugins/', import.meta.url);
+  const moodFile = new URL('dsh-feiyu-mood/lib/index.js', root);
+  const memeFile = new URL('dsh-memewiki/lib/index.js', root);
+  if (!fs.existsSync(moodFile) || !fs.existsSync(memeFile)) return;
+  const moodPatched = patchInstalledModule(
+    pathToFileURL('/tmp/node_modules/dsh-feiyu-mood/lib/index.js').href,
+    { format: 'module', source: fs.readFileSync(moodFile) },
+  );
+  assert.match(moodPatched.source, /'skill-catalog', 'model-selection'/);
+  const memePatched = patchInstalledModule(
+    pathToFileURL('/tmp/node_modules/dsh-memewiki/lib/index.js').href,
+    { format: 'module', source: fs.readFileSync(memeFile) },
+  );
+  assert.match(memePatched.source, /currentTurnUserText\(session\?\.id\)/);
 });

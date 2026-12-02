@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /// Where the Bot pages go: the list, a Bot's own chat, a group chat. `Codable` for the one place
@@ -7,10 +8,7 @@ enum BotRoute: Hashable, Codable {
     case room(String)
 }
 
-/// A Bot's mark: the app's own mascot for the main Bot while it keeps the plugin's default
-/// look, else its photo, else its character in its colour. `live` marks move for what the
-/// Bot is doing, and the large ones blink and fidget at rest; the rest stay still, so a long
-/// page does not run dozens of animations.
+/// A Bot's mark: its uploaded photo, else a clean default circle with the first character of its name.
 struct BotAvatar: View {
     @Environment(AppModel.self) private var app
     let bot: BotInfo?
@@ -27,19 +25,17 @@ struct BotAvatar: View {
         let team = app.botTeam
         let mood = mood ?? (live ? bot.map { team.mood($0.id) } : nil) ?? .idle
         Group {
-            if let bot, team.usesAppMark(bot) {
-                picture(Image("LaunchMark"), mood: mood)
-            } else if let data = bot?.avatarImage, let image = BotPicture.image(data) {
+            if let data = bot?.avatarImage, let image = BotPicture.image(data) {
                 picture(Image(uiImage: image), mood: mood)
-            } else if let bot {
-                BotMark(character: team.character(of: bot), color: team.color(of: bot), size: size, mood: mood,
-                        lively: live && size >= 64, seed: bot.id, outline: outline)
             } else {
-                Text(String((name ?? "?").prefix(1)))
+                let raw = (bot?.name ?? name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let initial = raw.isEmpty ? "?" : String(raw.prefix(1))
+                Text(initial)
                     .font(.system(size: size * 0.42, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: size, height: size)
                     .background(Palette.secondary, in: Circle())
+                    .overlay { if let outline { Circle().stroke(outline, lineWidth: 2) } }
             }
         }
         .accessibilityHidden(true)
@@ -802,12 +798,17 @@ struct BotCreateSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var role = ""
-    @State private var shape: String? = BotCharacter.friendly.randomElement()
-    @State private var color: String?
+    @State private var photo: PhotosPickerItem?
+    @State private var avatarURL: String?
     @State private var model = ""
     @State private var instructions = ""
     @State private var brief = ""
     @State private var saving = false
+
+    private var previewInitial: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "B" : String(trimmed.prefix(1))
+    }
 
     var body: some View {
         let team = app.botTeam
@@ -815,15 +816,33 @@ struct BotCreateSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    BotLookPreview(shape: shape, color: color, mood: saving ? .working : .idle)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets())
+                    HStack {
+                        Spacer()
+                        if let avatarURL, let image = BotPicture.image(avatarURL) {
+                            Image(uiImage: image).resizable().scaledToFill()
+                                .frame(width: 84, height: 84).clipShape(Circle())
+                        } else {
+                            Text(previewInitial)
+                                .font(.system(size: 35, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 84, height: 84)
+                                .background(Palette.secondary, in: Circle())
+                        }
+                        Spacer()
+                    }
+                    .padding(.vertical, 8)
+                    .listRowBackground(Color.clear)
+                }
+                Section {
+                    PhotosPicker(selection: $photo, matching: .images) { Label("选一张照片（可不选）", systemImage: "photo") }
+                    if avatarURL != nil {
+                        Button("移除照片", role: .destructive) { avatarURL = nil }
+                    }
                 }
                 Section {
                     TextField("名字，比如：研究员", text: $name)
                     TextField("负责什么，比如：查资料、给出处", text: $role)
                 }
-                Section("形象") { BotLookPicker(shape: $shape, color: $color) }
                 Section {
                     Picker("模型", selection: $model) {
                         Text(fallback.flatMap(team.modelName).map { String(localized: "默认（\($0)）") } ?? String(localized: "稍后再选")).tag("")
@@ -845,15 +864,24 @@ struct BotCreateSheet: View {
             .navigationTitle("新建 Bot")
             .navigationBarTitleDisplayMode(.inline)
             .saveToolbar(canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty, saving: saving, cancel: { dismiss() }) { create() }
-            .onAppear { if color == nil { color = team.colorKeys.filter { !["charcoal", "graphite", "black", "gray", "brown"].contains($0) }.randomElement() } }
+            .onChange(of: photo) { _, item in
+                guard let item else { return }
+                Task {
+                    defer { photo = nil }
+                    guard let data = try? await item.loadTransferable(type: Data.self), let url = BotPicture.dataURL(from: data) else {
+                        app.showToast(String(localized: "这张照片读不出来"), tone: .warning)
+                        return
+                    }
+                    avatarURL = url
+                }
+            }
         }
     }
 
     private func create() {
         let team = app.botTeam
         var payload: [String: JSON] = ["name": .string(name.trimmingCharacters(in: .whitespaces)), "role": .string(role.trimmingCharacters(in: .whitespaces))]
-        if let color { payload["color"] = .string(color) }
-        if let shape { payload["avatar"] = ["shape": .string(shape)] }
+        if let avatarURL { payload["avatar"] = ["image": .string(avatarURL)] }
         if !model.isEmpty { payload["model"] = .string(model) }
         let rules = instructions.trimmingCharacters(in: .whitespacesAndNewlines), first = brief.trimmingCharacters(in: .whitespacesAndNewlines)
         if !rules.isEmpty { payload["instructions"] = .string(rules) }
@@ -861,6 +889,9 @@ struct BotCreateSheet: View {
         saving = true
         Task {
             do {
+                if let avatarURL {
+                    _ = try? await team.call("avatar-import", ["items": [["name": "photo", "image": .string(avatarURL)]]])
+                }
                 let bot = try await team.call("create-bot", .object(payload))
                 await team.refreshState()
                 dismiss()

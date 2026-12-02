@@ -46,6 +46,7 @@ function patchMood(source) {
     'if (record && Math.abs(s.mood - s.lastNotedMood) >= 3) noteDecay(s, base)');
   source = replace(source, "'system', 'time-sampled'])", [
     "'system', 'time-sampled', 'learning-context',",
+    "  'skill-catalog', 'model-selection', 'tool-registry', 'working-directory', 'repeat-tool-reminder', 'user-approval',",
     "  'ds-bot-time-context', 'ds-bot-memory-recall', 'ds-bot-memory-update', 'ds-bot-group-memory',",
     '])',
   ].join('\n'));
@@ -179,7 +180,16 @@ function patchFlavor(source) {
 }
 
 function patchMemeWiki(source) {
-  source = 'import { roomUserText } from ' + support + ';\n' + source;
+  source = 'import { currentTurnUserText, roomUserText } from ' + support + ';\n' + source;
+  source = replace(source, [
+    '  try {',
+    "    if (!session || typeof session.snapshotEvents !== 'function') return ''",
+  ].join('\n'), [
+    '  try {',
+    '    const claimed = currentTurnUserText(session?.id)',
+    '    if (claimed) return claimed',
+    "    if (!session || typeof session.snapshotEvents !== 'function') return ''",
+  ].join('\n'));
   source = replace(source, [
     "      if (kind !== 'user/message') continue",
     '      const payload = e.payload !== undefined ? e.payload : e.data',

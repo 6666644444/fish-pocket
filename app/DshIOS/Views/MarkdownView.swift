@@ -20,9 +20,11 @@ struct MarkdownView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let blocks = cached ? MarkdownCache.blocks(text) : MarkdownBlock.parse(text)
+        let lastIndex = blocks.count - 1
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array((cached ? MarkdownCache.blocks(text) : MarkdownBlock.parse(text)).enumerated()), id: \.offset) { _, block in
-                view(for: block)
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                view(for: block, useCache: cached || index < lastIndex)
             }
         }
         .font(.body)
@@ -33,17 +35,17 @@ struct MarkdownView: View {
     }
 
     @ViewBuilder
-    private func view(for block: MarkdownBlock) -> some View {
+    private func view(for block: MarkdownBlock, useCache: Bool) -> some View {
         switch block {
         case .heading(let level, let text):
-            inline(text, level == 1 ? .title2 : level == 2 ? .title3 : .headline)
+            inline(text, level == 1 ? .title2 : level == 2 ? .title3 : .headline, useCache: useCache)
                 .font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
                 .padding(.top, 4)
         case .paragraph(let text):
             if let linked = MiniAppCard.linkedApp(text) {
                 MiniAppCard(id: linked.id, title: linked.title)
             } else {
-                inline(text)
+                inline(text, useCache: useCache)
             }
         case .list(let items, let ordered):
             VStack(alignment: .leading, spacing: 4) {
@@ -52,7 +54,7 @@ struct MarkdownView: View {
                         Text(item.checked.map { $0 ? "☑︎" : "☐" } ?? (ordered ? "\(item.number ?? index + 1)." : "•"))
                             .foregroundStyle(Palette.secondary)
                             .monospacedDigit()
-                        inline(item.text)
+                        inline(item.text, useCache: useCache || index < items.count - 1)
                     }
                     .padding(.leading, CGFloat(item.indent) * 14)
                 }
@@ -60,7 +62,7 @@ struct MarkdownView: View {
         case .quote(let text):
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 1.5).fill(Palette.stroke).frame(width: 3)
-                inline(text).foregroundStyle(Palette.secondary)
+                inline(text, useCache: useCache).foregroundStyle(Palette.secondary)
             }
         case .code(let language, let code):
             if language == "schemaJson", let node = GenUIView.parse(code) {
@@ -74,7 +76,7 @@ struct MarkdownView: View {
                     ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                inline(cell, .callout).font(index == 0 ? .callout.bold() : .callout)
+                                inline(cell, .callout, useCache: useCache || index < rows.count - 1).font(index == 0 ? .callout.bold() : .callout)
                             }
                         }
                         if index == 0 { Divider() }
@@ -92,8 +94,8 @@ struct MarkdownView: View {
         }
     }
 
-    private func inline(_ text: String, _ style: UIFont.TextStyle = .body) -> some View {
-        var string = cached ? MarkdownCache.inline(text) : MarkdownCache.render(text)
+    private func inline(_ text: String, _ style: UIFont.TextStyle = .body, useCache: Bool) -> some View {
+        var string = useCache ? MarkdownCache.inline(text) : MarkdownCache.render(text)
         if linksFiles && !fileMentions.isEmpty { string = Self.linkMentions(string, fileMentions) }
         if linkScope?.isRemote == true { string = Self.linkRemotePaths(string) }
         // Links are blue, as in every chat app; the app's own tint is the text's ink.

@@ -1,15 +1,43 @@
 import { learningOwner } from './dsbot.mjs';
 import { LearningError } from './store.mjs';
-import { registerMoodLearningGate } from '../../runtime/chat-plugin-support.mjs';
+import { clearClaimedTurnMessage, recordClaimedTurnMessage, registerMoodLearningGate } from '../../runtime/chat-plugin-support.mjs';
 
 const TONE_TOOLS = new Set(['fish_tone', 'fish_grammar', 'fish_judge', 'fish_flavor', 'fish_meme']);
 const TONE_SKILL = 'fish-sense';
 const TONE_VOICE = 'fish-tone:voice';
 const TONE_FLAVOR = 'fish-tone:flavor';
+const BOT_IDENTITY = 'bot-identity';
+const PERSONA_PREFIX = 'deployment:persona-prefix';
 const MEME_LOOKUP = 'search_meme_wiki';
 const MEME_FEEDBACK = 'feedback_meme_wiki';
 const OPTIONS = ['memePrefetch', 'toneOriginal'];
 const OPTION_DEFAULTS = { memePrefetch: true, toneOriginal: true };
+
+function stripBotOfficeTone(text) {
+  if (typeof text !== 'string' || !text) return text;
+  return text
+    .replace(/^## You are the Main Bot \(Chief of Staff\)$/m, '## You are the Main Bot')
+    .replace(
+      "You run the user's Bot team: you decide who does what, create new Bots, and report back.",
+      "You can coordinate the user's Bot team when needed: decide who handles a task, create new Bots, and share outcomes.",
+    )
+    .replace(
+      'Chat like a teammate texting: short sentences, often two or three short messages instead of one long one, no headings.',
+      'In ordinary chat, speak naturally in your own character and follow any active tone, flavor, or mood plugins rather than an office colleague or status-report style.',
+    )
+    .replace(
+      "a Bot on the user's team in DS Bot.",
+      "the user's personal AI Bot.",
+    );
+}
+
+function softenBotPersonaPrefix(text) {
+  if (typeof text !== 'string' || !text) return text;
+  return text.replace(
+    'You are a coding agent powered by',
+    'You are a personal AI assistant powered by',
+  );
+}
 
 const TONE_PROMPT = [
   'Use the bot’s established voice and the user’s language. Make ordinary chat natural and conversational.',
@@ -99,19 +127,36 @@ export function installChatPluginPolicies(ctx, open, team) {
       && option('memePrefetch') && !learning(session.id));
   };
 
+  ctx.on('agent/inbox/claimed', ({ agent, message, turn } = {}) => {
+    recordClaimedTurnMessage(agent?.session?.id ?? agent?.id, message, turn);
+  });
+  ctx.on('agent/turn-stopping', ({ agent } = {}) => {
+    clearClaimedTurnMessage(agent?.session?.id ?? agent?.id);
+  });
+  ctx.on('agent/disposed', ({ agent } = {}) => {
+    clearClaimedTurnMessage(agent?.session?.id ?? agent?.id);
+  });
+
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const accepted = await next();
     const agent = context.agent;
     const voice = accepted.sections.some((section) => section.name === TONE_VOICE);
     const flavor = accepted.sections.some((section) => section.name === TONE_FLAVOR);
+    const botIdentity = accepted.sections.some((section) => section.name === BOT_IDENTITY);
     const moodContext = accepted.contexts.some((entry) => entry.name === 'feiyu-mood');
     const prefetch = accepted.contexts.some((entry) => entry.name === 'memewiki:prefetch');
     const meme = ctx.tools.get(MEME_LOOKUP, agent, context.toolSet);
-    if (!voice && !flavor && !moodContext && !prefetch && !meme) return accepted;
+    if (!voice && !flavor && !botIdentity && !moodContext && !prefetch && !meme) return accepted;
     const allowTone = (voice || flavor) && tone(agent);
     const inLearning = learning(agent?.session?.id);
     const toneSections = [];
     const sections = accepted.sections.flatMap((section) => {
+      if (section.name === BOT_IDENTITY) {
+        return [{ ...section, text: stripBotOfficeTone(section.text) }];
+      }
+      if (botIdentity && section.name === PERSONA_PREFIX) {
+        return [{ ...section, text: softenBotPersonaPrefix(section.text) }];
+      }
       if (section.name !== TONE_VOICE && section.name !== TONE_FLAVOR) return [section];
       if (!allowTone) return [];
       if (section.name === TONE_FLAVOR || option('toneOriginal')) {

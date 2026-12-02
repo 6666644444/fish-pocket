@@ -219,9 +219,11 @@ struct ConversationView: View {
             .scrollBounceBehavior(.always)
             // A moment later, not at once: the keyboard going moves the rows, and a link under the
             // finger would lose the tap; it opens first, and the keyboard goes after.
+            // Only active while the keyboard is up so normal taps never pay extra gesture overhead.
             .simultaneousGesture(TapGesture().onEnded {
+                guard keyboardUp else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { dismissKeyboard() }
-            })
+            }, including: keyboardUp ? .all : .subviews)
             // The bottom anchor only holds for the first layout; follow the user's own message and the start of a turn.
             .background {
                 TimelineFollow(model: model) {
@@ -795,25 +797,24 @@ struct BottomFollow: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content.onScrollGeometryChange(for: Metrics.self) { geometry in
-                // `containerSize` already leaves the insets out; the visible rect runs under them.
-                Metrics(
-                    contentHeight: geometry.contentSize.height,
-                    distance: geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY,
-                    offset: geometry.contentOffset.y
+                // Compare only coarse layout state and the bottom threshold so ordinary
+                // scrolling does not fire main-thread SwiftUI actions on every pixel.
+                let distance = geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY
+                return Metrics(
+                    contentHeight: Int(geometry.contentSize.height.rounded()),
+                    viewportHeight: Int(geometry.containerSize.height.rounded()),
+                    nearBottom: distance <= Self.threshold
                 )
             } action: { old, new in
-                if new.contentHeight > old.contentHeight, old.distance <= Self.threshold {
+                if new.contentHeight > old.contentHeight, old.nearBottom {
                     follow(false)
-                } else if atBottom, new.contentHeight == old.contentHeight, abs(new.offset - old.offset) < 0.5,
-                          new.distance > old.distance, new.distance > Self.threshold {
-                    // The end moved out of sight though nothing was added and nothing scrolled: the room
-                    // for the timeline shrank (the keyboard came up, the input grew). The system keeps
-                    // the end in view by itself only for a timeline that was scrolled to it; one that
-                    // fitted the screen sat at the top, and from iOS 26 it stayed there, its end covered.
-                    // `atBottom` is left as it was: the reader is still following.
+                } else if atBottom, new.contentHeight == old.contentHeight,
+                          new.viewportHeight < old.viewportHeight, !new.nearBottom {
+                    // The end moved out of sight though nothing was added: the room for the
+                    // timeline shrank (the keyboard came up, the input grew). Keep following.
                     follow(true)
-                } else {
-                    atBottom = new.distance <= Self.threshold
+                } else if atBottom != new.nearBottom {
+                    atBottom = new.nearBottom
                 }
             }
         } else {
@@ -824,10 +825,9 @@ struct BottomFollow: ViewModifier {
     private static let threshold: CGFloat = 25
 
     private struct Metrics: Equatable {
-        var contentHeight: CGFloat
-        var distance: CGFloat
-        /// How far the timeline is scrolled.
-        var offset: CGFloat
+        var contentHeight: Int
+        var viewportHeight: Int
+        var nearBottom: Bool
     }
 }
 
@@ -1661,8 +1661,7 @@ struct AssistantTurnView: View {
                         if bot != nil { BotTurnEvents(blocks: Array(blocks.dropFirst(finalStart))) }
                     }
                     .opacity(arrives && !landed ? 0 : 1)
-                    .blur(radius: arrives && !landed && !reduceMotion ? 6 : 0)
-                    .offset(y: arrives && !landed && !reduceMotion ? 14 : 0)
+                    .offset(y: arrives && !landed && !reduceMotion ? 10 : 0)
                     .task(id: arrives) {
                         guard arrives, !landed else { return }
                         // As the user's own bubble does: after the pass that laid the row out, and with

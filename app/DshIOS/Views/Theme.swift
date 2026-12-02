@@ -398,14 +398,20 @@ let readableColumnWidth: CGFloat = 760
 /// for switches and pickers, and notifications for approvals, success and errors.
 @MainActor
 enum Haptics {
-    static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-    static func firm() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+    private static let light = UIImpactFeedbackGenerator(style: .light)
+    private static let medium = UIImpactFeedbackGenerator(style: .medium)
+    private static let softGenerator = UIImpactFeedbackGenerator(style: .soft)
+    private static let selection = UISelectionFeedbackGenerator()
+    private static let notification = UINotificationFeedbackGenerator()
+
+    static func tap() { light.impactOccurred() }
+    static func firm() { medium.impactOccurred() }
     /// Keys and repeated small presses.
-    static func soft() { UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6) }
-    static func select() { UISelectionFeedbackGenerator().selectionChanged() }
-    static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-    static func warning() { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
-    static func error() { UINotificationFeedbackGenerator().notificationOccurred(.error) }
+    static func soft() { softGenerator.impactOccurred(intensity: 0.6) }
+    static func select() { selection.selectionChanged() }
+    static func success() { notification.notificationOccurred(.success) }
+    static func warning() { notification.notificationOccurred(.warning) }
+    static func error() { notification.notificationOccurred(.error) }
 }
 
 /// Copy with a success tick.
@@ -532,12 +538,15 @@ private struct StatusBarSoftening: View {
         // top (iPhone Duo unfolded keeps it in a column at the side) the inset is next to nothing,
         // and the messages were cut off hard at the screen's edge: a band of its own still fades them.
         let height = max(Self.statusBarHeight, 24)
-        Rectangle()
-            .fill(.ultraThinMaterial)
-            .overlay(Palette.background.opacity(0.35))
-            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.6), .init(color: .clear, location: 1)],
-                                 startPoint: .top, endPoint: .bottom))
-            .frame(height: height + 10)
+        LinearGradient(
+            stops: [
+                .init(color: Palette.background, location: 0),
+                .init(color: Palette.background.opacity(0.88), location: 0.55),
+                .init(color: Palette.background.opacity(0), location: 1),
+            ],
+            startPoint: .top, endPoint: .bottom
+        )
+        .frame(height: height + 10)
             .frame(maxWidth: .infinity, alignment: .top)
             // Read here, inside: outside `ignoresSafeArea` the frame is the safe area's, below the bars.
             .onGeometryChange(for: Bool.self) { $0.frame(in: .global).minY < 1 } action: { underStatusBar = $0 }

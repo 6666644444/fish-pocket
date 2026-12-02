@@ -934,7 +934,7 @@ struct MainView: View {
             }
             .badge(badges.waiting)
             Tab(value: HomeTab.bot) {
-                Group { if sessionsSideBySide { botSplit } else { botStack(openDrawer: nil) } }.tabBarEdgeForNotices()
+                Group { if sessionsSideBySide { botSplit } else { botStack(openDrawer: nil, hideTabBar: true) } }.tabBarEdgeForNotices()
             } label: {
                 tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true)
             }
@@ -965,7 +965,7 @@ struct MainView: View {
                 .tabItem { tabLabel(Text(DrawerView.sessionsTitle), "fp.message", custom: true) }
                 .tag(HomeTab.sessions)
                 .badge(badges.waiting)
-            Group { if sessionsSideBySide { botSplit } else { botStack(openDrawer: nil) } }
+            Group { if sessionsSideBySide { botSplit } else { botStack(openDrawer: nil, hideTabBar: true) } }
                 .tabBarEdgeForNotices()
                 .tabItem { tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true) }
                 .tag(HomeTab.bot)
@@ -981,9 +981,12 @@ struct MainView: View {
     private var sessionsStack: some View {
         NavigationStack(path: $sessionsPath) {
             drawer(.sessions)
+                .toolbar(.visible, for: .tabBar)
                 .navigationDestination(for: DrawerView.Route.self) { route in
                     switch route {
-                    case .session(let id): pushedConversation(id)
+                    case .session(let id):
+                        pushedConversation(id)
+                            .toolbar(.hidden, for: .tabBar)
                     }
                 }
         }
@@ -1100,8 +1103,8 @@ struct MainView: View {
     }
 
     /// The Bot list, with a Bot's chat or a group pushed on it.
-    private func botStack(openDrawer: (() -> Void)?) -> some View {
-        NavigationStack(path: $botPath) { botList(openDrawer: openDrawer, path: $botPath) }
+    private func botStack(openDrawer: (() -> Void)?, hideTabBar: Bool = false) -> some View {
+        NavigationStack(path: $botPath) { botList(openDrawer: openDrawer, path: $botPath, hideTabBar: hideTabBar) }
     }
 
     /// The same in the split view's detail (an iPad before iOS 18). `path` is `botPath` as the
@@ -1115,10 +1118,12 @@ struct MainView: View {
         NavigationStack(path: BotRoute.erased(path)) { botList(openDrawer: hideSidebar, path: path) }
     }
 
-    private func botList(openDrawer: (() -> Void)?, path: Binding<[BotRoute]>) -> some View {
+    private func botList(openDrawer: (() -> Void)?, path: Binding<[BotRoute]>, hideTabBar: Bool = false) -> some View {
         BotHomeView(openDrawer: openDrawer, open: { path.wrappedValue = [$0] })
+            .toolbar(hideTabBar ? .visible : .automatic, for: .tabBar)
             .navigationDestination(for: BotRoute.self) { route in
                 botPage(route)
+                    .toolbar(hideTabBar ? .hidden : .automatic, for: .tabBar)
                     // Set here as well: what the split view sets does not reach a pushed page. A pushed
                     // chat has a back button where the conversation has its sidebar button, so the
                     // sidebar's goes beside it. On the tab bar there is no sidebar: no button for one.

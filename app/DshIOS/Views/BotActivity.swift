@@ -50,7 +50,7 @@ struct BotActivityLine: View {
                 if let mood = line.stage.mood {
                     BotAvatar(bot: bot, size: 24, mood: mood).transition(.scale(scale: 0.2).combined(with: .opacity))
                 } else {
-                    BotTypingDots(color: bot.map(team.color(of:)) ?? Palette.secondary).transition(.scale(scale: 0.2).combined(with: .opacity))
+                    BotTypingDots(color: Palette.secondary).transition(.scale(scale: 0.2).combined(with: .opacity))
                 }
             }
             .frame(width: 26, height: 24)
@@ -159,7 +159,7 @@ struct BotShimmer: View {
         Text(text).font(.footnote).foregroundStyle(Palette.secondary).lineLimit(1)
             .overlay {
                 if !reduceMotion {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
+                    TimelineView(.animation) { timeline in
                         // The band's middle, from before the first character to past the last.
                         let middle = (timeline.date.timeIntervalSinceReferenceDate / 1.8).truncatingRemainder(dividingBy: 1) * 1.8 - 0.4
                         Text(text).font(.footnote).foregroundStyle(Palette.ink).lineLimit(1)
@@ -178,7 +178,7 @@ struct BotTypingDots: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
+        TimelineView(.animation(paused: reduceMotion)) { timeline in
             let time = timeline.date.timeIntervalSinceReferenceDate
             HStack(spacing: 3) {
                 ForEach(0..<3, id: \.self) { index in

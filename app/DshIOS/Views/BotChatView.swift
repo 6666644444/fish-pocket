@@ -27,7 +27,6 @@ struct BotChatView: View {
             .id(bot.sessionId)
             .environment(\.botTimeline, BotTimeline(hiddenTurns: team.hiddenTurns(of: bot), earlierFrom: bot.parts.isEmpty ? nil : bot.sessionId, showsThinking: team.showsThinking, sessionId: bot.sessionId))
             .environment(\.botComposer, .bot(bot.id))
-            .environment(\.userBubbleTint, team.bubbleTint(of: bot))
             .openingOtherSessions($selection, from: bot.sessionId)
             // Sheets over the chat: their links open in the Bot's own browser too, as in the chat.
             .sheet(isPresented: $detailOpen, onDismiss: { detailTab = .profile }) {

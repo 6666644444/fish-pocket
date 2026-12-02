@@ -208,7 +208,7 @@ struct ChatMoodOrnament: View {
             showingDetails = false
             artwork = nil
         }
-        .task(id: "\(sessionID)/\(botID ?? "")/\(app.generation)/\(scenePhase)") {
+        .task(id: "\(sessionID)/\(botID ?? "")/\(app.generation)/\(scenePhase)/\(showingDetails)") {
             guard scenePhase == .active else { return }
             let engine = app.client
             while !Task.isCancelled {
@@ -224,7 +224,7 @@ struct ChatMoodOrnament: View {
                     if reading == .loading { reading = .unavailable }
                 }
                 await loadArtwork(mood: snapshot?.mood ?? 50, engine: engine)
-                do { try await Task.sleep(for: .seconds(6)) } catch { return }
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
         }
     }
