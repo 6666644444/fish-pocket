@@ -37,20 +37,25 @@ extension AppModel {
         guard !running.isEmpty else { return [] }
         let team = botTeam
         let bots = team.bots, rooms = team.rooms
-        var found: [RunningWork.Place: (count: Int, updatedAt: Date)] = [:]
+        var found: [RunningWork.Place: (helpers: Int, updatedAt: Date)] = [:]
         for session in running {
             let root = rootSession(of: session.id)
             let place: RunningWork.Place
+            // The place's own session is not a helper; a subagent, or a group's member, is.
+            let own: Bool
             if let bot = bots.first(where: { $0.sessionId == root || $0.parts.contains(root) }) {
                 place = .bot(bot.id)
+                own = session.id == root
             } else if let room = rooms.first(where: { $0.sessionId == root || $0.sessions.contains(root) }) {
                 place = .room(room.id)
+                own = session.id == room.sessionId
             } else {
                 place = .session(root)
+                own = session.id == root
             }
             let updatedAt = sessions[root]?.updatedAt ?? session.updatedAt
             let known = found[place]
-            found[place] = ((known?.count ?? 0) + 1, max(known?.updatedAt ?? updatedAt, updatedAt))
+            found[place] = ((known?.helpers ?? 0) + (own ? 0 : 1), max(known?.updatedAt ?? updatedAt, updatedAt))
         }
         return found.map { place, entry in
             let title = switch place {
@@ -58,8 +63,7 @@ extension AppModel {
             case .bot(let id): team.bot(id)?.name ?? "Bot"
             case .room(let id): team.room(id)?.name ?? String(localized: "群聊")
             }
-            // The place's own session, when it is one of them, is not a helper.
-            return RunningWork(place: place, title: title, helpers: entry.count - 1, updatedAt: entry.updatedAt)
+            return RunningWork(place: place, title: title, helpers: entry.helpers, updatedAt: entry.updatedAt)
         }
         .sorted { $0.updatedAt > $1.updatedAt }
     }

@@ -46,9 +46,8 @@ struct TodoPage: View {
 
             if !jobs.isEmpty {
                 Section("后台任务") {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        ForEach(jobs) { job in jobRow(job, now: context.date) }
-                    }
+                    // The clock ticks inside each row: wrapped around the ForEach, the list takes every job for one row and its swipe shows all their stop buttons.
+                    ForEach(jobs) { job in jobRow(job) }
                 }
             }
 
@@ -160,12 +159,12 @@ struct TodoPage: View {
     }
 
     @ViewBuilder
-    private func jobRow(_ job: JobRow, now: Date) -> some View {
+    private func jobRow(_ job: JobRow) -> some View {
         Group {
             if let owner = job.owner {
-                NavigationLink { TodoJobOutput(sessionId: owner, job: job) } label: { jobLabel(job, now: now) }
+                NavigationLink { TodoJobOutput(sessionId: owner, job: job) } label: { jobLabel(job) }
             } else {
-                jobLabel(job, now: now)
+                jobLabel(job)
             }
         }
         .swipeActions {
@@ -183,9 +182,9 @@ struct TodoPage: View {
     }
 
     /// The job, and the conversation it was started in.
-    private func jobLabel(_ job: JobRow, now: Date) -> some View {
+    private func jobLabel(_ job: JobRow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            JobRowLabel(job: job, now: now)
+            TimelineView(.periodic(from: .now, by: 1)) { context in JobRowLabel(job: job, now: context.date) }
             if let owner = job.owner {
                 Text(app.title(of: owner))
                     .font(.caption).foregroundStyle(Palette.faint).lineLimit(1)
