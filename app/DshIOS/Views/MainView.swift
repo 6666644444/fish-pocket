@@ -922,19 +922,19 @@ struct MainView: View {
 
     // MARK: Tab bar
 
-    /// The layout from iOS 18. Where the bar is at the bottom, a conversation, a Bot's chat or a
-    /// group, pushed, keeps it: the input sits above it.
+    /// The layout from iOS 18. On single-column phones a pushed conversation, Bot chat or group
+    /// hides the bottom tab bar natively so the input sits at the bottom and slides smoothly on pop.
     @available(iOS 18.0, *)
     private var tabLayout: some View {
         TabView(selection: $tab) {
             Tab(value: HomeTab.sessions) {
-                Group { if sessionsSideBySide { sessionsSplit } else { sessionsStack } }.tabBarEdgeForNotices()
+                if sessionsSideBySide { sessionsSplit.tabBarEdgeForNotices() } else { sessionsStack }
             } label: {
                 tabLabel(Text(DrawerView.sessionsTitle), "fp.message", custom: true)
             }
             .badge(badges.waiting)
             Tab(value: HomeTab.bot) {
-                Group { if sessionsSideBySide { botSplit } else { botStack(openDrawer: nil, hideTabBar: true) } }.tabBarEdgeForNotices()
+                if sessionsSideBySide { botSplit.tabBarEdgeForNotices() } else { botStack(openDrawer: nil, hideTabBar: true) }
             } label: {
                 tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true)
             }
@@ -960,13 +960,11 @@ struct MainView: View {
     /// the chat, as it is from iOS 18.
     private var phoneTabLayout: some View {
         TabView(selection: $tab) {
-            Group { if sessionsSideBySide { sessionsSplit } else { sessionsStack } }
-                .tabBarEdgeForNotices()
+            Group { if sessionsSideBySide { sessionsSplit.tabBarEdgeForNotices() } else { sessionsStack } }
                 .tabItem { tabLabel(Text(DrawerView.sessionsTitle), "fp.message", custom: true) }
                 .tag(HomeTab.sessions)
                 .badge(badges.waiting)
-            Group { if sessionsSideBySide { botSplit } else { botStack(openDrawer: nil, hideTabBar: true) } }
-                .tabBarEdgeForNotices()
+            Group { if sessionsSideBySide { botSplit.tabBarEdgeForNotices() } else { botStack(openDrawer: nil, hideTabBar: true) } }
                 .tabItem { tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true) }
                 .tag(HomeTab.bot)
                 .badge(badges.botPending)
@@ -981,12 +979,12 @@ struct MainView: View {
     private var sessionsStack: some View {
         NavigationStack(path: $sessionsPath) {
             drawer(.sessions)
-                .toolbar(.visible, for: .tabBar)
+                .tabBarEdgeForNotices()
                 .navigationDestination(for: DrawerView.Route.self) { route in
                     switch route {
                     case .session(let id):
                         pushedConversation(id)
-                            .toolbar(.hidden, for: .tabBar)
+                            .modifier(HideTabBarModifier())
                     }
                 }
         }
@@ -1120,10 +1118,10 @@ struct MainView: View {
 
     private func botList(openDrawer: (() -> Void)?, path: Binding<[BotRoute]>, hideTabBar: Bool = false) -> some View {
         BotHomeView(openDrawer: openDrawer, open: { path.wrappedValue = [$0] })
-            .toolbar(hideTabBar ? .visible : .automatic, for: .tabBar)
+            .modifier(TabBarEdgeNoticeModifier(active: hideTabBar))
             .navigationDestination(for: BotRoute.self) { route in
                 botPage(route)
-                    .toolbar(hideTabBar ? .hidden : .automatic, for: .tabBar)
+                    .modifier(HideTabBarModifier(active: hideTabBar))
                     // Set here as well: what the split view sets does not reach a pushed page. A pushed
                     // chat has a back button where the conversation has its sidebar button, so the
                     // sidebar's goes beside it. On the tab bar there is no sidebar: no button for one.
@@ -1410,6 +1408,33 @@ private enum TabSidebar {
             pending.append(contentsOf: next.children)
         }
         return nil
+    }
+}
+
+/// Hides the bottom tab bar natively on pushed chat destinations (iOS 18+ `.toolbarVisibility`,
+/// iOS 17 `.toolbar`) without overriding root visibility or wrapping the enclosing NavigationStack.
+private struct HideTabBarModifier: ViewModifier {
+    var active = true
+
+    func body(content: Content) -> some View {
+        if active {
+            if #available(iOS 18.0, *) {
+                content.toolbarVisibility(.hidden, for: .tabBar)
+            } else {
+                content.toolbar(.hidden, for: .tabBar)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// Reports the tab bar edge for shell notices on list roots without wrapping their NavigationStack.
+private struct TabBarEdgeNoticeModifier: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        if active { content.tabBarEdgeForNotices() } else { content }
     }
 }
 

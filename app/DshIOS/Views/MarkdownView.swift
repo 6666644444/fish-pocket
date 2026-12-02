@@ -195,14 +195,16 @@ enum MarkdownCache {
     static func render(_ text: String) -> AttributedString {
         let math = MathSyntax.extract(text)
         var string = parse(math.masked)
-        let marks = string.characters.indices.filter { string.characters[$0] == MathSyntax.placeholder }
-        if marks.count == math.formulas.count {
-            for (mark, formula) in zip(marks, math.formulas).reversed() {
-                string[mark..<string.characters.index(after: mark)][MathFormulaKey.self] = formula
+        if !math.formulas.isEmpty {
+            let marks = string.characters.indices.filter { string.characters[$0] == MathSyntax.placeholder }
+            if marks.count == math.formulas.count {
+                for (mark, formula) in zip(marks, math.formulas).reversed() {
+                    string[mark..<string.characters.index(after: mark)][MathFormulaKey.self] = formula
+                }
+            } else {
+                // Markdown swallowed a placeholder (a formula inside a link's address): no formulas then.
+                string = parse(text)
             }
-        } else {
-            // Markdown swallowed a placeholder (a formula inside a link's address): no formulas then.
-            string = parse(text)
         }
         // Inline code: a shade behind it, as in the design's `spawn` chip.
         for run in string.runs where run.inlinePresentationIntent?.contains(.code) == true {
@@ -233,7 +235,7 @@ enum MarkdownCache {
     /// code), so http(s) URLs not already linked become links too.
     private static func linkify(_ string: inout AttributedString) {
         let plain = String(string.characters)
-        guard let detector else { return }
+        guard let detector, plain.range(of: "http", options: .caseInsensitive) != nil else { return }
         for match in detector.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
             guard let url = match.url, let range = Range(match.range, in: plain),
                   plain[range].lowercased().hasPrefix("http://") || plain[range].lowercased().hasPrefix("https://") else { continue }

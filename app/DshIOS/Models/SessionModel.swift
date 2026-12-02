@@ -284,7 +284,8 @@ final class SessionModel {
     /// unrelated observers are not invalidated.
     private func publishTimeline() {
         items = timeline.items
-        hasItems = !items.isEmpty
+        let nextHasItems = !items.isEmpty
+        if hasItems != nextHasItems { hasItems = nextHasItems }
         if turnInfo != timeline.turnInfo { turnInfo = timeline.turnInfo }
         publishTimelineState()
         retitleIfFirstTurnRefused()
@@ -402,42 +403,49 @@ final class SessionModel {
 
     private func applyProjections(_ values: JSON) {
         // This runs after every event of a turn and most of what it reads is the same each time.
-        // Setting an observed property to an equal value redraws nothing, so the plain writes below
-        // cost nothing; the tuples and the in-place removal cannot be compared that way, and check
-        // for themselves.
+        // Swift's @Observable notifies subscribers on every write, so compare before assigning.
         let latest = values.object
         for (key, held) in projectionValues where latest[key] == nil { held.value = nil }
         for (key, value) in latest {
             if let held = projectionValues[key] { held.value = value } else { projectionValues[key] = Tracked(value) }
         }
-        if let value = values["title"].string { title = value }
-        if let mode = values["subagent"]["mode"].string { subagentMode = mode }
-        todos = values["todos"].array.map { TodoItem(content: $0["content"].string ?? "", status: $0["status"].string ?? "pending") }
+        if let value = values["title"].string, title != value { title = value }
+        if let mode = values["subagent"]["mode"].string, subagentMode != mode { subagentMode = mode }
+        let nextTodos = values["todos"].array.map { TodoItem(content: $0["content"].string ?? "", status: $0["status"].string ?? "pending") }
+        if todos != nextTodos { todos = nextTodos }
         let inbox = values["inbox"]["next-step"].array + values["inbox"]["next-turn"].array
         // A reply already waiting in the inbox: nothing left to answer until it is admitted or dropped.
         let replied = Set(inbox.filter { $0["source"]["kind"].string == "user-question-reply" }.compactMap { $0["source"]["callId"].string })
         let active = values["userQuestions"]["active"].array
-        activeQuestionStates = Dictionary(active.map { ($0["callId"].string ?? "", $0["state"].string ?? "open") }, uniquingKeysWith: { $1 })
-        continuedQuestions = active
+        let nextActiveStates = Dictionary(active.map { ($0["callId"].string ?? "", $0["state"].string ?? "open") }, uniquingKeysWith: { $1 })
+        if activeQuestionStates != nextActiveStates { activeQuestionStates = nextActiveStates }
+        let nextContinued = active
             .filter { $0["state"].string == "continued" && !replied.contains($0["callId"].string ?? "") }
             .map(PendingQuestion.init(continued:))
+        if continuedQuestions != nextContinued { continuedQuestions = nextContinued }
         if detachedQuestions.contains(where: { activeQuestionStates[$0.id] != "open" }) {
             detachedQuestions.removeAll { activeQuestionStates[$0.id] != "open" }
         }
-        settledAnswers = Dictionary(values["userQuestions"]["settled"].array.map { ($0["callId"].string ?? "", $0["answers"]) }, uniquingKeysWith: { $1 })
-        turnOutline = values["turnOutline"].array.compactMap(TurnOutline.init)
+        let nextSettled = Dictionary(values["userQuestions"]["settled"].array.map { ($0["callId"].string ?? "", $0["answers"]) }, uniquingKeysWith: { $1 })
+        if settledAnswers != nextSettled { settledAnswers = nextSettled }
+        let nextOutline = values["turnOutline"].array.compactMap(TurnOutline.init)
+        if turnOutline != nextOutline { turnOutline = nextOutline }
         let selection = values["modelSelection"]["next"].isNull ? values["modelSelection"]["lastUsed"] : values["modelSelection"]["next"]
         if let provider = selection["provider"].string, let model = selection["model"].string {
             let next = (provider, model, selection["reasoningEffort"].string)
             if modelSelection.map({ $0 == next }) != true { modelSelection = next }
         }
-        permission = values["permissions"]["currentValue"].string ?? permission
+        let nextPermission = values["permissions"]["currentValue"].string ?? permission
+        if permission != nextPermission { permission = nextPermission }
         let usage = values["tokenUsage"]
         let used = ((usage["uncachedInputTokens"].int ?? 0) + (usage["cacheReadTokens"].int ?? 0), usage["outputTokens"].int ?? 0, usage["cacheReadTokens"].int ?? 0)
         if tokens != used { tokens = used }
-        contextWindow = values["contextPressure"]["contextWindow"].int ?? contextWindow
-        contextTokens = values["contextPressure"]["projectedTokens"].int ?? values["contextPressure"]["pressureTokens"].int ?? contextTokens
-        workingDirectory = values["workingDirectory"].string ?? workingDirectory
+        let nextWindow = values["contextPressure"]["contextWindow"].int ?? contextWindow
+        if contextWindow != nextWindow { contextWindow = nextWindow }
+        let nextContextTokens = values["contextPressure"]["projectedTokens"].int ?? values["contextPressure"]["pressureTokens"].int ?? contextTokens
+        if contextTokens != nextContextTokens { contextTokens = nextContextTokens }
+        let nextWorkingDir = values["workingDirectory"].string ?? workingDirectory
+        if workingDirectory != nextWorkingDir { workingDirectory = nextWorkingDir }
         let waiting = values["inbox"]["next-turn"].array.filter { $0["source"]["kind"].string != "user-question-reply" }.map { item in
             (id: item["itemId"].string ?? item["id"].string ?? UUID().uuidString,
              text: item["content"].array.compactMap { $0["text"].string }.joined(separator: "\n"))

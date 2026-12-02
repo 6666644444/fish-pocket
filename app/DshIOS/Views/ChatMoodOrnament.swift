@@ -92,9 +92,17 @@ struct ChatMoodOrnament: View {
     @State private var reading = Reading.loading
     @State private var showingDetails = false
     @State private var artwork: (name: String, image: UIImage)?
+    private static var bundledCache: [String: UIImage] = [:]
+    private static func bundledURL(_ name: String) -> URL {
+        EnginePaths.real("/opt/dsh/nodejs-project/chat-plugins/dsh-feiyu-mood/assets/\(name)")
+    }
     private static func bundledImage(_ name: String) -> UIImage? {
-        let url = EnginePaths.real("/opt/dsh/nodejs-project/chat-plugins/dsh-feiyu-mood/assets/\(name)")
-        return UIImage(contentsOfFile: url.path)
+        if let cached = bundledCache[name] { return cached }
+        let url = bundledURL(name)
+        guard let raw = UIImage(contentsOfFile: url.path) else { return nil }
+        let decoded = raw.preparingForDisplay() ?? raw
+        bundledCache[name] = decoded
+        return decoded
     }
     private static let neutral = bundledImage("feiyu.png")
     private var usesBundledPlugin: Bool {
@@ -239,9 +247,23 @@ struct ChatMoodOrnament: View {
         default: "feiyu-sad.png"
         }
         guard artwork?.name != name else { return }
-        if usesBundledPlugin, let image = Self.bundledImage(name) {
-            artwork = (name, image)
-            return
+        if usesBundledPlugin {
+            if let cached = Self.bundledCache[name] {
+                artwork = (name, cached)
+                return
+            }
+            let path = Self.bundledURL(name).path
+            if let image = await Task.detached(priority: .utility, operation: {
+                guard let raw = UIImage(contentsOfFile: path) else { return nil as UIImage? }
+                return raw.preparingForDisplay() ?? raw
+            }).value {
+                if !Task.isCancelled {
+                    Self.bundledCache[name] = image
+                    artwork = (name, image)
+                }
+                return
+            }
+            guard !Task.isCancelled else { return }
         }
 
         let url = engine.origin.appendingPathComponent("dsh-feiyu-mood/\(name)")
@@ -249,7 +271,10 @@ struct ChatMoodOrnament: View {
         request.timeoutInterval = 8
         guard let (data, response) = try? await engine.session.data(for: request),
               !Task.isCancelled, (response as? HTTPURLResponse)?.statusCode == 200,
-              let image = UIImage(data: data) else { return }
+              let image = await Task.detached(priority: .utility, operation: {
+                  guard let raw = UIImage(data: data) else { return nil as UIImage? }
+                  return raw.preparingForDisplay() ?? raw
+              }).value, !Task.isCancelled else { return }
         artwork = (name, image)
     }
 

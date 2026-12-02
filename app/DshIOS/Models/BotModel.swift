@@ -122,7 +122,15 @@ final class BotModel {
 
     @ObservationIgnored private unowned let app: AppModel
     /// The `state` view (bots, rooms, questions…), replaced on each new revision.
-    private(set) var team: JSON = .null
+    private(set) var team: JSON = .null {
+        didSet { rebuildTeamCache() }
+    }
+    @ObservationIgnored private var cachedBots: [BotInfo] = []
+    @ObservationIgnored private var cachedBotsById: [String: BotInfo] = [:]
+    @ObservationIgnored private var cachedBotBySession: [String: BotInfo] = [:]
+    @ObservationIgnored private var cachedRooms: [RoomInfo] = []
+    @ObservationIgnored private var cachedRoomsById: [String: RoomInfo] = [:]
+    @ObservationIgnored private var cachedTeamSessionIds: Set<String> = []
     /// Firefly (D54): the Bots and groups as the app last saw them, read back at launch so the Bot
     /// page lists them at once while the engine and ds-bot load (`BotPreviewList`). Only for show.
     let preview: JSON = BotTeamPreview.read()
@@ -136,8 +144,8 @@ final class BotModel {
     private(set) var reachable = false
     /// The team has been read: which Sessions are the Bots' is known.
     var teamLoaded: Bool { reachable && !team.isNull }
-    /// Replies being written, by Session: the text so far.
-    private(set) var writing: [String: String] = [:]
+    /// Replies being written, by Session: unused by views, kept non-observed to avoid per-token redraws.
+    @ObservationIgnored private(set) var writing: [String: String] = [:]
     /// Bumped whenever the feed (re)connects: what it missed is read again.
     private(set) var feedGeneration = 0
     private(set) var installing = false
@@ -216,15 +224,44 @@ final class BotModel {
 
     // MARK: Team
 
-    var bots: [BotInfo] { team["bots"].array.map(BotInfo.init) }
-    var rooms: [RoomInfo] { team["rooms"].array.map(RoomInfo.init) }
+    private func rebuildTeamCache() {
+        let bots = team["bots"].array.map(BotInfo.init)
+        let rooms = team["rooms"].array.map(RoomInfo.init)
+        var botsById: [String: BotInfo] = Dictionary(minimumCapacity: bots.count)
+        var botBySession: [String: BotInfo] = [:]
+        var sessionIds = Set<String>()
+        for bot in bots {
+            botsById[bot.id] = bot
+            for sid in bot.chatSessions {
+                if botBySession[sid] == nil { botBySession[sid] = bot }
+                sessionIds.insert(sid)
+            }
+        }
+        var roomsById: [String: RoomInfo] = Dictionary(minimumCapacity: rooms.count)
+        for room in rooms {
+            roomsById[room.id] = room
+            sessionIds.insert(room.sessionId)
+            sessionIds.formUnion(room.sessions)
+        }
+        sessionIds.remove("")
+        cachedBots = bots
+        cachedBotsById = botsById
+        cachedBotBySession = botBySession
+        cachedRooms = rooms
+        cachedRoomsById = roomsById
+        cachedTeamSessionIds = sessionIds
+    }
+
+    var bots: [BotInfo] { _ = team; return cachedBots }
+    var rooms: [RoomInfo] { _ = team; return cachedRooms }
     var mainBotId: String? { team["mainBotId"].string }
-    var mainBot: BotInfo? { bots.first { $0.id == mainBotId } ?? bots.first }
-    func bot(_ id: String) -> BotInfo? { bots.first { $0.id == id } }
+    var mainBot: BotInfo? { mainBotId.flatMap(bot) ?? bots.first }
+    func bot(_ id: String) -> BotInfo? { _ = team; return cachedBotsById[id] }
     /// The Bot whose own chat `sessionId` is, any part of it (`chatSessions`).
     func botOwning(_ sessionId: String) -> BotInfo? {
         guard !sessionId.isEmpty else { return nil }
-        return bots.first { $0.chatSessions.contains(sessionId) }
+        _ = team
+        return cachedBotBySession[sessionId]
     }
     /// The chat a Session of the team is shown in: its Bot's, or its group's (a member's Session
     /// there included). Nil for a Session the team does not run.
@@ -299,7 +336,7 @@ final class BotModel {
 
     /// The plugin's colour names (`colors`).
     var colorKeys: [String] { team["colors"].array.compactMap(\.string) }
-    func room(_ id: String) -> RoomInfo? { rooms.first { $0.id == id } }
+    func room(_ id: String) -> RoomInfo? { _ = team; return cachedRoomsById[id] }
     /// A group's name. One the user never named is the plugin's list of who is in it, in
     /// English (`You, A, B`); it is made here from the members instead.
     func name(of room: RoomInfo) -> String {
@@ -315,11 +352,8 @@ final class BotModel {
     /// Every Session the team runs; the drawer leaves them out.
     var teamSessionIds: Set<String> {
         guard reachable else { return [] }
-        var ids = Set<String>()
-        for bot in bots { ids.formUnion(bot.chatSessions) }
-        for room in rooms { ids.insert(room.sessionId); ids.formUnion(room.sessions) }
-        ids.remove("")
-        return ids
+        _ = team
+        return cachedTeamSessionIds
     }
 
     /// What a Bot is up to (`activity`): `working`, `thinking`, `alert` (it waits for the user
@@ -523,6 +557,11 @@ final class BotModel {
             if line.hasPrefix("event:") {
                 event = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
             } else if line.hasPrefix("data:") {
+                if event == "stream" {
+                    // `SessionModel` already follows live streaming deltas; skip unused per-token SSE parsing.
+                    event = ""
+                    continue
+                }
                 let data = Data(line.dropFirst(5).utf8)
                 let value = (try? JSON.parse(data)) ?? .null
                 handle(event, value)
@@ -545,12 +584,7 @@ final class BotModel {
             if item["kind"].string == "bot" { writing[sessionId] = nil }
             for listener in listeners.values { listener(sessionId, item) }
         case "stream":
-            guard let sessionId = value["sessionId"].string else { return }
-            switch value["phase"].string {
-            case "start": writing[sessionId] = ""
-            case "end": writing[sessionId] = nil
-            default: if let text = value["text"].string { writing[sessionId, default: ""] += text }
-            }
+            break
         default:
             break
         }

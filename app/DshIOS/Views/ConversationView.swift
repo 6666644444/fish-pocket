@@ -803,13 +803,14 @@ struct BottomFollow: ViewModifier {
                 return Metrics(
                     contentHeight: Int(geometry.contentSize.height.rounded()),
                     viewportHeight: Int(geometry.containerSize.height.rounded()),
+                    bottomInset: Int(geometry.contentInsets.bottom.rounded()),
                     nearBottom: distance <= Self.threshold
                 )
             } action: { old, new in
                 if new.contentHeight > old.contentHeight, old.nearBottom {
                     follow(false)
                 } else if atBottom, new.contentHeight == old.contentHeight,
-                          new.viewportHeight < old.viewportHeight, !new.nearBottom {
+                          (new.viewportHeight < old.viewportHeight || new.bottomInset > old.bottomInset), !new.nearBottom {
                     // The end moved out of sight though nothing was added: the room for the
                     // timeline shrank (the keyboard came up, the input grew). Keep following.
                     follow(true)
@@ -827,6 +828,7 @@ struct BottomFollow: ViewModifier {
     private struct Metrics: Equatable {
         var contentHeight: Int
         var viewportHeight: Int
+        var bottomInset: Int
         var nearBottom: Bool
     }
 }
@@ -1409,7 +1411,7 @@ private struct LoadOlderTrigger: View {
         ProgressView()
             .controlSize(.small)
             .frame(maxWidth: .infinity, minHeight: 36)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { inView = $0 > scroll.top }
+            .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY > scroll.top } action: { inView = $0 }
             // Again for each page: one that leaves the top in view needs the next.
             .task(id: "\(inView)-\(model.items.first?.id ?? "")") {
                 guard inView else { return }
@@ -1466,12 +1468,26 @@ private struct UserBubble: View {
     @State private var fullHeight: CGFloat = 0
     @State private var foldedHeight: CGFloat = 0
     @Environment(\.conversationActions) private var actions
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private static let foldedLines = 8
 
+    /// Short single-segment messages can never exceed `foldedLines` at non-accessibility sizes,
+    /// so skip duplicate hidden measurement and geometry observers on ordinary chat bubbles.
+    private var mightFold: Bool {
+        if dynamicTypeSize.isAccessibilitySize || text.count > 48 || text.contains(">") { return true }
+        var breaks = 0
+        for scalar in text.unicodeScalars where scalar == "\n" || scalar == "\r" {
+            breaks += 1
+            if breaks >= Self.foldedLines - 1 { return true }
+        }
+        return false
+    }
+
     var body: some View {
         let masked = SecretMask.masked(SessionMention.plain(text))
-        let more = fullHeight > foldedHeight + 1
+        let measureFold = mightFold
+        let more = measureFold && fullHeight > foldedHeight + 1
         VStack(alignment: .trailing, spacing: 6) {
             ImageGroup(attachments: attachments.filter(\.isImage), alignment: .trailing)
             ForEach(Array(attachments.filter { !$0.isImage }.enumerated()), id: \.offset) { _, attachment in
@@ -1481,18 +1497,12 @@ private struct UserBubble: View {
             if !text.isEmpty {
                 Group {
                     if let masked, !revealed {
-                        Text(masked).monospaced().lineLimit(open ? nil : Self.foldedLines)
+                        Text(masked).monospaced().lineLimit(open || !measureFold ? nil : Self.foldedLines)
                     } else {
-                        QuotedText(text: text, lineLimit: open ? nil : Self.foldedLines)
+                        QuotedText(text: text, lineLimit: open || !measureFold ? nil : Self.foldedLines)
                     }
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !open { foldedHeight = $0 } }
-                .background(alignment: .topLeading) {
-                    QuotedText(text: text)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .hidden()
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                }
+                .modifier(UserBubbleFoldMeasure(active: measureFold, open: open, text: text, foldedHeight: $foldedHeight, fullHeight: $fullHeight))
                 .font(.body)
                 .lineSpacing(3)
                 .padding(.horizontal, 16)
@@ -1537,6 +1547,29 @@ private struct UserBubble: View {
             // After the pass that laid the new row out: started inside it, the first of the rise is over before a frame is drawn.
             await Task.yield()
             withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { landed = true }
+        }
+    }
+}
+
+private struct UserBubbleFoldMeasure: ViewModifier {
+    let active: Bool
+    let open: Bool
+    let text: String
+    @Binding var foldedHeight: CGFloat
+    @Binding var fullHeight: CGFloat
+
+    func body(content: Content) -> some View {
+        if active {
+            content
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !open { foldedHeight = $0 } }
+                .background(alignment: .topLeading) {
+                    QuotedText(text: text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                }
+        } else {
+            content
         }
     }
 }
@@ -1647,7 +1680,9 @@ struct AssistantTurnView: View {
                     ForEach(madePictures, id: \.id) { call in ImageGenCard(call: call, live: false) }
                 }
                 // In a Bot's chat: what it did while working, above its words; a card it ended on, below them.
-                if bot != nil && !quiet { BotTurnEvents(blocks: Array(blocks.prefix(finalStart))) }
+                if bot != nil && !quiet, BotTurnEvents.hasDrawnTools(in: blocks.prefix(finalStart)) {
+                    BotTurnEvents(blocks: Array(blocks.prefix(finalStart)))
+                }
                 if tailShown {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(blocks.enumerated().dropFirst(finalStart)), id: \.element.id) { index, block in
@@ -1658,7 +1693,9 @@ struct AssistantTurnView: View {
                                     .environment(\.fileMentions, finished ? mentions : [:])
                             }
                         }
-                        if bot != nil { BotTurnEvents(blocks: Array(blocks.dropFirst(finalStart))) }
+                        if bot != nil, BotTurnEvents.hasDrawnTools(in: blocks.dropFirst(finalStart)) {
+                            BotTurnEvents(blocks: Array(blocks.dropFirst(finalStart)))
+                        }
                     }
                     .opacity(arrives && !landed ? 0 : 1)
                     .offset(y: arrives && !landed && !reduceMotion ? 10 : 0)
@@ -1682,7 +1719,7 @@ struct AssistantTurnView: View {
                     if let bot, let turn { BotReactionChip(key: BotReactions.key(session: bot.sessionId, turn: turn)) }
                 }
             }
-            .modifier(TurnMenu(enabled: finished, turn: turn, info: info, fallbackText: answerText, regeneratePrompt: regeneratePrompt))
+            .modifier(TurnMenu(enabled: finished, turn: turn, info: info, fallbackText: (finished && info?.closingText.isEmpty != false) ? answerText : "", regeneratePrompt: regeneratePrompt))
         }
     }
 

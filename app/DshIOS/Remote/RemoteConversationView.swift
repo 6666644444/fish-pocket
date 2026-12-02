@@ -21,6 +21,7 @@ struct RemoteConversationView: View {
     @State private var deferred: Set<String> = []
     @State private var panel: Panel?
     @State private var takeoverAsk: Bool?
+    @State private var keyboardUp = false
 
     enum Panel: String, Identifiable {
         case options, info, changes, files
@@ -48,6 +49,7 @@ struct RemoteConversationView: View {
             model = nil
             app.remote.release(sessionId)
         }
+        .trackKeyboard($keyboardUp)
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
@@ -81,7 +83,10 @@ struct RemoteConversationView: View {
             .modifier(BottomFollow(atBottom: $atBottom) { scrollToBottom(proxy, animated: $0) })
             .scrollDismissesKeyboard(.immediately)
             .scrollBounceBehavior(.always)
-            .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
+            .simultaneousGesture(TapGesture().onEnded {
+                guard keyboardUp else { return }
+                dismissKeyboard()
+            }, including: keyboardUp ? .all : .subviews)
             .onChange(of: model.rows.last?.id) { _, _ in
                 if case .user? = model.rows.last { atBottom = true; scrollToBottom(proxy) }
             }
@@ -467,7 +472,7 @@ private struct RemoteLoadOlder: View {
         ProgressView()
             .controlSize(.small)
             .frame(maxWidth: .infinity, minHeight: 36)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { inView = $0 > scroll.top }
+            .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY > scroll.top } action: { inView = $0 }
             .task(id: "\(inView)-\(model.rows.first?.id ?? "")") {
                 guard inView else { return }
                 try? await Task.sleep(for: .milliseconds(300))

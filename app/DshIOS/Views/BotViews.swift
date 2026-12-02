@@ -58,7 +58,8 @@ enum BotPicture {
         if let hit = cache.object(forKey: dataURL as NSString) { return hit }
         guard let comma = dataURL.firstIndex(of: ","), dataURL.hasPrefix("data:image/"),
               let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])),
-              let image = UIImage(data: data) else { return nil }
+              let raw = UIImage(data: data) else { return nil }
+        let image = raw.preparingForDisplay() ?? raw
         cache.setObject(image, forKey: dataURL as NSString)
         return image
     }

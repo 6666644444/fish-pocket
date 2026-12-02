@@ -10,7 +10,7 @@ struct BotTurnEvents: View {
     @State private var exchange: BotExchangePair?
 
     var body: some View {
-        if case .bot(let botId)? = composer, let own = app.botTeam.bot(botId) {
+        if Self.hasDrawnTools(in: blocks), case .bot(let botId)? = composer, let own = app.botTeam.bot(botId) {
             let closed = app.botTeam.team["closedCards"][own.sessionId]
             let calls = blocks.compactMap { block -> ToolCall? in
                 guard case .tool(let call) = block, Self.drawn.contains(call.displayName) else { return nil }
@@ -25,6 +25,14 @@ struct BotTurnEvents: View {
                 }
                 .sheet(item: $exchange) { BotExchangeSheet(pair: $0) }
             }
+        }
+    }
+
+    /// Cheap pre-check so plain-text Bot replies do not subscribe to `app.botTeam.team`.
+    static func hasDrawnTools(in blocks: some Sequence<AssistantBlock>) -> Bool {
+        blocks.contains { block in
+            guard case .tool(let call) = block, Self.drawn.contains(call.displayName) else { return false }
+            return call.finished || call.displayName == "ask_user"
         }
     }
 

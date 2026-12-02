@@ -485,12 +485,29 @@ enum SecretMask {
 
     private static let privateKey = try? NSRegularExpression(pattern: #"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----([\s\S]*?)(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|\z)"#)
 
+    private final class Entry: NSObject {
+        let masked: String?
+        init(_ masked: String?) { self.masked = masked }
+    }
+
+    private nonisolated(unsafe) static let cache: NSCache<NSString, Entry> = {
+        let cache = NSCache<NSString, Entry>()
+        cache.countLimit = 500
+        return cache
+    }()
+
     /// The text with secrets drawn as dots; nil when it has none.
     static func masked(_ text: String) -> String? {
+        guard text.utf8.count >= 8 else { return nil }
+        let cacheable = text.utf8.count <= 16_384
+        let key = cacheable ? (text as NSString) : nil
+        if let key, let hit = cache.object(forKey: key) { return hit.masked }
         var ranges: [NSRange] = []
         let source = text as NSString
         let whole = NSRange(location: 0, length: source.length)
-        for match in privateKey?.matches(in: text, range: whole) ?? [] { ranges.append(match.range(at: 1)) }
+        if text.contains("PRIVATE KEY") {
+            for match in privateKey?.matches(in: text, range: whole) ?? [] { ranges.append(match.range(at: 1)) }
+        }
         for format in formats {
             for match in format.regex.matches(in: text, range: whole) {
                 if let group = format.group {
@@ -502,7 +519,10 @@ enum SecretMask {
                 }
             }
         }
-        guard !ranges.isEmpty else { return nil }
+        guard !ranges.isEmpty else {
+            if let key { cache.setObject(Entry(nil), forKey: key) }
+            return nil
+        }
         var result = ""
         var position = 0
         // Overlapping candidates merge into the earliest.
@@ -514,6 +534,8 @@ enum SecretMask {
             result += String(secret.map { $0.isNewline ? $0 : "•" })
             position = range.location + range.length
         }
-        return result + source.substring(from: position)
+        let masked = result + source.substring(from: position)
+        if let key { cache.setObject(Entry(masked), forKey: key) }
+        return masked
     }
 }

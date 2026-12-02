@@ -402,10 +402,11 @@ final class AppModel {
                 if let old = sessions[summary.id] { observeRunning(summary.id, from: old.running, to: summary.running) }
                 next[summary.id] = summary
             }
-            // Assigned, not changed in place: an equal value assigned redraws nothing, and this
-            // runs after each event of a turn.
-            completionUnread = completionUnread.intersection(next.keys)
-            sessions = next
+            // Only mutate observed properties when values actually changed; Swift's @Observable
+            // notifies subscribers on every write, even when old == new.
+            let nextUnread = completionUnread.intersection(next.keys)
+            if completionUnread != nextUnread { completionUnread = nextUnread }
+            if sessions != next { sessions = next }
             childSessions = Dictionary(grouping: next.values.filter { $0.isSubagent && $0.parentId != nil }, by: { $0.parentId ?? "" })
                 .mapValues { $0.sorted { $0.updatedAt < $1.updatedAt }.map(\.id) }
             reportRunning()
@@ -427,7 +428,8 @@ final class AppModel {
     @discardableResult
     func refreshProjections(of id: String) async -> Bool {
         guard let value = try? await client.call("session/projections", ["request": ["sessionId": .string(id)]]) else { return false }
-        projectionCache[id] = value["values"]
+        let next = value["values"]
+        if projectionCache[id] != next { projectionCache[id] = next }
         return true
     }
 
@@ -435,8 +437,11 @@ final class AppModel {
     /// A Bot's chat or a group on screen is open too: beside the Bot list, the reminder would
     /// show on the row of the chat being read.
     private func observeRunning(_ id: String, from old: Bool, to running: Bool) {
-        if running { completionUnread.remove(id) }
-        else if old && id != currentSession && id != botTeam.visibleSession { completionUnread.insert(id) }
+        if running {
+            if completionUnread.contains(id) { completionUnread.remove(id) }
+        } else if old && id != currentSession && id != botTeam.visibleSession {
+            if !completionUnread.contains(id) { completionUnread.insert(id) }
+        }
     }
 
     /// One shared `schedule/catalog` read for the drawer and settings counts, the row clock
@@ -450,8 +455,9 @@ final class AppModel {
                 if revision != seen {
                     if let value = try? await client.call("schedule/catalog") {
                         seen = revision
-                        scheduleCatalog = value.array
-                        scheduleCount = value.array.count
+                        let nextCatalog = value.array
+                        if scheduleCatalog != nextCatalog { scheduleCatalog = nextCatalog }
+                        if scheduleCount != nextCatalog.count { scheduleCount = nextCatalog.count }
                     } else {
                         try? await Task.sleep(for: .seconds(5))
                     }
@@ -529,27 +535,37 @@ final class AppModel {
     private func apply(_ frame: JSON) {
         switch frame["type"].string {
         case "baseline", "replace":
-            workspaces = frame["value"]["items"].array.map(Workspace.init)
+            let nextWorkspaces = frame["value"]["items"].array.map(Workspace.init)
+            if workspaces != nextWorkspaces { workspaces = nextWorkspaces }
             let before = archived
-            archived = Set(frame["value"]["archivedSessionIds"].array.compactMap(\.string))
-            BrowserModel.releasePages(of: archived.subtracting(before))
-            pinned = frame["value"]["pinnedSessionIds"].array.compactMap(\.string)
+            let nextArchived = Set(frame["value"]["archivedSessionIds"].array.compactMap(\.string))
+            if archived != nextArchived { archived = nextArchived }
+            BrowserModel.releasePages(of: nextArchived.subtracting(before))
+            let nextPinned = frame["value"]["pinnedSessionIds"].array.compactMap(\.string)
+            if pinned != nextPinned { pinned = nextPinned }
         case "upsert":
             let workspace = Workspace(frame["workspace"])
-            if let index = workspaces.firstIndex(where: { $0.id == workspace.id }) { workspaces[index] = workspace }
-            else { workspaces.append(workspace) }
+            if let index = workspaces.firstIndex(where: { $0.id == workspace.id }) {
+                if workspaces[index] != workspace { workspaces[index] = workspace }
+            } else {
+                workspaces.append(workspace)
+            }
         case "remove":
-            workspaces.removeAll { $0.id == frame["workspaceId"].string }
+            let target = frame["workspaceId"].string
+            if workspaces.contains(where: { $0.id == target }) { workspaces.removeAll { $0.id == target } }
         case "order":
             let order = frame["workspaceIds"].array.compactMap(\.string)
-            workspaces.sort { (order.firstIndex(of: $0.id) ?? .max) < (order.firstIndex(of: $1.id) ?? .max) }
+            let sorted = workspaces.sorted { (order.firstIndex(of: $0.id) ?? .max) < (order.firstIndex(of: $1.id) ?? .max) }
+            if workspaces != sorted { workspaces = sorted }
         case "archived":
             let before = archived
-            archived = Set(frame["archivedSessionIds"].array.compactMap(\.string))
+            let nextArchived = Set(frame["archivedSessionIds"].array.compactMap(\.string))
+            if archived != nextArchived { archived = nextArchived }
             // Wherever it was archived from (here, the web, an agent), its browser lets its pages go.
-            BrowserModel.releasePages(of: archived.subtracting(before))
+            BrowserModel.releasePages(of: nextArchived.subtracting(before))
         case "pinned":
-            pinned = frame["pinnedSessionIds"].array.compactMap(\.string)
+            let nextPinned = frame["pinnedSessionIds"].array.compactMap(\.string)
+            if pinned != nextPinned { pinned = nextPinned }
         default:
             break
         }
@@ -745,10 +761,14 @@ final class AppModel {
 }
 
 /// A value observed by itself, for state that is kept per key: the views that read one key are
-/// redrawn when it changes, and no others. Equatable, so that writing an equal value redraws
-/// nothing (the observation macro compares before it notifies).
+/// redrawn when it changes, and no others. Compares before mutating so writing an equal value
+/// never triggers `@Observable` notifications.
 @Observable
 final class Tracked<Value: Equatable> {
-    var value: Value
-    init(_ value: Value) { self.value = value }
+    private var storage: Value
+    var value: Value {
+        get { storage }
+        set { if storage != newValue { storage = newValue } }
+    }
+    init(_ value: Value) { storage = value }
 }

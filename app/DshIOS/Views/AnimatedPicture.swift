@@ -22,9 +22,11 @@ enum AnimatedPicture {
         return decode(source, longEdge: longEdge)
     }
 
-    /// The picture in `data`, animated or still: what an attachment shows.
+    /// The picture in `data`, animated or still: pre-decoded off the main thread so first draw never hitches scrolling.
     nonisolated static func picture(_ data: Data) -> UIImage? {
-        decode(data) ?? UIImage(data: data)
+        if let animated = decode(data) { return animated }
+        guard let still = UIImage(data: data) else { return nil }
+        return still.preparingForDisplay() ?? still
     }
 
     /// Bytes the frames of an animated picture hold, for cache costs; 0 for a still.

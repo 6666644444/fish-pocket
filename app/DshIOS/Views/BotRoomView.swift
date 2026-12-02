@@ -93,30 +93,51 @@ private struct BotComposerKey: EnvironmentKey {
 struct RoomRelay: Hashable {
     let call: ToolCall
     /// The replies a result from before 0.3.8 carries; a ranged one has none of its own.
-    var replies: [JSON] { call.result.map(Self.replies(in:)) ?? [] }
+    let replies: [JSON]
     var settled: Bool { call.result != nil }
     /// Where the round's rows are in the group's book (`group-rows` takes these fields as they
     /// are); nil for a result that carries its replies.
-    var range: [String: JSON]? {
-        guard let result = call.result, let value = try? JSONDecoder().decode(JSON.self, from: Data(result.utf8)),
-              value["from"].int != nil else { return nil }
-        var range: [String: JSON] = ["from": value["from"]]
-        if value["to"].int != nil { range["to"] = value["to"] }
-        if value["anchor"].string != nil { range["anchor"] = value["anchor"] }
-        return range
-    }
+    let range: [String: JSON]?
     /// The settled result is not whole JSON: compaction pruned its middle, and some replies may be gone.
-    var broken: Bool { call.result.map { (try? JSONDecoder().decode(JSON.self, from: Data($0.utf8))) == nil } ?? false }
+    let broken: Bool
     /// A settled round nobody spoke in (a notice the group took in): there is nothing to draw.
     /// A ranged round is empty only once its rows are read (`BotModel.rowsEmpty`).
     var empty: Bool { settled && !broken && range == nil && replies.isEmpty }
 
     init?(blocks: [AssistantBlock]) {
+        var found: ToolCall?
         for block in blocks {
-            if case .tool(let call) = block, call.displayName == "group_relay" { self.call = call; return }
+            if case .tool(let call) = block, call.displayName == "group_relay" { found = call; break }
         }
-        return nil
+        guard let found else { return nil }
+        self.call = found
+        if let result = found.result {
+            if let value = try? JSONDecoder().decode(JSON.self, from: Data(result.utf8)) {
+                self.broken = false
+                if value["from"].int != nil {
+                    var parsedRange: [String: JSON] = ["from": value["from"]]
+                    if value["to"].int != nil { parsedRange["to"] = value["to"] }
+                    if value["anchor"].string != nil { parsedRange["anchor"] = value["anchor"] }
+                    self.range = parsedRange
+                    self.replies = []
+                } else {
+                    self.range = nil
+                    self.replies = value["replies"].array
+                }
+            } else {
+                self.broken = true
+                self.range = nil
+                self.replies = Self.replies(in: result)
+            }
+        } else {
+            self.broken = false
+            self.range = nil
+            self.replies = []
+        }
     }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.call == rhs.call }
+    func hash(into hasher: inout Hasher) { hasher.combine(call) }
 
     /// The replies of a settled result; one whose middle compaction pruned still gives the
     /// complete reply objects that survived.

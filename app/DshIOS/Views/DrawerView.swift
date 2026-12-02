@@ -1198,7 +1198,7 @@ struct DrawerView: View {
             .tint(Palette.swipe)
         }
         .contextMenu { menu(for: session) }
-        .reportsFrame(session.id, to: rowFrames)
+        .reportsFrame(session.id, to: rowFrames, active: style == .sidebar)
         // Outermost: below the frame report the list no longer sees them.
         .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
         .listRowSeparator(.hidden)
@@ -1285,7 +1285,7 @@ struct DrawerView: View {
             }
             Button { copyToPasteboard(session.id); app.showToast(String(localized: "已复制"), tone: .success) } label: { Label("复制会话 ID", systemImage: "doc.on.doc") }
         }
-        .reportsFrame(id, to: rowFrames)
+        .reportsFrame(id, to: rowFrames, active: style == .sidebar)
         .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
         .listRowSeparator(.hidden)
         .listRowBackground(
@@ -1494,10 +1494,15 @@ private extension View {
             .scrollDismissesKeyboard(.immediately)
     }
 
-    func reportsFrame(_ id: String, to frames: DrawerRowFrames) -> some View {
-        onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frames.set($0, of: id) }
-            .onAppear { frames.setShown(id, true) }
-            .onDisappear { frames.setShown(id, false) }
+    @ViewBuilder
+    func reportsFrame(_ id: String, to frames: DrawerRowFrames, active: Bool = true) -> some View {
+        if active {
+            onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frames.set($0, of: id) }
+                .onAppear { frames.setShown(id, true) }
+                .onDisappear { frames.setShown(id, false) }
+        } else {
+            self
+        }
     }
 }
 
