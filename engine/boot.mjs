@@ -5,11 +5,13 @@
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parentPort } from 'node:worker_threads';
 import { installChildProcess } from './runtime/child-process.mjs';
 import { installModuleRedirects } from './runtime/module-redirects.mjs';
 import { installWorkerDefaults } from './runtime/worker-defaults.mjs';
 import { installSegmenter } from './runtime/intl-segmenter.mjs';
 import { installTextDecoder } from './runtime/text-decoder.mjs';
+import { answerStop } from './runtime/worker-stop.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -63,6 +65,10 @@ if (process.env.DSH_IOS_DEBUG === '1') {
   const { startDebugInbox } = await import('./runtime/debug-inbox.mjs');
   startDebugInbox(path.join(process.env.DSH_IOS_DATA, 'debug'));
 }
+
+// main.mjs replaces this worker to restart the engine, and first asks it to stop: the
+// SIGTERM a desktop dsh gets, which DSH answers by winding down and exiting.
+answerStop(parentPort);
 
 process.on('uncaughtException', (error) => console.error('[dsh-ios] uncaught', error));
 process.on('unhandledRejection', (error) => console.error('[dsh-ios] unhandled rejection', error));
