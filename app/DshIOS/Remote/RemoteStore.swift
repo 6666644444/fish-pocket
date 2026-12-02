@@ -44,8 +44,9 @@ final class RemoteStore {
 
     /// Agents Anywhere's own places, for what this app leaves to it.
     enum Links {
-        static let site = URL(string: "https://www.agents-anywhere.com")!
-        static let download = URL(string: "https://www.agents-anywhere.com/download")!
+        static let site = AppLinks.fromApp(URL(string: "https://www.agents-anywhere.com")!)
+        static let download = AppLinks.fromApp(URL(string: "https://www.agents-anywhere.com/download")!)
+        /// The server the app connects to, filled in as the default: never marked with `AppLinks.fromApp`.
         static let cloud = URL(string: "https://web.agents-anywhere.com")!
         static let repository = URL(string: "https://github.com/anywhere-labs/Agents-Anywhere")!
         static let app = URL(string: "https://apps.apple.com/app/agents-anywhere/id6787125178")!
