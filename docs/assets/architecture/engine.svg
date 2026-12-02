@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 430" role="img" aria-label="中层：App 启动 Node，main.mjs 在 Worker 里跑 boot.mjs，启动 DSH 引擎；插件来自官方、我们的 iOS 插件、内置第三方和插件市场">
+<style>text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei','Segoe UI',Helvetica,Arial,sans-serif;fill:#1f2328}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#59636e"/></marker><marker id="u" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9a6700"/></marker></defs>
+<rect width="900" height="430" fill="#ffffff"/>
+<path d="M280.0 76.6L330.0 76.6" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M330.0 103.2L280.0 103.2" stroke="#59636e" stroke-width="1.5" fill="none" stroke-dasharray="5 4" marker-end="url(#a)"/>
+<path d="M570.0 88.0L620.0 88.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M740.0 126.0L740.0 180.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M117.2 240.0L117.2 300.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M283.6 240.0L283.6 300.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M450.0 240.0L450.0 300.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M616.4 240.0L616.4 300.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M782.8 240.0L782.8 300.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<g class="n"><rect x="40" y="50" width="240" height="76" rx="12" fill="#0969da" stroke="none" stroke-width="1.5"/>
+<text x="160.0" y="75.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#ffffff">NodeEngine.swift</text>
+<text x="160.0" y="96.0" text-anchor="middle" font-size="12.5" style="fill:#ddf4ff">App 启动 Node</text>
+<text x="160.0" y="114.0" text-anchor="middle" font-size="12.5" style="fill:#ddf4ff">一个进程只能启动一次</text>
+</g>
+<g class="n"><rect x="330" y="50" width="240" height="76" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
+<text x="450.0" y="75.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">engine/main.mjs</text>
+<text x="450.0" y="96.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">Node 主线程，布置目录</text>
+<text x="450.0" y="114.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">地址和令牌写进 .ios/web-url</text>
+</g>
+<g class="n"><rect x="620" y="50" width="240" height="76" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
+<text x="740.0" y="75.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">engine/boot.mjs</text>
+<text x="740.0" y="96.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">跑在 Worker 里，重启就换一个</text>
+<text x="740.0" y="114.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">装上 iOS 适配，启动 dsh web</text>
+</g>
+<g class="n"><rect x="40" y="180" width="820" height="60" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
+<text x="450.0" y="206.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">DSH 引擎</text>
+<text x="450.0" y="227.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">官方 web profile，再叠上 engine/ios.patch.yml（只关掉或替换个别条目）</text>
+</g>
+<g class="n"><rect x="40" y="300" width="154.4" height="112" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
+<text x="117.2" y="343.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">官方插件</text>
+<text x="117.2" y="364.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">随 DSH 发布</text>
+<text x="117.2" y="382.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">个别在补丁里关掉</text>
+</g>
+<g class="n"><rect x="206.4" y="300" width="154.4" height="112" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
+<text x="283.6" y="334.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">我们的 iOS 插件</text>
+<text x="283.6" y="355.0" text-anchor="middle" font-size="12" class="m" style="fill:#59636e">engine/plugins</text>
+<text x="283.6" y="373.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">ios-host · ios-native</text>
+<text x="283.6" y="391.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">ios-call · ios-speech …</text>
+</g>
+<g class="n"><rect x="372.8" y="300" width="154.4" height="112" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
+<text x="450.0" y="343.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">内置第三方插件</text>
+<text x="450.0" y="364.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">DS Bot · 生图</text>
+<text x="450.0" y="382.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">版本锁在 pins.json</text>
+</g>
+<g class="n"><rect x="539.2" y="300" width="154.4" height="112" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
+<text x="616.4" y="343.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">用户装的插件</text>
+<text x="616.4" y="364.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">来自插件市场</text>
+<text x="616.4" y="382.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">装进 profile</text>
+</g>
+<g class="n"><rect x="705.6" y="300" width="154.4" height="112" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
+<text x="782.8" y="334.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">内置 skill</text>
+<text x="782.8" y="355.0" text-anchor="middle" font-size="12" class="m" style="fill:#59636e">engine/skills</text>
+<text x="782.8" y="373.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">ios-environment</text>
+<text x="782.8" y="391.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">mini-apps</text>
+</g>
+</svg>

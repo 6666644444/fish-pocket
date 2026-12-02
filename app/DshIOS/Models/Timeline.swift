@@ -16,6 +16,8 @@ struct ToolCall: Identifiable, Hashable {
     var errorReason: String?
     /// `tool/result.data.meta`: the tool's `presentationMeta(args, value)`, present only on success.
     var meta: JSON = .null
+    /// `tool/ptc-dispatch*`: what a `run_code` program called, in dispatch order.
+    var subCalls: [ToolCall] = []
     /// For `todo_write`: the list recorded before this call; nil when there was none in the loaded window.
     var previousTodos: [TodoItem]?
     /// The loaded events reach the start of the session, so no earlier list can exist.
@@ -133,6 +135,9 @@ enum TimelineItem: Identifiable, Hashable {
     case command(CommandRun)
     case compaction(CompactionCard)
     case retry(RetryState)
+    /// The user's message the Fish Pocket service refused under its content safety review: neither
+    /// it nor the refusal is shown, only that it was hidden.
+    case moderated(seq: Int)
 
     var id: String {
         switch self {
@@ -148,6 +153,7 @@ enum TimelineItem: Identifiable, Hashable {
         case .command(let command): return "c\(command.id)"
         case .compaction(let card): return "k\(card.seq)"
         case .retry(let retry): return "r\(retry.id)"
+        case .moderated(let seq): return "u\(seq)"
         }
     }
 }
@@ -626,6 +632,9 @@ struct TimelineBuilder {
     private var lastTodos: [TodoItem]?
     /// Summaries by compaction, until its end adds the card.
     private var compactions: [String: (items: Int?, tokens: Int?, summary: String?)] = [:]
+    /// What the user sent in the turns the Fish Pocket service refused: sent again, it stays hidden
+    /// too (the service then only takes it out for the model, it does not refuse a second time).
+    private var moderatedTexts: Set<String> = []
     /// `/compact` runs replaced by their compaction card; their `command/done` adds nothing.
     private var replacedCommands: Set<String> = []
     private var commandOutcomes: [String: String] = [:]
@@ -672,6 +681,10 @@ struct TimelineBuilder {
             // Pruning rewrites old results for the model under the same call id; the card keeps the original.
             if !event["surfaceOp"].isNull, event["surfaceOp"].string != "append" { return false }
             return applyToolResult(data)
+        case "tool/ptc-dispatch-start":
+            return applyPtcDispatchStart(data)
+        case "tool/ptc-dispatch":
+            return applyPtcDispatch(data)
         case "todo/write":
             lastTodos = data["todos"].array.map { TodoItem(content: $0["content"].string ?? "", status: $0["status"].string ?? "pending") }
             return false
@@ -732,6 +745,8 @@ struct TimelineBuilder {
         let kind = source["kind"].string
         let id = data["id"].string
         if kind == "compact-checkpoint" { return false }
+        // What woke the model on a quiet call (`ios-call`): its question is the turn, not this.
+        if kind == "voice-call-idle" { return false }
         // Replacements rewrite earlier history for the model; they are not new input.
         if !surfaceOp.isNull, surfaceOp.string != "append" { return false }
         if kind == "user-question-reply" {
@@ -748,6 +763,10 @@ struct TimelineBuilder {
         }
         // Taken from the next-step inbox: it joined a running turn.
         if let turn = currentTurn, let id, nextStepInbox.claimed.contains(id) { turnInfo[turn, default: TurnInfo()].steered = true }
+        if !text.isEmpty, moderatedTexts.contains(text) {
+            items.append(.moderated(seq: seq))
+            return true
+        }
         let attachments = content.filter { $0["type"].string != "text" }.map(Attachment.init(block:))
         items.append(.user(seq: seq, text: text, attachments: attachments, requestId: source["rpcId"].string))
         return true
@@ -776,6 +795,7 @@ struct TimelineBuilder {
                     call.isError = true
                     call.errorCode = "interrupted"
                     call.errorName = "Interrupted"
+                    interruptSubcalls(&call)
                     blocks[position] = .tool(call)
                 }
             }
@@ -804,6 +824,7 @@ struct TimelineBuilder {
 
     private mutating func applyAssistantMessage(_ data: JSON, seq: Int, time: Date) -> Bool {
         let turn = data["turn"].int ?? currentTurn ?? 0
+        if FishPocketModeration.refused(data["message"]) { return hideRefusedTurn() }
         var blocks: [AssistantBlock] = []
         var texts: [String] = []
         for (index, part) in data["message"]["content"].array.enumerated() {
@@ -867,6 +888,27 @@ struct TimelineBuilder {
         return true
     }
 
+    /// The Fish Pocket service refused this turn: the user's messages that started it are hidden, and
+    /// the refusal itself is not shown (the hidden line says it all).
+    private mutating func hideRefusedTurn() -> Bool {
+        var index = items.count - 1
+        var changed = false
+        while index >= 0 {
+            switch items[index] {
+            case .user(let seq, let text, _, _):
+                if !text.isEmpty { moderatedTexts.insert(text) }
+                items[index] = .moderated(seq: seq)
+                changed = true
+            case .moderated:
+                break
+            default:
+                return changed
+            }
+            index -= 1
+        }
+        return changed
+    }
+
     private mutating func applyToolResult(_ data: JSON) -> Bool {
         let message = data["message"]
         guard let callId = message["toolCallId"].string ?? message["source"]["callId"].string ?? data["callId"].string,
@@ -881,6 +923,8 @@ struct TimelineBuilder {
         call.errorName = data["error"]["name"].string
         call.errorReason = data["error"]["reason"].string
         call.meta = data["meta"]
+        // The program is over; anything it started that never reported did not finish.
+        if call.displayName == "run_code" { interruptSubcalls(&call) }
         blocks[location.block] = .tool(call)
         items[location.item] = .assistant(turn: t, blocks: blocks, startedAt: started, endedAt: ended)
         // What a closing message may refer to by name (C-24).
@@ -891,6 +935,98 @@ struct TimelineBuilder {
             turnInfo[t] = info
         }
         return true
+    }
+
+    /// A PTC subcall starts: put it under its root `run_code` call until its result arrives.
+    private mutating func applyPtcDispatchStart(_ data: JSON) -> Bool {
+        guard let root = data["rootCallId"].string,
+              let id = data["subCallId"].string,
+              let location = toolIndex[root],
+              case .assistant(let turn, var blocks, let started, let ended) = items[location.item],
+              case .tool(var call) = blocks[location.block] else { return false }
+        let name = data["name"].string ?? "tool"
+        let sub = ToolCall(id: id, name: name, arguments: dispatchedArguments(data["arguments"]), rawArguments: "")
+        if !updateSubcall(id, in: &call, { _ in }) {
+            let parent = data["parentCallId"].string ?? root
+            if !attach(sub, to: parent, in: &call) { call.subCalls.append(sub) }
+        }
+        blocks[location.block] = .tool(call)
+        items[location.item] = .assistant(turn: turn, blocks: blocks, startedAt: started, endedAt: ended)
+        return true
+    }
+
+    /// A PTC subcall settles: its content, error and `meta` are all a card may use (C-59/C-60).
+    private mutating func applyPtcDispatch(_ data: JSON) -> Bool {
+        guard let root = data["rootCallId"].string,
+              let id = data["subCallId"].string,
+              let location = toolIndex[root],
+              case .assistant(let turn, var blocks, let started, let ended) = items[location.item],
+              case .tool(var call) = blocks[location.block] else { return false }
+        let content = data["content"].array
+        let text = content.compactMap { $0["type"].string == "text" ? $0["text"].string : nil }.joined(separator: "\n")
+        let images = content.filter { $0["type"].string == "image" }.map(Attachment.init(block:))
+        let error = data["error"]
+        let update: (inout ToolCall) -> Void = { sub in
+            sub.result = text
+            sub.resultImages = images
+            sub.isError = data["isError"].bool ?? false
+            sub.errorCode = error["code"].string
+            sub.errorName = error["name"].string
+            sub.errorReason = error["reason"].string
+            sub.meta = data["meta"]
+        }
+        if !updateSubcall(id, in: &call, update) {
+            // A result whose start never reached this window still gets a row.
+            var sub = ToolCall(id: id, name: data["name"].string ?? "tool", arguments: dispatchedArguments(data["arguments"]), rawArguments: "")
+            update(&sub)
+            let parent = data["parentCallId"].string ?? root
+            if !attach(sub, to: parent, in: &call) { call.subCalls.append(sub) }
+        }
+        blocks[location.block] = .tool(call)
+        items[location.item] = .assistant(turn: turn, blocks: blocks, startedAt: started, endedAt: ended)
+        return true
+    }
+
+    /// `arguments` is the program's logged call arguments; older logs may hold them as JSON text.
+    private func dispatchedArguments(_ value: JSON) -> JSON {
+        guard let text = value.string else { return value }
+        return (try? JSON.parse(Data(text.utf8))) ?? value
+    }
+
+    /// Attach a subcall to `parent`, which may be the root or another subcall.
+    private func attach(_ sub: ToolCall, to parent: String, in call: inout ToolCall) -> Bool {
+        if call.id == parent {
+            call.subCalls.append(sub)
+            return true
+        }
+        for index in call.subCalls.indices {
+            if attach(sub, to: parent, in: &call.subCalls[index]) { return true }
+        }
+        return false
+    }
+
+    private func updateSubcall(_ id: String, in call: inout ToolCall, _ change: (inout ToolCall) -> Void) -> Bool {
+        for index in call.subCalls.indices {
+            if call.subCalls[index].id == id {
+                change(&call.subCalls[index])
+                return true
+            }
+            if updateSubcall(id, in: &call.subCalls[index], change) { return true }
+        }
+        return false
+    }
+
+    /// A `run_code` program that ended leaves anything still running as interrupted.
+    private func interruptSubcalls(_ call: inout ToolCall) {
+        for index in call.subCalls.indices {
+            if !call.subCalls[index].finished {
+                call.subCalls[index].result = ""
+                call.subCalls[index].isError = true
+                call.subCalls[index].errorCode = "interrupted"
+                call.subCalls[index].errorName = "Interrupted"
+            }
+            interruptSubcalls(&call.subCalls[index])
+        }
     }
 
     private mutating func applyRetry(_ data: JSON, time: Date) -> Bool {

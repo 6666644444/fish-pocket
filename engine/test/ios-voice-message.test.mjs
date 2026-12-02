@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, test } from 'node:test';
 import { setCall } from '../plugins/ios-call/index.mjs';
 import IosVoiceMessage, {
-  DEFAULT_GUIDANCE, MAX_CHARACTERS, TOOL, allowed, applySettings, describe, fromIm, resetSettings, settingsFile,
+  DEFAULT_GUIDANCE, MAX_CHARACTERS, TOOL, allowed, applySettings, describe, fromIm, resetSettings, settingsFile, turnRefusal,
 } from '../plugins/ios-voice-message/index.mjs';
 
 /** A context that keeps the route and the tool registrations the plugin makes. */
@@ -70,28 +70,35 @@ test('the two switches decide: Bot chats and ordinary sessions apart', () => {
   assert.equal(allowed({ session: session('s1') }), true);
 });
 
-test('never in a group, a subagent, a call, or without a speech service', () => {
+test('never in a group, a subagent, or without a speech service', () => {
   applySettings({ ...base, allowSessions: true });
   assert.equal(allowed({ session: session('group') }), false);
   assert.equal(allowed({ session: session('member') }), false);
   assert.equal(allowed({ session: session('s1', { origin: 'subagent' }) }), false);
-  setCall('s1', true);
-  assert.equal(allowed({ session: session('s1') }), false);
-  setCall('s1', false);
   assert.equal(allowed({ session: session('s1') }), true);
   applySettings({ ...base, allowSessions: true, ready: false });
   assert.equal(allowed({ session: session('s1') }), false);
 });
 
-test('a turn an IM chat started gets no voice message; the next one from the app does', () => {
+test('a call keeps the tool in the list and refuses the turn', () => {
+  applySettings({ ...base, allowSessions: true });
+  setCall('s1', true);
+  assert.equal(allowed({ session: session('s1') }), true, 'the tool list does not change mid-conversation');
+  assert.match(turnRefusal(session('s1')), /voice call/);
+  setCall('s1', false);
+  assert.equal(turnRefusal(session('s1')), undefined);
+});
+
+test('a turn an IM chat started is refused; the next one from the app is not', () => {
   applySettings(base);
   const chat = session('bot', { messages: ['app-1', 'im:weixin:abc'] });
   assert.equal(fromIm(chat), true);
-  assert.equal(allowed({ session: chat }), false);
+  assert.equal(allowed({ session: chat }), true, 'the tool list does not change mid-conversation');
+  assert.match(turnRefusal(chat), /IM chat/);
   chat.push('app-2');
-  assert.equal(allowed({ session: chat }), true);
+  assert.equal(turnRefusal(chat), undefined);
   chat.push('im:telegram:def');
-  assert.equal(allowed({ session: chat }), false);
+  assert.match(turnRefusal(chat), /IM chat/);
 });
 
 test('messages queued through the inbox count too', () => {
@@ -138,6 +145,22 @@ test('sending ends the turn; empty or overlong text is refused', async () => {
   assert.equal(concluded, true);
   await assert.rejects(definition.execute({ text: '  ' }, {}), /empty/);
   await assert.rejects(definition.execute({ text: '啊'.repeat(MAX_CHARACTERS + 1) }, {}), /too long/);
+});
+
+test('a call or an IM turn refuses the send without ending the turn', async () => {
+  const plugin = fakeContext();
+  dispose = plugin.dispose;
+  const { definition } = plugin.live()[0];
+  let concluded = false;
+  const exec = (target) => ({ agent: { session: target }, concludeTurn: () => { concluded = true; } });
+  setCall('s9', true);
+  try {
+    await assert.rejects(definition.execute({ text: '你好' }, exec(session('s9'))), /voice call/);
+  } finally {
+    setCall('s9', false);
+  }
+  await assert.rejects(definition.execute({ text: '你好' }, exec(session('bot', { messages: ['im:weixin:1'] }))), /IM chat/);
+  assert.equal(concluded, false);
 });
 
 test('the description says how to write it and ends on the user rule', () => {

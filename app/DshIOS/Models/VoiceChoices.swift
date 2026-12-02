@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Who a voice can be picked for, over the defaults in 设置 → 朗读 and 设置 → 语音通话.
+/// Who a voice can be picked for, over the defaults in 模型设置 → 朗读和语音消息 and 语音通话.
 enum VoiceOwner: Hashable {
     case bot(String)
     case session(String)

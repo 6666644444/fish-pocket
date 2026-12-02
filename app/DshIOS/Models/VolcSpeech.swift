@@ -200,6 +200,7 @@ enum VolcCredential: Sendable, Equatable {
                 + (service == .recognition ? "/v1/speech/recognition" : "/v1/speech/synthesis")
             request = URLRequest(url: components.url!)
             request.setValue("Bearer \(runtimeKey)", forHTTPHeaderField: "Authorization")
+            request.setValue(FishPocketAPI.clientBundle, forHTTPHeaderField: FishPocketAPI.clientBundleHeader)
         }
         request.setValue(id, forHTTPHeaderField: "X-Api-Connect-Id")
         if service == .recognition {
@@ -276,7 +277,7 @@ enum VoiceError: LocalizedError {
         case .server(let code, let message): String(localized: "语音识别出错（\(String(code))）：\(message)")
         case .timedOut: String(localized: "识别超时，请再说一次")
         case .fishPocketSignedOut: String(localized: "Fish Pocket 登录已失效，正在重新连接，请稍后再试")
-        case .fishPocketBalance: String(localized: "Fish Pocket 余额不足，请到设置 → Fish Pocket 账号充值")
+        case .fishPocketBalance: String(localized: "Fish Pocket 余额不足，请到探索 → 模型设置 → Fish Pocket 账号充值（iOS 17 的 iPad 上在侧边栏）")
         case .fishPocketBusy: String(localized: "同时进行的语音太多，请稍后再试")
         case .fishPocketUnavailable: String(localized: "Fish Pocket 的语音服务暂时不可用，请稍后再试")
         }

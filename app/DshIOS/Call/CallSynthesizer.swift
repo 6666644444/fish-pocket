@@ -421,7 +421,7 @@ enum CallError: LocalizedError {
         switch self {
         case .synthesisRefused: String(localized: "火山引擎没有接受这个 Key 的语音合成，请在控制台开通「豆包语音合成模型 2.0」")
         case .synthesis(let code, let message): String(localized: "语音合成出错（\(String(code))）：\(message)")
-        case .noKey: String(localized: "语音通话还没设置好，请在设置 → 语音通话里选择连接方式")
+        case .noKey: String(localized: "语音通话还没设置好，请在探索 → 模型设置 → 语音通话里选择连接方式（iOS 17 的 iPad 上在侧边栏）")
         case .microphone(let detail): String(localized: "麦克风打不开：\(detail)")
         case .noAnswer: String(localized: "火山引擎的语音合成没有回应，请稍后再试")
         }

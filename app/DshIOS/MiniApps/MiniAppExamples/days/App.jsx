@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import './style.css';
 import { locale, t, unit } from './i18n.js';
+import { play, sound } from './sound.js';
 
 const KEY = 'days.v1';
 const PICK_KEY = 'days.front';
@@ -87,6 +88,7 @@ export default function App() {
 
   const save = (event) => {
     setEditing(null);
+    play('save');
     morph(() => {
       setEvents((list) => [...list.filter((item) => item.id !== event.id), event]);
       setFront(event.id);
@@ -94,6 +96,7 @@ export default function App() {
   };
   const remove = (id) => {
     setEditing(null);
+    play('remove');
     morph(() => setEvents((list) => list.filter((item) => item.id !== id)));
   };
   const nextColor = () => COLORS.find((color) => !events.some((event) => event.color === color)) || COLORS[events.length % COLORS.length];
@@ -113,11 +116,16 @@ export default function App() {
         <ul className="rows">
           {rest.map((event) => (
             <li key={event.id}>
-              <Row event={event} onPick={() => morph(() => setFront(event.id))} />
+              <Row event={event} onPick={() => {
+                play('swap');
+                morph(() => setFront(event.id));
+              }} />
             </li>
           ))}
         </ul>
       )}
+
+      <SoundSwitch />
 
       <button className="add" onClick={() => setEditing({ color: nextColor() })}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" fill="none" /></svg>
@@ -129,18 +137,60 @@ export default function App() {
   );
 }
 
-/// The number, run up from zero when the card comes to the front.
+/// Sound on or off, beside the add button.
+function SoundSwitch() {
+  const [on, setOn] = useState(sound.on);
+  const flip = () => {
+    sound.set(!on);
+    setOn(!on);
+    play('toggle');
+  };
+  return (
+    <button className="sound" onClick={flip} aria-label={on ? t.soundOff : t.soundOn} aria-pressed={on}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" fill="currentColor" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+        {on ? (
+          <path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.6a7.6 7.6 0 0 1 0 10.8" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+        ) : (
+          <path d="M16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+        )}
+      </svg>
+    </button>
+  );
+}
+
+/// The number, run up from zero when the card comes to the front. It clicks as it turns, like a
+/// flip counter slowing down, and chimes when it lands.
 function useCountUp(value) {
   const [shown, setShown] = useState(() => (matchMedia('(prefers-reduced-motion: reduce)').matches ? value : 0));
   useEffect(() => {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return setShown(value);
+    if (value === 0) {
+      setShown(0);
+      play('today');
+      return;
+    }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setShown(value);
+      play('land');
+      return;
+    }
     const started = performance.now();
     const length = Math.min(900, 380 + value * 6);
     let frame;
+    let last = 0;
+    let clicked = 0;
     const step = (now) => {
       const progress = Math.min(1, (now - started) / length);
-      setShown(Math.round(value * (1 - Math.pow(1 - progress, 4))));
+      const number = Math.round(value * (1 - Math.pow(1 - progress, 4)));
+      setShown(number);
+      // At most one click a frame or two: a long run would otherwise buzz.
+      if (number !== last && now - clicked > 45) {
+        play('tick', progress);
+        clicked = now;
+      }
+      last = number;
       if (progress < 1) frame = requestAnimationFrame(step);
+      else play('land');
     };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
@@ -219,6 +269,7 @@ function Editor({ event, onSave, onRemove, onClose }) {
   const grab = useRef(null);
 
   useEffect(() => {
+    play('open');
     const frame = requestAnimationFrame(() => setShown(true));
     return () => cancelAnimationFrame(frame);
   }, []);
@@ -233,7 +284,10 @@ function Editor({ event, onSave, onRemove, onClose }) {
     setShown(false);
     setTimeout(then, 260);
   };
-  const close = () => leave(onClose);
+  const close = () => {
+    play('close');
+    leave(onClose);
+  };
 
   const valid = title.trim() && date;
   const submit = (e) => {
@@ -294,7 +348,11 @@ function Editor({ event, onSave, onRemove, onClose }) {
         </div>
 
         {!isNew && (
-          <button type="button" className={`remove${sure ? ' sure' : ''}`} onClick={() => (sure ? leave(() => onRemove(event.id)) : setSure(true))}>
+          <button type="button" className={`remove${sure ? ' sure' : ''}`} onClick={() => {
+              if (sure) return leave(() => onRemove(event.id));
+              play('arm');
+              setSure(true);
+            }}>
             {sure ? t.removeSure : t.remove}
           </button>
         )}

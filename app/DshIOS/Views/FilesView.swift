@@ -458,18 +458,24 @@ private extension View {
     }
 }
 
-/// A file link opened from a reply (C-23): the preview in its own sheet.
+/// A file link opened from a reply (C-23): the preview in its own sheet. A remote session's
+/// file is read from its computer.
 struct FilePreviewSheet: View {
-    let sessionId: String
+    let scope: FileLinkScope
     let path: String
-    let root: String?
-    let lines: ClosedRange<Int>?
+    var lines: ClosedRange<Int>? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            FileContentView(sessionId: sessionId, path: path, root: root, lines: lines)
-                .closeButton(dismiss)
+            Group {
+                if let deviceId = scope.deviceId {
+                    RemoteFileView(file: .device(deviceId: deviceId, root: scope.root, path: path), lines: lines)
+                } else {
+                    FileContentView(sessionId: scope.sessionId, path: path, root: scope.root, lines: lines)
+                }
+            }
+            .closeButton(dismiss)
         }
     }
 }
@@ -873,6 +879,13 @@ enum FileRenderer: Hashable {
     }
 
     private static let images: Set<String> = ["png", "jpg", "jpeg", "webp", "bmp", "ico", "heic", "heif", "tiff", "tif", "avif"]
+
+    /// A picture the app decodes itself (not SVG, which takes a web view).
+    static func isPicture(_ name: String) -> Bool {
+        let ext = (name as NSString).pathExtension.lowercased()
+        return ext == "gif" || images.contains(ext)
+    }
+
     /// Known binary formats: reading them as text only ends in a failure.
     private static let binary: Set<String> = [
         "mp4", "mov", "avi", "mkv", "webm", "flv", "wmv", "m4v", "mp3", "wav", "flac", "ogg", "m4a", "aac", "wma", "opus",

@@ -1,5 +1,26 @@
 # Fish Pocket 开发说明
 
+## 架构图
+
+`docs/architecture.md` 是给合作开发者看的分层说明：总图（`docs/assets/architecture-*.svg`，README 也用）只画三层（App、DSH 引擎和插件、iOS 兼容层）和层间怎么连，每块的细节是下面的子图（`docs/assets/architecture/`）。子图和总图同一种画法，不用 Mermaid（用户嫌它丑）。
+
+- 加了新的一块功能、新的层间连接，或者把东西从一层挪到另一层时，在同一个 PR 里更新对应的子图；总图只在层或层间连接变了时才动。
+- 图都不手改 SVG：总图改 `docs/assets/architecture.mjs`，子图改 `docs/assets/architecture/details.mjs`（框的位置、文字、连线都在里面），跑 `node docs/assets/architecture.mjs` 重新生成（每张一个白底 SVG，不做深色版），自己看一眼渲染结果（文字有没有出框、线有没有交叉）再提交。
+- 新的 Agent 可用命令或本机工具，按那份文档「内嵌 CLI 和本机桥」一节判断归在哪：命令自己跑完的是内嵌运行时，入口是命令或工具、实现落到 iOS 框架或 App 的是本机桥，两种都在底层。
+
+## 大陆版和国际版
+
+App Store 上有两个 App：大陆版（`com.wsw.dsh-ios`，ICP 备案在它上面）和国际版「Fish Pocket Global」（`com.wsw.fishpocket.global`）。它们是同一个 App，代码和仓库是同一套，功能一样，只是 Bundle ID 不同。
+
+- `app/project.yml` 把 App、灵动岛、分享扩展、手表四个 target 写成模板（`targetTemplates`），每个版本各生成一组。大陆版是 `DshIOS`、`DshLiveActivity`、`DshShare`、`DshWatch`，用工程级的设置，scheme `DshIOS`；国际版是同名加 `Global` 的一组，套设置组 `GlobalEdition`，scheme `DshIOSGlobal`。两组只差 `DSH_BUNDLE_ID`（扩展、手表在它后面加后缀）、`DSH_APP_STORE_ID`、`DSH_DISPLAY_NAME`、`DSH_APP_ICON`、`DSH_APP_GROUP`、`DSH_URL_SCHEME`、`DSH_LEGACY_URL_SCHEME`。
+- 国际版在主屏幕上叫「Fish Pocket Global」，主图标是珊瑚色的大肥鱼（`AppIconGlobal`，手机和手表各一份，由 `docs/design/brand/make-icons.py` 生成），装在同一台手机上能和大陆版分开。换图标页里「大肥鱼」显示的是本版本的主图标；代码里要用主图标的图时用 `AppStoreApp.iconName` / `iconImage`，不要写死 `"AppIcon"`。
+- 国际版有自己的 App Group 和链接前缀 `fishpocketglobal`，不注册旧的 `dsh`（老用户的图标和快捷指令指向大陆版）。两个版本能装在同一台手机上，数据互不相通。
+- **为什么是两组 target，不是一个 target 两套配置**：Xcode Cloud 按 App target 认 App，一个 target 只对应一个 App Store App，建工作流时只看 Release 配置的 Bundle ID。Xcode Cloud 上每个版本一条工作流，各选自己的 scheme。
+- **改 target 的东西改模板**（源码目录、依赖、Info.plist、权限），两个版本一起变；只给一个版本的值，大陆版放工程级 `settings`，国际版放 `GlobalEdition`。`DshRoot`、`DshAec3` 两个版本共用一份。动了模板或工程级设置后，对比一下大陆版四个 target 改前改后的 `xcodebuild -showBuildSettings`，确认大陆版没被带着变。
+- 代码要知道自己是哪个 App Store App 时（更新检查、评价和分享用的 App Store 页面、分享海报的二维码），用 `Core/AppStoreApp.swift`：它从构建设置读 Bundle ID 和 App Store ID，不读运行时的 Bundle ID，侧载的包会被重签成别的 ID。不要在代码里再写死哪个版本的 ID。分享海报的二维码按它现场生成，不是图片素材。
+- **积分两个版本通用**：同一个 Fish Pocket 账号，余额、订阅是一份。App Store 的商品 ID 只属于一个 App，国际版的积分包和订阅用自己的商品 ID，后端按 `/v1/products` 请求头 `x-client-bundle`（签名的 Bundle ID）给它国际版的 ID，收到国际版的交易时换回大陆版的商品处理。商品 ID 对照表和开关写在后端的 API 说明里。以后加积分包或订阅档位，两个 App 在 App Store Connect 上都要建。
+- **发给 Fish Pocket 服务的每个请求都带 `x-client-bundle`**（签名的 Bundle ID，`FishPocketAPI.clientBundle`）：`FishPocketHTTP` 和语音中转的握手自动带上。后端靠它记下每个请求来自哪个 App，签发 runtime key 时也记下，引擎拿 key 发的请求（对话、生图）按 key 记的算。它只是标签，后端不按它改变任何行为。以后新加直连服务的请求，也要带上它。
+
 ## 「新功能」弹窗：每次发版怎么更新内容
 
 用户升级后第一次打开 App，会弹出一个「新功能」页面；设置 → 关于 → 新功能 也能再看。内容全部写在 `app/DshIOS/Core/WhatsNew.swift` 的 `releases` 里，弹出逻辑不用改。
@@ -111,7 +132,9 @@
 它按标准的 skill 格式分成两层，免得每次加载都把三万字全塞给模型：
 
 - `SKILL.md`：每次加载都会读到的主文件。放随时要查的东西：有哪些命令、缺的命令用什么代替、shell 的行为、文件布局、Node、Python、包管理、git。
-- `references/`：篇幅大、只在特定任务里才用得上的专题，Agent 按主文件的指引再去读。现在有 `plugins.md`（写或改 DSH 插件之前读）和 `device-capabilities.md`（用本机能力之前读）。
+- `references/`：篇幅大、只在特定任务里才用得上的专题，Agent 按主文件的指引再去读。现在有 `plugins.md`（写或改 DSH 插件之前读）和 `phone-control.md`（操作别的 App 之前读）。
+
+本机能力（`device` 命令）有自己的小 skill `engine/skills/device/`，不放在这里：主文件两万字，模型为了跑一条 `device` 命令把它整篇读进历史，实测比命令本身省下的还多。`device/SKILL.md` 只有一张能力表（能力、动作、用途）和不读也必须知道的规则，细节在它的 `references/device-capabilities.md`。`engine/test/device-skill.test.mjs` 检查这张表和 `ios-native` 登记的能力、动作一一对应。
 
 拆出去的专题，主文件里要留一段：一句话说清是什么、什么时候去读哪个文件（写成 `references/<名字>.md`），再加上不读也必须知道的硬规则。Agent 没读子文档时，只知道主文件里的内容。App 里技能目录映射在只读的 `/opt/dsh/` 下，Agent 读得到。
 
@@ -124,7 +147,7 @@
 - Node 和包管理：`scripts/fetch-nodejs-mobile.sh` 的 Node 版本、pnpm 版本、`engine/runtime/node-worker.mjs`、`engine/shims`（比如 `sharp` 替身支持的方法）。
 - 文件系统布局：`native/root`、`app/DshIOS/EnginePaths.swift`、`engine/main.mjs` 里的 `HOME`、`TMPDIR`、工作区位置。
 - 插件在原生界面和网页版里的可见范围，以及设置里相关入口的名字（`references/plugins.md`，主文件里的摘要也要对得上）。
-- 本机能力增减、改名或行为变化（`references/device-capabilities.md`，主文件里列的工具名也要跟着改）。
+- 本机能力增减、改名或行为变化（`engine/skills/device/` 的能力表和 `references/device-capabilities.md`）。
 
 改完跑 `cd engine && node --test test/ios-environment.test.mjs`：它检查 frontmatter、description 不超过 500 字、「Commands that exist」里列的每个命令都真实存在，以及主文件里提到的子文档和 `references/` 下的文件一一对应。在没有 git 原生插件的机器上（比如 Linux），`git` 会被报成不存在，这一项可以忽略；macOS 上先跑 `scripts/build-git-addon.sh`。
 
@@ -139,15 +162,25 @@
 - 公式图平时按文字颜色染色显示。带自己颜色的（`\color`、`\colorbox`，以及 KaTeX 标红的不支持命令）一律交给 KaTeX，按原色显示，深色模式另画一份；彩色底框里没指定颜色的字，按底色深浅选深色或浅色墨水。
 - KaTeX 的文件在 `Math/KaTeX`，由 `scripts/build-katex.sh` 生成并提交。**升级 `@deepseek-ai/dsh` 后看一眼网页版用的 KaTeX 版本**（`dsh-web-frontend/dist/assets/vendor-*.js` 里的 `"0.x.y"`），变了就改脚本里的版本重跑，更新 `THIRD_PARTY_NOTICES.md`，再用 `-dshOpen timeline` 看一遍样例里的公式，iOS 17 也看（字体没加载完时 iOS 17 会漏画字符）。
 
+## 模型的工具列表：整个会话固定不变
+
+工具定义排在每次请求的最前面，中途哪怕增减一个，后面的整段对话都要按未命中价重读一遍。陪伴用户常常一个会话用很久，几十万 token 的历史断一次缓存，比工具定义本身贵得多。所以我们自己注入的东西照这三条做（DSH 和 DS Bot 自带的不动）：
+
+- **工具列表在会话里不变。**一个工具出不出现，只能看在会话里不会变的条件（设置开关、群聊、子智能体）。每轮都可能变的条件（通话中、这一轮从 IM 来）不决定出不出现，而是在调用时拒绝。
+- **本机能力走命令，不做成工具。**手机能力是 `bash` 里的 `device` 命令，浏览器是 `browser` 命令，模型从 skill 目录里的一句话知道有它们，用到时再看帮助。例外只有「模型做决定时必须看得到、否则会被别的工具抢走」的小能力，比如 `notify`（不然「20 分钟后提醒我」会被 `schedule_create` 抢走），它们常驻在列表里。见 `docs/action-catalog.md`。
+- **一次性的提示只加一次。**加进历史的东西以后每次请求都要带着，不要每轮重复加（比如通话提示）。
+
+改工具描述、加减常驻工具都会让所有老会话断一次缓存，攒在同一个版本里改。
+
 ## 浏览器能力
 
-Agent 用的 `browser` 工具有哪些动作、各要什么参数、给模型看的说明，全写在 `app/DshIOS/Browser/BrowserCatalog.swift` 一处：引擎按它生成工具（`describe`），原生层按它放行动作，参数也按它检查。
+Agent 通过 `bash` 里的 `browser` 命令操作工作台浏览器（用法在 `browser-cli` Skill），不是一个模型看得到的工具，原因见「模型的工具列表」一节。`browser` 有哪些动作、各要什么参数、给模型看的说明，全写在 `app/DshIOS/Browser/BrowserCatalog.swift` 一处：引擎按它生成定义（`describe`）和命令的帮助，原生层按它放行动作，参数也按它检查。
 
 - 加一个浏览器能力：在 `BrowserCatalog` 里登记动作和参数，在 `BrowserAgent.perform` 里接上实现（多数写在 `BrowserAbilities.swift`）。引擎的 `tools.mjs` 和 `caps_browser.m` 都不用改。
 - 返回值里带 `image: {data, mediaType}` 的，引擎会自动存成附件给模型看；会出图的动作在清单里标 `image`，引擎先确认模型能看图再执行。
 - 注入网页的脚本（`scripts/page-controller/entry.js`）改了要跑 `scripts/build-page-controller.sh` 重新打包，产物 `PageController.js` 一起提交。
 - 新动作在聊天里的显示文字在 `ToolCards.swift` 的 `browserLine`，没写的会直接显示动作名。
-- 改完照「内置 skill」一节更新 ios-environment skill。
+- 改完照「内置 skill」一节更新 `browser-cli` 和 ios-environment 两份 skill。
 
 ## Mini Apps（小应用）
 
@@ -161,7 +194,8 @@ Agent 用的 `browser` 工具有哪些动作、各要什么参数、给模型看
 - **叫法**：界面上叫 Mini App。探索页的那一行、页面标题、小组件这类指一整组的地方用复数 Mini Apps，指其中一个时用单数 Mini App（「删除 Mini App」「3 个 Mini App」）。简体、繁体中文都直接写英文，不译成「小工具」「應用」：繁体里「小工具」是系统对小组件的叫法，「应用」又会让人以为是我们提供的 App；其他语言用各自的写法（Miniapps、ミニアプリ、미니 앱）。替用户写好、发给 Agent 的话（「帮我做一个记账小工具」）照口语写，不受这条限制。
 - **图标**：默认是 `app.json` 里的 emoji 配底色；文件夹里有 `icon.png`（方形、铺满、不带圆角）时用它。小组件读不到应用文件夹，主 App 写 `mini-apps.json` 时把图标一起拷进 App Group 的 `mini-app-icons/`。示例的图标是 `icon.svg` 画的，改了要重新导出同目录的 `icon.png`（360 像素）。
 - **全屏页的顶栏**：iOS 26 起网页一直铺到系统的透明顶栏下面，滚上去的内容由系统虚化（`MiniAppScreen.swift` 的 `PageWebView`）；页面仍从顶栏下方开始排，`100dvh` 是顶栏以下的高度，顶栏后面是页面自己的底色。更早的系统顶栏是实底的，网页不铺上去。
-- **示例**：自带的几个示例（`MiniAppExamples`）在页面上单独放在「示例」一节，和用户自己做的分开；哪些是示例记在 UserDefaults 里，不写进应用文件夹。示例只在第一次拷进 `~/apps`，之后改了示例，老用户手里还是旧的：所以重做一个示例时，把它上一版三个源文件的指纹加进 `MiniAppExamples.shipped`，`revision` 加 1，没被改过的旧拷贝会换成新版，用户或 Agent 改过的不动。示例存的数据不会清，新版要读得了旧版存下的格式。小组件和快捷指令读 App Group 里的 `mini-apps.json`，主 App 每次读应用列表时写它。
+- **示例**：自带的几个示例（`MiniAppExamples`）在页面上单独放在「示例」一节，和用户自己做的分开，标题下一行小字「可能随版本更新或下架」；哪些是示例记在 UserDefaults 里，不写进应用文件夹。示例只在第一次拷进 `~/apps`，之后改了示例，老用户手里还是旧的：所以重做一个示例时，把它上一版三个源文件的指纹加进 `MiniAppExamples.shipped`，`revision` 加 1，没被改过的旧拷贝会换成新版，用户或 Agent 改过的不动。示例存的数据不会清，新版要读得了旧版存下的格式。小组件和快捷指令读 App Group 里的 `mini-apps.json`，主 App 每次读应用列表时写它。
+- **示例的音效**：游戏和类似游戏的示例（有得分、连续纪录、通关庆祝这类反馈的，比如水果翻翻、习惯打卡）必须带音效；纯工具（日记）不加，用户另外要求的除外（倒数日就是）。音效用 Web Audio 现场合成，写在示例自己的 `sound.js` 里，不放音频文件：`navigator.audioSession.type = 'ambient'`，和用户正在放的音乐混在一起、跟随静音键；WebKit 只在点按时才放声音，所以每次点按都唤醒一下 `AudioContext`；页面上留一个关音效的按钮，开关存在示例自己的 `localStorage` 里。新做或重做一个示例时照这条判断要不要加。
 - **Agent 的浏览器**也能打开 `fishapp://<id>/`，看到的是开发版（现编译、结果放缓存），Agent 用它截图自查；那里的存储是浏览器的，不是用户那份。
 - **运行时**：`app/DshIOS/MiniApps/Runtime` 是 `scripts/build-mini-app-runtime.sh` 打出来的 React 18 和 Sucrase，提交进仓库，平时不用跑。升级版本时改脚本里的版本号重跑，并更新 `THIRD_PARTY_NOTICES.md`。
 - **skill**：`engine/skills/mini-apps/SKILL.md` 告诉 Agent 格式和限制，`scripts/check.mjs` 是给 Agent 自查用的检查脚本（`engine/test/mini-apps.test.mjs` 测它）。改了内置的库、能用的能力、文件格式或入口，同一个提交里更新这份 skill。
@@ -219,6 +253,14 @@ App 的链接前缀是 `fishpocket://`（`DSH_URL_SCHEME`）。早先用的 `dsh
 - **并排装的测试包把 `DSH_LEGACY_URL_SCHEME` 设成空**，否则它也注册 `dsh`，会抢走正式包的旧链接。空值时 `CFBundleURLSchemes` 里留下一个空字符串，系统不当成前缀，`DshLink` 也会跳过它。
 - 官网 `/add-to-home/` 页面按 `scheme=` 跳回 App，它对前缀的校验要同时认 `fishpocket`、`dsh` 和测试包的前缀。
 
+## 模型选择
+
+换模型的地方都用同一个列表（`ModelSearchList`）：新会话顶栏的模型名（`ModelPicker`）、聊过之后标题菜单的第一项「模型」（`SessionTitleMenu`）、「＋」面板的「模型」页、「模型设置 → 默认模型 → 会话」，以及 Bot：资料页的「模型」一行和 Bot 聊天右上角菜单的「模型」（`CatalogModelPage`，存进 Bot 的 `model`、`effort`，引用写成 `连接方式/模型`）。搜索框，下面每种连接方式一张卡片，Fish Pocket 排第一。用户反复改过，下面这些是定下来的，别改回去：
+
+- **选模型和选推理档位是一步**：点有档位的模型，档位以胶囊排在这一行下面，点档位就一起选好并关掉；当前模型的档位默认展开。试过把档位做成顶栏旁边单独的胶囊、做成标题菜单里和「模型」并列的一行，用户都不要。Bot 也一样，不再单独有「思考强度」页。
+- **卡片朴素**：只有连接方式的名字和模型行，不放图标、按连接方式筛选的胶囊、「添加连接方式」入口。Fish Pocket 和别的卡片结构一样，没登录时卡里是一行普通黑字的「登录 Fish Pocket ›」，不加描边、大按钮、红字；唯一的强调色是选中它的模型时的对勾。
+- **默认模型**：在会话里换模型，引擎会顺手存成新会话的默认（`session/selectModel`，和网页版一样）。「模型设置」里另有「默认模型」一组（会话、Bot），不要做成任由输入的文本框（`agent-default-model` 的 schema 是三个字符串，网页版本身不生成这个表单，「全部设置」里也不列它）。
+
 ## Bot：只用 DS Bot 的后端
 
 Bot 功能的后台是内置的 ds-bot 插件，版本锁定在 `engine/plugins/ios-host/pins.json`。
@@ -228,6 +270,18 @@ Bot 功能的后台是内置的 ds-bot 插件，版本锁定在 `engine/plugins/
 - ds-bot 网页版能做的事，都要用原生界面做。网页版入口可以保留，但只作为次要的备用入口，不能让用户依赖它完成主要操作。
 - 群聊每一轮的回复不在 `group_relay` 的工具结果里：0.3.8 起结果只给出这一轮在群聊账本里的位置（`{from, anchor}`），回复用 `group-rows` 读（`BotModel.loadRows`），群自己的会话这一轮随即结束，成员是否还在干活看 `group-rows` 返回的 `active`。升级前的轮次结果里仍带着 `replies`，两种都要认。
 - 它的 peer 依赖全是 `*`，而 npm 上 `@deepseek-ai/dsh-llm`、`dsh-scope`、`dsh-tools`、`dsh-web`、`dsh-typert-protocol` 的 `latest` 标签还停在 `0.0.1-rc.x` 占位版。所以 `engine/package.json` 用 `overrides` 把它们钉成引擎自己的 DSH 版本；升级 `@deepseek-ai/dsh` 时这几行要一起改，否则会装出一棵顶层是占位版的树。
+
+## Fish Pocket 账号的订阅和积分明细
+
+Fish Pocket 账号除了积分包，还卖自动续期订阅（`Models/FishPocketAccount.swift`、`Views/FishPocketViews.swift`）：只有按月付的档位（Go、Plus），放在同一个订阅组里，Plus 等级高于 Go，换档由 App Store 处理（升级立即生效，降级从下次续费开始）。卖什么、多少积分、什么价都由服务端定：订阅商品来自 `/v1/products` 的 `subscriptions`（`interval` 不是 `month` 的不显示），没有这个字段时购买页和以前一样只有积分包；价格只显示 App Store 给的 `displayPrice`，档位名用 App Store 商品的显示名称，没有时按 `productCode` 的前缀（`go_monthly` → Go），代码和文案里不写死价格。
+
+- **购买页的顺序**：订阅在最上面，积分包在它下面；进来时默认选中最便宜的订阅（Go），没有订阅在卖时选第一个积分包。订阅和积分包都不带角标。
+- **审核要求写在购买处**：订阅的名字、周期、价格写在每个档位和底部按钮上，按钮下面注明每月自动续费、可在 App Store 取消。订阅说明（自动续费、怎么取消）和「恢复购买 · 隐私政策 · 用户协议（EULA，用 Apple 的标准协议）」放在整页最底部（积分包、规则和账号卡片之后），完整显示，不要挪走或折叠。「恢复购买」在页底和账号卡片里各有一个。
+- **购买带 `appAccountToken`**（`/v1/me` 给的，按账号生成），服务端靠它认出还没兑换过的订阅属于谁。兑换和积分包走同一个接口，`Transaction.updates` 里的续期也照此兑换；服务端回 409 表示订阅属于别的账号，直接 finish，不再每次启动重试。
+- **已有订阅时不再列出订阅商品**，只显示当前档位、每月额度、下次续费或到期时间和「管理订阅」（系统的 `manageSubscriptionsSheet`），换档、取消都在 App Store 的页面里做。
+- **积分明细按类型显示**：`/v1/usage` 每天和月合计带 `breakdown`（对话、生图、语音识别、语音合成）时，多出「对话 · 语音 · 生图 积分」和张数、分钟、字数两行，只有对话的日子和老服务端照旧只显示 Token 那行。解析在 `Models/FishPocketBilling.swift`，`scripts/test-swift-units.sh` 会测。
+- **一键全部使用 Fish Pocket**（`Models/FishPocketEverywhere.swift`）：把新会话的默认模型（`agent-default-model`）、新 Bot 的默认模型（改回跟随会话）、语音输入、朗读和语音消息、语音通话的接入方式、生图一次改成 Fish Pocket。只改全局默认，会话和 Bot 自己选过的模型、声音不动；要用户点了、确认了才改，不在登录、购买后自动改，也不弹窗问。入口留在登录、购买会经过的页面上，登录后、还没全部切换时才出现：模型设置「Fish Pocket 账号」那一行下面；Fish Pocket 账号页余额下面（各处的登录最后都落在这一页）；积分用完时打开的购买页（`FishPocketPage(topUp:)`）在积分包下面，先买再切。以后新加能用 Fish Pocket 积分的功能，把它的全局默认也加进 `apply` 和 `applied`。
+- **本地试购买**：`app/StoreKit/FishPocket.storekit` 有积分包和 Go、Plus 两个占位订阅，Xcode 里选 `DshIOS StoreKit` scheme 运行就用它，不用沙盒账号。这样买到的交易不是 App Store 签的，服务端会拒（App 照常 finish），所以只用来看界面和流程；正式价格、商品以 App Store Connect 和服务端为准，占位价改了不用同步到这里。
 
 ## 生图：内置 dsh-image-gen
 
@@ -253,15 +307,17 @@ Bot 没有照片时显示的角色是 App 自己画的，形状和动作都写�
 
 会话和 Bot 一对一聊天里，输入框空着时右边的波形按钮发起通话（群聊、子智能体没有）。识别用火山流式识别 2.0，回答的声音用火山双向流式合成 2.0，和按住说话、语音消息共用同一种火山接入方式；声音不经过引擎。代码在 `app/DshIOS/Call`。
 
-- **两种接入方式，用户自己选，不自动切换**（设置里的「接入方式」，`VolcSpeech.route`）：自己的火山 API Key，声音直接在手机和火山之间走；或者 Fish Pocket 账号，连 Fish Pocket 服务器的语音中转（`/v1/speech/recognition`、`/v1/speech/synthesis`，带运行时密钥），由服务器换上自己的火山 Key 转发，按用量扣积分。火山只有长期有效的 API Key，没有给客户端用的临时凭证，所以只能中转。中转原样转发火山的帧，握手之后两种方式的协议完全一样，差别都在 `VolcCredential`（`Models/VolcSpeech.swift`）：握手地址和头、握手被拒（中转的 401、402、429、503）和中途关闭码（4402 余额用完）怎么说给用户。不要按登录状态或有没有 Key 替用户选，一条失败了也不换另一条重试。
+- **两种接入方式，用户自己选，不自动切换**（模型设置里语音几页的「接入方式」，语音输入和朗读页把它并进了服务的选项，`VolcSpeech.route`）：自己的火山 API Key，声音直接在手机和火山之间走；或者 Fish Pocket 账号，连 Fish Pocket 服务器的语音中转（`/v1/speech/recognition`、`/v1/speech/synthesis`，带运行时密钥），由服务器换上自己的火山 Key 转发，按用量扣积分。火山只有长期有效的 API Key，没有给客户端用的临时凭证，所以只能中转。中转原样转发火山的帧，握手之后两种方式的协议完全一样，差别都在 `VolcCredential`（`Models/VolcSpeech.swift`）：握手地址和头、握手被拒（中转的 401、402、429、503）和中途关闭码（4402 余额用完）怎么说给用户。不要按登录状态或有没有 Key 替用户选，一条失败了也不换另一条重试。
 - **音频走 Ogg Opus**（`Models/OggOpus.swift`，系统的 Opus 编解码，Ogg 封装自己写）：识别上行 16 kHz、约 24 kbps，首包 `"format": "ogg"`；合成下行要 `ogg_opus`（只有 48 kHz，码率 64 kbps），App 解码成 24 kHz PCM 再交给播放和回声消除，对外的 `.audio` 事件仍是 PCM。字节数只有 PCM 的十分之一到四分之一，中转服务器的带宽靠这个撑。每条连接一个编码器（重连后先发头页），合成的每个会话一个解码器。
 
 - **判断交给火山，不加规则**：一句话说没说完是火山识别的分句（`definite`），附和、打断也只看火山认出了什么字（单独一个「嗯」它不出字）。不加附和词表、打断词表，也不在 App 里跑判停模型；火山以后升级了直接受益。火山的判停只看静音时长，不懂语义，半句停久了会被切开，这是已知限制。
 - **一轮怎么走**（`VoiceCall`）：火山认定一句说完，就像输入框发消息一样发进对话；回答的文字一边流出来一边喂给合成（`SessionModel.callListener`），火山自己切句、边合成边返回；用户开口（火山认出了字）就停掉播放、取消合成和这一轮，新的话作为下一条消息。只念回答正文，工具调用和思考不念。
-- **告诉模型这是通话**：引擎插件 `engine/plugins/ios-call` 给通话中的会话每轮第一步加一条隐藏的提示（简短口语、不出 Markdown、别调 `speak`），和时间上下文一样是单独来源的消息，时间线不显示。App 每 30 秒续一次，90 秒没续就失效，App 崩了也不会让以后的回合以为还在通话。
+- **AI 主动挂断**：模型先用文字道别，再跑 `end-call`（经本机能力 `call.end` 到 `VoiceCall.endAfterSpeaking`）：之后的文字不念，道别念完就挂（「对方已挂断」），道别时用户开口就接着聊。用法写在 `ios-call` 的通话提示里。
+- **告诉模型这是通话**：引擎插件 `engine/plugins/ios-call` 在通话开始后的第一轮加一条隐藏的提示（简短口语、不出 Markdown、不发语音消息），和时间上下文一样是单独来源的消息，时间线不显示。提示留在历史里，同一通电话后面的轮次不再加；被压缩掉了才补一条，挂断后的第一轮加一句「通话结束了」。App 每 30 秒续一次，90 秒没续就失效，App 崩了也不会让以后的回合以为还在通话。
 - **声音**（`CallAudio`）：一个音频引擎同时收音和放音，她说话时麦克风一直开着，回声由 App 自己的回声消除去掉（见下一条）。通话期间后台照常（`audio` 后台模式），`BackgroundKeeper` 的静音音频让开；朗读和按住说话在通话中不可用。
-- **界面**：跟 App 的设计语言走（单色加一种朱红 `Palette.spot`，跟随 App 的浅色 / 深色）。中间偏上是大头像（Bot 是它自己的形象，普通会话是 App 的形象），两个人的声音和「在想」都由它周围一圈短刻度表现（`CallDial`）：安静时是一圈淡淡的细点，她说话时刻度变朱红、按声音长短不一地伸出去，用户说话时是墨色、幅度小一些，在想时刻度不动、一束亮光绕圈扫过，接通中刻度从顶端一格格亮起。以前的朱红模糊光晕用户嫌丑，换掉了，别再用模糊光晕。头像本身只有 Bot 选了内置画的形象时才会呼吸、跟着她说话起伏；照片（用户上传的图、内置的大肥鱼）一动不动，用户嫌照片弹来弹去难看；下面是名字和状态，底部三个圆按钮，有事要用户处理时按钮上方出一张卡片。没有声线和字幕：这两样都试过，用户嫌丑、嫌乱，去掉了，以后别加回来。通话页是独立的窗口，盖在所有弹窗之上；最小化后是可拖动的悬浮小头像（`CallBubbleWindow`），不挤占页面布局。
-- **没人说话自动挂断**：火山识别按上传的音频时长计费（流式识别 2.0 后付费 1 元/小时），通话开着就一直在计费，忘了挂会计一整晚。所以「在听」（她不在想、不在说）的状态下，火山连续 3 分钟没认出用户说的字，她就念一句固定的「还在吗？没声音的话我先挂了」（直接走合成，不发给模型），按钮上方出现「没听到声音，30 秒后挂断 · 继续通话」；这 30 秒里用户一开口、点「继续通话」或点静音、扬声器，就接着聊，否则挂断，结束页和提示条写明原因（`VoiceCall` 的 `checkIdle`）。她在想或在说时不计时，长任务不会被挂断。Debug 版用 `-dshCallIdle 10` 把 3 分钟改成 10 秒来试。
+- **开始时像打电话，之后和别的 App 混放**（`CallAudio.configureSession`）：先用不混放的会话激活，正在放的音乐、视频随之停下（不然它们进麦克风，回声消除只认得她自己的声音，会被识别成用户在说话），激活后再把会话改成 `.mixWithOthers`，这样通话中用户自己去别的 App 放视频、音乐，两边一起出声，不会把通话打断（#317）。挂断时 `notifyOthersOnDeactivation`，开头停下的音乐会接着放。通话中外放别的 App 的声音仍会进麦克风、可能打断她，这是用户自己选的，戴耳机就没事。电话、FaceTime、Siri、闹钟这类仍会打断：通话先暂停，提示「通话被系统暂停，结束后自动继续」；打断结束时系统给了 `shouldResume` 才重新接上音频，没给（用户转去放别的了）或接不上就照旧挂断。暂停期间「没人说话自动挂断」照常计时，暂停太久（比如接了个长电话）照样会挂。
+- **界面**：跟 App 的设计语言走（单色加一种朱红 `Palette.spot`，跟随 App 的浅色 / 深色）。中间偏上是大头像（Bot 是它自己的形象，普通会话是 App 的形象），两个人的声音和「在想」都由它周围一圈短刻度表现（`CallDial`）：安静时是一圈淡淡的细点，她说话时刻度变朱红、按声音长短不一地伸出去，用户说话时是墨色；刻度跟着一个个字的起落走（音量来了立刻伸出、停顿时缩回，字头再多弹一下，整圈也跟着往外鼓），不只是整体音量大小，用户嫌只随音量大小起伏「不动感」，在想时刻度不动、一束亮光绕圈扫过，接通中刻度从顶端一格格亮起。以前的朱红模糊光晕用户嫌丑，换掉了，别再用模糊光晕。头像本身只有 Bot 选了内置画的形象时才会呼吸、跟着她说话起伏；照片（用户上传的图、内置的大肥鱼）一动不动，用户嫌照片弹来弹去难看；下面是名字和状态，底部三个圆按钮，有事要用户处理时按钮上方出一张卡片。没有声线和字幕：这两样都试过，用户嫌丑、嫌乱，去掉了，以后别加回来。通话页是独立的窗口，盖在所有弹窗之上；最小化后是可拖动的悬浮小头像（`CallBubbleWindow`），不挤占页面布局。
+- **没人说话自动挂断**：火山识别按上传的音频时长计费（流式识别 2.0 后付费 1 元/小时），通话开着就一直在计费，忘了挂会计一整晚。所以「在听」（她不在想、不在说）的状态下，火山连续 3 分钟没认出用户说的字，App 就请引擎叫醒模型（`/api/ios-call/idle`）：`ios-call` 插件照计划任务的做法往会话里排一条来源为 `voice-call-idle` 的消息（时间线不显示），模型照上下文用自己的话问一句用户还在不在，看得出对方已经走了就道别并 `end-call`；问的这句是普通回复，照常念出来、留在对话里，Bot 用的是自己的语气。她问完回到「在听」，按钮上方出现「没听到声音，30 秒后挂断 · 继续通话」；这 30 秒里用户一开口、点「继续通话」或点静音、扬声器，就接着聊，否则挂断。一段沉默只问一次，不会循环问，结束页和提示条写明原因（`VoiceCall` 的 `checkIdle`）。她在想或在说时不计时，长任务不会被挂断。Debug 版用 `-dshCallIdle 10` 把 3 分钟改成 10 秒来试。
 - **灵动岛和锁屏**：通话期间有自己的实时活动（`Shared/CallActivity.swift`、`LiveActivity/CallLiveActivity.swift`），显示状态和时长，带静音、结束按钮（`LiveActivityIntent`，在 App 进程里执行）。会话运行的实时活动在通话期间让开。
 - **回声**：用 WebRTC 的回声消除 AEC3（`CallEchoCanceller`，源码在 `native/aec3`，由 `scripts/vendor-aec3.sh` 从官方发布包挑出，App 自己编译），不用系统的通话音频处理：会话模式是 `.default`，不开 voice processing，拿原始麦克风。处理后的声音才送火山识别，用户音量也按它算。不按文字比对丢回声，不在她说话时静音或停麦（这些是工程补丁，用户明确不要）。
   - **参照和对齐照作者的小程序做法**：回答不交给系统播放器，由 `CallSpeaker` 按自己的时钟（已渲染的样本数）放：每 20 ms 把下一段（最多半秒）放到时钟上，最多提前半秒，同一段样本连同位置登记给消除器作参照；还没放上去的留在 `CallAudio` 里，打断时直接丢，已放的从当前位置截掉。麦克风每到一批就读一次时钟，最后一帧对齐读数，往前每帧早 10 ms，处理每帧前把参照喂到它那一刻。两路声音都不裁不补，延迟由 AEC3 自己找。消除器内核 48 kHz，参照 24 kHz、麦克风 16 kHz 在里面重采样。每通电话建一个，跨轮保留学到的回声路径。
@@ -272,15 +328,15 @@ Bot 没有照片时显示的角色是 App 自己画的，形状和动作都写�
   - Debug 版把每通电话前 90 秒喂给消除器的东西存在文档目录的 `call-echo/`：参照（`-speaker.pcm`，24 kHz）、原始麦克风（`-microphone.pcm`，16 kHz）、每个麦克风帧之前喂了几帧参照（`-steps.bin`），可以在 Mac 上原样重放。改消除器的配置前先这样比：把 `native/aec3` 按 macOS 编译，照 `-steps.bin` 的顺序喂参照和麦克风，看她说话时输出里和参照相干的部分还剩多少，再把输出送火山识别，确认没有她的字、用户的插话还认得出。
   - Debug 版把每一步写进 App 文档目录的 `call-diagnostics.log`（`CallDiagnostics`）：音频模式、麦克风格式、输出延迟、她说话期间每秒麦克风在消除前后的音量（`echo canceller: …`）、她每段放音时（处理后）麦克风的音量、每次认出字时离她开口多久。用 `devicectl device copy from --domain-type appDataContainer` 取，不用启动 App。真机上不注入测试消息：回声在用户自己通话时测，测完取这份日志看。
 - **Fish Pocket 线路在模拟器里测**：App 用 `FISH_POCKET_API_URL=https://localhost:<端口>` 构建，连本机起的 Fish Pocket 服务，模拟器要信任它的测试证书（`simctl keychain <UDID> add-root-cert`）；语音由 App 自己连，不经过引擎，所以只看语音时不用给引擎配证书。
-- **在模拟器里测**（Debug 版）：`SIMCTL_CHILD_DSH_CALL_AUDIO=<16 kHz 单声道 WAV>` 让通话听这个文件而不是麦克风；`-dshOpen call` 在打开的会话上直接接通（配合 `-dsh.lastPlace bot:<Bot id>` 打开 Bot），`-dshOpen callscreen` 只看通话页。测试语音用 `say -v Tingting` 加 `afconvert -f WAVE -d LEI16@16000 -c 1` 生成，日志里 `[call]` 开头的行是每一步。真机才能测回声消除和真人说话。模拟器的音频服务有时会卡在第一次取麦克风节点（`engine.inputNode`），几秒后报 `Cleanup: RPC timeout. Apparently deadlocked` 退出，和代码无关；重启模拟器不一定好，这时换一台或直接上真机。
+- **在模拟器里测**（Debug 版）：`SIMCTL_CHILD_DSH_CALL_AUDIO=<16 kHz 单声道 WAV>` 让通话听这个文件而不是麦克风；`-dshOpen call` 在打开的会话上直接接通（配合 `-dsh.lastPlace bot:<Bot id>` 打开 Bot），`-dshOpen callscreen` 只看通话页。`-dshOpen calldial` 不接通，只看头像那圈刻度跟着声音动：先当用户说 `DSH_CALL_AUDIO`，停一下「在想」，再当她说 `SIMCTL_CHILD_DSH_CALL_REPLY_AUDIO` 给的 WAV（不给就用同一段），循环播放；用户那段最好比生成的语音小 12 dB 左右，接近手机麦克风实际收到的音量。改刻度的动效时用它在模拟器里录屏比对。测试语音用 `say -v Tingting` 加 `afconvert -f WAVE -d LEI16@16000 -c 1` 生成，日志里 `[call]` 开头的行是每一步。真机才能测回声消除和真人说话。模拟器的音频服务有时会卡在第一次取麦克风节点（`engine.inputNode`），几秒后报 `Cleanup: RPC timeout. Apparently deadlocked` 退出，和代码无关；重启模拟器不一定好，这时换一台或直接上真机。
 
 ## 语音消息
 
 AI 可以像微信那样回一条语音：对话里是一个语音气泡，点了才念。引擎不出声音，插件 `engine/plugins/ios-voice-message` 只提供 `send_voice_message` 工具（参数是要念的文字，发完这一轮就结束）；App 把这个工具调用画成气泡（`VoiceMessageBubble`），点的时候合成、播放（`Models/VoiceMessages.swift`）。
 
-- **在哪能发由用户定，什么时候发由 AI 定**：设置 → 语音消息，会话和 Bot 聊天各一个开关，Bot 默认开、会话默认关（会话里多是干活）。下面那段「什么时候发」是给 AI 的规则，用户可以改，默认写的是闲聊时偶尔发、干活不发、用户要就发。App 连上引擎、开关或规则变了、Bot 列表变了、合成服务变了时，把这些发给插件，插件存在 `$DSH_IOS_DATA/voice-message.json`，引擎重启后照旧。不允许的地方工具根本不出现，模型看不到。
-- **永远不发的地方**：群聊（成员的话从 ds-bot 的群聊账本读，工具调用不在里面）、子智能体、语音通话中、IM 渠道（微信、Telegram 等）发来的消息开的那一轮（ds-bot 只往回转文字），以及没有可用合成服务时。
-- **合成只用一家**：火山接好了（自己的 Key，或选了用 Fish Pocket 账号接入并已登录）就用火山（和语音通话同一个声音），没有才用 DeepSeek（和朗读同一个声音）。一家失败就报错，不换另一家重念：同一个对话里声音突然变了很割裂。
+- **在哪能发由用户定，什么时候发由 AI 定**：探索 → 模型设置 → 朗读和语音消息（和朗读同一页，在朗读的设置下面），会话和 Bot 聊天各一个开关，Bot 默认开、会话默认关（会话里多是干活）。下面那段「什么时候发」是给 AI 的规则，用户可以改，默认写的是闲聊时偶尔发、干活不发、用户要就发。App 连上引擎、开关或规则变了、Bot 列表变了、合成服务变了时，把这些发给插件，插件存在 `$DSH_IOS_DATA/voice-message.json`，引擎重启后照旧。开关关着的地方工具根本不出现，模型看不到；开着的地方它在整个会话里一直在（见「模型的工具列表」）。
+- **永远不发的地方**：群聊（成员的话从 ds-bot 的群聊账本读，工具调用不在里面）、子智能体，以及没有可用合成服务时，这几处工具不出现。语音通话中、IM 渠道（微信、Telegram 等）发来的消息开的那一轮（ds-bot 只往回转文字），工具照样在列表里，调用时拒绝并让模型改用文字：这两个条件每轮都可能变，让工具跟着出现、消失会打断缓存。
+- **合成和朗读用同一家**：用户在「朗读和语音消息」页选的服务（`VoicePreferences.readingSource`，`SynthesisVoice.chosen` 直接取 `reading`），同一个 Bot 念回复和发语音是同一个声音。火山用通话的声音，接入方式（自己的 Key 或 Fish Pocket 账号）和通话共用；DeepSeek 用朗读的声音。选的那家没接好就算没有可用合成服务，不改用另一家；一家失败就报错，不换另一家重念：同一个对话里声音突然变了很割裂。
 - **声音跟着 Bot 和会话走**：用的是这个 Bot 或会话在「声音」页里单独选的通话声音（火山）或朗读声音（DeepSeek），没选才用全局的（`VoiceChoices`）。缓存按声音区分，改了声音会重新合成。
 - **边合成边播**：第一次点时一边合成一边播放，播完存成缓存里的 WAV，再点立刻播；秒数在合成完之前按字数估。试过「语音到达时先合成好再出气泡」，等得太久，用户不要。
 - **未读**：没播过的气泡旁边有红点。播过的记录存在 Application Support 的 `voice-messages-played.json`，不写 UserDefaults（写它会让整个界面重算）。
@@ -291,16 +347,17 @@ AI 可以像微信那样回一条语音：对话里是一个语音气泡，点�
 
 回复下面的「朗读」（会话、Bot、群聊里的每条发言，以及 Bot 的自动朗读）由 `ReadAloud`（`Models/DeepSeekSpeech.swift`）按顺序念，换到别的对话就停。
 
-- **用哪家由用户在「设置 → 朗读」里选**（`VoicePreferences.readingSource`），默认 DeepSeek，不按有没有火山的 Key 或登没登录替用户切换，一家失败也不换另一家重念。
+- **用哪家由用户在「探索 → 模型设置 → 朗读和语音消息」里选**（`VoicePreferences.readingSource`），语音消息也用它（见「语音消息」）。默认 DeepSeek，不按有没有火山的 Key 或登没登录替用户切换，一家失败也不换另一家重念。
 - **DeepSeek**：自己的两个声音，走引擎的 `/api/ios-speech/tts`，长回复按段切成几次请求。
 - **火山引擎**：豆包语音合成模型 2.0（`CallSynthesizer`，和通话、语音消息同一套），接入方式（自己的 Key 或 Fish Pocket 账号）和语音通话共用 `VolcSpeech.route`。声音就是通话的声音：设置页里列的是通话的音色，改了通话、语音消息跟着变；Bot 和会话单独选的声音也用「通话」那一栏（`SynthesisVoice.reading`），这时「声音」页把两栏合成「通话和朗读」。整段回复在一个合成会话里，一句一句喂进去。
-- 选了火山但接入方式没设置好时，点朗读直接提示去「设置 → 朗读」，不偷偷改用 DeepSeek。
+- 选了火山但接入方式没设置好时，点朗读直接提示去「朗读和语音消息」页，不偷偷改用 DeepSeek。
 
 ## 首页布局：系统的自适应 Tab
 
-iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是 `sidebarAdaptable`（`MainView.tabLayout`）：「会话 · Bot · 探索」三个 Tab，设置和 Mini Apps 都是探索页的一页，从页面最上面的「通用」「创作」两组进入（`SettingsView(pushed: true)`、`MiniAppsPage`），窄屏在底部，宽屏由系统放到顶部或换成侧边栏，Duo 展开时是右侧的竖条。宽窄切换（Duo 开合、iPad 拖窗口）不换布局，Tab 保持不变。iOS 17 的 iPhone 用同样三个 Tab，只是换成旧写法（`TabView` 加 `.tabItem`，`MainView.phoneTabLayout`），Tab 栏始终在底部，页面和行为与 iOS 18 起的一致。iOS 17 的 iPad 仍是旧布局：常驻侧边栏，窄窗口是抽屉（`DrawerView` 的 `sidebar` 样式，`MainView.split` / `drawerLayout`）；旧写法的 Tab 栏在 iPad 上也只能放底部，所以没改。iPhone Duo 只有 iOS 27，不涉及旧版本。
+iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是 `sidebarAdaptable`（`MainView.tabLayout`）：「会话 · Bot · 探索」三个 Tab，模型设置、设置和 Mini Apps 都是探索页的一页：模型设置和 Mini Apps 从页面最上面的「通用」「创作」两组进入（`ModelSettingsPage`、`MiniAppsPage`），设置从探索页右上角的齿轮进入（`SettingsView(pushed: true)`），窄屏在底部，宽屏由系统放到顶部或换成侧边栏，Duo 展开时是右侧的竖条。宽窄切换（Duo 开合、iPad 拖窗口）不换布局，Tab 保持不变。iOS 17 的 iPhone 用同样三个 Tab，只是换成旧写法（`TabView` 加 `.tabItem`，`MainView.phoneTabLayout`），Tab 栏始终在底部，页面和行为与 iOS 18 起的一致。iOS 17 的 iPad 仍是旧布局：常驻侧边栏，窄窗口是抽屉（`DrawerView` 的 `sidebar` 样式，`MainView.split` / `drawerLayout`）；旧写法的 Tab 栏在 iPad 上也只能放底部，所以没改。iPhone Duo 只有 iOS 27，不涉及旧版本。
 
 - **iPhone 只支持竖屏**（`app/project.yml` 的 `UISupportedInterfaceOrientations`，iPad 四个方向照旧）。大屏 iPhone 横屏时会话 Tab 是分栏，会话页旁边的工作台在 iOS 26 起用的是系统的 inspector；切到别的 Tab 再转回竖屏，后台那个 inspector 在系统的转屏动画里被重排，App 闪退（`UISplitViewController internal inconsistency: unexpected column dimension for resizing`，栈里没有我们的代码）。横屏用得少，所以直接不支持。Duo 展开时系统不理会方向锁，照样会转，走长一点的路径（开过工作台、切过 Bot Tab、回过主屏）再转屏同样闪退，所以 Duo 上完全不用 inspector，工作台在会话旁边自己占一栏（`WorkbenchBeside` 的 `inspector`，和 iOS 26 以前的 iPad 同一套）。iPad 转屏、拖窄窗口按同样的长路径实测不会触发。不要再把 iPhone 横屏打开，要开先解决这个闪退。
+- **从一条会话换到另一条，导航栈不动，只换页里的内容。**会话 Tab 窄屏时推入的是固定的一页（`DrawerView.Route.conversation`），显示的是 `MainView.pushedSession`；在会话里点「新会话」（或分叉、从通知打开别的会话）只改 `pushedSession`，返回仍回到列表（`MainView.showInTabs`）。动导航栈的几种做法都试过，都不行：每条会话一页、把 `[旧会话]` 原地换成 `[新会话]`，真机上（iPhone 14 Pro Max、iOS 27.2.1）有时不重画，旧页面一直留着，像点了没反应；先推入新会话、再去掉下面的旧会话，去掉时系统会播一次返回动画，新页面闪出去又回来，不带动画则新页面被重建、空白一下；把下面那页换成列表的替身、返回后再清掉，清的那一步系统的栈没跟上，之后返回会落到空白页。会话页在会话已在列表里时，出现前就同步接上会话（`ConversationView.hold`），所以原地换内容时不会先空白一帧。
 - **会话 Tab**：窄屏是列表，点开会话推入新页面；宽屏是列表和会话并排的分栏（`sessionsSplit`），没有选中时自动开一个空白会话，和旧分栏一样。这层分栏照旧分栏的规矩：列宽固定、从 27.1 起保留系统侧栏按钮（`systemSidebarButton`，否则 Duo 会卡死）、Duo 半开时避开折痕（`PastTheFold`）。
 - **新增一个全局入口**（像插件、连接器、操控手机、远程控制、网页版这类），要同时加到 `ExploreTabView` 和 `DrawerView` 侧边栏的那几行里：后者是 iOS 17 上 iPad 的入口，漏了 iOS 17 的 iPad 用户就找不到。
 - **文案和给模型的说明里写入口位置时**，写成「探索 → …（iOS 17 的 iPad 上在侧边栏）」。原生拒绝消息（`native/ios-native`）和 ios-environment skill 里用的是英文 "the app's Explore tab (in the sidebar on an iPad before iOS 18)"。
@@ -337,6 +394,16 @@ iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是
 - **导入一个新图标**：从 Simple Icons 的 npm 包里取 `icons/<名字>.svg` 的那一条路径，写成 24×24 的单路径 SVG，配一个模板渲染的 `Contents.json`（照现有的抄）；品牌色在它的 `data/simple-icons.json` 里。只读这两处的数据，不要运行包里的脚本。换了 Simple Icons 的版本，记得改 `THIRD_PARTY_NOTICES.md` 里的版本号。
 - 近乎纯黑的品牌色（GitHub、Notion、Vercel）在深色模式下会自动反成白底黑标，不用单独处理。
 
+## 导出 Bot
+
+「设置 → 导出 Bot」（`DataExportPage`、`Models/DataExport.swift`）把选中的 Bot（人设、形象、声音、记忆、私聊）写成一个 `.fishpocket` 文件，用分享面板交出去，可以存进「文件」，也可以交给登记了这种文件的 App。格式写在 `docs/export-format.md`，类型 `com.wsw.fishpocket.export` 在 `app/project.yml` 里声明。
+
+- **格式是对外的约定**：别的 App 照它读，所以改格式先改文档。只加字段不改 `version`；已有字段的含义或形状变了才加 1，读的一方见到不认识的版本会拒绝。
+- 只导出 Bot，不导出普通会话。私聊用 `chat` 一页页往前翻，所有的段都带上；网页版里 Bot 忙时另开的后台那条线（`openParts`）DS Bot 没有不切换就能读的接口，不导出。
+- 数据都走 App 自己页面用的接口（`state`、`memory-view` 不带 `summarize`、`chat` 分页），不跑模型，不读引擎的文件。
+- 文字过一遍 `SecretMask`，和分享对话时一样；图片和文件只留标记。
+- 以后 Bot 多了用户能感知的数据（比如新的形象、声音设置），同时考虑要不要加进导出，加了就更新文档。
+
 ## 微信交流群二维码
 
 群二维码在 README 和官网上，App 设置页里是一个打开官网图片的链接。它是企业微信的客户群活码，长期有效，群满了自动建新群，平时不用换。图有两份，真要换时一起换：
@@ -345,3 +412,11 @@ iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是
 - 官网 `fish-pocket-site` 的 `web/public/wechat-group.png`：中文页顶部「微信群」按钮弹出的大图和页脚都用它，合进官网的 `main` 就自动部署。
 
 App 不内置图片，设置页里「微信交流群」一行是个链接，在浏览器里打开官网的 `https://fish.deepseek1024.com/wechat-group.png`（`AppLinks.wechatGroupCode`）。所以换二维码只要更新官网，不用发版；反过来，官网上这个文件的名字和路径不能改，否则已经装好的 App 都会打开一个不存在的页面。
+
+## 实物小店
+
+「探索 → 其他」里的「实物小店」一行链到官网的 `https://fish.deepseek1024.com/shop/`（`AppLinks.shop`），iOS 17 的 iPad 上在「设置」底部那组链接里（`SupportLinksSection`）。实物只在中国大陆卖，页面只有简体中文。
+
+- 显不显示由 Fish Pocket 服务决定：`GET /v1/app/options` 返回 `{shop}`，App 在探索页出现和回到前台时读一次，记在 UserDefaults 里（`FishPocketAccount.shopEntry`）。不带服务地址的构建永远不显示。
+- 另外只在简体中文界面显示（`AppLinks.shopsHere`），所以这一行的文案用 `Text(verbatim:)` 直接写中文，不进 `Localizable.xcstrings`。
+- 卖什么、在哪些平台开店都写在官网页面上，改了不用发版。官网的 `/shop/` 路径不能改，已经装好的 App 都写死了它。

@@ -148,8 +148,6 @@ final class AppModel {
     var remoteSessionRequest: RemoteSessionTarget?
     /// Open the remote-control page: sign in, or the account's computers (the root view consumes it).
     var remoteRequest: UUID?
-    /// Height of the composer area on screen; the toast sits just above it.
-    var composerHeight: CGFloat = 0
     /// Composer text waiting for a session to show it (appended to any draft there).
     var pendingDrafts: [String: String] = [:]
     /// A written question waiting for a session's composer to show it (询问 AI).
@@ -164,6 +162,8 @@ final class AppModel {
     var pluginStoreRequest: UUID?
     /// Open the engine's web version, where plugin interfaces live (the root view consumes it).
     var webRequest: UUID?
+    /// Open 模型设置, the sidebar's row before iOS 18 on iPad (the root view consumes it).
+    var modelSettingsRequest: UUID?
     /// Open the connectors (the root view consumes it).
     var connectorsRequest: UUID?
     /// Open 操控手机, the iCTRL switch (the root view consumes it).

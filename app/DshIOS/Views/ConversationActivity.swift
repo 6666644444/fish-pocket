@@ -12,10 +12,11 @@ struct ConversationActivity: View {
     let openJobs: () -> Void
     @Environment(AppModel.self) private var app
 
-    /// A subagent works in the browser of the conversation that started it.
+    /// A subagent works in the browser of the conversation that started it, a Bot's chat in the Bot's.
+    /// Not once the user closed its picture (`BrowserPreviewSetting`): the page is in the workbench.
     @MainActor
     static func browser(of sessionId: String, in app: AppModel) -> BrowserModel? {
-        guard let model = BrowserModel.existing(BrowserAgent.owner(of: sessionId, in: app)), model.hasPages else { return nil }
+        guard let model = BrowserOwnership.existing(of: sessionId, in: app), model.hasPages, model.previewShown else { return nil }
         return model
     }
 
@@ -34,7 +35,8 @@ struct ConversationActivity: View {
         HStack(alignment: .bottom, spacing: 8) {
             if let browser {
                 // A view of its own: a new picture redraws it alone, and it is the one that watches.
-                BrowserThumbnail(browser: browser, action: openBrowser).id(ObjectIdentifier(browser))
+                BrowserThumbnail(browser: browser, action: openBrowser) { close(browser) }
+                    .id(ObjectIdentifier(browser))
             }
             if jobs.visibleCount > 0 {
                 chip(
@@ -46,6 +48,15 @@ struct ConversationActivity: View {
         }
         .animation(.snappy(duration: 0.18), value: browser == nil)
         .animation(.snappy(duration: 0.18), value: jobs.visibleCount)
+    }
+
+    /// The picture goes for this conversation (or Bot), the page stays in the workbench. The first
+    /// time anywhere, a word on where to find it.
+    private func close(_ browser: BrowserModel) {
+        withAnimation(.snappy(duration: 0.18)) { browser.showPreview(false) }
+        if BrowserPreviewSetting().firstTurnedOff() {
+            app.showToast(String(localized: "已关闭预览，可在工作台的浏览器里查看"))
+        }
     }
 
     /// No picture, only the state, as each job's row in the list shows it: a breathing green dot

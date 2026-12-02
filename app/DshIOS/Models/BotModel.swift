@@ -12,6 +12,15 @@ struct BotInfo: Identifiable, Hashable {
     var sessionId: String { json["sessionId"].string ?? "" }
     /// Earlier parts of its own chat.
     var parts: [String] { json["parts"].array.compactMap(\.string) }
+    /// Every Session of its own chat: the current part, the earlier ones, and the parts opened
+    /// while it was busy (`openParts`, each with its own earlier parts), which ds-bot counts as
+    /// its own chat too.
+    var chatSessions: [String] {
+        let open = json["openParts"].array.flatMap { part in
+            [part["sessionId"].string].compactMap { $0 } + part["parts"].array.compactMap(\.string)
+        }
+        return ([sessionId] + parts + open).filter { !$0.isEmpty }
+    }
     var colorKey: String? { json["color"].string }
     /// Holds its greeting until the user picks a model (web: the model picker).
     var waiting: Bool { json["waiting"].bool ?? false }
@@ -122,6 +131,8 @@ final class BotModel {
     private static let liveKeys = ["connectors", "capabilityStatuses", "learning", "learningSettled", "memoryReviews", "imStatus", "imVia"]
     /// The route answered: the plugin is loaded in this engine.
     private(set) var reachable = false
+    /// The team has been read: which Sessions are the Bots' is known.
+    var teamLoaded: Bool { reachable && !team.isNull }
     /// Replies being written, by Session: the text so far.
     private(set) var writing: [String: String] = [:]
     /// Bumped whenever the feed (re)connects: what it missed is read again.
@@ -137,6 +148,13 @@ final class BotModel {
     /// `{rows, open, active, speaking}`. `open` is the newest round, whose rows grow as the group
     /// goes on; `active` says its members are at work, `speaking` who is answering.
     private(set) var relayRows: [String: JSON] = [:]
+    /// The Fish Pocket service's refusals found in each group's member Sessions, by the group's id:
+    /// when each came and what it said. A member's line in the group's book is one of them when it
+    /// says the same at about the same time (the book keeps no more of the answer than its text).
+    private(set) var moderationMarks: [String: [ModerationMark]] = [:]
+    /// Group rounds with a refused line, by the round's relay call id: their message from the user
+    /// is hidden (`TimelineList`).
+    private(set) var moderatedRelays: Set<String> = []
     /// Open the scheduled tasks of the Bot or group whose chat asked (its ＋ tray).
     var scheduleRequest: BotComposer?
     /// Open a side question on the Bot whose chat asked (its ＋ tray).
@@ -193,8 +211,11 @@ final class BotModel {
     var mainBotId: String? { team["mainBotId"].string }
     var mainBot: BotInfo? { bots.first { $0.id == mainBotId } ?? bots.first }
     func bot(_ id: String) -> BotInfo? { bots.first { $0.id == id } }
-    /// The Bot whose own chat `sessionId` is, current part or earlier.
-    func botOwning(_ sessionId: String) -> BotInfo? { bots.first { $0.sessionId == sessionId || $0.parts.contains(sessionId) } }
+    /// The Bot whose own chat `sessionId` is, any part of it (`chatSessions`).
+    func botOwning(_ sessionId: String) -> BotInfo? {
+        guard !sessionId.isEmpty else { return nil }
+        return bots.first { $0.chatSessions.contains(sessionId) }
+    }
     /// The chat a Session of the team is shown in: its Bot's, or its group's (a member's Session
     /// there included). Nil for a Session the team does not run.
     func route(ofSession sessionId: String) -> BotRoute? {
@@ -219,8 +240,13 @@ final class BotModel {
         if a.pinned != b.pinned { return a.pinned }
         return (app.sessions[a.sessionId]?.updatedAt ?? .distantPast) > (app.sessions[b.sessionId]?.updatedAt ?? .distantPast)
     }
-    /// The models this DSH serves: `{ref, name, providerName, needsKey?}`.
-    var models: [JSON] { team["models"].array }
+    /// The models this DSH serves: `{ref, name, providerName, needsKey?}`, the Fish Pocket ones
+    /// first (as in a conversation's picker); the others keep the team's order.
+    var models: [JSON] {
+        let all = team["models"].array
+        let prefix = FishPocketAPI.provider + "/"
+        return all.filter { $0["ref"].string?.hasPrefix(prefix) == true } + all.filter { $0["ref"].string?.hasPrefix(prefix) != true }
+    }
     func modelName(_ ref: String?) -> String? {
         guard let ref else { return nil }
         return models.first { $0["ref"].string == ref }?["name"].string ?? ref
@@ -280,7 +306,7 @@ final class BotModel {
     var teamSessionIds: Set<String> {
         guard reachable else { return [] }
         var ids = Set<String>()
-        for bot in bots { ids.insert(bot.sessionId); ids.formUnion(bot.parts) }
+        for bot in bots { ids.formUnion(bot.chatSessions) }
         for room in rooms { ids.insert(room.sessionId); ids.formUnion(room.sessions) }
         ids.remove("")
         return ids
@@ -453,7 +479,10 @@ final class BotModel {
             // Each write tells every view that reads it, so only a change is written.
             if !reachable { reachable = true }
             if value["unchanged"].bool != true, team != value {
+                let gone = value["bots"].isNull ? [] : Set(bots.map(\.id)).subtracting(value["bots"].array.compactMap { $0["id"].string })
                 team = value
+                // A deleted Bot's browser goes with it, however it was deleted.
+                for id in gone where !id.isEmpty { BrowserModel.forget(BrowserOwnership.key(bot: id)) }
                 // Which sessions are Bot chats and which belong to groups decides where voice messages go.
                 VoiceMessageSync.shared.sync()
             }
@@ -584,6 +613,52 @@ final class BotModel {
     }
 
     func round(_ callId: String) -> JSON? { rounds.first { $0["callId"].string == callId } }
+
+    struct ModerationMark: Hashable {
+        let time: Double
+        let text: String
+    }
+
+    /// Read the refusals in a group's member Sessions (`FishPocketModeration`): their latest
+    /// snapshot each, the way a conversation opens.
+    func loadModerationMarks(roomId: String) async {
+        guard let room = rooms.first(where: { $0.id == roomId || $0.sessionId == roomId }) else { return }
+        var marks: [ModerationMark] = []
+        for sessionId in room.sessions where sessionId != room.sessionId {
+            for event in await snapshotEvents(sessionId) where event["type"].string == "assistant/message" {
+                let message = event["data"]["message"]
+                guard FishPocketModeration.refused(message) else { continue }
+                let text = message["content"].array.filter { $0["type"].string == "text" }.compactMap { $0["text"].string }.joined()
+                marks.append(ModerationMark(time: event["time"].double ?? 0, text: text))
+            }
+        }
+        if moderationMarks[room.id] != marks { moderationMarks[room.id] = marks }
+    }
+
+    private func snapshotEvents(_ sessionId: String) async -> [JSON] {
+        let stream = app.mux.open("session/follow", ["request": [
+            "address": ["kind": "session", "sessionId": .string(sessionId)],
+            "maxMessages": 200,
+            "turnWindow": ["minMessages": 20, "minTurns": 2],
+        ]])
+        do {
+            for try await frame in stream where frame["type"].string == "snapshot" {
+                return frame["records"].array.map { $0["event"] }
+            }
+        } catch {}
+        return []
+    }
+
+    /// Whether a member's line in a group round is the Fish Pocket service's refusal.
+    func refusedLine(_ reply: JSON, roomId: String) -> Bool {
+        guard let text = reply["text"].string, let time = reply["time"].double,
+              let room = rooms.first(where: { $0.id == roomId || $0.sessionId == roomId }) else { return false }
+        return moderationMarks[room.id]?.contains { $0.text == text && abs($0.time - time) < 60_000 } ?? false
+    }
+
+    func markModerated(relay callId: String) {
+        if !moderatedRelays.contains(callId) { moderatedRelays.insert(callId) }
+    }
 
     /// Read a ranged round's rows from the group's book. `roomId` may be the group's Session.
     func loadRows(of relay: RoomRelay, roomId: String) async {

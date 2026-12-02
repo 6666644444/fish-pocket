@@ -23,6 +23,8 @@ struct ConversationView: View {
     @Environment(\.splitSidebar) private var splitSidebar
     @Environment(\.workbenchInSheet) private var workbenchInSheet
     @State private var model: SessionModel?
+    /// `model` is held in `app.localSessions` while the page is on screen: taken as it appears, given back as it goes.
+    @State private var held = false
     @State private var context = ComposerContext()
     @State private var workbenchOpen = false
     /// The workbench's tab, kept as the last one looked at in any conversation (`WorkbenchTab.last`).
@@ -76,24 +78,22 @@ struct ConversationView: View {
                 ConversationLoading().background(Palette.background)
             }
         }
+        // Known to the list, it is taken up before the page is first drawn: 新会话 over a
+        // conversation shows the new one in the same page, and it was blank for a moment.
+        .onAppear { if !held, app.sessions[sessionId] != nil { hold() } }
         .task {
-            // A child opens by its parent's address, which the list knows.
-            if app.sessions[sessionId] == nil { await app.refreshSessions() }
-            // Kept from the last time it was open, it shows at once and catches up behind.
-            let app = self.app, sessionId = self.sessionId
-            let session = app.localSessions.acquire(sessionId) {
-                let session = SessionModel(sessionId: sessionId, app: app)
-                session.subagentAddress = app.subagentAddress(for: sessionId)
-                return session
+            if !held {
+                // A child opens by its parent's address, which the list knows.
+                if app.sessions[sessionId] == nil { await app.refreshSessions() }
+                hold()
             }
-            session.modelCatalog = context
-            model = session
-            await context.load(session)
+            if let model { await context.load(model) }
         }
         .task(id: "\(sessionId)-\(app.generation)") { await jobs.follow(sessionId: sessionId, app: app) }
         .task(id: app.generation) { await presets.load(app.client) }
         .onDisappear {
-            guard model != nil else { return }
+            guard held else { return }
+            held = false
             app.localSessions.release(sessionId)
         }
         .trackKeyboard($keyboardUp)
@@ -144,6 +144,19 @@ struct ConversationView: View {
     }
 
     private static let bottomId = "timeline-bottom"
+
+    /// Kept from the last time it was open, it shows at once and catches up behind.
+    private func hold() {
+        let app = self.app, sessionId = self.sessionId
+        let session = app.localSessions.acquire(sessionId) {
+            let session = SessionModel(sessionId: sessionId, app: app)
+            session.subagentAddress = app.subagentAddress(for: sessionId)
+            return session
+        }
+        session.modelCatalog = context
+        model = session
+        held = true
+    }
 
     /// On the next pass, once the new rows have their heights.
     private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
@@ -311,7 +324,6 @@ struct ConversationView: View {
             // safe area beside it: the status bar's column on iPhone Duo unfolded, the notch's side
             // in landscape. Cut at the sides only.
             .mask { Rectangle().padding(.vertical, -200) }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { app.composerHeight = $0 }
         }
         .modifier(ComposerDrop(composer: model.composer, enabled: model.subagentReadOnly(parentAvailable: parentAvailable(model)) == nil))
         // Under the toolbar: what is inside an inspector's main view does not reach the navigation bar.
@@ -364,6 +376,8 @@ struct ConversationView: View {
                             // 新会话 sits beside the drawer button on every started conversation,
                             // so on a phone the title always makes room for it.
                             sessionId: sessionId, streamTitle: model.title, catalog: presets, crowded: true,
+                            modelSummary: context.modelSummary(model),
+                            chooseModel: { headerSheet = .model },
                             shareImage: { sharing = ShareFocus(turn: nil) },
                             chooseVoice: { headerSheet = .voice }
                         ) { headerSheet = .logExport }
@@ -453,6 +467,7 @@ struct ConversationView: View {
                 case .voice:
                     SheetStack { VoicePickerPage(owner: .session(sessionId)) }
                         .settingsStyle()
+                case .model: ModelSearchSheet(model: model, context: context)
                 }
             }
             .sheetNotices()
@@ -505,10 +520,10 @@ struct ConversationView: View {
     private var hasTools: Bool { bot?.tools ?? true }
 
     /// From the chat the browser opens full screen, the page alone: the workbench's other tabs are not
-    /// what the user came for. A subagent's page is its parent conversation's.
+    /// what the user came for. A subagent's page is its parent conversation's, a Bot's chat's the Bot's.
     private func openBrowser() {
         dismissKeyboard()
-        fullBrowser = BrowserModel.session(BrowserAgent.owner(of: sessionId, in: app), origin: app.client.origin)
+        BrowserOwnership.open(sessionId, in: app) { fullBrowser = $0 }
     }
 
     private func openWorkbench(_ tab: WorkbenchTab) {
@@ -588,7 +603,7 @@ struct ConversationView: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .contentShape(Rectangle())
         .onTapGesture { dismissKeyboard() }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heroHeight = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { LayoutLoopGuard.tick("ConversationHero.height"); heroHeight = $0 }
         .onGeometryChange(for: CGFloat?.self) { proxy in
             proxy.fold.flatMap { $0.width > $0.height ? $0.minY : nil }
         } action: { heroFold = $0 }
@@ -1030,17 +1045,15 @@ private struct RowOrColumn: Layout {
     }
 }
 
-/// Where a link in the conversation opens: the browser of the session it belongs to, a subagent's
-/// being its parent's. That is looked up in the session list, so it is read in a modifier of its
-/// own: read in the conversation's body, every change to the list would redraw the whole page.
+/// Where a link in the conversation opens: the browser of the session it belongs to, found when
+/// the link is tapped (`BrowserOwnership`). In a modifier of its own, as it reads the app.
 private struct BrowserLinkScope: ViewModifier {
     @Environment(AppModel.self) private var app
     let sessionId: String
     let beside: Bool
 
     func body(content: Content) -> some View {
-        content.environment(\.browserLinks, BrowserLinks(
-            sessionId: BrowserAgent.owner(of: sessionId, in: app), origin: app.client.origin, beside: beside))
+        content.environment(\.browserLinks, BrowserLinks(sessionId: sessionId, origin: app.client.origin, beside: beside))
     }
 }
 
@@ -1101,6 +1114,7 @@ private struct TimelineFollow: View {
 /// redraw `ConversationView`, do not re-diff every row.
 private struct TimelineList: View {
     let model: SessionModel
+    @Environment(AppModel.self) private var app
     @Environment(\.botTimeline) private var bot
     @Environment(\.botComposer) private var botChat
 
@@ -1115,6 +1129,8 @@ private struct TimelineList: View {
         // A turn that has ended is not it: right after a send the session already runs while the new
         // message is still on its way, and the last reply would open up as if it were being written.
         let activeTurn: String? = if model.running, case .assistant(_, _, _, nil)? = items.last { items.last?.id } else { nil }
+        // In a group, the user's message whose round a member refused is hidden (`FishPocketModeration`).
+        let refusedInRoom = bot?.room == true ? Self.refusedMessages(in: items, relays: app.botTeam.moderatedRelays) : []
         // Not lazy: a lazy stack estimates the heights of rows it has not laid out, and when a long
         // timeline grows the estimate leaves the bottom-anchored viewport past the real end (a blank page
         // after sending). The snapshot holds only the recent history and rows skip unchanged redraws.
@@ -1130,6 +1146,8 @@ private struct TimelineList: View {
                 } else if bot?.room == true, case .trigger(let trigger) = item, trigger.post {
                     // A Bot's post into the group: a message of the group, unless its round shows it already.
                     if !trigger.postShown { RoomPostView(trigger: trigger).id(item.id) }
+                } else if refusedInRoom.contains(item.id) {
+                    ModeratedNotice().id(row.id)
                 } else if item.id == activeTurn, case .assistant(let turn, let blocks, let started, _) = item {
                     ActiveTurn(model: model, turn: turn, blocks: blocks, startedAt: started)
                 } else {
@@ -1174,6 +1192,18 @@ private struct TimelineList: View {
         .padding(.top, 20)
         .padding(.bottom, 12)
         .readableWidth()
+    }
+
+    /// The user's messages in a group whose round has a refused line.
+    private static func refusedMessages(in items: [TimelineItem], relays: Set<String>) -> Set<String> {
+        guard !relays.isEmpty else { return [] }
+        var hidden: Set<String> = []
+        for (index, item) in items.enumerated() where index + 1 < items.count {
+            guard case .user = item, case .assistant(_, let blocks, _, _) = items[index + 1],
+                  let relay = RoomRelay(blocks: blocks), relays.contains(relay.call.id) else { continue }
+            hidden.insert(item.id)
+        }
+        return hidden
     }
 
     private struct Row: Identifiable {
@@ -1301,6 +1331,8 @@ private struct TimelineRow: View, Equatable {
             CompactionNotice(card: card)
         case .retry(let retry):
             RetryNotice(retry: retry)
+        case .moderated:
+            ModeratedNotice()
         }
     }
 }
@@ -2005,7 +2037,7 @@ private struct CommandBlock: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 14)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { LayoutLoopGuard.tick("CommandBlock.height"); height = $0 }
             }
             .frame(height: min(height, limit))
             .scrollBounceBehavior(.basedOnSize)

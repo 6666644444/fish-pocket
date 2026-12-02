@@ -43,14 +43,18 @@ enum MiniAppExamples {
     }
 
     /// Goes up when an example in the bundle is redone.
-    private static let revision = 1
+    private static let revision = 2
     private static let revisionKey = "dsh.miniApps.examplesRevision"
     /// The examples as earlier versions shipped them (`fingerprint`). A copy still like one of
     /// these is replaced by the bundle's; one the user had changed is theirs and stays. What the
     /// example stored is kept either way, so a redone example must still read it.
     private static let shipped: [String: Set<String>] = [
-        "days": ["3f54f6ad6835d2b6ac046cb67ccd96b968d8dc32d39331529c14a9d5de15f8a1", "481a122d6f5596d6019031eacb23b8c785e61fe7cf7e0c4dc378779f7ecb8af7"],
-        "fruit-flip": ["96e31adcc741eb0546eb624a182bb4ef9cd7218b5477514522356754df8a19e1", "8c0e579fdb041662afd774abdd843ea5b2b613e8be2e5234306c53df1570d1fe"],
+        "days": ["3f54f6ad6835d2b6ac046cb67ccd96b968d8dc32d39331529c14a9d5de15f8a1", "481a122d6f5596d6019031eacb23b8c785e61fe7cf7e0c4dc378779f7ecb8af7",
+                 // Before it had sounds.
+                 "f9213fccd8d93c1f5854e6ec419a7110f12694774f3085ac4d054eca69215753"],
+        "fruit-flip": ["96e31adcc741eb0546eb624a182bb4ef9cd7218b5477514522356754df8a19e1", "8c0e579fdb041662afd774abdd843ea5b2b613e8be2e5234306c53df1570d1fe",
+                       // Before it had sounds.
+                       "3d1d511f9ea001908f79458724d9e8810c810586b3997ef8f63988b0e678807c"],
         // The same sources as now: this one only gained its icon.
         "pomodoro": ["b788c2e2be8b9f37fb46bc8ecfadb80c8f7db44624e00660b6e9883d78cdfc84"],
     ]

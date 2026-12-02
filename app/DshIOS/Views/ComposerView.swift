@@ -3,93 +3,58 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The model picker in a blank conversation's top bar (a started one shows its
-/// title there: `SessionTitleMenu`). Catalogs above four models add a search
-/// sheet; providers that failed to load show with a retry.
+/// title there: `SessionTitleMenu`): the model, with the line and the reasoning level under it.
+/// A tap opens the model list (`ModelSearchSheet`); a model's levels open right under it there,
+/// so a model and its level are picked in one go, as in the old menu.
 struct ModelPicker: View {
     let model: SessionModel
     let context: ComposerContext
     @Environment(AppModel.self) private var app
-    @State private var searching = false
+    @State private var choosing = false
 
     var body: some View {
-        Menu {
-            if context.catalog.flatMap(\.models).count > 4 {
-                Button { searching = true } label: { Label("搜索模型…", systemImage: "magnifyingglass") }
-            }
-            ForEach(context.catalog) { group in
-                Section(group.name) {
-                    ForEach(group.models) { choice in modelItem(choice) }
-                }
-            }
-            if context.catalogLoaded && context.catalog.allSatisfy(\.models.isEmpty) {
-                Text("暂无可用模型")
-            }
-            if !context.catalogFailures.isEmpty {
-                Section {
-                    ForEach(context.catalogFailures, id: \.id) { failure in
-                        Label("\(failure.name) 加载失败：\(failure.message)", systemImage: "exclamationmark.triangle")
-                    }
-                    Button { Task { await context.loadCatalog(model) } } label: { Label("重新加载", systemImage: "arrow.clockwise") }
-                }
-            }
-        } label: {
-            // The full name the catalog publishes (`DeepSeek-V4.1-Flash`), with the
-            // reasoning level under it: the bar says exactly what the next turn runs on.
-            VStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    Text(context.modelName(model)).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
-                        .lineLimit(1).minimumScaleFactor(0.85).truncationMode(.middle)
-                    Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(Palette.secondary)
-                }
-                if let effort = context.effortName(model) {
-                    Text(effort).font(.caption2).foregroundStyle(Palette.secondary).lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 12)
-            .frame(maxWidth: 260)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .accessibilityLabel(context.effortName(model).map { Text("模型：\(context.modelName(model))，推理档位 \($0)") } ?? Text("模型：\(context.modelName(model))"))
-        .sheet(isPresented: $searching) { ModelSearchSheet(model: model, context: context) }
-        // MS-03: a provider's key or adapter changed; the catalog the menu shows follows.
+        Button {
+            Haptics.tap()
+            choosing = true
+        } label: { title }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("模型：\(context.modelName(model))") + Text(verbatim: detail.map { ", \($0)" } ?? ""))
+        .sheet(isPresented: $choosing) { ModelSearchSheet(model: model, context: context) }
+        // MS-03: a provider's key or adapter changed; the catalog the list shows follows.
         .onChange(of: app.revision("llm/adapters-updated", "settings/document-updated", "credentials/record-updated", "credentials/reference-updated")) {
             Task { await context.loadCatalog(model) }
         }
     }
 
-    @ViewBuilder
-    private func modelItem(_ choice: ModelChoice) -> some View {
-        let title = Self.title(choice)
-        if choice.reasoningEfforts.isEmpty {
-            Button { Haptics.select(); Task { await model.selectModel(choice, effort: nil) } } label: {
-                if isCurrent(choice) { Label(title, systemImage: "checkmark") } else { Text(title) }
+    /// The full name the catalog publishes (`DeepSeek-V4.1-Flash`), with the line and the level
+    /// under it: the bar says exactly what the next turn runs on, and how.
+    private var title: some View {
+        VStack(spacing: 1) {
+            HStack(spacing: 6) {
+                Text(context.modelName(model)).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                    .lineLimit(1).minimumScaleFactor(0.85).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(Palette.secondary)
             }
-        } else {
-            Menu {
-                ForEach(choice.reasoningEfforts, id: \.id) { effort in
-                    Button { Haptics.select(); Task { await model.selectModel(choice, effort: effort.id) } } label: {
-                        if isCurrent(choice) && (context.selection(model)?.effort ?? choice.defaultEffort) == effort.id { Label(effort.name, systemImage: "checkmark") } else { Text(effort.name) }
-                    }
-                }
-            } label: {
-                if isCurrent(choice) { Label(title, systemImage: "checkmark") } else { Text(title) }
+            if let detail {
+                Text(detail).font(.caption2).foregroundStyle(Palette.secondary).lineLimit(1)
             }
         }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: 260)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 
-    private func isCurrent(_ choice: ModelChoice) -> Bool {
-        let selection = context.selection(model)
-        return selection?.provider == choice.provider && selection?.model == choice.model
+    /// 「DeepSeek 账号 · Low」: the line, then the level when the model has levels.
+    private var detail: String? {
+        let parts = [context.lineName(model), context.effortName(model)].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// C-109: DeepSeek's `deepseek-flash` served as DeepSeek-V4.1-Flash carries the 「1017」 tag.
     static func is1017(_ choice: ModelChoice) -> Bool {
         ["deepseek-account", "deepseek-official"].contains(choice.provider) && choice.model == "deepseek-flash" && choice.name == "DeepSeek-V4.1-Flash"
     }
-
-    /// Menu rows are plain text: the tag follows the name.
-    static func title(_ choice: ModelChoice) -> String { is1017(choice) ? "\(choice.name)  1017" : choice.name }
 }
 
 /// The 「1017」 info tag after the model name.
@@ -98,94 +63,6 @@ struct Badge1017: View {
         Text("1017").font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
             .padding(.horizontal, 5).padding(.vertical, 1)
             .background(Color.accentColor.opacity(0.12), in: Capsule())
-    }
-}
-
-/// The model list with search (MS-01): provider sections, ranked by the fuzzy
-/// subsequence match within each provider, under the current model's level.
-/// It is a page of the ＋ tray and, wrapped in `ModelSearchSheet`, a sheet of its own.
-struct ModelSearchList: View {
-    let model: SessionModel
-    let context: ComposerContext
-    @State private var query = ""
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        List {
-            if query.isEmpty, let choice = context.currentChoice(model), !choice.reasoningEfforts.isEmpty {
-                Section("档位") { levels(choice) }
-            }
-            if context.catalogLoading { Text("正在刷新模型列表…").foregroundStyle(Palette.secondary) }
-            ForEach(context.catalogFailures, id: \.id) { failure in
-                HStack {
-                    Label("\(failure.name) 加载失败：\(failure.message)", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Palette.secondary)
-                    Spacer()
-                    Button("重新加载") { Task { await context.loadCatalog(model) } }.font(.footnote)
-                }
-            }
-            let groups = filtered
-            if groups.isEmpty {
-                Text(query.isEmpty ? "暂无可用模型" : "没有匹配的模型。").foregroundStyle(Palette.secondary)
-            }
-            ForEach(groups) { group in
-                Section(group.name) {
-                    ForEach(group.models) { choice in
-                        Button {
-                            Haptics.select()
-                            let selection = context.selection(model)
-                            // The same model keeps its level; another starts at its default.
-                            let effort = selection?.provider == choice.provider && selection?.model == choice.model ? selection?.effort : choice.defaultEffort
-                            Task { await model.selectModel(choice, effort: effort) }
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(choice.name).foregroundStyle(Palette.ink)
-                                if ModelPicker.is1017(choice) { Badge1017() }
-                                Spacer()
-                                if isCurrent(choice) { Image(systemName: "checkmark").foregroundStyle(Palette.ink) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索模型…")
-        .navigationTitle("模型")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    /// The level stays in the list: picking one keeps the model and the page.
-    /// Segments hold a handful of short names; an unusually long list falls back to a menu.
-    @ViewBuilder
-    private func levels(_ choice: ModelChoice) -> some View {
-        let picker = Picker("档位", selection: Binding(
-            get: { context.selection(model)?.effort ?? choice.defaultEffort ?? "" },
-            set: { effort in
-                Haptics.select()
-                Task { await model.selectModel(choice, effort: effort) }
-            }
-        )) {
-            ForEach(choice.reasoningEfforts, id: \.id) { effort in Text(effort.name).tag(effort.id) }
-        }
-        if choice.reasoningEfforts.count <= 5 {
-            picker.pickerStyle(.segmented).labelsHidden()
-        } else {
-            picker.pickerStyle(.menu)
-        }
-    }
-
-    private var filtered: [ModelGroup] {
-        let needle = query.trimmingCharacters(in: .whitespaces)
-        return context.catalog.map { group in
-            var group = group
-            group.models = FuzzyRank.rank(group.models, query: needle) { [$0.name] }
-            return group
-        }.filter { !$0.models.isEmpty }
-    }
-
-    private func isCurrent(_ choice: ModelChoice) -> Bool {
-        let selection = context.selection(model)
-        return selection?.provider == choice.provider && selection?.model == choice.model
     }
 }
 
@@ -369,7 +246,7 @@ struct ComposerView: View {
                 .closeButton { callSetup = false }
             }
         }
-        .sheet(isPresented: trayShown(sizeClass != .regular), onDismiss: sheetClosed) { tray }
+        .sheet(isPresented: trayShown(sizeClass != .regular), onDismiss: sheetClosed) { tray() }
         .sheet(isPresented: $showEditor, onDismiss: sheetClosed) {
             DraftEditor(composer: composer) {
                 afterSheet = { send(.preferred) }
@@ -499,7 +376,7 @@ struct ComposerView: View {
             }
             .inkTint()
             .padding(.trailing, tall ? 30 : 0)
-            .onGeometryChange(for: Bool.self) { $0.size.height > threeLines } action: { tall = $0 }
+            .onGeometryChange(for: Bool.self) { $0.size.height > threeLines } action: { LayoutLoopGuard.tick("Composer.tall"); tall = $0 }
             .overlay(alignment: .topTrailing) {
                 if tall {
                     Button { refocus = true; showEditor = true } label: {
@@ -541,8 +418,8 @@ struct ComposerView: View {
         .accessibilityLabel("添加附件、调用指令、切换模式")
         // A bottom sheet on a phone; with room to spare, a popover at the button.
         .popover(isPresented: trayShown(sizeClass == .regular), arrowEdge: .bottom) {
-            // A list has no height of its own to give a popover.
-            tray.frame(width: 380, height: 520)
+            // A list has no height of its own to give a popover: the tray says how tall (`ComposerTray.popover`).
+            tray(popover: true).frame(width: 380)
         }
     }
 
@@ -551,14 +428,15 @@ struct ComposerView: View {
         Binding(get: { here && showTray }, set: { if !$0 { showTray = false } })
     }
 
-    private var tray: some View {
+    private func tray(popover: Bool = false) -> some View {
         ComposerTray(
             model: model, context: context,
             camera: { leaveTray { showCamera = true } },
             photos: { leaveTray { showPhotos = true } },
             files: { leaveTray { showFiles = true } },
             pick: { candidate in leaveTray { pick(candidate, over: nil) } },
-            setPermission: applyPermission
+            setPermission: applyPermission,
+            popover: popover
         )
     }
 
@@ -1057,7 +935,7 @@ struct FittedSheet: ViewModifier {
 
     func body(content: Content) -> some View {
         ScrollView {
-            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { LayoutLoopGuard.tick("FittedSheet.height"); height = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
         .presentationDetents([.height(height)])

@@ -399,7 +399,9 @@ private struct SubagentSettingsPage: View {
             }
             .groupedRow()
         } else if let catalog {
-            let groups = catalog["groups"].array.filter { !$0["models"].array.isEmpty }
+            // Fish Pocket first, as in a conversation's picker.
+            let listed = catalog["groups"].array.filter { !$0["models"].array.isEmpty }
+            let groups = listed.filter { $0["id"].string == FishPocketAPI.provider } + listed.filter { $0["id"].string != FishPocketAPI.provider }
             if !catalog["failures"].array.isEmpty {
                 Section { Text("部分模型提供商暂时无法加载；已保存的选择仍可移除。").font(.footnote).foregroundStyle(Palette.waiting) }.groupedRow()
             }
@@ -746,7 +748,7 @@ private struct WebSearchSettingsPage: View {
         } else {
             switch billing(capability) {
             case "account": Text("要先登录 DeepSeek 账号。")
-            case "api-key": Text("用「模型」里填的 DeepSeek API Key，要先填好。")
+            case "api-key": Text("用「模型设置」里填的 DeepSeek API Key，要先填好。")
             default: Text("跟随当前对话用的 DeepSeek 账号或 API Key；对话用其他模型时，先用 API Key，没有再用已登录的账号。")
             }
         }
@@ -788,7 +790,7 @@ private struct WebSearchSettingsPage: View {
             StagedField(form: messages, key: "maxUses", title: "单次请求最多搜索次数")
         } footer: {
             VStack(alignment: .leading, spacing: 2) {
-                Text("DeepSeek 账号模型的对话用已登录的账号搜索，其他对话用这个 Key，默认和「模型」里的 DeepSeek API Key 是同一个。")
+                Text("DeepSeek 账号模型的对话用已登录的账号搜索，其他对话用这个 Key，默认和「模型设置」里的 DeepSeek API Key 是同一个。")
                 Text("地址含 API 前缀，留空用默认。")
             }
         }
