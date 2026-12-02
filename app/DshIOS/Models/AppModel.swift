@@ -224,6 +224,8 @@ final class AppModel {
     @ObservationIgnored private var controlTask: Task<Void, Never>?
     @ObservationIgnored private var scheduleTask: Task<Void, Never>?
     @ObservationIgnored private var jobsTask: Task<Void, Never>?
+    /// The chat-app connections the background keeper last heard of (`followChatApps`).
+    @ObservationIgnored private var chatAppIds: [String] = []
     @ObservationIgnored private var eventsClientId: String?
     /// `api-session/status` from `$events`: the live running flag, which wins over
     /// `session/list` (that one can read idle while a tool call runs).
@@ -274,6 +276,7 @@ final class AppModel {
                 await FishPocketImageGen.sync(in: settings)
             }
             botTeam.start()
+            followChatApps()
             VoiceMessageSync.shared.attach(self)
             // Off screen the list keeps following the engine's events; the keeper only needs to
             // hear what is running now and then.
@@ -704,6 +707,17 @@ final class AppModel {
                 }
             }
         }
+    }
+
+    /// A chat app connected, switched off or removed (Bot settings → 聊天软件) changes what keeps
+    /// the app alive; the Bot team's state is followed for it.
+    private func followChatApps() {
+        let ids = withObservationTracking { chatAppLinks.map(\.id) } onChange: { [weak self] in
+            Task { @MainActor in self?.followChatApps() }
+        }
+        guard ids != chatAppIds else { return }
+        chatAppIds = ids
+        reportRunning()
     }
 
     /// The work the 待办 tab lists changed: the background keeper hears it (BackgroundWork.swift).

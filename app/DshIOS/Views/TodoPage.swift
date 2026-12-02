@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 待办: what the agents have under way on this phone. Its one kind so far is the work that
 /// needs the engine to keep running when the app is away (a running session, a background job,
-/// a switched-on automation); the page reads the same lists as `BackgroundKeeper`, so its top
+/// a switched-on automation, a connected chat app); the page reads the same lists as `BackgroundKeeper`, so its top
 /// row says exactly whether leaving the app keeps it running, and why. Kinds that do not keep
 /// the app alive can come later as sections of their own.
 struct TodoPage: View {
@@ -21,16 +21,18 @@ struct TodoPage: View {
         let work = app.runningWork
         let jobs = app.liveJobs.sorted { $0.startedAt < $1.startedAt }
         let schedules = app.armedSchedules
+        let chatApps = app.chatAppLinks
         List {
             Section {
-                status(holds: !work.isEmpty || !jobs.isEmpty || !schedules.isEmpty)
+                status(holds: !work.isEmpty || !jobs.isEmpty || !schedules.isEmpty || !chatApps.isEmpty)
                 Toggle(isOn: Binding(get: { keepAlive }, set: { on in
                     if on { keepAlive = true } else { confirmingOff = true }
                 })) {
                     Text("有后台任务时保持运行")
                 }
             } footer: {
-                Text("只算这台手机上要引擎才能进行的事。远程控制的会话在电脑上跑，不受影响。")
+                Text([String(localized: "只算这台手机上要引擎才能进行的事。远程控制的会话在电脑上跑，不受影响。"),
+                      app.chatAppsNote(keepingAlive: keepAlive)].compactMap { $0 }.joined(separator: "\n"))
             }
 
             if !work.isEmpty {
@@ -68,6 +70,18 @@ struct TodoPage: View {
                     Text("到点时要 App 在运行才会执行。")
                 }
             }
+
+            if !chatApps.isEmpty {
+                Section {
+                    ForEach(chatApps) { link in
+                        NavigationLink { BotIMPage() } label: { chatAppRow(link) }
+                    }
+                } header: {
+                    Text("聊天软件")
+                } footer: {
+                    Text("这些聊天软件发来的消息，要 App 在运行才收得到。")
+                }
+            }
         }
         .navigationTitle(Self.title)
         .toolbarTitleDisplayMode(asTab ? .large : .inline)
@@ -76,7 +90,8 @@ struct TodoPage: View {
             Button("取消", role: .cancel) {}
             Button("关闭", role: .destructive) { keepAlive = false }
         } message: {
-            Text("离开 App 后，进行中的任务最多再跑约 30 秒，之后引擎可能被系统暂停，自动化和开发服务器会中断。")
+            Text([String(localized: "离开 App 后，进行中的任务最多再跑约 30 秒，之后引擎可能被系统暂停，自动化和开发服务器会中断。"),
+                  app.chatAppsOffWarning].compactMap { $0 }.joined(separator: "\n"))
         }
         .stopJobDialog($stopping) { job in Task { await stop(job) } }
         // The detail pages read and edit through the catalog; the rows come from the app's own copy.
@@ -132,6 +147,16 @@ struct TodoPage: View {
             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
         }
         .contentShape(Rectangle())
+    }
+
+    /// A connected chat app, and the Bot its messages go to.
+    private func chatAppRow(_ link: ChatAppLink) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(link.app).font(.subheadline).foregroundStyle(Palette.ink)
+            if let bot = link.bot {
+                Text("交给\(bot)").font(.caption).foregroundStyle(Palette.secondary).lineLimit(1)
+            }
+        }
     }
 
     @ViewBuilder

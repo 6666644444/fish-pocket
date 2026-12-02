@@ -41,8 +41,31 @@ final class BackgroundKeeper {
     private var leaving = false
     /// Titles of the places with sessions at work (the continued task's subtitle).
     private var running: [String] = []
-    /// Anything that needs the engine: sessions, jobs, automations.
-    private var busy = false
+    /// The 待办 tab lists work that needs the engine: sessions, jobs, automations, chat apps (`update`).
+    private var listed = false
+    /// What the keeper goes by: the 待办 tab's verdict, or in a debug build the probe's.
+    private var busy: Bool {
+        #if DEBUG
+        if let probe = Self.probe {
+            guard inBackground, let leftAt else { return false }
+            let away = Date().timeIntervalSince(leftAt)
+            return away >= probe.after && away < probe.after + probe.length
+        }
+        #endif
+        return listed
+    }
+    #if DEBUG
+    /// `-dshKeepAliveProbe "<after>,<for>"` (debug builds, for a phone, where the system really
+    /// suspends the app): stands in for the 待办 tab with work that turns up `after` seconds after
+    /// the app leaves the screen and lasts `for` seconds, to watch the keeper in
+    /// keepalive-diagnostics.log without making real work. `0,0` is never any work.
+    private static let probe: (after: Double, length: Double)? = {
+        let parts = (UserDefaults.standard.string(forKey: "dshKeepAliveProbe") ?? "").split(separator: ",").compactMap { Double($0) }
+        return parts.count == 2 ? (parts[0], parts[1]) : nil
+    }()
+    /// When the app last left the screen (the probe's clock).
+    private var leftAt: Date?
+    #endif
     /// Re-reads the session list; set by the current engine connection.
     private var refresh: (() async -> Void)?
     private var grace: UIBackgroundTaskIdentifier = .invalid
@@ -57,7 +80,12 @@ final class BackgroundKeeper {
     private var halted = false
     private let audio = SilentAudio()
 
-    private init() {}
+    private init() {
+        #if DEBUG
+        // Which process each later line comes from, when the log spans several launches.
+        KeepAliveDiagnostics.note("launched pid=\(ProcessInfo.processInfo.processIdentifier) probe=\(Self.probe.map { "\(Int($0.after)),\(Int($0.length))" } ?? "none")")
+        #endif
+    }
 
     func attach(refresh: @escaping () async -> Void) {
         self.refresh = refresh
@@ -68,8 +96,8 @@ final class BackgroundKeeper {
     /// busy it also counts as progress.
     func update(running titles: [String], keepAlive: Bool) {
         running = titles
-        if keepAlive != busy { KeepAliveDiagnostics.note("work \(keepAlive ? "listed" : "none") background=\(inBackground)") }
-        busy = keepAlive
+        if keepAlive != listed { KeepAliveDiagnostics.note("work \(keepAlive ? "listed" : "none") background=\(inBackground)") }
+        listed = keepAlive
         if titles.isEmpty {
             finishContinued()
         } else {
@@ -123,6 +151,9 @@ final class BackgroundKeeper {
             leaving = false
             guard !inBackground else { return }
             inBackground = true
+            #if DEBUG
+            leftAt = Date()
+            #endif
             beginGrace()
             KeepAliveDiagnostics.note("background busy=\(busy) enabled=\(enabled) call=\(callActive)")
             // Nothing to keep: the grace lets the engine finish what it is writing, then the

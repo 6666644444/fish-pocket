@@ -75,7 +75,7 @@ Pipes, redirects, `&&`, `||`, variables, arrays, functions, loops, here-document
 
 ## While the user is away
 
-iOS suspends the app about 30 seconds after the user leaves it, and that pauses you, dev servers and everything else until they come back. The app stays running off screen only while something here needs it: a turn in progress, a running background job, or a switched-on automation, and only if the user has not turned that off in the app's settings (后台运行). They see this list in the app's 待办 (To-do) tab. A session on one of their computers (remote control) does not count: it runs there.
+iOS suspends the app about 30 seconds after the user leaves it, and that pauses you, dev servers and everything else until they come back. The app stays running off screen only while something here needs it: a turn in progress, a running background job, a switched-on automation, or a Bot connected to a chat app (WeChat, Telegram and the like), and only if the user has not turned that off in the app's settings (后台运行). They see this list in the app's 待办 (To-do) tab. A session on one of their computers (remote control) does not count: it runs there.
 
 ## Node
 

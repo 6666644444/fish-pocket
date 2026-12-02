@@ -422,7 +422,7 @@ struct DrawerView: View {
 
     /// 待办 (the tab bar's tab): what keeps the app running off screen; it says how much is under way.
     private var todoRow: some View {
-        let count = app.runningWork.count + app.liveJobs.count + app.armedSchedules.count
+        let count = app.runningWork.count + app.liveJobs.count + app.armedSchedules.count + app.chatAppLinks.count
         return Button { Haptics.tap(); app.todoRequest = UUID() } label: {
             HStack(spacing: 12) {
                 Image(systemName: "list.bullet.clipboard").font(.callout).foregroundStyle(Palette.ink).frame(width: 22)

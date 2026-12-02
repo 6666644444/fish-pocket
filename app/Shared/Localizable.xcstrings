@@ -6789,6 +6789,108 @@
         }
       }
     },
+    "「待办」空了就让系统照常暂停 App，回来时自动恢复" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Once To-Do is empty, the system pauses the app as usual, and it picks up again when you come back"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuando Pendientes se vacía, el sistema pausa la app como siempre y se reanuda cuando vuelves"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「やること」が空になると、システムがいつもどおり App を一時停止し、戻ると自動的に再開します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "'할 일'이 비면 시스템이 평소처럼 앱을 일시정지했다가 돌아오면 자동으로 다시 이어져요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「待辦」空了就讓系統照常暫停 App，回來時自動恢復"
+          }
+        }
+      }
+    },
+    "「待办」里有进行中的会话、后台任务、开启的自动化或连着的聊天软件时，离开 App 后播放无声音频让它们继续运行，会多耗一些电；都没有时不做额外保活，App 照常被系统暂停，回来时自动恢复。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When To-Do lists a running session, a background job, an automation that's on or a connected chat app, silent audio plays after you leave the app so they keep running. This uses a bit more battery. When there's nothing, nothing extra is done: the system pauses the app as usual, and it picks up again when you come back."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuando Pendientes muestra una sesión en curso, una tarea en segundo plano, una automatización activada o una app de chat conectada, al salir de la app se reproduce audio silencioso para que sigan funcionando. Consume un poco más de batería. Si no hay nada, no se hace nada más: el sistema pausa la app como siempre y se reanuda cuando vuelves."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「やること」に実行中のセッション、バックグラウンドジョブ、オンのオートメーション、接続中のチャットアプリがあるときは、App を離れた後も無音のオーディオを再生して動かし続けます。バッテリーの消費が少し増えます。何もないときは特に何もせず、システムがいつもどおり App を一時停止し、戻ると自動的に再開します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "'할 일'에 진행 중인 세션, 백그라운드 작업, 켜진 자동화, 연결된 채팅 앱이 있으면 앱을 떠난 뒤에도 무음 오디오를 재생해 계속 실행해요. 배터리를 조금 더 사용해요. 아무것도 없으면 따로 유지하지 않고, 시스템이 평소처럼 앱을 일시정지했다가 돌아오면 자동으로 다시 이어져요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「待辦」裡有進行中的對話、背景任務、開啟的自動化或連著的聊天軟體時，離開 App 後播放無聲音訊讓它們繼續執行，會多耗一些電；都沒有時不做額外保持，App 照常被系統暫停，回來時自動恢復。"
+          }
+        }
+      }
+    },
+    "「待办」里有进行中的会话、后台任务、开启的自动化或连着的聊天软件时，离开 App 后播放无声音频让它们继续运行，会多耗一些电；都没有时不做额外保活，App 照常被系统暂停，回来时自动恢复。音频被来电等打断时，进行中的任务仍会继续跑完。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When To-Do lists a running session, a background job, an automation that's on or a connected chat app, silent audio plays after you leave the app so they keep running. This uses a bit more battery. When there's nothing, nothing extra is done: the system pauses the app as usual, and it picks up again when you come back. If a call or the like interrupts the audio, running tasks still finish."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuando Pendientes muestra una sesión en curso, una tarea en segundo plano, una automatización activada o una app de chat conectada, al salir de la app se reproduce audio silencioso para que sigan funcionando. Consume un poco más de batería. Si no hay nada, no se hace nada más: el sistema pausa la app como siempre y se reanuda cuando vuelves. Si una llamada u otra cosa interrumpe el audio, las tareas en curso terminan igualmente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「やること」に実行中のセッション、バックグラウンドジョブ、オンのオートメーション、接続中のチャットアプリがあるときは、App を離れた後も無音のオーディオを再生して動かし続けます。バッテリーの消費が少し増えます。何もないときは特に何もせず、システムがいつもどおり App を一時停止し、戻ると自動的に再開します。通話などでオーディオが中断されても、実行中のタスクは最後まで続きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "'할 일'에 진행 중인 세션, 백그라운드 작업, 켜진 자동화, 연결된 채팅 앱이 있으면 앱을 떠난 뒤에도 무음 오디오를 재생해 계속 실행해요. 배터리를 조금 더 사용해요. 아무것도 없으면 따로 유지하지 않고, 시스템이 평소처럼 앱을 일시정지했다가 돌아오면 자동으로 다시 이어져요. 전화 등으로 오디오가 끊겨도 진행 중인 작업은 끝까지 실행돼요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「待辦」裡有進行中的對話、背景任務、開啟的自動化或連著的聊天軟體時，離開 App 後播放無聲音訊讓它們繼續執行，會多耗一些電；都沒有時不做額外保持，App 照常被系統暫停，回來時自動恢復。音訊被來電等打斷時，進行中的任務仍會繼續跑完。"
+          }
+        }
+      }
+    },
     "一个余额，处处通用" : {
       "localizations" : {
         "en" : {
@@ -7508,6 +7610,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的訊息未通過內容安全審核，已隱藏"
+          }
+        }
+      }
+    },
+    "你连接的%@可能会收不到消息。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Messages from your connected chat apps (%@) may not come through."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puede que no lleguen los mensajes de las apps de chat conectadas (%@)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続している%@のメッセージを受け取れないことがあります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결한 %@의 메시지를 받지 못할 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你連線的%@可能會收不到訊息。"
           }
         }
       }
@@ -10018,6 +10154,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已經裝在 Apple Watch 上"
+          }
+        }
+      }
+    },
+    "已连接%@：离开 App 后也会保持运行，收得到消息。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ connected: the app keeps running after you leave, so messages still come in."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectado: %@. La app sigue funcionando al salir, así que los mensajes siguen llegando."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@に接続中：App を離れた後も動き続けるので、メッセージを受け取れます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 연결됨: 앱을 떠난 뒤에도 계속 실행되어 메시지를 받을 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已連線%@：離開 App 後也會保持執行，收得到訊息。"
+          }
+        }
+      }
+    },
+    "已连接%@：离开 App 后可能收不到消息。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ connected: after you leave the app, messages may not come in."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectado: %@. Al salir de la app, puede que los mensajes no lleguen."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@に接続中：App を離れると、メッセージを受け取れないことがあります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 연결됨: 앱을 떠나면 메시지를 받지 못할 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已連線%@：離開 App 後可能收不到訊息。"
           }
         }
       }
@@ -19503,6 +19707,40 @@
         }
       }
     },
+    "这些聊天软件发来的消息，要 App 在运行才收得到。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Messages from these chat apps come in only while the app is running."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los mensajes de estas apps de chat solo llegan mientras la app está funcionando."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これらのチャットアプリからのメッセージは、App が動いている間しか受け取れません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 채팅 앱에서 오는 메시지는 앱이 실행 중일 때만 받을 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這些聊天軟體傳來的訊息，要 App 在執行才收得到。"
+          }
+        }
+      }
+    },
     "这台设备暂时用不了 Fish Pocket" : {
       "localizations" : {
         "en" : {
@@ -19635,6 +19873,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "進入這個 App 的詳細資訊頁面。"
+          }
+        }
+      }
+    },
+    "进行中的会话、后台任务、自动化和连着的聊天软件都在这里，看得出离开 App 后它还会不会接着跑" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Running sessions, background jobs, automations and connected chat apps are all here, so you can tell whether the app keeps going after you leave"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las sesiones en curso, las tareas en segundo plano, las automatizaciones y las apps de chat conectadas están aquí, así sabes si la app sigue funcionando al salir"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行中のセッション、バックグラウンドジョブ、オートメーション、接続中のチャットアプリがここにまとまり、App を離れた後も動き続けるかがわかります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "진행 중인 세션, 백그라운드 작업, 자동화, 연결된 채팅 앱이 모두 여기 있어서 앱을 떠난 뒤에도 계속 실행되는지 알 수 있어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "進行中的對話、背景任務、自動化和連著的聊天軟體都在這裡，看得出離開 App 後它還會不會接著跑"
           }
         }
       }
@@ -23723,74 +23995,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「%1$@」（%2$@）是第三方經營的外掛索引，這裡只作為範例列出。Fish Pocket 不提供、不經營這個索引，也不審查或擔保其中的外掛。\n\n外掛安裝後會以你的權限在本機執行，可能讀寫檔案、連網或執行指令。請仔細辨別外掛的來源、作者和說明，只安裝你信任的外掛。安裝和使用第三方外掛的風險需由你自行承擔，感謝理解。"
-          }
-        }
-      }
-    },
-    "「待办」里有进行中的会话、后台任务或开启的自动化时，离开 App 后播放无声音频让它们继续运行，会多耗一些电；都没有时不做额外保活，App 照常被系统暂停，回来时自动恢复。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "When To-Do lists a running session, a background job or an automation that's on, silent audio plays after you leave the app so they keep running. This uses a bit more battery. When there's nothing, nothing extra is done: the system pauses the app as usual, and it picks up again when you come back."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cuando Pendientes muestra una sesión en curso, una tarea en segundo plano o una automatización activada, al salir de la app se reproduce audio silencioso para que sigan funcionando. Consume un poco más de batería. Si no hay nada, no se hace nada más: el sistema pausa la app como siempre y se reanuda cuando vuelves."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「やること」に実行中のセッション、バックグラウンドジョブ、オンのオートメーションがあるときは、App を離れた後も無音のオーディオを再生して動かし続けます。バッテリーの消費が少し増えます。何もないときは特に何もせず、システムがいつもどおり App を一時停止し、戻ると自動的に再開します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "'할 일'에 진행 중인 세션, 백그라운드 작업, 켜진 자동화가 있으면 앱을 떠난 뒤에도 무음 오디오를 재생해 계속 실행해요. 배터리를 조금 더 사용해요. 아무것도 없으면 따로 유지하지 않고, 시스템이 평소처럼 앱을 일시정지했다가 돌아오면 자동으로 다시 이어져요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「待辦」裡有進行中的對話、背景任務或開啟的自動化時，離開 App 後播放無聲音訊讓它們繼續執行，會多耗一些電；都沒有時不做額外保持，App 照常被系統暫停，回來時自動恢復。"
-          }
-        }
-      }
-    },
-    "「待办」里有进行中的会话、后台任务或开启的自动化时，离开 App 后播放无声音频让它们继续运行，会多耗一些电；都没有时不做额外保活，App 照常被系统暂停，回来时自动恢复。音频被来电等打断时，进行中的任务仍会继续跑完。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "When To-Do lists a running session, a background job or an automation that's on, silent audio plays after you leave the app so they keep running. This uses a bit more battery. When there's nothing, nothing extra is done: the system pauses the app as usual, and it picks up again when you come back. If a call or the like interrupts the audio, running tasks still finish."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cuando Pendientes muestra una sesión en curso, una tarea en segundo plano o una automatización activada, al salir de la app se reproduce audio silencioso para que sigan funcionando. Consume un poco más de batería. Si no hay nada, no se hace nada más: el sistema pausa la app como siempre y se reanuda cuando vuelves. Si una llamada u otra cosa interrumpe el audio, las tareas en curso terminan igualmente."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「やること」に実行中のセッション、バックグラウンドジョブ、オンのオートメーションがあるときは、App を離れた後も無音のオーディオを再生して動かし続けます。バッテリーの消費が少し増えます。何もないときは特に何もせず、システムがいつもどおり App を一時停止し、戻ると自動的に再開します。通話などでオーディオが中断されても、実行中のタスクは最後まで続きます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "'할 일'에 진행 중인 세션, 백그라운드 작업, 켜진 자동화가 있으면 앱을 떠난 뒤에도 무음 오디오를 재생해 계속 실행해요. 배터리를 조금 더 사용해요. 아무것도 없으면 따로 유지하지 않고, 시스템이 평소처럼 앱을 일시정지했다가 돌아오면 자동으로 다시 이어져요. 전화 등으로 오디오가 끊겨도 진행 중인 작업은 끝까지 실행돼요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「待辦」裡有進行中的對話、背景任務或開啟的自動化時，離開 App 後播放無聲音訊讓它們繼續執行，會多耗一些電；都沒有時不做額外保持，App 照常被系統暫停，回來時自動恢復。音訊被來電等打斷時，進行中的任務仍會繼續跑完。"
           }
         }
       }
@@ -28320,40 +28524,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "以下是現在的對話"
-          }
-        }
-      }
-    },
-    "以前离开 App 后会一直播放无声音频保持运行。现在只在「待办」里有事时才这样，事情做完就让系统照常暂停 App，回来时自动恢复。开关在设置 → 后台运行。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The app used to play silent audio the whole time you were away, to keep running. Now it does so only while To-Do has something in it; once that is done, the system pauses the app as usual and it picks up again when you come back. The switch is in Settings → Run in Background."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Antes, al salir, la app reproducía audio silencioso todo el tiempo para seguir funcionando. Ahora solo lo hace mientras haya algo en Pendientes; cuando termina, el sistema pausa la app como siempre y se reanuda cuando vuelves. El interruptor está en Configuración → Ejecutar en segundo plano."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "これまでは App を離れている間ずっと無音のオーディオを再生して動かし続けていました。今後は「やること」に何かあるときだけで、終わればシステムがいつもどおり App を一時停止し、戻ると自動的に再開します。スイッチは 設定 → バックグラウンドで実行 にあります。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "예전에는 앱을 떠나 있는 동안 계속 무음 오디오를 재생해 실행을 유지했어요. 이제는 '할 일'에 항목이 있을 때만 그렇게 하고, 끝나면 시스템이 평소처럼 앱을 일시정지했다가 돌아오면 자동으로 다시 이어져요. 스위치는 설정 → 백그라운드에서 실행에 있어요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "以前離開 App 後會一直播放無聲音訊保持執行。現在只在「待辦」裡有事時才這樣，事情做完就讓系統照常暫停 App，回來時自動恢復。開關在設定 → 背景執行。"
           }
         }
       }
@@ -105111,40 +105281,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "進行中的對話"
-          }
-        }
-      }
-    },
-    "进行中的会话、后台任务和开启的自动化都列在「待办」里，一眼就能看出离开 App 后它还会不会接着跑。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Running sessions, background jobs and automations that are on are all listed in To-Do, so you can see at a glance whether the app keeps going after you leave."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Las sesiones en curso, las tareas en segundo plano y las automatizaciones activadas aparecen en Pendientes, así ves de un vistazo si la app sigue funcionando al salir."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "実行中のセッション、バックグラウンドジョブ、オンのオートメーションは「やること」にまとめて表示され、App を離れた後も動き続けるかがひと目でわかります。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "진행 중인 세션, 백그라운드 작업, 켜진 자동화가 모두 '할 일'에 표시돼서 앱을 떠난 뒤에도 계속 실행되는지 한눈에 알 수 있어요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "進行中的對話、背景任務和開啟的自動化都列在「待辦」裡，一眼就能看出離開 App 後它還會不會接著跑。"
           }
         }
       }

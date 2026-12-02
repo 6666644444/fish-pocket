@@ -377,12 +377,13 @@ iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是
 
 ## 「待办」Tab 与后台保活
 
-「待办」列出 Agent 在这台手机上有哪些事要做。现在只有一类：需要引擎在后台继续运行的事，包括进行中的会话（含子智能体、Bot、群聊）、后台任务（开发服务器这类，经引擎插件 `engine/plugins/ios-jobs` 一次读全部会话的）、开启的自动化。这份清单就是后台保活的唯一依据（`app/DshIOS/Models/BackgroundWork.swift`）：有内容且「设置 → 后台运行 → 有后台任务时保持运行」开着时，`BackgroundKeeper` 在后台播放静音音频；清单空了 75 秒后停掉音频，让系统照常挂起 App。
+「待办」列出 Agent 在这台手机上有哪些事要做。现在只有一类：需要引擎在后台继续运行的事，包括进行中的会话（含子智能体、Bot、群聊）、后台任务（开发服务器这类，经引擎插件 `engine/plugins/ios-jobs` 一次读全部会话的）、开启的自动化、连着的聊天软件（Bot 设置 → 聊天软件，ds-bot 的 IM 桥在引擎里跑，App 被挂起就收不到消息）。这份清单就是后台保活的唯一依据（`app/DshIOS/Models/BackgroundWork.swift`）：有内容且「设置 → 后台运行 → 有后台任务时保持运行」开着时，`BackgroundKeeper` 在后台播放静音音频；清单空了 75 秒后停掉音频，让系统照常挂起 App。语音通话期间不放静音音频（通话自己的音频会话让 App 保持运行），通话结束后清单还有内容才恢复。
 
 - **只算必须本机引擎活着才能进行的事。** 远程控制的会话在电脑上跑，不算；回到 App 时刷新就行。
 - 以后新增一种要在后台继续跑的东西，加进 `BackgroundWork.swift` 的清单和「待办」页的一节，不要在 `BackgroundKeeper` 里另开判断，否则页面上说的和实际保活对不上。
 - 以后加不需要保活的类别（比如「等你处理的」），在页面上单独一节，不进 `keepsAppAlive`。
-- 后台挂起只能在真机上看准，模拟器不按真机的规矩挂起 App。
+- 连着聊天软件时，开关旁边写明它们要 App 保持运行才收得到消息，关开关前的确认里也点名提醒（`chatAppsNote`、`chatAppsOffWarning`）。
+- 后台挂起只能在真机上看准，模拟器不按真机的规矩挂起 App。Debug 版把保活的每一步写进文档目录的 `keepalive-diagnostics.log`（用 `devicectl device copy from --domain-type appDataContainer` 取），在后台时每 10 秒一行 `awake`，行间的长空档就是被挂起的时间。真机上不方便造真实任务时，用启动参数 `-dshKeepAliveProbe "<离开后几秒>,<持续几秒>"` 代替「待办」清单（`0,0` 表示一直没事），比如 `15,60` 专门验证「离开时没事、宽限期内来了事、在后台补开音频」这条路径。用 `devicectl device process launch … com.wsw.dsh-ios -- -dshKeepAliveProbe 15,60` 启动，App 的参数前要有 `--`；每次启动日志先记一行 `launched pid=… probe=…`，据此分清是哪一次启动。真机可能同时被别的会话装包测试，装包会结束正在测的 App，日志里突然断掉先看是不是这个。
 
 ## 连接器对谁生效
 
