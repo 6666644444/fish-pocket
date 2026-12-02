@@ -29,11 +29,8 @@ struct DrawerView: View {
 
     /// The pages of the 会话 tab's stack (`MainView`).
     enum Route: Hashable {
-        case session(String)
-
-        var session: String? {
-            if case .session(let id) = self { id } else { nil }
-        }
+        /// The conversation `MainView` has open (`pushedSession`): one page for whichever it is.
+        case conversation
     }
 
     @Environment(AppModel.self) private var app

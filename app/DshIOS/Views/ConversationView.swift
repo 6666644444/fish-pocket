@@ -23,6 +23,8 @@ struct ConversationView: View {
     @Environment(\.splitSidebar) private var splitSidebar
     @Environment(\.workbenchInSheet) private var workbenchInSheet
     @State private var model: SessionModel?
+    /// `model` is held in `app.localSessions` while the page is on screen: taken as it appears, given back as it goes.
+    @State private var held = false
     @State private var context = ComposerContext()
     @State private var workbenchOpen = false
     /// The workbench's tab, kept as the last one looked at in any conversation (`WorkbenchTab.last`).
@@ -76,24 +78,22 @@ struct ConversationView: View {
                 ConversationLoading().background(Palette.background)
             }
         }
+        // Known to the list, it is taken up before the page is first drawn: 新会话 over a
+        // conversation shows the new one in the same page, and it was blank for a moment.
+        .onAppear { if !held, app.sessions[sessionId] != nil { hold() } }
         .task {
-            // A child opens by its parent's address, which the list knows.
-            if app.sessions[sessionId] == nil { await app.refreshSessions() }
-            // Kept from the last time it was open, it shows at once and catches up behind.
-            let app = self.app, sessionId = self.sessionId
-            let session = app.localSessions.acquire(sessionId) {
-                let session = SessionModel(sessionId: sessionId, app: app)
-                session.subagentAddress = app.subagentAddress(for: sessionId)
-                return session
+            if !held {
+                // A child opens by its parent's address, which the list knows.
+                if app.sessions[sessionId] == nil { await app.refreshSessions() }
+                hold()
             }
-            session.modelCatalog = context
-            model = session
-            await context.load(session)
+            if let model { await context.load(model) }
         }
         .task(id: "\(sessionId)-\(app.generation)") { await jobs.follow(sessionId: sessionId, app: app) }
         .task(id: app.generation) { await presets.load(app.client) }
         .onDisappear {
-            guard model != nil else { return }
+            guard held else { return }
+            held = false
             app.localSessions.release(sessionId)
         }
         .trackKeyboard($keyboardUp)
@@ -144,6 +144,19 @@ struct ConversationView: View {
     }
 
     private static let bottomId = "timeline-bottom"
+
+    /// Kept from the last time it was open, it shows at once and catches up behind.
+    private func hold() {
+        let app = self.app, sessionId = self.sessionId
+        let session = app.localSessions.acquire(sessionId) {
+            let session = SessionModel(sessionId: sessionId, app: app)
+            session.subagentAddress = app.subagentAddress(for: sessionId)
+            return session
+        }
+        session.modelCatalog = context
+        model = session
+        held = true
+    }
 
     /// On the next pass, once the new rows have their heights.
     private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
