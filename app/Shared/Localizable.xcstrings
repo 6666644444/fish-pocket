@@ -6278,19 +6278,19 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Compilaciones de Mini Apps"
+            "value" : "Compilaciones de miniapps"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mini App のビルド生成物"
+            "value" : "ミニアプリのビルド生成物"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mini App 빌드 결과물"
+            "value" : "미니 앱 빌드 결과물"
           }
         },
         "zh-Hant" : {
@@ -8878,6 +8878,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "回看 AI 代理的操作"
+          }
+        }
+      }
+    },
+    "图片请求缓存" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Image request cache"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caché de solicitudes de imágenes"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像リクエストのキャッシュ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지 요청 캐시"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "圖片請求快取"
           }
         }
       }
@@ -15890,40 +15924,6 @@
         }
       }
     },
-    "生图请求缓存" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Image generation request cache"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Caché de solicitudes de generación de imágenes"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "画像生成リクエストのキャッシュ"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이미지 생성 요청 캐시"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "生圖請求快取"
-          }
-        }
-      }
-    },
     "生成视频并分享" : {
       "localizations" : {
         "en" : {
@@ -18639,6 +18639,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "語音訊息播放失敗：%@"
+          }
+        }
+      }
+    },
+    "语音消息清掉后要重新合成，会再消耗一次用量。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A cleared voice message is synthesized again before it can be played, which uses up another round of whatever pays for it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un mensaje de voz borrado se vuelve a sintetizar antes de poder escucharlo, lo que consume otra vez lo que sea que lo pague."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "消去した音声メッセージは再生前に再合成されるため、支払い方法の利用がもう一度発生します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "삭제한 음성 메시지는 다시 들으려면 다시 합성해야 하므로, 결제 수단이 한 번 더 사용돼요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語音訊息清掉後要重新合成，會再消耗一次用量。"
           }
         }
       }

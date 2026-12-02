@@ -20,7 +20,10 @@ struct StoragePage: View {
             } header: {
                 Text("缓存")
             } footer: {
-                Text("删掉的文件在用到时会重新生成或重新下载，会话和已经发出去的消息不受影响。")
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("删掉的文件在用到时会重新生成或重新下载，会话和已经发出去的消息不受影响。")
+                    Text("语音消息清掉后要重新合成，会再消耗一次用量。")
+                }
             }
 
             Section {
@@ -133,9 +136,7 @@ struct StoragePage: View {
                       url: cacheRoot.appendingPathComponent("miniapp-compiled", isDirectory: true), clearable: true),
                 Entry(id: "voice-messages", title: String(localized: "语音消息"),
                       url: cacheRoot.appendingPathComponent("voice-messages", isDirectory: true), clearable: true),
-                Entry(id: "sent-animations", title: String(localized: "发出的动图"),
-                      url: cacheRoot.appendingPathComponent("sent-animations", isDirectory: true), clearable: true),
-                Entry(id: "request-images", title: String(localized: "生图请求缓存"),
+                Entry(id: "request-images", title: String(localized: "图片请求缓存"),
                       url: engineHome.appendingPathComponent("cache", isDirectory: true)
                           .appendingPathComponent("attachments", isDirectory: true)
                           .appendingPathComponent("request-images", isDirectory: true), clearable: true),
@@ -148,6 +149,11 @@ struct StoragePage: View {
                       url: engineHome.appendingPathComponent("attachments", isDirectory: true), clearable: false),
                 Entry(id: "sessions", title: String(localized: "会话记录"),
                       url: engineHome.appendingPathComponent("sessions", isDirectory: true), clearable: false),
+                // The engine keeps only a still of every image it stores; the animation a message
+                // went out with lives here alone, so clearing it would turn all of them into stills
+                // for good. Not a cache: shown for its size only.
+                Entry(id: "sent-animations", title: String(localized: "发出的动图"),
+                      url: cacheRoot.appendingPathComponent("sent-animations", isDirectory: true), clearable: false),
             ]
         }
     }
