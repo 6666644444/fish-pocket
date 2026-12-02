@@ -4,10 +4,12 @@
   const renderer = KuroRenderer;
   const classic = { formatVersion: 1, name: 'KuroCat', palette: { body: '#161618', whiskers: '#E0E6EBAD', crease: '#D1EBE3C2' }, idleLegs: 'chest' };
   const keys = new Map(renderer.KEYCAPS.map(cap => [cap.legend === 'space' ? 'SPACE' : cap.legend, cap]));
+  const workKeys = ['F', 'J', 'D', 'K'].map(label => keys.get(label));
   let skin, state, theme, lastTime = 0, motionStart = 0, activity = 'resting';
   let running = false, frame = 0, queue = [], nextKey = 0, loadRevision = 0;
   let drag = null, hopStart = null, hopEnd = 0;
   let leftTapUntil = 0, rightTapUntil = 0;
+  let nextWorkTap = 0, workKeyIndex = 0;
   let lastKey = null, velocity = {};
   const hopTakeoff = 0.16, hopLanding = 0.58, hopDuration = 0.83;
   const typingLookDuration = 650, typingLeanDuration = 140;
@@ -26,25 +28,27 @@
     const age = lastKey ? now - lastKey.time : Infinity;
     const key = !drag && age < typingLookDuration ? lastKey.point : null;
     const typing = key && age < typingLeanDuration;
+    const coding = !drag && activity === 'coding';
     const seatX = renderer.SEAT_ANCHOR.x;
     // The desktop averages the typing paw with the other paw at the seat origin.
     const lean = typing ? (key.x - seatX) * 0.5 : 0;
     spring('bodyShiftX', lean * 0.14, dt, 140, 18);
     spring('bodyTilt', lean * 0.0011, dt, 140, 18);
-    spring('headOffsetY', playLift + (typing ? 3.5 : 0), dt, 180, 19);
+    const workNod = coding && !key ? 1.5 + 1.5 * Math.sin(elapsed * 10) : 0;
+    spring('headOffsetY', playLift + (typing ? 3.5 : workNod), dt, 180, 19);
 
     const yaw = key ? Math.max(-0.85, Math.min(0.85, (key.x - seatX - state.bodyShiftX) / 95))
       : drag ? 0 : activity === 'waiting' ? 0.2
         : activity === 'searching' ? Math.sin(elapsed * 5) * 0.4 : 0;
     const pitch = key ? Math.max(-0.3, Math.min(0.92, (key.y - 124 - state.headOffsetY) / 125))
-      : thinking ? -0.62 : yawn ? -0.28 : 0;
+      : coding ? 0.38 : thinking ? -0.62 : yawn ? -0.28 : 0;
     spring('headYaw', yaw, dt, 88, 14.5);
     spring('headPitch', pitch, dt, 88, 14.5);
     const tilt = key ? lean * 0.0011 * 0.45 + state.headYaw * (0.11 - 0.04 * state.headPitch)
       : thinking ? 0.12 + 0.035 * Math.sin(elapsed * 2.4) : 0;
     spring('headTilt', tilt, dt, 130, 16);
     spring('eyeGazeX', key ? yaw * 0.88 : thinking ? 0.48 + 0.14 * Math.sin(elapsed * 2.1) : yaw, dt, 210, 21);
-    spring('eyeGazeY', key ? pitch * 0.85 : thinking ? -0.76 : 0, dt, 210, 21);
+    spring('eyeGazeY', key || coding ? pitch * 0.85 : thinking ? -0.76 : 0, dt, 210, 21);
   }
 
   function ease(value) {
@@ -89,6 +93,13 @@
     return Math.hypot(paw.x - rest.x, paw.y - rest.y) > 0.75;
   }
 
+  function tapKey(cap, now, showInputFeedback) {
+    const leftPaw = state.leftPaw, rightPaw = state.rightPaw;
+    renderer.triggerKeyTap(state, skin, cap, showInputFeedback);
+    if (state.leftPaw !== leftPaw) leftTapUntil = now + 65;
+    if (state.rightPaw !== rightPaw) rightTapUntil = now + 65;
+  }
+
   function draw() {
     renderer.drawScene(context, skin, state, { kbTheme: theme, whiteOutline: true });
   }
@@ -100,11 +111,13 @@
     state.time += dt;
     const standby = activity === 'standby' && !drag;
     if (!drag && now >= nextKey && queue.length) {
-      const leftPaw = state.leftPaw, rightPaw = state.rightPaw;
-      renderer.triggerKeyTap(state, skin, queue.shift());
-      if (state.leftPaw !== leftPaw) leftTapUntil = now + 65;
-      if (state.rightPaw !== rightPaw) rightTapUntil = now + 65;
+      tapKey(queue.shift(), now, true);
       nextKey = now + 85;
+    } else if (!drag && activity === 'coding' && !queue.length && now >= nextWorkTap &&
+               (!lastKey || now - lastKey.time >= typingLookDuration)) {
+      tapKey(workKeys[workKeyIndex], now, false);
+      workKeyIndex = (workKeyIndex + 1) % workKeys.length;
+      nextWorkTap = now + 280;
     }
     if (state.leftPawActive && now >= leftTapUntil) {
       state.leftPawActive = releasePaw(state.leftPaw, renderer.LEFT_PAW_REST, dt);
@@ -163,6 +176,7 @@
     hopStart = null;
     queue = [];
     nextKey = leftTapUntil = rightTapUntil = 0;
+    nextWorkTap = workKeyIndex = 0;
     lastTime = 0;
     motionStart = performance.now();
     draw();
@@ -204,6 +218,8 @@
       }
       activity = newActivity;
       motionStart = now;
+      nextWorkTap = now;
+      workKeyIndex = 0;
     }
     if (drag) lastKey = null;
     if (animatePet && !drag) {

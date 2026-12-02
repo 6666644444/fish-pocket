@@ -16,7 +16,29 @@ final class DeskPetCreation {
         requests[sessionId] = Request()
     }
 
-    func follow(_ session: SessionModel, in app: AppModel) {
+    func sendPrompt(content: [JSON], steer: Bool, requestId: String, session: SessionModel, in app: AppModel) async throws {
+        let sessionId = session.sessionId
+        guard let request = requests[sessionId] else {
+            try await session.prompt(content: content, steer: steer, requestId: requestId)
+            return
+        }
+
+        // Each send has its own temporary hold. A refusal releases it even if the page closed
+        // during the RPC, without releasing an active turn's hold or another send's hold.
+        _ = app.localSessions.acquire(sessionId) { session }
+        defer { app.localSessions.release(sessionId) }
+        try await session.prompt(content: content, steer: steer, requestId: requestId)
+
+        // The stream can finish a fast turn before the RPC reply arrives. Keep following if
+        // a turn is still active or this send is still waiting for its durable message.
+        guard let current = requests[sessionId], current.id == request.id else { return }
+        if session.running || !session.queued.isEmpty || current.lastTurn == request.lastTurn ||
+            session.composer.pending.contains(where: { $0.id == requestId }) {
+            follow(session, in: app)
+        }
+    }
+
+    private func follow(_ session: SessionModel, in app: AppModel) {
         let sessionId = session.sessionId
         guard requests[sessionId]?.following == false,
               requests[sessionId]?.saving == false else { return }
@@ -25,7 +47,7 @@ final class DeskPetCreation {
     }
 
     func inspect(_ session: SessionModel, in app: AppModel) {
-        if session.deskPetWorking { follow(session, in: app) }
+        if session.running || !session.queued.isEmpty { follow(session, in: app) }
         let sessionId = session.sessionId
         guard var request = requests[sessionId], !request.saving else { return }
         guard

@@ -5453,15 +5453,16 @@
     return screenQuadPoint(u, v);
   }
 
-  function triggerKeyTap(state, skin, cap) {
+  function triggerKeyTap(state, skin, cap, showInputFeedback = true) {
     const chosen = cap || KEYCAPS[Math.floor(Math.random() * KEYCAPS.length)];
     state.keyGlow[chosen.id] = 1.0;
 
-    // Track recent keystroke timestamps (2.5s rolling window) for live fast-typing anger
+    // Count real keystrokes for the fast-typing reaction, and label only those taps.
     const nowT = state.time || 0;
-    if (!state._recentKeyTimes) state._recentKeyTimes = [];
-    state._recentKeyTimes.push(nowT);
-
+    if (showInputFeedback) {
+      if (!state._recentKeyTimes) state._recentKeyTimes = [];
+      state._recentKeyTimes.push(nowT);
+    }
     const badgeLabel = chosen.isSpace ? 'SPACE' : chosen.legend;
 
     if (skin && (skin.typingStyle === 'douni' || skin.renderStyle === 'douni')) {
@@ -5509,7 +5510,7 @@
       state.kbSparkTimer = 0.14;
       state.kbSparkKey = chosen.id;
       state.earTwitch = (useLeft ? -1.8 : 1.8);
-      spawnBadge(state, badgeLabel, 14.0 + info.center.x * 0.405, 22.0 + info.center.y * 0.405 - 12);
+      if (showInputFeedback) spawnBadge(state, badgeLabel, 14.0 + info.center.x * 0.405, 22.0 + info.center.y * 0.405 - 12);
       return chosen;
     }
 
@@ -5527,8 +5528,10 @@
         state.alfieRightTimer = 0.28;
       }
       state.earTwitch = (useLeft ? -1.1 : 1.1);
-      const stg = alfieStageRect(skin.renderStyle);
-      spawnBadge(state, badgeLabel, stg.x + kp.x * stg.w, stg.y + kp.y * stg.h - 10);
+      if (showInputFeedback) {
+        const stg = alfieStageRect(skin.renderStyle);
+        spawnBadge(state, badgeLabel, stg.x + kp.x * stg.w, stg.y + kp.y * stg.h - 10);
+      }
       return chosen;
     }
 
@@ -5541,7 +5544,7 @@
       state.rightPawActive = true;
     }
     state.earTwitch = (pt.x < 188 ? -0.9 : 0.9);
-    spawnBadge(state, badgeLabel, pt.x, pt.y - 10);
+    if (showInputFeedback) spawnBadge(state, badgeLabel, pt.x, pt.y - 10);
     return chosen;
   }
 
