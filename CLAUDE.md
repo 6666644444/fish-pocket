@@ -104,6 +104,16 @@ App Store 上有两个 App：大陆版（`com.wsw.dsh-ios`，ICP 备案在它上
 - **GitHub 的编译检查**在合进 `main` 或 `release` 的 PR 上跑，合进 `main` 后再跑一次；推到 `release` 不跑，因为推上去的都是检查过的提交。
 - **GitHub 的编译检查用 Xcode 27.2**（`.github/workflows/ios-build.yml`，运行器是 `xcode-27`），和本机、Xcode Cloud 是同一代。它停在旧版本时出过一次事：本机和 Xcode Cloud 都能编的代码，旧编译器报「无法在合理时间内完成类型检查」。本机升级 Xcode 后，把工作流里的版本一起改；README「快速开始」里写的最低 Xcode 版本也跟着它走，因为没有别的地方验证更老的版本。
 
+## 本地编译缓存
+
+Debug 构建共用一份编译缓存（`app/project.yml` 的 `configs: Debug`），放在 Xcode 自己的默认位置 `~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex`，上限 20G。新开的 worktree 第一次编译时，别的 checkout 编过的直接拿来用，不用把源码全部再编一遍。Release（Xcode Cloud 的归档）不开。GitHub 的编译检查编的是 Debug，缓存也开着，但每次都是新机器、不做映射，实测冷编译开不开缓存耗时差不多。
+
+- **跨 worktree 命中要靠路径映射。**缓存按编译命令算键，命令里带着 checkout 的绝对路径就对不上。`scripts/local-env.sh` 的 `local_build_cache` 用环境变量打开映射：`app/` 映射成 `/^src`，`native/`、`vendor/` 映射成 `/^native`、`/^vendor`（这两条写在 `project.yml`）。用环境变量而不用工程设置，是因为工程设置管不到 SwiftPM 包：包的模块文件里带着绝对路径，依赖它的主 App 就全部不命中。`run-sim.sh`、`run-device.sh`、`sync-strings.sh` 都会调它；**手写 `xcodebuild` 时先 `source scripts/local-env.sh; local_env_load "$PWD"`**（顺带加载 `.env.local`），不然只能命中这个 checkout 自己以前编过的。
+- 实测（冷编译 `DshIOS` 模拟器版）：不开缓存 348 CPU 秒、45 秒；另一个 worktree 编过之后是 56 CPU 秒、23 秒，同时在跑的编译进程从十几个降到 2 个。
+- **映射过的构建，调试信息里的源码路径是 `/^src/...` 这样的前缀。**用 lldb 调试时先 `command source app/lldb/lldbinit`，它把这几个前缀映射回当前 checkout，按文件和行号下断点、列源码才正常。从 Xcode 里点运行的构建没有这些环境变量，路径是真实的，Xcode 的断点照常用。
+- **编译参数里不要带 checkout 的绝对路径**，带了各 checkout 的键就不同。`-fmacro-prefix-map`（不让 `__FILE__` 带出家目录）因此只在 Release 加（`DSH_MACRO_PREFIX_MAP`），映射过的 Debug 构建里 `__FILE__` 是 `/^native/...`。新加的源码目录不在 `app/`、`native/`、`vendor/` 下时，在 `project.yml` 的两条 `*_OTHER_PREFIX_MAPPINGS` 里加映射，`app/lldb/source_map.py` 里加回去。
+- 查命中：给 `xcodebuild` 加 `COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES`，日志里每个编译任务后面是 `Cache hit` 或 `Cache miss`。缓存出了问题或要腾空间，直接删掉那个目录，下次编译重建。
+
 ## 引擎或插件升级后的回归
 
 **只要动了 `@deepseek-ai/dsh` 或 ds-bot 的版本，就必须在模拟器上把主体流程走一遍**，不能只跑单测和编译。它们的改动会从引擎接口、客户端槽位、插件装配一路影响到原生页面，单测和编译都看不出来：升到 0.2.2-rc.3 和 ds-bot 0.3.8 那次，单测全绿、编译通过，群聊里成员的回复却整轮不显示。
