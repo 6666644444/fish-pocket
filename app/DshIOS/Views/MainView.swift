@@ -968,6 +968,7 @@ struct MainView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .background(TabBarAppearanceFollower())
+        .background(SidebarFocusFill())
         // iPhone Duo open keeps a column at its trailing edge for the bar buttons and the tab bar. The
         // system settles what goes there when the tab view is made: made folded, then opened, the
         // buttons of the conversation beside the list never show. Made again at each fold, it holds
@@ -1493,6 +1494,129 @@ private struct TabBarAppearanceFollower: UIViewRepresentable {
             bar.layoutIfNeeded()
             bar.overrideUserInterfaceStyle = .unspecified
             bar.layoutIfNeeded()
+        }
+    }
+}
+
+/// The tab bar's sidebar (an iPad) fills the row the keyboard focus is on with the accent colour,
+/// as a hardware keyboard or a trackpad brings about, and draws on it in colours meant for a mid
+/// colour like the system's blue. The accent is the ink, near white or near black: iPadOS 27 draws
+/// the selected row's title, icon and count white, a white capsule with nothing to read in dark mode;
+/// iPadOS 26 draws a row the focus passes over in the label colour, black on black in light mode,
+/// white on white in dark mode. Where the sidebar fills a row with the ink, it is a mid grey instead
+/// (the same in both appearances, which white and black both read on); the rest is the system's.
+/// SwiftUI has no say in the sidebar's rows, so this stands in for its delegate, passes it
+/// everything, and only sets the fill.
+///
+/// The sidebar does not ask its delegate again when a row's state changes (selected, focused):
+/// it applies the configuration it last got to the new state. So what is set is the same in every
+/// state, and only turns the ink into grey; colours set for the state at hand stayed on the row
+/// after it moved on (the title of a row no longer selected went dark on the dark sidebar).
+///
+/// The simulator gives the sidebar no focus. Check it on an iPad with a keyboard, in both
+/// appearances: open the sidebar, select a row, press the arrow keys.
+@available(iOS 18.0, *)
+private struct SidebarFocusFill: UIViewRepresentable {
+    func makeUIView(context: Context) -> Installer { Installer() }
+    func updateUIView(_ view: Installer, context: Context) { view.install() }
+
+    final class Installer: UIView {
+        private let rows = Rows()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("not used from a nib") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            // The tab view's controller is set up after this view is in the window.
+            DispatchQueue.main.async { [weak self] in self?.install() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            install()
+        }
+
+        /// In front of SwiftUI's delegate, again if SwiftUI has set its own since. The rows the
+        /// sidebar has already made are made again, through it.
+        func install() {
+            guard let tabs = controller, let current = tabs.sidebar.delegate, current !== rows else { return }
+            rows.inner = current
+            tabs.sidebar.delegate = rows
+            for tab in tabs.tabs { tabs.sidebar.reconfigureItem(for: tab) }
+        }
+
+        /// The tab bar controller of this window: the tab view's controller is beside this view.
+        private var controller: UITabBarController? {
+            var pending = [window?.rootViewController].compactMap { $0 }
+            while let next = pending.popLast() {
+                if let tabs = next as? UITabBarController { return tabs }
+                pending.append(contentsOf: next.children)
+            }
+            return nil
+        }
+    }
+
+    /// The sidebar's delegate: SwiftUI's, with the rows' fill added.
+    final class Rows: NSObject, UITabBarController.Sidebar.Delegate {
+        /// SwiftUI's delegate. Everything this one does not answer goes to it.
+        weak var inner: UITabBarController.Sidebar.Delegate?
+
+        override func responds(to selector: Selector!) -> Bool {
+            super.responds(to: selector) || inner?.responds(to: selector) == true
+        }
+
+        override func forwardingTarget(for selector: Selector!) -> Any? {
+            inner?.responds(to: selector) == true ? inner : super.forwardingTarget(for: selector)
+        }
+
+        /// A row the sidebar makes. Asked again only when a tab changes (`update`), not when the
+        /// row's state does, so the fill goes in here as well.
+        func tabBarController(_ tabBarController: UITabBarController, sidebar: UITabBarController.Sidebar, itemFor request: UITabSidebarItem.Request) -> UITabSidebarItem {
+            let item = inner?.tabBarController?(tabBarController, sidebar: sidebar, itemFor: request) ?? UITabSidebarItem(request: request)
+            Self.fillGrey(item)
+            return item
+        }
+
+        func tabBarController(_ tabBarController: UITabBarController, sidebar: UITabBarController.Sidebar, update item: UITabSidebarItem) {
+            inner?.tabBarController?(tabBarController, sidebar: sidebar, update: item)
+            Self.fillGrey(item)
+        }
+
+        private static func fillGrey(_ item: UITabSidebarItem) {
+            var background = item.backgroundConfiguration
+            background.backgroundColorTransformer = fill
+            item.backgroundConfiguration = background
+        }
+
+        /// The ink, as the sidebar fills a row with it, made grey; any other colour as it is. The
+        /// sidebar hands over its tint already resolved, so the ink is told apart by its value.
+        private static let fill = UIConfigurationColorTransformer { color in
+            UIColor { traits in
+                let resolved = color.resolvedColor(with: traits)
+                return inks.contains { same(resolved, $0) } ? grey : resolved
+            }
+        }
+
+        private static let inks = [UIUserInterfaceStyle.light, .dark].compactMap {
+            UIColor(named: "AccentColor")?.resolvedColor(with: UITraitCollection(userInterfaceStyle: $0))
+        }
+
+        /// #767676: white reads on it at 4.54:1 and black at 4.62:1, both past the 4.5 that text needs.
+        private static let grey = UIColor(red: 0x76 / 255.0, green: 0x76 / 255.0, blue: 0x76 / 255.0, alpha: 1)
+
+        private static func same(_ color: UIColor, _ other: UIColor) -> Bool {
+            var a: (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+            var b = a
+            guard color.getRed(&a.0, green: &a.1, blue: &a.2, alpha: &a.3),
+                  other.getRed(&b.0, green: &b.1, blue: &b.2, alpha: &b.3) else { return false }
+            let near = { (x: CGFloat, y: CGFloat) in abs(x - y) < 0.5 / 255 }
+            return near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3)
         }
     }
 }
