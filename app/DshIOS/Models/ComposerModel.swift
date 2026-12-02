@@ -320,16 +320,20 @@ final class ComposerModel {
     }
 
     /// Queued messages, without the ones still showing as this client's transcript echo.
-    var queueRows: [QueueRow] { inboxRows("next-turn") }
+    /// Answers to a question wait there too: they are not these.
+    var queueRows: [QueueRow] { inboxRows("next-turn") { $0 != "user-question-reply" } }
 
-    /// Messages steered into the running turn, waiting for its current step to end (a long
-    /// command can hold them a while). Answers to a question wait there too: they are not these.
-    var steerRows: [QueueRow] { inboxRows("next-step") }
+    /// Messages the user steered into the running turn, waiting for its current step to end (a
+    /// long command can hold them a while). Only the user's own, as the web shows them: the engine
+    /// leaves its notes for the model in this lane too (a permission or working-directory change,
+    /// plan mode), to go with the next message, and those are neither the user's words nor theirs
+    /// to withdraw.
+    var steerRows: [QueueRow] { inboxRows("next-step") { $0 == "user" } }
 
-    private func inboxRows(_ lane: String) -> [QueueRow] {
+    private func inboxRows(_ lane: String, shows: (String?) -> Bool) -> [QueueRow] {
         let inTranscript = Set(pending.filter { $0.placement == .transcript }.map(\.id))
         return projection("inbox")[lane].array.compactMap { item in
-            if item["source"]["kind"].string == "user-question-reply" { return nil }
+            guard shows(item["source"]["kind"].string) else { return nil }
             if let rpc = item["source"]["rpcId"].string, inTranscript.contains(rpc) { return nil }
             let content = item["content"].array
             let texts = content.filter { $0["type"].string == "text" }.compactMap { $0["text"].string }
