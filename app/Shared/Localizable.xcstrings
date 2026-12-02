@@ -6839,6 +6839,48 @@
         }
       }
     },
+    "tab.todo" : {
+      "comment" : "Tab and page title: what the agents have under way on this phone (alarms, automations, open browsers, background jobs)",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activity"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actividad"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アクティビティ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "활동"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "活动"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "活動"
+          }
+        }
+      }
+    },
     "• 奖励的积分到账后 %lld 天内有效，对话时先扣它。" : {
       "localizations" : {
         "en" : {
@@ -7171,6 +7213,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「%@」"
+          }
+        }
+      }
+    },
+    "没有要在后台跑的事时，让系统照常暂停 App，回来时自动恢复" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When nothing needs to run in the background, the system pauses the app as usual, and it picks up again when you come back"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuando no hay nada que deba seguir en segundo plano, el sistema pausa la app como siempre y se reanuda cuando vuelves"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドで動かすものがないときは、システムがいつもどおり App を一時停止し、戻ると自動的に再開します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드에서 실행할 일이 없으면 시스템이 평소처럼 앱을 일시정지했다가 돌아오면 자동으로 다시 이어져요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有要在背景跑的事時，讓系統照常暫停 App，回來時自動恢復"
+          }
+        }
+      }
+    },
+    "「活动」里有进行中的会话、后台任务、开启的自动化或连着的聊天软件时，离开 App 后播放无声音频让它们继续运行，会多耗一些电；都没有时不做额外保活，App 照常被系统暂停，回来时自动恢复。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When Activity lists a running session, a background job, an automation that's on or a connected chat app, silent audio plays after you leave the app so they keep running. This uses a bit more battery. When there's nothing, nothing extra is done: the system pauses the app as usual, and it picks up again when you come back."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuando Actividad muestra una sesión en curso, una tarea en segundo plano, una automatización activada o una app de chat conectada, al salir de la app se reproduce audio silencioso para que sigan funcionando. Consume un poco más de batería. Si no hay nada, no se hace nada más: el sistema pausa la app como siempre y se reanuda cuando vuelves."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「アクティビティ」に実行中のセッション、バックグラウンドジョブ、オンのオートメーション、接続中のチャットアプリがあるときは、App を離れた後も無音のオーディオを再生して動かし続けます。バッテリーの消費が少し増えます。何もないときは特に何もせず、システムがいつもどおり App を一時停止し、戻ると自動的に再開します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "'활동'에 진행 중인 세션, 백그라운드 작업, 켜진 자동화, 연결된 채팅 앱이 있으면 앱을 떠난 뒤에도 무음 오디오를 재생해 계속 실행해요. 배터리를 조금 더 사용해요. 아무것도 없으면 따로 유지하지 않고, 시스템이 평소처럼 앱을 일시정지했다가 돌아오면 자동으로 다시 이어져요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「活動」裡有進行中的對話、背景任務、開啟的自動化或連著的聊天軟體時，離開 App 後播放無聲音訊讓它們繼續執行，會多耗一些電；都沒有時不做額外保持，App 照常被系統暫停，回來時自動恢復。"
+          }
+        }
+      }
+    },
+    "「活动」里有进行中的会话、后台任务、开启的自动化或连着的聊天软件时，离开 App 后播放无声音频让它们继续运行，会多耗一些电；都没有时不做额外保活，App 照常被系统暂停，回来时自动恢复。音频被来电等打断时，进行中的任务仍会继续跑完。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When Activity lists a running session, a background job, an automation that's on or a connected chat app, silent audio plays after you leave the app so they keep running. This uses a bit more battery. When there's nothing, nothing extra is done: the system pauses the app as usual, and it picks up again when you come back. If a call or the like interrupts the audio, running tasks still finish."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuando Actividad muestra una sesión en curso, una tarea en segundo plano, una automatización activada o una app de chat conectada, al salir de la app se reproduce audio silencioso para que sigan funcionando. Consume un poco más de batería. Si no hay nada, no se hace nada más: el sistema pausa la app como siempre y se reanuda cuando vuelves. Si una llamada u otra cosa interrumpe el audio, las tareas en curso terminan igualmente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「アクティビティ」に実行中のセッション、バックグラウンドジョブ、オンのオートメーション、接続中のチャットアプリがあるときは、App を離れた後も無音のオーディオを再生して動かし続けます。バッテリーの消費が少し増えます。何もないときは特に何もせず、システムがいつもどおり App を一時停止し、戻ると自動的に再開します。通話などでオーディオが中断されても、実行中のタスクは最後まで続きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "'활동'에 진행 중인 세션, 백그라운드 작업, 켜진 자동화, 연결된 채팅 앱이 있으면 앱을 떠난 뒤에도 무음 오디오를 재생해 계속 실행해요. 배터리를 조금 더 사용해요. 아무것도 없으면 따로 유지하지 않고, 시스템이 평소처럼 앱을 일시정지했다가 돌아오면 자동으로 다시 이어져요. 전화 등으로 오디오가 끊겨도 진행 중인 작업은 끝까지 실행돼요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「活動」裡有進行中的對話、背景任務、開啟的自動化或連著的聊天軟體時，離開 App 後播放無聲音訊讓它們繼續執行，會多耗一些電；都沒有時不做額外保持，App 照常被系統暫停，回來時自動恢復。音訊被來電等打斷時，進行中的任務仍會繼續跑完。"
           }
         }
       }
@@ -7996,6 +8140,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的訊息未通過內容安全審核，已隱藏"
+          }
+        }
+      }
+    },
+    "你连接的%@可能会收不到消息。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Messages from your connected chat apps (%@) may not come through."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puede que no lleguen los mensajes de las apps de chat conectadas (%@)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続している%@のメッセージを受け取れないことがあります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결한 %@의 메시지를 받지 못할 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你連線的%@可能會收不到訊息。"
           }
         }
       }
@@ -8924,6 +9102,74 @@
         }
       }
     },
+    "到点时要 App 在运行才会执行。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "They run on time only if the app is running then."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo se ejecutan a su hora si la app está funcionando en ese momento."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "時刻になったときに App が動いていないと実行されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "정해진 시간에 앱이 실행 중이어야 실행돼요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "時間到時 App 要在執行中才會執行。"
+          }
+        }
+      }
+    },
+    "到点由系统响铃，不需要 App 在运行。这些闹钟在系统「时钟」App 里看不到。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The system rings them on time, even when the app isn't running. These alarms don't appear in the Clock app."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El sistema las hace sonar a su hora, aunque la app no esté funcionando. Estas alarmas no aparecen en la app Reloj."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "時間になるとシステムが鳴らすので、App が動いていなくても大丈夫です。これらのアラームは「時計」App には表示されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시간이 되면 시스템이 울려 주니 앱이 실행 중일 필요는 없어요. 이 알람은 시계 앱에는 보이지 않아요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "時間到了由系統響鈴，不需要 App 在執行。這些鬧鐘在系統「時鐘」App 裡看不到。"
+          }
+        }
+      }
+    },
     "到 DeepSeek 充值后重新发送，或者改用 Fish Pocket 额度继续。" : {
       "localizations" : {
         "en" : {
@@ -9208,6 +9454,40 @@
         }
       }
     },
+    "只响一次" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Once"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una vez"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1回のみ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "한 번만"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只響一次"
+          }
+        }
+      }
+    },
     "只在闲聊时偶尔发，比如打招呼、聊天、安慰、开玩笑，觉得说出来比打字更合适的时候。干活时不发：做任务、写代码、查资料、给步骤或数据，以及我可能想回头再看的内容，都用文字。我让你发语音时就发。" : {
       "localizations" : {
         "en" : {
@@ -9238,6 +9518,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "只在閒聊時偶爾發，比如打招呼、聊天、安慰、開玩笑，覺得說出來比打字更合適的時候。做事時不發：做任務、寫程式碼、查資料、給步驟或數據，以及我可能想回頭再看的內容，都用文字。我要你發語音時就發。"
+          }
+        }
+      }
+    },
+    "闹钟、自动化、打开的浏览器和后台任务都列在这里，多了也一眼看得完" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alarms, automations, open browsers and background jobs in one place, easy to take in at a glance even when there are many"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alarmas, automatizaciones, navegadores abiertos y tareas en segundo plano en un solo lugar, fáciles de ver de un vistazo aunque haya muchas"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アラーム、オートメーション、開いているブラウザ、バックグラウンドジョブをまとめて表示。数が多くてもひと目で見渡せます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "알람, 자동화, 열려 있는 브라우저, 백그라운드 작업을 한곳에 모았어요. 많아도 한눈에 볼 수 있어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鬧鐘、自動化、開啟的瀏覽器和背景任務都列在這裡，多了也一眼看得完"
           }
         }
       }
@@ -10802,6 +11116,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已經裝在 Apple Watch 上"
+          }
+        }
+      }
+    },
+    "已连接%@：离开 App 后也会保持运行，收得到消息。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ connected: the app keeps running after you leave, so messages still come in."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectado: %@. La app sigue funcionando al salir, así que los mensajes siguen llegando."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@に接続中：App を離れた後も動き続けるので、メッセージを受け取れます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 연결됨: 앱을 떠난 뒤에도 계속 실행되어 메시지를 받을 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已連線%@：離開 App 後也會保持執行，收得到訊息。"
+          }
+        }
+      }
+    },
+    "已连接%@：离开 App 后可能收不到消息。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ connected: after you leave the app, messages may not come in."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectado: %@. Al salir de la app, puede que los mensajes no lleguen."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@に接続中：App を離れると、メッセージを受け取れないことがあります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 연결됨: 앱을 떠나면 메시지를 받지 못할 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已連線%@：離開 App 後可能收不到訊息。"
           }
         }
       }
@@ -13905,6 +14287,40 @@
         }
       }
     },
+    "智能体正在用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In use by the agent"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En uso por el agente"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが使用中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 사용 중"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 代理正在用"
+          }
+        }
+      }
+    },
     "智能体现在可以替你点按、输入、读取其他 App 的屏幕。它操作时屏幕会被占用，顶部会显示 iOS 的「Automation Running」提示；同时按住两个音量键也能停止。点「停止服务」后 iCTRL 会发一条通知，长按它并点「停止」才会真的停下。" : {
       "localizations" : {
         "en" : {
@@ -16372,6 +16788,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "沒有配對的 Apple Watch"
+          }
+        }
+      }
+    },
+    "没有需要后台运行的事" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing needs to run in the background"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay nada que deba ejecutarse en segundo plano"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドで動かす必要のある作業はありません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드에서 실행할 작업이 없어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有需要在背景執行的事"
           }
         }
       }
@@ -34430,6 +34880,108 @@
         }
       }
     },
+    "全部自动化" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All Automations"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todas las automatizaciones"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのオートメーション"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모든 자동화"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部自動化"
+          }
+        }
+      }
+    },
+    "全部 %lld 个自动化" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All %lld Automations"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todas las automatizaciones (%lld)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのオートメーション（%lld 件）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동화 %lld개 모두 보기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部 %lld 個自動化"
+          }
+        }
+      }
+    },
+    "全部 %lld 个闹钟" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All %lld Alarms"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todas las alarmas (%lld)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのアラーム（%lld 件）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "알람 %lld개 모두 보기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部 %lld 個鬧鐘"
+          }
+        }
+      }
+    },
     "全部设置" : {
       "localizations" : {
         "en" : {
@@ -35009,6 +35561,40 @@
         }
       }
     },
+    "关闭后台保持运行？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop Keeping the App Running?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Dejar de mantener la app en ejecución?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドでの実行継続をオフにしますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드 실행 유지를 끌까요?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉背景保持執行？"
+          }
+        }
+      }
+    },
     "关闭思考" : {
       "localizations" : {
         "en" : {
@@ -35112,6 +35698,7 @@
       }
     },
     "关闭静音音频？" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -38512,6 +39099,40 @@
         }
       }
     },
+    "删除这个闹钟？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete this alarm?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Eliminar esta alarma?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このアラームを削除しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 알람을 삭제할까요?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除這個鬧鐘？"
+          }
+        }
+      }
+    },
     "删除这次提问" : {
       "localizations" : {
         "en" : {
@@ -38752,6 +39373,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "看影片"
+          }
+        }
+      }
+    },
+    "前往%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Go to %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ir a %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@を開く"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 열기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前往%@"
           }
         }
       }
@@ -42192,6 +42847,40 @@
         }
       }
     },
+    "只算这台手机上要引擎才能进行的事。远程控制的会话在电脑上跑，不受影响。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only work that needs the engine on this phone counts. Remote Control sessions run on your computer and are not affected."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo cuenta lo que necesita el motor de este teléfono. Las sesiones de Control remoto se ejecutan en tu ordenador y no se ven afectadas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この iPhone のエンジンが必要な作業だけが対象です。リモート操作のセッションはコンピュータ上で動くので影響を受けません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 휴대폰의 엔진이 필요한 작업만 해당돼요. 원격 제어 세션은 컴퓨터에서 실행되니 영향을 받지 않아요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只算這支手機上需要引擎才能進行的事。遠端控制的對話在電腦上執行，不受影響。"
+          }
+        }
+      }
+    },
     "只粘贴密钥本身，不要带「名字=」" : {
       "localizations" : {
         "en" : {
@@ -43321,6 +44010,142 @@
         }
       }
     },
+    "全部 %lld 个后台任务" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All %lld Background Jobs"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todas las tareas en segundo plano (%lld)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのバックグラウンドジョブ（%lld 件）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드 작업 %lld개 모두 보기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部 %lld 個背景任務"
+          }
+        }
+      }
+    },
+    "运行不到 5 秒的命令不列出。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commands that run for less than 5 seconds aren't listed."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se muestran los comandos que duran menos de 5 segundos."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "5 秒未満で終わるコマンドは表示されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "5초 안에 끝나는 명령은 표시하지 않아요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "執行不到 5 秒的指令不列出。"
+          }
+        }
+      }
+    },
+    "最新的在最上面。运行不到 5 秒的命令不列出。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Newest first. Commands that run for less than 5 seconds aren't listed."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los más recientes primero. No se muestran los comandos que duran menos de 5 segundos."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいものが上に表示されます。5 秒未満で終わるコマンドは表示されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최신 항목이 맨 위에 있어요. 5초 안에 끝나는 명령은 표시하지 않아요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最新的在最上面。執行不到 5 秒的指令不列出。"
+          }
+        }
+      }
+    },
+    "闹钟、自动化、打开的浏览器和后台任务，都会列在这里。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alarms, automations, open browsers and background jobs will show up here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aquí aparecerán las alarmas, automatizaciones, navegadores abiertos y tareas en segundo plano."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アラーム、オートメーション、開いているブラウザ、バックグラウンドジョブがここに表示されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "알람, 자동화, 열려 있는 브라우저, 백그라운드 작업이 여기에 표시돼요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鬧鐘、自動化、開啟的瀏覽器和背景任務，都會列在這裡。"
+          }
+        }
+      }
+    },
     "后台任务状态更新" : {
       "localizations" : {
         "en" : {
@@ -43355,6 +44180,40 @@
         }
       }
     },
+    "后台保持运行已关闭" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keeping the app running is off"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantener la app en ejecución está desactivado"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドでの実行継続はオフです"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드 실행 유지가 꺼져 있어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "背景保持執行已關閉"
+          }
+        }
+      }
+    },
     "后台运行" : {
       "localizations" : {
         "en" : {
@@ -43385,6 +44244,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "背景執行"
+          }
+        }
+      }
+    },
+    "后台运行的事" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Background work"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trabajo en segundo plano"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドの作業"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드 작업"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "背景執行的事"
           }
         }
       }
@@ -43963,6 +44856,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "週一至週五"
+          }
+        }
+      }
+    },
+    "周末" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weekends"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fines de semana"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "週末"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주말"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "週末"
           }
         }
       }
@@ -52089,6 +53016,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工作方式"
+          }
+        }
+      }
+    },
+    "工作日" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weekdays"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entre semana"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "平日"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주중"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "平日"
           }
         }
       }
@@ -61301,6 +62262,40 @@
         }
       }
     },
+    "打开的浏览器" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Browsers"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Navegadores abiertos"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開いているブラウザ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "열려 있는 브라우저"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟的瀏覽器"
+          }
+        }
+      }
+    },
     "打开系统设置" : {
       "localizations" : {
         "en" : {
@@ -69619,6 +70614,40 @@
         }
       }
     },
+    "无法删除闹钟" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't delete the alarm"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo eliminar la alarma"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アラームを削除できませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "알람을 삭제할 수 없어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法刪除鬧鐘"
+          }
+        }
+      }
+    },
     "无法加载任务" : {
       "localizations" : {
         "en" : {
@@ -73539,6 +74568,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "有相依套件的安裝指令碼需要你允許後才能繼續"
+          }
+        }
+      }
+    },
+    "有后台任务时保持运行" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep Running for Background Work"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seguir con trabajo en segundo plano"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドの作業中は実行を続ける"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드 작업이 있으면 계속 실행"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有背景任務時保持執行"
           }
         }
       }
@@ -78762,6 +79825,40 @@
         }
       }
     },
+    "正在响" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ringing"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sonando"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鳴っています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "울리는 중"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在響"
+          }
+        }
+      }
+    },
     "正在回答…" : {
       "localizations" : {
         "en" : {
@@ -81633,6 +82730,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "回報"
+          }
+        }
+      }
+    },
+    "没事做时不再后台耗电" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Battery Drain When Idle"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin gasto de batería cuando no hay nada que hacer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "やることがなければバックグラウンドで電池を使いません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "할 일이 없으면 백그라운드에서 배터리를 쓰지 않아요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒事做時不再在背景耗電"
           }
         }
       }
@@ -87854,7 +88985,42 @@
         }
       }
     },
+    "离开 App 后会保持运行" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keeps running after you leave"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sigue funcionando cuando sales"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App を離れても動き続けます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱을 떠나도 계속 실행돼요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "離開 App 後會保持執行"
+          }
+        }
+      }
+    },
     "离开 App 后播放无声音频，任务、自动化和开发服务器都不停。会多耗一些电。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -87889,6 +89055,7 @@
       }
     },
     "离开 App 后播放无声音频，任务、自动化和开发服务器都不停，会多耗一些电。音频被来电等打断时，进行中的任务仍会继续跑完。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -87918,6 +89085,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "離開 App 後播放無聲音訊，任務、自動化和開發伺服器都不停，會多耗一些電。音訊被來電等打斷時，進行中的任務仍會繼續跑完。"
+          }
+        }
+      }
+    },
+    "离开 App 后网页会暂停，回来时接着用，不需要 App 一直运行。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pages pause when you leave the app and pick up where they left off when you come back. The app doesn't need to keep running."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las páginas se pausan al salir de la app y siguen donde estaban cuando vuelves. No hace falta que la app siga funcionando."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App を離れるとページは一時停止し、戻ればそのまま続きから使えます。App を動かし続ける必要はありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱을 떠나면 웹 페이지는 일시정지되고, 돌아오면 이어서 쓸 수 있어요. 앱이 계속 실행될 필요는 없어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "離開 App 後網頁會暫停，回來時接著用，不需要 App 一直執行。"
           }
         }
       }
@@ -87952,6 +89153,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "離開 App 後，%@，之後引擎可能被系統暫停。"
+          }
+        }
+      }
+    },
+    "离开 App 后，系统会照常暂停它，回来时自动恢复。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After you leave the app, the system pauses it as usual, and it picks up again when you come back."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al salir de la app, el sistema la pausa como siempre y se reanuda cuando vuelves."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App を離れると、システムがいつもどおり一時停止し、戻ると自動的に再開します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱을 떠나면 시스템이 평소처럼 일시정지하고, 돌아오면 자동으로 다시 이어져요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "離開 App 後，系統會照常暫停它，回來時自動恢復。"
+          }
+        }
+      }
+    },
+    "离开 App 后，这些事可能被系统暂停。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After you leave the app, the system may suspend these."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al salir de la app, el sistema podría suspender esto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App を離れると、これらはシステムによって一時停止されることがあります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱을 떠나면 이 항목들이 시스템에 의해 일시정지될 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "離開 App 後，這些事可能被系統暫停。"
+          }
+        }
+      }
+    },
+    "离开 App 后，进行中的任务最多再跑约 30 秒，之后引擎可能被系统暂停，自动化和开发服务器会中断。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When you leave the app, running tasks get about 30 more seconds at most; after that the system may suspend the engine, interrupting automations and dev servers."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al salir de la app, las tareas en curso seguirán como máximo unos 30 segundos más; después, el sistema podría suspender el motor e interrumpir las automatizaciones y los servidores de desarrollo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App を離れると、実行中のタスクは最大で約30秒間続行します。その後、システムによってエンジンが一時停止され、オートメーションと開発サーバが中断されることがあります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱을 떠나면 실행 중인 작업은 최대 약 30초 더 실행돼요. 이후 시스템이 엔진을 일시정지할 수 있고, 자동화와 개발 서버가 중단돼요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "離開 App 後，進行中的任務最多再跑約 30 秒，之後引擎可能被系統暫停，自動化和開發伺服器會中斷。"
           }
         }
       }
@@ -105188,6 +106491,40 @@
         }
       }
     },
+    "这些事需要引擎继续运行，会多耗一些电。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These need the engine to keep running. This uses a bit more battery."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esto necesita que el motor siga funcionando. Consume un poco más de batería."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これらにはエンジンの実行継続が必要です。バッテリーの消費が少し増えます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 항목들은 엔진이 계속 실행되어야 해요. 배터리를 조금 더 사용해요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這些事需要引擎繼續執行，會多耗一些電。"
+          }
+        }
+      }
+    },
     "这些设置和网页版、桌面版共用同一份配置。" : {
       "localizations" : {
         "en" : {
@@ -110768,6 +112105,7 @@
       }
     },
     "静音音频" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -120120,6 +121458,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新分頁"
+          }
+        }
+      }
+    },
+    "新的「活动」页" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Activity Tab"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nueva pestaña Actividad"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しい「アクティビティ」タブ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새로운 '활동' 탭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新的「活動」頁"
           }
         }
       }

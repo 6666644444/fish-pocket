@@ -111,6 +111,8 @@ struct DrawerView: View {
                 BotDrawerEntry()
                     .padding(.top, 4)
                     .plainRow()
+                // As on the tab bar: 活动 after Bot, then what 探索 holds.
+                todoRow
                 modelSettingsRow
                 pluginsRow
                 miniAppsRow
@@ -408,6 +410,26 @@ struct DrawerView: View {
                 Text("连接器").font(.subheadline).foregroundStyle(Palette.ink)
                 Spacer()
                 Text(connected > 0 ? String(localized: "\(connected) 个已连接") : String(localized: "服务和本机能力")).font(.footnote).foregroundStyle(Palette.secondary)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, 2)
+        .plainRow()
+    }
+
+    /// 活动 (the tab bar's tab): what is under way on this phone; it says how much.
+    private var todoRow: some View {
+        // Alarms need iOS 26, and this row is an iPad's before iOS 18: none to count.
+        let count = app.runningWork.count + app.liveJobs.count + app.armedSchedules.count + app.chatAppLinks.count + app.openBrowsers.count
+        return Button { Haptics.tap(); app.todoRequest = UUID() } label: {
+            HStack(spacing: 12) {
+                Image("fp.todo").font(.callout).foregroundStyle(Palette.ink).frame(width: 22)
+                Text(ActivityPage.title).font(.subheadline).foregroundStyle(Palette.ink)
+                Spacer()
+                Text(count == 0 ? String(localized: "后台运行的事") : String(localized: "\(count) 项")).font(.footnote).foregroundStyle(Palette.secondary)
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 46)

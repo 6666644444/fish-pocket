@@ -10,9 +10,9 @@ import SwiftUI
 /// narrow a drawer that slides in from the left.
 struct MainView: View {
     /// The phone's tabs.
-    enum HomeTab: Hashable { case sessions, bot, explore }
+    enum HomeTab: Hashable { case sessions, bot, todo, explore }
 
-    enum Sheet: String, Identifiable { case settings, modelSettings, plugins, store, schedules, signIn, cordis, share, watch, capabilities, connectors, phoneControl, remote, fishPocket, deepSeekAccount, miniApps, imageGen, shortcuts, callDial, dataExport; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case settings, modelSettings, plugins, store, schedules, signIn, cordis, share, watch, capabilities, connectors, phoneControl, remote, fishPocket, deepSeekAccount, miniApps, imageGen, shortcuts, callDial, dataExport, todo; var id: String { rawValue } }
 
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -324,6 +324,12 @@ struct MainView: View {
         }
         // Which store this copy came from: only an App Store install is asked for a rating.
         .task { await AppDistribution.refresh() }
+        // The sidebar's 活动 row; on the tab bar the page is a tab.
+        .onChange(of: app.todoRequest) { _, token in
+            guard token != nil, scenePhase != .background else { return }
+            app.todoRequest = nil
+            if usesTabs { sheet = nil; tab = .todo } else { sheet = .todo }
+        }
         // The sidebar's Mini Apps row; with the tab bar the page is a row of 探索.
         .onChange(of: app.miniAppsRequest) { _, token in
             guard token != nil, scenePhase != .background else { return }
@@ -530,7 +536,7 @@ struct MainView: View {
     }
 
     #if DEBUG
-    /// Screenshots and UI checks: `simctl launch … -dshOpen drawer|workbench|approval|question|timeline|settings|modelsettings|imagegen|plugins|store|schedules|signin|support|share|watch|connectors|whatsnew|capabilities|phonecontrol|shortcuts|remote|start|fishpocket|credits|topup|miniapps|miniapp|export`.
+    /// Screenshots and UI checks: `simctl launch … -dshOpen drawer|workbench|approval|question|timeline|settings|modelsettings|imagegen|plugins|store|schedules|signin|support|share|watch|connectors|whatsnew|capabilities|phonecontrol|shortcuts|remote|start|fishpocket|credits|topup|miniapps|miniapp|export|todo`.
     /// `miniapp` opens the tool `-dshApp <id>` names.
     /// The conversation takes `workbench|filesearch|approval|question|timeline` itself; `filesearch` is the workbench's
     /// file search, with `-dshQuery <text>` to start it on a search.
@@ -560,6 +566,7 @@ struct MainView: View {
         case "export": sheet = .dataExport
         case "topup": app.fishPocket.quotaPrompt = true
         case "miniapps": openMiniApps()
+        case "todo": if usesTabs { tab = .todo } else { sheet = .todo }
         case "miniapp": MiniAppPresenter.open(UserDefaults.standard.string(forKey: "dshApp") ?? "")
         // The call screen over whatever is open, without a conversation behind it (`call` is a real one).
         case "callscreen":
@@ -604,6 +611,8 @@ struct MainView: View {
         // 探索 → 模型设置 → DeepSeek 账号, opened from Shortcuts' 查看余额.
         case .deepSeekAccount: SheetStack { AccountPage() }.settingsStyle()
         case .miniApps: SheetStack { MiniAppsPage() }
+        // 活动 from the sidebar (an iPad before iOS 18); elsewhere it is a tab.
+        case .todo: SheetStack { ActivityPage(open: openWork) }
         // 探索 → 模型设置 → 生图, opened straight from a failed image in a conversation.
         case .imageGen: SheetStack { ImageGenSettingsPage() }.settingsStyle()
         case .shortcuts: SheetStack { ShortcutsGuidePage() }
@@ -897,6 +906,15 @@ struct MainView: View {
         setDrawer(false)
     }
 
+    /// A row of the 活动 tab: the conversation, or the Bot's chat or the group it belongs to.
+    private func openWork(_ place: RunningWork.Place) {
+        switch place {
+        case .session(let id): open(session: id)
+        case .bot(let id): sheet = nil; openBots([.bot(id)])
+        case .room(let id): sheet = nil; openBots([.room(id)])
+        }
+    }
+
     /// 插件, from the sidebar or the new conversation page.
     private func openPlugins() {
         setDrawer(false)
@@ -960,6 +978,12 @@ struct MainView: View {
                 tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true)
             }
             .badge(badges.botPending)
+            // 活动: what keeps the app running off screen, and why (BackgroundWork.swift).
+            Tab(value: HomeTab.todo) {
+                NavigationStack { ActivityPage(asTab: true, open: openWork) }.tabBarEdgeForNotices()
+            } label: {
+                tabLabel(Text(ActivityPage.title), "fp.todo", custom: true)
+            }
             Tab(value: HomeTab.explore) {
                 ExploreTabView(path: $explorePath).tabBarEdgeForNotices()
             } label: {
@@ -992,6 +1016,10 @@ struct MainView: View {
                 .tabItem { tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true) }
                 .tag(HomeTab.bot)
                 .badge(badges.botPending)
+            NavigationStack { ActivityPage(asTab: true, open: openWork) }
+                .tabBarEdgeForNotices()
+                .tabItem { tabLabel(Text(ActivityPage.title), "fp.todo", custom: true) }
+                .tag(HomeTab.todo)
             ExploreTabView(path: $explorePath)
                 .tabBarEdgeForNotices()
                 .tabItem { tabLabel(Text("探索"), "square.grid.2x2") }

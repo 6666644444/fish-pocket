@@ -68,6 +68,14 @@ enum WhatsNew {
     /// Newest first. Until the app reaches an entry's version (and build, when it names one),
     /// the entry is not shown. Entries of one version are shown together, newest first.
     static let releases: [Release] = [
+        Release(version: "1.2.2", build: 129, features: [
+            Feature(symbol: "checkmark.square",
+                    title: "新的「活动」页",
+                    detail: "闹钟、自动化、打开的浏览器和后台任务都列在这里，多了也一眼看得完"),
+            Feature(symbol: "leaf",
+                    title: "没事做时不再后台耗电",
+                    detail: "没有要在后台跑的事时，让系统照常暂停 App，回来时自动恢复"),
+        ]),
         Release(version: "1.2.2", build: 127, features: [
             Feature(symbol: "phone.down",
                     title: "说完再挂",
