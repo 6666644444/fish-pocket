@@ -388,6 +388,16 @@ iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是
 - **并排在会话旁边的面板（工作台）不要自带 `NavigationStack`。**它已经在会话所在的导航栈里，再套一层会被 SwiftUI 并进外层的栈，连路径一起接管：外层是 Bot 页那种定类型路径时，路径下次变化就闪退（`AnyNavigationPath.Error.comparisonTypeMismatch`，TestFlight 上 iPad 的闪退就是它）；不闪退的布局里，之后推入的页面不显示。面板里的下级页面用 `NavigationLink { 页面 }` 直接推到会话的栈上，不用按值跳转（`NavigationLink(value:)`），值的类型和外层路径对不上。弹出层里的面板是另一棵视图树，可以有自己的栈（`WorkbenchView.beside`）。
 - **iOS 17 的 iPad 分栏详情栏里轮流出现的几个栈，路径要是同一种。**详情栏按状态放插件、Bot、会话三个栈之一，系统把它们当成同一个栈，换栈时会比较前后两个路径：Bot 栈带 `[BotRoute]` 路径、另两个不带路径时类型对不上，App 闪退（`AnyNavigationPath.Error.comparisonTypeMismatch`；在 Bot 页点侧边栏里另一条会话必现）。所以 Bot 栈在这里把路径包成 `NavigationPath` 交给系统（`MainView.botStackInSplit`）。路径同类之后，系统换栈时会把上一个栈里用链接推入的页面留下来（插件下级页盖在 Bot 列表上），所以换栈时先把详情栏退回根页（`SplitDetail.popToRoot`）。以后往详情栏里再加一个栈，也照这两条做，并在 iPadOS 17 上验证：Bot 页点另一条会话；插件下级页开着时点「Bot」。
 
+## 主色是墨色：系统按「主色底」画的地方要自己管
+
+App 的主色（`AccentColor`）是墨色：浅色模式近黑，深色模式近白。系统有不少地方拿主色填底，再在上面写白字或标签色的字，这是按系统蓝那样的中间色设计的。换成墨色以后，深色模式就成了白底白字，浅色模式有时是黑底黑字。深色模式反复出问题，都是这一个原因：
+
+- 已经处理的：滑动操作的按钮（`Palette.swipe`）、开关（`AppSwitchStyle`）、分栏列表的选中行（不用 `List(selection:)`，见上一节）、iPad 侧边栏里键盘焦点所在的行（`MainView.swift` 的 `SidebarFocusFill`，把墨色的底换成 `#767676` 的中灰，白字、黑字在上面的对比度都过 4.5）。
+- 侧边栏这一处只在接了键盘或触控板、焦点进了侧边栏时出现，iPadOS 18、26、27 都有，深浅两种外观都有。模拟器给不出这个焦点，平时自测看不到，要在接键盘的 iPad 上按方向键看。侧边栏的行在状态变化时不会再问代理，所以只能设和状态无关的颜色转换。
+- 会踩到的：`.borderedProminent`、`UIButton.Configuration.filled()`（主色底白字），弹窗的首选按钮（`preferredAction`，SwiftUI 里是 `.keyboardShortcut(.defaultAction)`）。现在用到的几处都自己给了底色和字色，以后新用照 `CapsuleButtonStyle` 自己指定，弹窗不设首选按钮。
+
+新用一个系统控件，或者用到系统的选中、焦点样式时，深浅两种外观都看一眼选中、按下、焦点三种状态。
+
 ## 连接器对谁生效
 
 连接器的入口在「探索」页（iOS 17 的 iPad 上在侧边栏「插件」下面那一行），是全 App 的通用入口，Bot 团队设置里也留了同一个页面。原因是 ds-bot 把连上的服务挂成引擎级的 MCP 插件：普通会话和 Bot 都能用它的工具（`mcp__<id>__*`），「哪些 Bot 可以用」的开关只限制 Bot，管不到普通会话。连接服务、登录都走 ds-bot 的接口，Bot 插件没就绪时只有「本机能力」那一类能用。本机能力是连接器页里的一类，在那里直接开关；只选这一类时显示完整的本机能力页（隐私说明、使用记录、系统设置）。
