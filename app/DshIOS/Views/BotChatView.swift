@@ -108,7 +108,9 @@ private struct BotPending: View {
         let team = app.botTeam
         VStack(spacing: 8) {
             if bot.waiting { BotModelPicker(bot: bot) }
-            if let question = team.question(of: bot) { BotQuestionCard(bot: bot, question: question) }
+            if let question = team.question(of: bot) {
+                BotQuestionCard(bot: bot, question: question).id(question["id"].string)
+            }
             if let view = team.pendingView(of: bot) { BotViewCard(bot: bot, pending: view).id(view["id"].string) }
             BotRequestCards(bot: bot)
             if let blocked = bot.blocked, !bot.waiting {
@@ -131,11 +133,11 @@ extension BotPending {
     static func reason(_ code: String?) -> String {
         switch code {
         case "MISSING_CREDENTIAL", "INVALID_CREDENTIAL", "AUTH":
-            String(localized: "模型的 API Key 缺失或无效。到设置 › 模型检查，或者在它的资料页换个模型。")
+            String(localized: "模型的 API Key 缺失或无效。到探索 › 模型设置检查（iOS 17 的 iPad 上在侧边栏），或者在它的资料页换个模型。")
         case "QUOTA", "ACCOUNT_QUOTA":
             String(localized: "模型的额度用完了。充值或换个模型后再试。")
         case "ACCOUNT_SIGN_IN_REQUIRED", "ACCOUNT_SIGNED_OUT", "ACCOUNT_TOKEN_INVALID":
-            String(localized: "DeepSeek 账号需要重新登录。到设置 › 账号登录后再试。")
+            String(localized: "DeepSeek 账号需要重新登录。到探索 › 模型设置登录后再试（iOS 17 的 iPad 上在侧边栏）。")
         default:
             String(localized: "运行出错了（\(code ?? "?")）。")
         }
@@ -154,66 +156,96 @@ struct BotCard<Content: View>: View {
     }
 }
 
-/// A question the Bot asked (ds-bot's `ask_user`): its options as buttons.
+/// A question the Bot asked (ds-bot's `ask_user`): its options as buttons. Every new question
+/// opens expanded; tapping the title folds it to one line, so the chat above can be read first.
 private struct BotQuestionCard: View {
     @Environment(AppModel.self) private var app
     let bot: BotInfo
     let question: JSON
+    @State private var collapsed = false
     @State private var picked: Set<String> = []
     @State private var custom = ""
     @State private var sending = false
 
+    private var options: [String] { question["options"].array.compactMap { $0["label"].string ?? $0.string } }
+
     var body: some View {
+        let title = question["question"].string ?? ""
+        BotCard {
+            Button {
+                collapsed.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    if collapsed {
+                        Text("等你回答：\(title)").lineLimit(1)
+                    } else {
+                        Text(title).multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: collapsed ? "chevron.down" : "chevron.up")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Palette.secondary)
+                        .accessibilityHidden(true)
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Palette.ink)
+                .hitTarget()
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(collapsed ? Text("已收起") : Text("已展开"))
+            .accessibilityHint(collapsed ? "展开问题详情" : "收起问题详情")
+            if !collapsed { answerFields }
+        }
+    }
+
+    @ViewBuilder private var answerFields: some View {
         let multi = question["multiSelect"].bool ?? false
         let allowsCustom = question["allowCustom"].bool == true
         let typed = custom.trimmingCharacters(in: .whitespacesAndNewlines)
-        BotCard {
-            Text(question["question"].string ?? "").font(.subheadline.weight(.semibold))
-            if let detail = question["detail"].string, !detail.isEmpty {
-                Text(detail).font(.footnote).foregroundStyle(Palette.secondary)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(question["options"].array.compactMap { $0["label"].string ?? $0.string }, id: \.self) { label in
-                    Button {
-                        if multi {
-                            if picked.contains(label) { picked.remove(label) } else { picked.insert(label) }
-                            Haptics.select()
-                        } else {
-                            answer([label])
-                        }
-                    } label: {
-                        HStack(spacing: 8) {
-                            if multi { Image(systemName: picked.contains(label) ? "checkmark.square.fill" : "square") }
-                            Text(label).multilineTextAlignment(.leading)
-                            Spacer(minLength: 0)
-                        }
-                        .font(.subheadline)
-                        .foregroundStyle(Palette.ink)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 40)
-                        .background(Palette.background, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Palette.stroke))
+        if let detail = question["detail"].string, !detail.isEmpty {
+            Text(detail).font(.footnote).foregroundStyle(Palette.secondary)
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(options, id: \.self) { label in
+                Button {
+                    if multi {
+                        if picked.contains(label) { picked.remove(label) } else { picked.insert(label) }
+                        Haptics.select()
+                    } else {
+                        answer([label])
                     }
-                    .buttonStyle(.plain)
-                    .disabled(sending)
-                }
-            }
-            if allowsCustom {
-                TextField("也可以自己写", text: $custom, axis: .vertical).lineLimit(1...4)
+                } label: {
+                    HStack(spacing: 8) {
+                        if multi { Image(systemName: picked.contains(label) ? "checkmark.square.fill" : "square") }
+                        Text(label).multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                    }
                     .font(.subheadline)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(Palette.background, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Palette.stroke))
-            }
-            HStack(spacing: 8) {
-                if multi || allowsCustom {
-                    Button("提交") { answer(multi ? Array(picked) : []) }
-                        .buttonStyle(.capsule(height: 36, fill: false))
-                        .disabled((picked.isEmpty && typed.isEmpty) || (!multi && typed.isEmpty) || sending)
+                    .foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 40)
+                    .background(Palette.background, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Palette.stroke))
                 }
-                Button("先不回答") { Task { await app.botTeam.dismiss(question, of: bot) } }
-                    .buttonStyle(.capsule(.outline, height: 36, fill: false))
+                .buttonStyle(.plain)
+                .disabled(sending)
             }
+        }
+        if allowsCustom {
+            TextField("也可以自己写", text: $custom, axis: .vertical).lineLimit(1...4)
+                .font(.subheadline)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(Palette.background, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Palette.stroke))
+        }
+        HStack(spacing: 8) {
+            if multi || allowsCustom {
+                Button("提交") { answer(multi ? Array(picked) : []) }
+                    .buttonStyle(.capsule(height: 36, fill: false))
+                    .disabled((picked.isEmpty && typed.isEmpty) || (!multi && typed.isEmpty) || sending)
+            }
+            Button("先不回答") { Task { await app.botTeam.dismiss(question, of: bot) } }
+                .buttonStyle(.capsule(.outline, height: 36, fill: false))
         }
     }
 
@@ -234,7 +266,7 @@ private struct BotModelPicker: View {
     @State private var saving = false
 
     var body: some View {
-        let models = app.botTeam.team["models"].array
+        let models = app.botTeam.models
         BotCard {
             Text("\(bot.name)还没有模型，选一个它就会开口").font(.subheadline.weight(.semibold))
             if models.isEmpty {
@@ -295,9 +327,11 @@ private struct BotModelPicker: View {
     }
 }
 
-/// The chat's menu in the bar: what the chat can do beyond sending a message.
+/// The chat's menu in the bar: what the chat can do beyond sending a message. A Bot's starts with
+/// its model and level, which open the same model list as a conversation's.
 struct BotChatMenu: View {
     @Environment(AppModel.self) private var app
+    @State private var choosingModel = false
     let target: BotComposer
     let model: SessionModel
     /// The conversation's tools, for a chat that has them.
@@ -316,6 +350,11 @@ struct BotChatMenu: View {
             switch target {
             case .bot(let id):
                 if let bot = team.bot(id) {
+                    Button { choosingModel = true } label: {
+                        Text("模型")
+                        Text(team.modelName(bot.model).map { name in [name, team.effortName(of: bot)].compactMap { $0 }.joined(separator: " · ") } ?? String(localized: "未选择"))
+                        Image(systemName: "cpu")
+                    }
                     Button { team.sideChatRequest = id } label: { Label("旁支提问", systemImage: "arrow.triangle.branch") }
                     Button { BotAutoRead.shared.toggle(bot.sessionId, team: team) } label: {
                         Label(BotAutoRead.shared.isOn(bot.sessionId) ? "停止自动朗读" : "自动朗读回复", systemImage: BotAutoRead.shared.isOn(bot.sessionId) ? "speaker.slash" : "speaker.wave.2")
@@ -343,5 +382,8 @@ struct BotChatMenu: View {
             Image(systemName: "ellipsis")
         }
         .accessibilityLabel("更多操作")
+        .sheet(isPresented: $choosingModel) {
+            if case .bot(let id) = target { CatalogModelSheet(target: .bot(id)) }
+        }
     }
 }

@@ -13,6 +13,14 @@ enum WorkbenchTab: String, CaseIterable, Identifiable {
         case .context: "上下文"
         }
     }
+
+    /// The tab last looked at, in any conversation: the workbench opens where it was left.
+    static var last: WorkbenchTab {
+        get { UserDefaults.standard.string(forKey: lastKey).flatMap(WorkbenchTab.init) ?? .terminal }
+        set { if newValue != last { UserDefaults.standard.set(newValue.rawValue, forKey: lastKey) } }
+    }
+
+    private static let lastKey = "dsh.workbench.tab"
 }
 
 /// The session's tools in one place: terminal, files, a browser, the changes this
@@ -56,7 +64,9 @@ struct WorkbenchView: View {
             // A keyboard belongs to the tab that raised it.
             dismissKeyboard()
             visited.insert(selected)
-            if selected == .browser, browser == nil { browser = BrowserModel.session(model.sessionId, origin: app.client.origin) }
+            if selected == .browser, browser == nil {
+                BrowserOwnership.open(model.sessionId, in: app) { browser = $0 }
+            }
         }
     }
 

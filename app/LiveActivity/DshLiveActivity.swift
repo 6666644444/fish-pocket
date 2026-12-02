@@ -7,9 +7,11 @@ import WidgetKit
 struct DshWidgets: WidgetBundle {
     var body: some Widget {
         DshLiveActivity()
+        CallLiveActivity()
         SessionsWidget()
         NewConversationWidget()
         MiniAppsWidget()
+        WebWidget()
         if #available(iOS 18.0, *) {
             NewConversationControl()
         }

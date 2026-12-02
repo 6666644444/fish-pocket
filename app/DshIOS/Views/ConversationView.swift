@@ -17,15 +17,22 @@ struct ConversationView: View {
     /// The global automation page (the reminders sheet leads there).
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
     /// The split view's sidebar, as far as the conversation reaches it: room for the workbench, and
     /// (in a Bot's chat, which is pushed and has no drawer button of its own) the sidebar's button.
     @Environment(\.splitSidebar) private var splitSidebar
     @Environment(\.workbenchInSheet) private var workbenchInSheet
     @State private var model: SessionModel?
+    /// `model` is held in `app.localSessions` while the page is on screen: taken as it appears, given back as it goes.
+    @State private var held = false
     @State private var context = ComposerContext()
     @State private var workbenchOpen = false
-    /// The tab last looked at, in any conversation: the workbench opens where it was left.
-    @AppStorage("dsh.workbench.tab") private var workbenchTab = WorkbenchTab.terminal
+    /// The workbench's tab, kept as the last one looked at in any conversation (`WorkbenchTab.last`).
+    /// A state of this view and not an `@AppStorage`: the binding of one is a new one on every
+    /// pass of this body, so the workbench beside the conversation was set again each time
+    /// (`WorkbenchBeside`), and what it shows was worked out again at every write to the
+    /// defaults, whichever key.
+    @State private var workbenchTab = WorkbenchTab.last
     /// The browser opened full screen from the chat.
     @State private var fullBrowser: BrowserModel?
     /// Interactions swiped away; they stay answerable from the 「等你允许」 line.
@@ -36,7 +43,7 @@ struct ConversationView: View {
     @State private var headerSheet: SessionHeaderSheet?
     /// 「分享为图片」, from the title's menu (every round) or a reply's (its round).
     @State private var sharing: ShareFocus?
-    @State private var presets = AgentPresetCatalog()
+    private var presets: AgentPresetCatalog { app.agentPresets }
     /// The reader is at the end of the timeline, so it follows new output (C-12).
     @State private var atBottom = true
     @State private var showTurns = false
@@ -71,34 +78,37 @@ struct ConversationView: View {
                 ConversationLoading().background(Palette.background)
             }
         }
+        // Known to the list, it is taken up before the page is first drawn: 新会话 over a
+        // conversation shows the new one in the same page, and it was blank for a moment.
+        .onAppear { if !held, app.sessions[sessionId] != nil { hold() } }
         .task {
-            // A child opens by its parent's address, which the list knows.
-            if app.sessions[sessionId] == nil { await app.refreshSessions() }
-            // Kept from the last time it was open, it shows at once and catches up behind.
-            let app = self.app, sessionId = self.sessionId
-            let session = app.localSessions.acquire(sessionId) {
-                let session = SessionModel(sessionId: sessionId, app: app)
-                session.subagentAddress = app.subagentAddress(for: sessionId)
-                return session
+            if !held {
+                // A child opens by its parent's address, which the list knows.
+                if app.sessions[sessionId] == nil { await app.refreshSessions() }
+                hold()
             }
-            session.modelCatalog = context
-            model = session
-            await context.load(session)
+            if let model { await context.load(app: app) }
         }
         .task(id: "\(sessionId)-\(app.generation)") { await jobs.follow(sessionId: sessionId, app: app) }
-        .task(id: app.generation) { await presets.load(app.client) }
+        .task(id: AgentPresetCatalog.revision(app)) { await app.agentPresets.load(app: app) }
         .onDisappear {
-            guard model != nil else { return }
+            guard held else { return }
+            held = false
             app.localSessions.release(sessionId)
         }
         .trackKeyboard($keyboardUp)
         // A key saved or an account signed in changes what the model picker can offer.
         .task(id: app.revision("llm/adapters-updated", "settings/document-updated", "credentials/reference-updated", "credentials/record-updated")) {
-            if let model { await context.load(model) }
+            if model != nil { await context.load(app: app) }
         }
         #if DEBUG
         .task {
             switch UserDefaults.standard.string(forKey: "dshOpen") {
+            case "call":
+                // A voice call on this conversation, as its button would start it (`DSH_CALL_AUDIO` feeds it).
+                try? await Task.sleep(for: .seconds(2))
+                let botId = botTimeline.flatMap { timeline in app.botTeam.bots.first { $0.sessionId == timeline.sessionId }?.id }
+                CallCenter.shared.start(sessionId: sessionId, botId: botId, title: botId.flatMap { app.botTeam.bot($0)?.name } ?? app.title(of: sessionId), app: app)
             case "workbench": workbenchOpen = true
             case "filesearch":
                 workbenchTab = .files
@@ -135,6 +145,19 @@ struct ConversationView: View {
 
     private static let bottomId = "timeline-bottom"
 
+    /// Kept from the last time it was open, it shows at once and catches up behind.
+    private func hold() {
+        let app = self.app, sessionId = self.sessionId
+        let session = app.localSessions.acquire(sessionId) {
+            let session = SessionModel(sessionId: sessionId, app: app)
+            session.subagentAddress = app.subagentAddress(for: sessionId)
+            return session
+        }
+        session.modelCatalog = context
+        model = session
+        held = true
+    }
+
     /// On the next pass, once the new rows have their heights.
     private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
         Task { @MainActor in
@@ -158,9 +181,11 @@ struct ConversationView: View {
         let started = !blank && model.subagentAddress == nil && !(!model.loaded && app.sessions[sessionId]?.blank == true)
         ScrollViewReader { proxy in
             ScrollView {
-                TimelineList(model: model)
-                    .modifier(LinkOpening())
-                TimelineFoot(sessionId: sessionId, jobs: jobs, browserShown: browserBeside, chips: !blank && hasTools).id(Self.bottomId)
+                TimelineRows {
+                    TimelineList(model: model)
+                        .modifier(LinkOpening())
+                    TimelineFoot(sessionId: sessionId, jobs: jobs, browserShown: browserBeside, chips: !blank && hasTools).id(Self.bottomId)
+                }
             }
             // Until the first read answers; a conversation known to be blank shows its own start.
             // The fade is the overlay's alone: animating the timeline's arrival would carry it past
@@ -214,7 +239,8 @@ struct ConversationView: View {
                     if !atBottom && !blank {
                         VStack(spacing: 8) {
                             // The web's turn rail needs a wide window; here it is a list one tap away.
-                            if model.turnOutline.count >= 2 {
+                            // A Bot's chat or a group is a chat, not turns to jump between: ds-bot's window has none.
+                            if botTimeline == nil, model.turnOutline.count >= 2 {
                                 FloatingIcon(systemName: "list.bullet", label: "跳转到轮次") { showTurns = true }
                             }
                             FloatingIcon(systemName: "chevron.down", label: "回到底部") {
@@ -298,11 +324,10 @@ struct ConversationView: View {
             // safe area beside it: the status bar's column on iPhone Duo unfolded, the notch's side
             // in landscape. Cut at the sides only.
             .mask { Rectangle().padding(.vertical, -200) }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { app.composerHeight = $0 }
         }
         .modifier(ComposerDrop(composer: model.composer, enabled: model.subagentReadOnly(parentAvailable: parentAvailable(model)) == nil))
         // Under the toolbar: what is inside an inspector's main view does not reach the navigation bar.
-        .modifier(WorkbenchBeside(model: model, open: $workbenchOpen, tab: $workbenchTab, regular: workbenchBeside, inspector: !workbenchInSheet))
+        .modifier(WorkbenchBeside(model: model, open: $workbenchOpen, tab: $workbenchTab, regular: workbenchBeside, inspector: !workbenchInSheet && !ThisDevice.isDuo))
         // It names the window in the iPad app switcher. Not drawn while the title is the principal
         // item; with the title moved aside for the workbench it would show as a second one.
         .modifier(WindowTitle(sessionId: sessionId, hidden: titleBesideWorkbench))
@@ -322,23 +347,26 @@ struct ConversationView: View {
             }
             // As the web keeps 新会话 in its sidebar, the bar keeps it one tap away: no drawer
             // first. A blank conversation is already a new one, so it only shows on a started one.
-            if started && bot == nil {
+            if started && bot == nil && !barButtonsAway {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
                         Haptics.tap()
                         app.newSessionRequest = NewSessionRequest(workspaceId: app.workspace(of: sessionId)?.id)
                     } label: {
-                        Image(systemName: "square.and.pencil")
+                        NewSessionIcon(starting: app.startingSession)
                     }
-                    .accessibilityLabel("新会话")
+                    .disabled(app.startingSession)
+                    .accessibilityLabel(app.startingSession ? Text("正在新建会话") : Text("新会话"))
                 }
             }
             // A Bot's chat has the Bot's own title instead of the session's.
             if bot == nil {
                 if model.subagentAddress != nil, let parent = app.sessions[sessionId]?.parentId {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { app.open(session: parent) } label: { Image(systemName: "chevron.backward") }
-                            .accessibilityLabel("返回父会话")
+                    if !barButtonsAway {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { app.open(session: parent) } label: { Image(systemName: "chevron.backward") }
+                                .accessibilityLabel("返回父会话")
+                        }
                     }
                     ToolbarItem(placement: titlePlacement) { SubagentSwitcher(sessionId: sessionId) }
                 } else if blank || (!model.loaded && app.sessions[sessionId]?.blank == true) {
@@ -349,12 +377,15 @@ struct ConversationView: View {
                             // 新会话 sits beside the drawer button on every started conversation,
                             // so on a phone the title always makes room for it.
                             sessionId: sessionId, streamTitle: model.title, catalog: presets, crowded: true,
-                            shareImage: { sharing = ShareFocus(turn: nil) }
+                            modelSummary: context.modelSummary(model),
+                            chooseModel: { headerSheet = .model },
+                            shareImage: { sharing = ShareFocus(turn: nil) },
+                            chooseVoice: { headerSheet = .voice }
                         ) { headerSheet = .logExport }
                     }
                 }
             }
-            if !blank {
+            if !blank && !barButtonsAway {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     // A Bot runs no subagents of DSH's, its scheduled tasks are on its own page, and
                     // its background jobs float over the chat's foot.
@@ -404,6 +435,7 @@ struct ConversationView: View {
             }
         }
         .onChange(of: workbenchOpen) { _, open in if open, workbenchBeside { splitSidebar.makeRoom() } }
+        .onChange(of: workbenchTab) { _, tab in WorkbenchTab.last = tab }
         .focusedSceneValue(\.workbenchCommands, WorkbenchCommands(workbenchCommandsBox, available: !blank && hasTools, toggle: toggleWorkbench, open: openWorkbench))
         // The sheet leaves the background live, so the composer keeps its focus and the
         // keyboard would stay over the sheet; an answer comes first.
@@ -433,6 +465,10 @@ struct ConversationView: View {
                     }
                     .environment(\.systemLists, true)
                 case .logExport: SessionLogExportSheet(sessionId: sessionId)
+                case .voice:
+                    SheetStack { VoicePickerPage(owner: .session(sessionId)) }
+                        .settingsStyle()
+                case .model: ModelSearchSheet(model: model, context: context)
                 }
             }
             .sheetNotices()
@@ -458,6 +494,13 @@ struct ConversationView: View {
         .environment(\.sessionModel, model)
     }
 
+    /// The bar's buttons are taken off it for the time the app is out of sight. iPhone Duo open shows
+    /// the bar buttons of a split view's detail in the column at its trailing edge. Off screen, iOS
+    /// draws the app folded and open again for the app switcher, and the buttons that column had
+    /// come back faded and take no tap, until another conversation is opened. Put on the bar again
+    /// as the app comes back, they are new to the column, which shows them as they are.
+    private var barButtonsAway: Bool { ThisDevice.isDuo && scenePhase == .background }
+
     // MARK: Workbench
 
     /// The bar runs over the workbench too: centred, the title would sit on the column's edge.
@@ -478,10 +521,10 @@ struct ConversationView: View {
     private var hasTools: Bool { bot?.tools ?? true }
 
     /// From the chat the browser opens full screen, the page alone: the workbench's other tabs are not
-    /// what the user came for. A subagent's page is its parent conversation's.
+    /// what the user came for. A subagent's page is its parent conversation's, a Bot's chat's the Bot's.
     private func openBrowser() {
         dismissKeyboard()
-        fullBrowser = BrowserModel.session(BrowserAgent.owner(of: sessionId, in: app), origin: app.client.origin)
+        BrowserOwnership.open(sessionId, in: app) { fullBrowser = $0 }
     }
 
     private func openWorkbench(_ tab: WorkbenchTab) {
@@ -490,6 +533,8 @@ struct ConversationView: View {
     }
 
     private func toggleWorkbench() {
+        // Where it was left, which may have been in another conversation since this one was made.
+        if !workbenchOpen { workbenchTab = .last }
         workbenchOpen.toggle()
     }
 
@@ -559,7 +604,7 @@ struct ConversationView: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .contentShape(Rectangle())
         .onTapGesture { dismissKeyboard() }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heroHeight = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { LayoutLoopGuard.tick("ConversationHero.height"); heroHeight = $0 }
         .onGeometryChange(for: CGFloat?.self) { proxy in
             proxy.fold.flatMap { $0.width > $0.height ? $0.minY : nil }
         } action: { heroFold = $0 }
@@ -601,7 +646,7 @@ struct ConversationView: View {
         .scrollClipDisabled()
     }
 
-    /// What it can do as an assistant on this phone: device capabilities, a 小工具, another app
+    /// What it can do as an assistant on this phone: device capabilities, a mini app, another app
     /// through phone control, a scheduled task. Each one works when sent as is; a capability that is
     /// switched off, or phone control not set up, gets the agent's answer saying where to turn it on.
     private static var suggestions: [String] {
@@ -695,7 +740,7 @@ struct ConversationView: View {
 /// bottom counts as following, and growth then scrolls along; scrolling up lets go.
 /// iOS 17 has no scroll geometry: the view stays where the anchor leaves it.
 /// A long timeline opens at its end and grows from there; a short one sits at the top.
-/// iOS 17 has only the one anchor, so a short timeline sits at the bottom there.
+/// iOS 17 has only the one anchor, for every role (`TimelineRows` keeps a short timeline right under it).
 struct TimelineAnchor: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
@@ -705,6 +750,30 @@ struct TimelineAnchor: ViewModifier {
                 .defaultScrollAnchor(.top, for: .alignment)
         } else {
             content.defaultScrollAnchor(.bottom)
+        }
+    }
+}
+
+/// What a timeline's scroll view holds: its rows, one under another, as the scroll view itself
+/// lays them out. Before iOS 18 they stand in a space never shorter than the room they scroll in.
+/// With the bottom anchor of that time (`TimelineAnchor`), rows that do not fill the screen are
+/// placed at its foot by SwiftUI at every change of their height, and put back at the top by
+/// the scroll view in the same pass, which SwiftUI does not hear of: the rows are drawn at the
+/// top and take their taps where they would be at the foot (a step tapped open could not be
+/// tapped again, nor anything in a short conversation once a reply had come) until a drag
+/// brings the two together. Filled out to the room, the foot is where the rows already end.
+struct TimelineRows<Rows: View>: View {
+    @ViewBuilder let rows: Rows
+
+    var body: some View {
+        if #available(iOS 18.0, *) {
+            rows
+        } else {
+            ZStack(alignment: .top) {
+                Color.clear.containerRelativeFrame(.vertical)
+                // At their own height: the stack would share the whole room out among them.
+                VStack { rows }.fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
@@ -977,17 +1046,15 @@ private struct RowOrColumn: Layout {
     }
 }
 
-/// Where a link in the conversation opens: the browser of the session it belongs to, a subagent's
-/// being its parent's. That is looked up in the session list, so it is read in a modifier of its
-/// own: read in the conversation's body, every change to the list would redraw the whole page.
+/// Where a link in the conversation opens: the browser of the session it belongs to, found when
+/// the link is tapped (`BrowserOwnership`). In a modifier of its own, as it reads the app.
 private struct BrowserLinkScope: ViewModifier {
     @Environment(AppModel.self) private var app
     let sessionId: String
     let beside: Bool
 
     func body(content: Content) -> some View {
-        content.environment(\.browserLinks, BrowserLinks(
-            sessionId: BrowserAgent.owner(of: sessionId, in: app), origin: app.client.origin, beside: beside))
+        content.environment(\.browserLinks, BrowserLinks(sessionId: sessionId, origin: app.client.origin, beside: beside))
     }
 }
 
@@ -1028,12 +1095,18 @@ private struct TimelineFollow: View {
     let ownMessage: () -> Void
     let turnStarted: () -> Void
 
+    private var queued: [String] {
+        model.composer.queueRows.map(\.id) + model.composer.steerRows.map(\.id) + model.composer.visiblePending.filter { $0.placement != .transcript }.map(\.id)
+    }
+
     var body: some View {
         Color.clear
             .onChange(of: model.items.last?.id) { _, _ in
                 if case .user? = model.items.last { ownMessage() }
             }
             .onChange(of: model.composer.bubbles.last?.id) { _, id in if id != nil { ownMessage() } }
+            // A message queued or steered while the agent works shows at the foot: brought into view.
+            .onChange(of: queued) { old, new in if !Set(new).subtracting(old).isEmpty { ownMessage() } }
             .onChange(of: model.running) { _, running in if running { turnStarted() } }
     }
 }
@@ -1042,6 +1115,7 @@ private struct TimelineFollow: View {
 /// redraw `ConversationView`, do not re-diff every row.
 private struct TimelineList: View {
     let model: SessionModel
+    @Environment(AppModel.self) private var app
     @Environment(\.botTimeline) private var bot
     @Environment(\.botComposer) private var botChat
 
@@ -1056,6 +1130,8 @@ private struct TimelineList: View {
         // A turn that has ended is not it: right after a send the session already runs while the new
         // message is still on its way, and the last reply would open up as if it were being written.
         let activeTurn: String? = if model.running, case .assistant(_, _, _, nil)? = items.last { items.last?.id } else { nil }
+        // In a group, the user's message whose round a member refused is hidden (`FishPocketModeration`).
+        let refusedInRoom = bot?.room == true ? Self.refusedMessages(in: items, relays: app.botTeam.moderatedRelays) : []
         // Not lazy: a lazy stack estimates the heights of rows it has not laid out, and when a long
         // timeline grows the estimate leaves the bottom-anchored viewport past the real end (a blank page
         // after sending). The snapshot holds only the recent history and rows skip unchanged redraws.
@@ -1071,6 +1147,8 @@ private struct TimelineList: View {
                 } else if bot?.room == true, case .trigger(let trigger) = item, trigger.post {
                     // A Bot's post into the group: a message of the group, unless its round shows it already.
                     if !trigger.postShown { RoomPostView(trigger: trigger).id(item.id) }
+                } else if refusedInRoom.contains(item.id) {
+                    ModeratedNotice().id(row.id)
                 } else if item.id == activeTurn, case .assistant(let turn, let blocks, let started, _) = item {
                     ActiveTurn(model: model, turn: turn, blocks: blocks, startedAt: started)
                 } else {
@@ -1108,11 +1186,25 @@ private struct TimelineList: View {
                 }
                 .modifier(Awaited(unseen: sending))
             }
+            // Messages waiting for the next turn, each with 「插话」: a view of its own, the queue being a projection.
+            QueuedMessages(model: model)
         }
         .padding(.horizontal, 20)
         .padding(.top, 20)
         .padding(.bottom, 12)
         .readableWidth()
+    }
+
+    /// The user's messages in a group whose round has a refused line.
+    private static func refusedMessages(in items: [TimelineItem], relays: Set<String>) -> Set<String> {
+        guard !relays.isEmpty else { return [] }
+        var hidden: Set<String> = []
+        for (index, item) in items.enumerated() where index + 1 < items.count {
+            guard case .user = item, case .assistant(_, let blocks, _, _) = items[index + 1],
+                  let relay = RoomRelay(blocks: blocks), relays.contains(relay.call.id) else { continue }
+            hidden.insert(item.id)
+        }
+        return hidden
     }
 
     private struct Row: Identifiable {
@@ -1226,8 +1318,10 @@ private struct TimelineRow: View, Equatable {
             .frame(maxWidth: .infinity, alignment: .center)
         case .maxTokens:
             MaxTokensNotice(model: model)
-        case .credential(_, let problem):
-            CredentialNotice(id: item.id, problem: problem, model: model)
+        case .credential(_, let problem, let reason):
+            CredentialNotice(id: item.id, problem: problem, reason: reason, model: model)
+        case .quota(_, let text):
+            QuotaNotice(id: item.id, text: text, model: model)
         case .questionReply(let reply):
             QuestionReplyBubble(reply: reply)
         case .trigger(let trigger):
@@ -1238,6 +1332,8 @@ private struct TimelineRow: View, Equatable {
             CompactionNotice(card: card)
         case .retry(let retry):
             RetryNotice(retry: retry)
+        case .moderated:
+            ModeratedNotice()
         }
     }
 }
@@ -1370,7 +1466,7 @@ private struct UserBubble: View {
         VStack(alignment: .trailing, spacing: 6) {
             ImageGroup(attachments: attachments.filter(\.isImage), alignment: .trailing)
             ForEach(Array(attachments.filter { !$0.isImage }.enumerated()), id: \.offset) { _, attachment in
-                FileCard(name: attachment.name ?? String(localized: "附件"), bytes: attachment.bytes)
+                SentFileCard(attachment: attachment)
                     .frame(maxWidth: 280, alignment: .trailing)
             }
             if !text.isEmpty {
@@ -1438,7 +1534,8 @@ private struct UserBubble: View {
 
 /// One assistant turn. Its work (reasoning and tool calls) sits under one grey line
 /// above the answer: what it is doing while it runs (open), and once done its title
-/// with 「已完成，用时…」 (folded, unless it failed, was stopped or was steered: C-32).
+/// with 「已完成，用时…」 (folded, unless it failed, was stopped or was steered: C-32). A Bot's
+/// finished reply has no such line, and what a Bot said is never folded into it.
 /// A finished turn adds its plan and file cards; its actions are a long press away (`TurnMenu`).
 struct AssistantTurnView: View {
     let blocks: [AssistantBlock]
@@ -1485,11 +1582,31 @@ struct AssistantTurnView: View {
         // With nothing of the turn to show (a Bot at work in its own chat) there is no view at all. An
         // empty stack would still be a row of the timeline: the spacing around it pushed the message
         // above it up a little as the turn's first step came in.
+        // A Bot's finished reply has no step line, as in ds-bot's own window: what it did that a reader
+        // wants is drawn in the reply (`BotTurnEvents`), and opened, the line held little else.
+        // A reply cut short keeps it, for the 「已停止」「处理失败」 it carries.
+        let botReply = bot != nil && !inProgress && !["aborted", "interrupted", "error"].contains(info?.closedKind ?? "")
+        // Everything a Bot said is its reply, as ds-bot draws each step's words: what it said before
+        // a tool call too, in order with what it did between, and never only inside the step line.
+        // A group's own turns are left as they are: its members' replies are drawn from its rounds.
+        let botWords = bot != nil && bot?.room != true && !inProgress
         if tailShown {
             VStack(alignment: .leading, spacing: 8) {
+                if botReply {
+                    // With 「显示思考过程」 on, its reasoning shows on its own, as ds-bot's thinking row does.
+                    if let bot, bot.showsThinking {
+                        let reasoning = Array(blocks.prefix(finalStart).filter { if case .reasoning = $0 { true } else { false } })
+                        if !reasoning.isEmpty {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(reasoning, id: \.id) { block in BlockView(block: block, live: false).equatable() }
+                                if let turn, finished { BotThinkingTime(turn: turn) }
+                            }
+                        }
+                    }
+                }
                 // While working the step line always shows (the one loading indicator of the turn);
                 // a streamed answer with no work before it needs none.
-                if !quiet, finalStart > 0 || (inProgress && !ownChat && (blocks.isEmpty || liveCount == 0)) {
+                if !botReply, !quiet, finalStart > 0 || (inProgress && !ownChat && (blocks.isEmpty || liveCount == 0)) {
                     Button {
                         withAnimation(.easeInOut(duration: 0.18)) { choice = !showWork }
                     } label: {
@@ -1511,7 +1628,9 @@ struct AssistantTurnView: View {
                     if showWork, finalStart > 0 {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(blocks.prefix(finalStart).enumerated()), id: \.element.id) { index, block in
-                                if bot?.hides(block) != true { BlockView(block: block, live: isLive(index)).equatable() }
+                                if bot?.hides(block) != true, !(botWords && Self.isText(block)) {
+                                    BlockView(block: block, live: isLive(index)).equatable()
+                                }
                             }
                             if let bot, bot.showsThinking, let turn, finished { BotThinkingTime(turn: turn) }
                         }
@@ -1519,12 +1638,31 @@ struct AssistantTurnView: View {
                         .overlay(alignment: .leading) { Rectangle().fill(Palette.stroke).frame(width: 2) }
                     }
                 }
+                // Pictures the turn made are what it was for: they stay out when its work folds away.
+                if !botReply, !quiet, !showWork {
+                    ForEach(madePictures, id: \.id) { call in ImageGenCard(call: call, live: false) }
+                }
                 // In a Bot's chat: what it did while working, above its words; a card it ended on, below them.
-                if bot != nil && !quiet { BotTurnEvents(blocks: Array(blocks.prefix(finalStart))) }
+                if bot != nil && !quiet && !botWords { BotTurnEvents(blocks: Array(blocks.prefix(finalStart))) }
                 if tailShown {
                     VStack(alignment: .leading, spacing: 8) {
+                        if botWords {
+                            // Its words before the last ones, each step's followed by what it did, and the
+                            // pictures a finished reply made where it made them. They arrive with the rest.
+                            let pictures: Set<String> = botReply ? Set(madePictures.map(\.id)) : []
+                            ForEach(Array(blocks.prefix(finalStart)), id: \.id) { block in
+                                switch block {
+                                case .text: BlockView(block: block, live: false).equatable()
+                                case .tool(let call) where pictures.contains(call.id): ImageGenCard(call: call, live: false)
+                                case .tool: BotTurnEvents(blocks: [block])
+                                default: EmptyView()
+                                }
+                            }
+                        }
                         ForEach(Array(blocks.enumerated().dropFirst(finalStart)), id: \.element.id) { index, block in
-                            if case .tool = block {} else {
+                            if case .tool(let call) = block {
+                                if VoiceMessageBubble.handles(call) { VoiceMessageBubble(call: call, live: isLive(index)) }
+                            } else {
                                 BlockView(block: block, live: isLive(index), closing: finished).equatable()
                                     .environment(\.fileMentions, finished ? mentions : [:])
                             }
@@ -1566,6 +1704,18 @@ struct AssistantTurnView: View {
         blocks.compactMap { if case .text(_, let text) = $0 { return text }; return nil }.joined()
     }
 
+    /// The image tool calls of the folded work: those that made pictures, or the last failure
+    /// when none did (with its way to the settings).
+    private var madePictures: [ToolCall] {
+        let calls = blocks.prefix(finalAnswerStart).compactMap { block -> ToolCall? in
+            if case .tool(let call) = block, ImageGenCard.handles(call), call.finished { return call }
+            return nil
+        }
+        let made = calls.filter { !$0.isError }
+        if !made.isEmpty { return made }
+        return calls.last.map { [$0] } ?? []
+    }
+
     private var plans: [(title: String, plan: String)] {
         blocks.compactMap { block in
             guard case .tool(let call) = block, call.displayName == "exit_plan_mode",
@@ -1574,7 +1724,8 @@ struct AssistantTurnView: View {
         }
     }
 
-    /// Index of the trailing run of text blocks (the answer after the last tool call).
+    /// Index of the trailing run of text blocks (the answer after the last tool call). A voice
+    /// message is an answer too: it ends the turn, and it stays out when the work folds away.
     private var finalAnswerStart: Int {
         var index = blocks.count
         // A Bot often says something and then ends its turn on a card (a question, a view, a
@@ -1582,15 +1733,29 @@ struct AssistantTurnView: View {
         if bot != nil {
             while index > 0 {
                 if case .text = blocks[index - 1] { index -= 1; continue }
-                if case .tool(let call) = blocks[index - 1], BotTurnEvents.cards.contains(call.displayName) { index -= 1; continue }
+                if case .tool(let call) = blocks[index - 1],
+                   BotTurnEvents.cards.contains(call.displayName) || VoiceMessageBubble.handles(call) { index -= 1; continue }
                 break
             }
             // Only cards and no words: nothing to lift out of the steps.
-            if !blocks[index...].contains(where: { if case .text = $0 { true } else { false } }) { index = blocks.count }
+            if !blocks[index...].contains(where: Self.isAnswer) { index = blocks.count }
             return index
         }
-        while index > 0, case .text = blocks[index - 1] { index -= 1 }
+        while index > 0, Self.isAnswer(blocks[index - 1]) { index -= 1 }
         return index
+    }
+
+    private static func isText(_ block: AssistantBlock) -> Bool {
+        if case .text = block { true } else { false }
+    }
+
+    /// Words of the reply: text, or a voice message.
+    private static func isAnswer(_ block: AssistantBlock) -> Bool {
+        switch block {
+        case .text: true
+        case .tool(let call): VoiceMessageBubble.handles(call)
+        default: false
+        }
     }
 
     private func isLive(_ index: Int) -> Bool { inProgress && index >= blocks.count - liveCount }
@@ -1613,7 +1778,8 @@ struct AssistantTurnView: View {
             }
             return StepKind.thinking.running
         }
-        return [StepKind.title(calls: calls), closedLabel].compactMap { $0 }.joined(separator: " · ")
+        // A voice message is the reply, not a step of the work.
+        return [StepKind.title(calls: calls.filter { !VoiceMessageBubble.handles($0) }), closedLabel].compactMap { $0 }.joined(separator: " · ")
     }
 
     private var closedLabel: String? {
@@ -1678,7 +1844,14 @@ private struct BlockView: View, Equatable {
         case .text(_, let text):
             MarkdownView(text: text, cached: !live, linksFiles: closing, selectable: false)
         case .tool(let call):
-            ToolCallView(call: call, live: live)
+            if ImageGenCard.handles(call) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ToolCallView(call: call, live: live)
+                    ImageGenCard(call: call, live: live)
+                }
+            } else {
+                ToolCallView(call: call, live: live)
+            }
         case .image(_, let attachment):
             ImageGroup(attachments: [attachment])
         }
@@ -1887,7 +2060,7 @@ private struct CommandBlock: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 14)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { LayoutLoopGuard.tick("CommandBlock.height"); height = $0 }
             }
             .frame(height: min(height, limit))
             .scrollBounceBehavior(.basedOnSize)
@@ -1926,6 +2099,10 @@ private struct WorkbenchBeside: ViewModifier {
     /// There is room for it beside the conversation; where there is not, it is the conversation's sheet.
     let regular: Bool
     /// iOS 26's inspector, unless the page is pushed where one breaks the push (`workbenchInSheet`).
+    /// Never on iPhone Duo: turned while open, an inspector the system lays out again in the
+    /// rotation (a tab out of sight held one, even closed) crashed the app (`UISplitViewController
+    /// internal inconsistency: unexpected column dimension for resizing`), as it did on a big
+    /// iPhone turned upright before the iPhone was held upright only. The column of its own works there.
     var inspector = true
 
     func body(content: Content) -> some View {

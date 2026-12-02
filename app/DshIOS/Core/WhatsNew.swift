@@ -44,16 +44,87 @@ enum WhatsNew {
         ]
     }
 
+    /// The account's credit details, said only where the account is (see `fishPocketAccount`).
+    private static var creditDetails: [Feature] {
+        guard FishPocketAPI.available else { return [] }
+        return [
+            Feature(symbol: "chart.bar",
+                    title: "积分明细",
+                    detail: "每天用量和充值记录，对话、语音、生图分开算"),
+        ]
+    }
+
+    /// The shop sells in mainland China only and its page is Simplified Chinese, so like its row
+    /// on the 探索 tab this is said only in Simplified Chinese (its strings are marked not to translate).
+    private static var shop: [Feature] {
+        guard AppLinks.shopsHere else { return [] }
+        return [
+            Feature(symbol: "bag",
+                    title: "实物小店",
+                    detail: "探索 → 其他，碰一下就打开 App 的 NFC 卡片"),
+        ]
+    }
+
     /// Newest first. Until the app reaches an entry's version (and build, when it names one),
     /// the entry is not shown. Entries of one version are shown together, newest first.
     static let releases: [Release] = [
-        Release(version: "1.2.1", build: 118, features: [
+        Release(version: "1.2.2", build: 129, features: [
             Feature(symbol: "list.bullet.clipboard",
                     title: "新的「待办」页",
-                    detail: "进行中的会话、后台任务和开启的自动化都列在「待办」里，一眼就能看出离开 App 后它还会不会接着跑。"),
+                    detail: "进行中的会话、后台任务、自动化和连着的聊天软件都在这里，看得出离开 App 后它还会不会接着跑"),
             Feature(symbol: "leaf",
                     title: "没事做时不再后台耗电",
-                    detail: "以前离开 App 后会一直播放无声音频保持运行。现在只在「待办」里有事时才这样，事情做完就让系统照常暂停 App，回来时自动恢复。开关在设置 → 后台运行。"),
+                    detail: "「待办」空了就让系统照常暂停 App，回来时自动恢复"),
+        ]),
+        Release(version: "1.2.2", build: 127, features: [
+            Feature(symbol: "phone.down",
+                    title: "说完再挂",
+                    detail: "和智能体通话时，你可以请它做完事情再挂断。它说完道别后才挂，你在道别时开口就能接着聊。"),
+        ]),
+        Release(version: "1.2.2", build: 126, features: [
+            Feature(symbol: "waveform.circle",
+                    title: "AI 会发语音了",
+                    detail: "聊天时偶尔回一条语音，点了才播"),
+            Feature(symbol: "person.wave.2",
+                    title: "每个 Bot 一个声音",
+                    detail: "· 通话、朗读、语音消息可以单独选声音\n· 朗读也能用火山引擎"),
+            Feature(symbol: "phone.circle",
+                    title: "通话更顺手",
+                    detail: "· 头像的刻度跟着说话节奏动\n· 听歌、看视频不会把通话挂断\n· 外放时回声更少"),
+            Feature(symbol: "photo.on.rectangle",
+                    title: "对话里看得更舒服",
+                    detail: "· Agent 做的图片直接显示\n· GIF 会动了\n· 代码长行自动换行"),
+            Feature(symbol: "desktopcomputer",
+                    title: "远程文件点开就看",
+                    detail: "电脑上的文档、表格、PDF 直接预览"),
+            Feature(symbol: "globe",
+                    title: "网页预览可以关",
+                    detail: "点 ✕ 关掉，页面还在工作台的浏览器里"),
+            Feature(symbol: "square.grid.2x2",
+                    title: "新的 Mini App 示例",
+                    detail: "日记、习惯打卡；倒数日和水果翻翻有了音效"),
+        ] + creditDetails + shop),
+        Release(version: "1.2.2", build: 125, features: [
+            Feature(symbol: "phone.and.waveform",
+                    title: "和智能体打电话",
+                    detail: "会话和 Bot 私聊里，输入框空着时点右边的波形按钮就能通话：直接开口说，它用语音回答，它说话时你随时可以打断。用的是你自己的火山引擎 API Key，在设置 → 语音通话里配置。"),
+            Feature(symbol: "text.bubble",
+                    title: "干活时也能插话",
+                    detail: "智能体正在干活时直接发消息，它做完手头这一步就会看到并调整，不用等它跑完。插话和排队的消息显示在对话里，送到之前可以取消。"),
+            Feature(symbol: "square.2.layers.3d",
+                    title: "Siri 和快捷指令",
+                    detail: "对 Siri 说「用 Fish Pocket 打开大肥鱼」，就能直接进入和这个 Bot 的聊天；也能在「快捷指令」里设成自动化，到点打开某个 Bot 或 Mini App。怎么设置见探索 → 快捷指令（iOS 17 的 iPad 上在侧边栏）。"),
+            Feature(symbol: "doc.text.magnifyingglass",
+                    title: "文件点开就能看",
+                    detail: "对话里的文件点一下就能预览：Word、Excel、PPT 直接显示内容，Markdown 排好版显示，文本带行号。"),
+        ]),
+        Release(version: "1.2.2", build: 124, features: [
+            Feature(symbol: "photo.badge.plus",
+                    title: "让智能体给你画图",
+                    detail: "在对话里说「画一张…」就能生成图片，也能改图、一次出一组。Gemini、OpenAI、即梦、通义、Grok、智谱和本地 ComfyUI 都能用；不想填 API Key，也可以登录 ChatGPT、Grok 或 Google 订阅账号。在设置 → 生图里配置。"),
+            Feature(symbol: "pencil.tip.crop.circle",
+                    title: "圈哪改哪",
+                    detail: "点开对话里的图片，用底部的「标注」圈出要改的地方，再说「把这里换成…」，智能体会照着你圈的位置改。"),
         ]),
         Release(version: "1.2.1", build: 114, features: [
             Feature(symbol: "tray.and.arrow.down",
@@ -84,10 +155,10 @@ enum WhatsNew {
                     detail: "装好开源的 iCTRL 后，智能体能像你一样操控 iPhone、iPad：点按、输入、读取屏幕，在各个 App 之间替你办事。「探索」里的「操控手机」可以查看状态、一键启动，还有设置教程。"),
             Feature(symbol: "rectangle.bottomthird.inset.filled",
                     title: "底部标签栏",
-                    detail: "首页改成苹果的标签栏，会话、Bot、小工具、探索、设置一点就到。插件、连接器、本机能力、操控手机、远程控制都在「探索」里，搜索放进了会话列表。iPad 和 iPhone Duo 上，标签栏会自动放到顶部或变成侧边栏。"),
+                    detail: "首页改成苹果的标签栏，会话、Bot、Mini Apps、探索一点就到，设置在探索页右上角。插件、连接器、本机能力、操控手机、远程控制都在「探索」里，搜索放进了会话列表。iPad 和 iPhone Duo 上，标签栏会自动放到顶部或变成侧边栏。"),
             Feature(symbol: "apps.iphone",
-                    title: "做自己的小工具",
-                    detail: "在对话里让 Agent 做个小工具或小游戏，做好就放进「小工具」里，点开就能用，也能放到主屏幕上。先试试自带的倒数日、番茄钟和水果翻翻。"),
+                    title: "做自己的 Mini App",
+                    detail: "在对话里让 Agent 做个小工具或小游戏，做好就放进「Mini Apps」里，点开就能用，也能放到主屏幕上。先试试自带的倒数日、番茄钟和水果翻翻。"),
             Feature(symbol: "record.circle",
                     title: "回看智能体的操作",
                     detail: "智能体操作其他 App 时会把屏幕录下来，放在对话里，默认两倍速回看。分享时会生成一段带 Fish Pocket 外框的视频。"),

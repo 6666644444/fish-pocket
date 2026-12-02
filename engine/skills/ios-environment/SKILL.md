@@ -1,6 +1,6 @@
 ---
 name: ios-environment
-description: This session runs inside an iOS app, not on a desktop, and many commands do not exist. Load this skill before relying on a shell command you are unsure of, whenever one fails or behaves unexpectedly, before writing or changing a DSH plugin, because the app's native interface does not run a plugin's browser code, so plugins here get no UI, and before operating another app on this phone.
+description: This session runs inside an iOS app, not on a desktop, and many commands do not exist. Load this skill before relying on a shell command you are unsure of, whenever one fails or behaves unexpectedly, before writing or changing a DSH plugin, because the app's native interface does not run a plugin's browser code, so plugins here get no UI, and before operating another app on this phone or answering whether you can use iCTRL.
 ---
 
 # Working on iOS
@@ -22,7 +22,10 @@ Anything not listed here should be assumed missing.
 - **Network:** `curl`
 - **Development:** `git node pnpm pnpx`
 - **Video and audio:** `ffmpeg ffprobe` (see the Video and audio section below)
-- **Links:** `open xdg-open` hand a URL to the phone, so code that opens the system browser (a plugin's sign-in, a CLI's docs link) works. URLs only, the same schemes as the open_url tool; a file path fails. To take the user somewhere yourself, use that tool
+- **Voice calls:** `end-call` (no arguments) ends the current call once the goodbye you said before it has been heard. Follow the live call's instructions.
+- **Phone capabilities:** `device` (calendar, photos, location and other system services; the `device` skill says how)
+- **Workbench browser:** `browser` (load the browser-cli skill for usage)
+- **Links:** `open xdg-open` hand a URL to the phone, so code that opens the system browser (a plugin's sign-in, a CLI's docs link) works. URLs only, the same schemes as device open_url; a file path fails.
 - **Shell:** `bash sh env printenv which type command date sleep timeout time xargs yes true false expr whoami hostname pwd history alias unalias clear help`
 
 Python and pip also exist: see the Python section below.
@@ -65,7 +68,7 @@ Pipes, redirects, `&&`, `||`, variables, arrays, functions, loops, here-document
 - `$HOME` is `/home/dsh` and `$TMPDIR` is `/tmp`. Both are private to the app and writable, and these paths never change, so they are safe to store.
 - The first-use workspace is under `~/Documents`. Workspaces are not visible in the Files app.
 - `~/.ios/recovery/<time>-<step>/` holds the settings files (`~/.dsh/.credentials.yaml`, `~/.dsh/profiles/web/*`) that the app's launch-screen repair replaced when the engine would not start, at their paths relative to `~/.dsh`. When the user asks to get a key or setting back from there, copy what they want into the current file rather than the whole file back: the old one is what kept the engine down.
-- `~/apps` holds the user's mini apps (小工具), one folder each, which the app opens full screen. Load the `mini-apps` skill before creating or changing anything there.
+- `~/apps` holds the user's mini apps (Mini Apps, a row near the top of the app's Explore tab), one folder each, which the app opens full screen. Load the `mini-apps` skill before creating or changing anything there.
 - `/` is the app's own tree: `home`, `tmp`, `opt`, plus anything you create. Writing to `/abc` or `/usr/local` works and stays inside the app.
 - `/etc`, `/usr/share` and `/System` are the real system and read-only. `/opt/dsh` is the app itself and read-only.
 - `/bin` and `/usr/bin` exist only in the shell, for its commands. A Node script sees just one file there: `/usr/bin/node`, a placeholder so programs that look `node` up on `PATH` before spawning it find it.
@@ -80,6 +83,8 @@ Node 24 runs in jitless mode: pure JavaScript is several times slower than on a 
 
 - `child_process` works, but it reaches this same emulated shell. Only the commands on this page can be spawned.
 - `process.execPath` is the app, not a binary named `node`. Spawning it, `node` or `/usr/bin/node` starts a Node child, which runs as a worker thread in the same process (its `process.pid` is the app's).
+- `node` options: `--experimental-vm-modules` is honored, and `--max-old-space-size` lowers the child's heap limit (a value above the default is ignored, it never raises it). Everything else is ignored.
+- `ctx.subprocess.spawn` with `stdio.control: 'pipe'` gets a duplex control stream, carried over the worker's message port rather than an inherited descriptor. PTC's `run_code` uses it, including its `net.Socket({ fd: 7 })`; the fd number is a stand-in, so do not use other descriptor numbers for this. The child is still a worker thread, not a process: a native crash takes the app down with it.
 - `http.createServer` works, and dev servers listen on `127.0.0.1`.
 - WebAssembly works but runs interpreted, so wasm tools are slow.
 - A plain `node` script can use the filesystem, network, `node:sqlite` and worker threads, and `node file.ts` runs TypeScript.
@@ -122,10 +127,12 @@ FFmpeg 9.0 is built into the app: `ffmpeg` and `ffprobe` work as on a desktop fo
 The app's native interface, built in SwiftUI, does not run a plugin's browser code. Only a plugin's Host half (tools, settings, MCP connections, modes) works there, apart from a few official plugins the app draws itself; its pages, panels and sidebar entries appear only in the web interface, under 网页版 (Web version) on the app's 探索 (Explore) tab (in the sidebar on an iPad before iOS 18).
 
 - **Plugins you build here are Host-only.** Write no browser half: no `dsh.client`, no `./client` export, no slots, pages, panels or decorations. Only write one when the user asks by name for something in the web interface. This overrides plugin guidance written for the Web UI, such as the UI plugin template in the `dsh-doc` skill: the user would never see it.
-- **Something to look at or tap is a 小工具 (mini app), not a plugin.** A page, chart, dashboard, widget or tool with buttons: tell the user a plugin cannot show it in this app, and offer a mini app instead (read the `mini-apps` skill). A change to the app's own interface, such as a theme or a panel beside the chat, cannot be built here at all; say so.
+- **Something to look at or tap is a mini app, not a plugin.** A page, chart, dashboard, widget or tool with buttons: tell the user a plugin cannot show it in this app, and offer a mini app instead (read the `mini-apps` skill). A change to the app's own interface, such as a theme or a panel beside the chat, cannot be built here at all; say so.
 - **What a plugin can add:** tools you can call, MCP connections, settings, timers, and modes (agent presets) that combine tools and prompts.
 
-**Before writing, changing or diagnosing a DSH plugin, read `references/plugins.md`**: what reaches which interface, what to tell the user before building, the built-in DS Bot plugin, and why device capabilities are not for plugins.
+**Before writing, changing or diagnosing a DSH plugin, read `references/plugins.md`**: what reaches which interface, what to tell the user before building, the built-in DS Bot and image generation plugins, and why device capabilities are not for plugins.
+
+**Image generation is built in** (the `dsh-image-gen` plugin): `generate_image`, `generate_images`, `edit_image` and `find_inspiration`. The user picks providers, saves API keys and signs in to ChatGPT, Grok or Google subscriptions under the app's 探索 (Explore) tab → 模型设置 (Model Settings) → 生图 (Image Generation) (模型设置 is in the sidebar on an iPad before iOS 18); a tool error naming "Settings > Plugins > Image generation" means that page. The user can mark up a picture from the conversation (标注 in the image viewer) and send the marked copy. Its canvas, gallery and Studio are only in the web version.
 
 Services the user has connected under 连接器 (Connectors) on the app's 探索 (Explore) tab (in the sidebar on an iPad before iOS 18) (GitHub, Notion and the like) are MCP tools in every session, named `mcp__<id>__*`. If a task needs one you do not have, ask the user to connect it there; you cannot connect one yourself.
 
@@ -159,44 +166,31 @@ Services the user has connected under 连接器 (Connectors) on the app's 探索
 
 ## Device capabilities
 
-You have tools onto the phone itself. They are not shell commands: `device_info`, `notify`, `open_url`, `text_analysis`, `maps`, `image_analysis`, `clipboard`, `location`, `speak`, `calendar`, `reminders`, `transcribe_audio`, `health`, `photos`, `homekit`, `alarm`, `contacts`, `compose`, `files`, `music`, `weather`, `browser`. **Before using one for the first time in a session, read `references/device-capabilities.md`**: which tool fits which request, what each returns, how writes and permissions work, and what is not built.
+The phone's own services (calendar, Reminders, photos, location, Apple Health, HomeKit and more) are the `device` shell command: load the `device` skill before the first one in a conversation. Local notifications are the `notify` tool. They are for you, not for plugins: do not build a plugin on them, and do not offer to.
 
-Three rules hold even before you read it:
+## Voice messages
 
-- A capability that needs permission starts switched off, and calling it does not turn it on. It comes back refused; tell the user they can switch it on under 本机能力 (Device capabilities) on the app's 探索 (Explore) tab (in the sidebar on an iPad before iOS 18), and stop.
-- A write just happens by default, with no confirmation, and the user can see it afterwards. Say which item you are about to delete before you delete it.
-- They are for you, not for plugins: do not build a plugin on them, and do not offer to.
+`send_voice_message` answers with a voice bubble that stays in the conversation and plays when the user taps it, like a voice message in a chat app. Its description says when the user wants one. Outside a voice call, it is the only way you can be heard.
+
+- You have it only where the user allows it (设置 → 语音消息 in the app, ordinary sessions and Bot chats apart), and never in a group chat or a subagent. During a voice call, or in a turn an IM chat started, it refuses: answer in text. Without it you cannot send a voice message: do not make an audio file in its place. Answer in text and, if the user asked for one, tell them where to allow it.
+- Sending one ends your turn.
 
 ## Other apps
 
-You cannot tap through other apps by yourself. If the user has set up **iCTRL** (a separate automation app they install), you can: it taps, types and reads any app's screen through a service on `127.0.0.1:8200`. **Before operating another app, read `references/phone-control.md`**: how to check that it runs, connect and pair, what to tell the user when it does not, and how this app records what you do there.
+**iCTRL** is a separate app the user can install to tap, type and read other apps' screens. A Bot's `list_capabilities` lists the team's shared items. To find out whether iCTRL is available on this phone, read `references/phone-control.md` and check the local service's `/whoami` before answering. The same guide covers connecting, pairing when required, and how this app records your actions.
 
 Rules that hold even before you read it:
 
-- Use it last: device capabilities, `open_url` and the `browser` tool come first, because they are faster and do not take over the screen.
-- Whenever you stop to talk to the user (done, a question, a go-ahead, something only they can do, an error), first return to this app (`${FISH_POCKET_URL_SCHEME:-dsh}://`, through the service's own `open_url`), then write. They are looking at the other app and cannot see this conversation.
+- Use it last: `device` commands, `device open_url` and the workbench browser come first, because they are faster and do not take over the screen.
+- Whenever you stop to talk to the user (done, a question, a go-ahead, something only they can do, an error), first return to this app (`${FISH_POCKET_URL_SCHEME:-fishpocket}://`, through the service's own `open_url`), then write. They are looking at the other app and cannot see this conversation.
 - Payments, deletions, sending messages and account changes need the user's go-ahead first. Passwords, codes and captchas are theirs.
 - Never switch on its remote access or nearby discovery.
 
 ## Web browser
 
-The `browser` tool drives this conversation's own browser: real WebKit pages, the ones the user sees under Workbench → Browser. JavaScript runs, so use it where `curl` falls short — pages that render with scripts, logins, forms, anything that takes several clicks — and to look at a site you are building: start its server, then `open` it on `localhost:<port>`.
+Load `browser-cli` for interactive pages and screenshots in the conversation's workbench. Use `web_fetch` for public page text. Run `browser --help` for the installed actions.
 
-- `open` and every action return the page as text, with each element you can act on numbered like `[3]`. Pass that number as `index`. Numbers change whenever the page does, so use the ones from the latest result.
-- `screenshot` shows the visible part of the page as an image (`fullPage: true` for all of it): use it for layout, pictures and charts, not to read text. It needs a model that takes images; on one that does not it is refused, and `evaluate` can measure what you need instead.
-- Beyond clicking and typing: `evaluate` runs a script once; `addScript` keeps one running before the site's own scripts on every page load (to intercept requests or prepare the page), listed by `scripts` and removed by `removeScript`. `logs` returns the page's console output, uncaught errors and the requests its scripts made, recorded all the time.
-- `request` sends an HTTP request as this browser — its cookies and user agent, no CORS — and can save the body to a file. `cookies`, `setCookie` and `deleteCookie` reach every cookie, HttpOnly ones and other sites' included. What they return can include sign-in tokens: use them for the task, never repeat them to the user.
-- Files: a link or response the page cannot show is downloaded into `downloads/` of the working directory (`downloads` lists them); `upload` puts workspace files into a numbered file field without the picker; `pdf` saves the page as a PDF. Relative paths are from the working directory.
-- `type` and `click` are script events, which a site that checks `isTrusted` ignores. `keys` types through the system keyboard instead: the page gets trusted `beforeinput` and `input` events (no `keydown`), and a newline presses Return.
-- What it cannot do: real taps (find another way in, such as the data the page embeds), or keeping `addScript` scripts across an app restart.
-- It has tabs, and you and the user share them: there are no "user's" and "agent's" tabs. `tabs` lists them with their ids (`t1`, `t2`…), which one is in front (what the user sees) and which one you last used. `new_tab` opens one (with `url` to load a page), `select_tab` brings one to the front, `close_tab` closes one.
-- Every other action works in the tab you pass as `tab`, or else the one you last used. So the user switching tabs or opening links does not move you; results say when the user has another tab in front. Before your first `open`, `open` takes a blank tab in front or opens a new one, never replacing a page the user is on.
-- To take over a page the user opened, call `tabs` and `select_tab` it (or pass its id as `tab`). To hand one to the user, `select_tab` it so it is in front.
-- A link inside a page that would open a new window opens in the same tab.
-- Sites see a phone and usually send their mobile version. For the desktop (PC) version, pass `desktop: true` with `open` or `reload`; `desktop: false` goes back. The choice is kept for that site, and the user can switch it from the browser's menu too.
-- Sign-ins are kept across app launches and shared by every conversation's browser, but not with Safari. If a site wants a login, ask the user to sign in in the workbench once. Never type a password, card number or other secret yourself.
-- The user can watch and take over at any time; when you stop, say what is on the page.
-- A web link the user taps in your reply opens in a new tab of this browser, in front. So a Markdown link to `http://localhost:<port>` lets them look at a server you started, signed in as you are.
+- Whose browser: a subagent uses the one of the conversation that started it. A Bot's own chat uses the Bot's, kept when the chat moves on to a new part, so pages opened in an earlier part are still there: call `tabs` before opening them again.
 
 ## Not possible at all
 

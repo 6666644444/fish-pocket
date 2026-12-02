@@ -59,6 +59,7 @@ enum TimelineFixture {
                 call("c14", "present", ["files": [["path": "/tmp/work/report.pdf", "description": "分析报告（PDF）"]]]),
                 call("c15", "skill", ["name": "code-review"]),
                 call("c16", "mcp__github__list_issues", ["repo": "demo"]),
+                call("c17", "run_code", ["code": "const found = await tools.glob({ pattern: \"**/*.swift\" });\nconst listing = await tools.bash({ command: \"ls -la\", description: \"列出文件\" });\nreturn { files: found.paths.length, listing };", "description": "统计 Swift 文件并列出目录"]),
             ]),
             result("c1", "Compiling\nerror: oops\n[exit code: 2]"),
             result("c2", "a.txt\nb.txt", meta: ["cwd": "/tmp/work/app"]),
@@ -78,6 +79,11 @@ enum TimelineFixture {
             result("c14", "ok"),
             result("c15", "# Code review skill\n说明文字"),
             result("c16", "[]"),
+            event("tool/ptc-dispatch-start", ["rootCallId": "c17", "parentCallId": "c17", "subCallId": "c17:ptc:1", "name": "glob", "arguments": ["pattern": "**/*.swift"]]),
+            event("tool/ptc-dispatch", ["rootCallId": "c17", "parentCallId": "c17", "subCallId": "c17:ptc:1", "name": "glob", "arguments": ["pattern": "**/*.swift"], "isError": false, "content": [["type": "text", "text": "/tmp/work/a.swift\n/tmp/work/b.swift"]], "meta": ["shape": "paths", "truncated": false, "total": 2, "paths": ["/tmp/work/a.swift", "/tmp/work/b.swift"]]]),
+            event("tool/ptc-dispatch-start", ["rootCallId": "c17", "parentCallId": "c17", "subCallId": "c17:ptc:2", "name": "bash", "arguments": ["command": "ls -la", "description": "列出文件"]]),
+            event("tool/ptc-dispatch", ["rootCallId": "c17", "parentCallId": "c17", "subCallId": "c17:ptc:2", "name": "bash", "arguments": ["command": "ls -la", "description": "列出文件"], "isError": false, "content": [["type": "text", "text": "total 8\ndrwxr-xr-x  4 user staff  128 Jan  1 00:00 .\n[exit code: 0]"]], "meta": ["cwd": "/tmp/work"]]),
+            result("c17", "找到 2 个 Swift 文件，目录已列出。"),
             assistant(1, id: "m2", [["type": "text", "text": "改好了，主要在 `main.swift`，另写了 `notes.md`。\n\n- 第一点\n- 第二点"]]),
             event("turn/end", ["turn": 1, "reason": ["kind": "completed"]]),
         ]
@@ -106,7 +112,8 @@ enum TimelineFixture {
             user("{\"kind\":\"answer_to_pending_question\",\"tool\":\"ask_user_question\",\"callId\":\"c9\",\"questions\":[{\"id\":\"q\",\"header\":\"方案\",\"question\":\"用哪个？\",\"options\":[{\"label\":\"甲\",\"description\":\"快\"},{\"label\":\"乙\"}]}],\"answers\":[{\"id\":\"q\",\"selected\":[\"甲\"]}]}", source: ["kind": "user-question-reply", "callId": "c9", "outcome": "answered"]),
         ]
         // Formulas: both inline and both display forms, inside emphasis and list items, ones
-        // SwiftMath needs adapting for, ones it cannot typeset, and `$` that is not a formula.
+        // SwiftMath needs adapting for, ones only KaTeX typesets, one neither can, and `$` that is
+        // not a formula.
         let math: [JSON] = [
             user("求根公式和旋转矩阵怎么写？"),
             event("turn/start", ["turn": 4]),
@@ -129,11 +136,66 @@ enum TimelineFixture {
 
                 - 样本均值 \(\bar{x}=\frac{1}{n}\sum_{i=1}^{n}x_i\)，样本为 $x_1,x_2,\dots,x_n$
                 - 多行推导 $$\begin{align} f(x) &= x^2 + 2x + 1 \\ &= (x+1)^2 \end{align}$$
-                - 排不出来的保留原文：$\underbrace{a+b}_{n}$，带中文的也是：$\frac{路程}{时间}$
+                - 交给 KaTeX 的：$\underbrace{a+b}_{n}$，带中文的：$\frac{路程}{时间}$，都排不了的保留原文：$\frac{a}{b$
 
                 套餐 $5 一个月，高级版 $10，`echo $HOME` 不是公式。
                 """#)]]),
             event("turn/end", ["turn": 4, "reason": ["kind": "completed"]]),
+            // What SwiftMath cannot typeset and the web version (KaTeX) can: Chinese in
+            // `\text{}`, extensible arrows, `\boxed` inside a formula, `\Big|`, `\underbrace`.
+            user("曲线积分这道题怎么做？"),
+            event("turn/start", ["turn": 5]),
+            assistant(5, id: "m6", [["type": "text", "text": .string(#"""
+                **(2) 路径 $A(-1,0)\xrightarrow{\text{下半圆}}B(1,0)\xrightarrow{\text{直线}}C(-1,2)$**
+
+                用挖洞法：补上直线段 $CA$（从 $C(-1,2)$ 到 $A(-1,0)$，即 $x=-1$），构成闭曲线。该闭曲线包围原点，故
+
+                $$\oint_{A\to B\to C\to A} = \pi$$
+
+                计算补足段 $CA$（$x=-1,\ dx=0,\ y:2\to 0$）：
+
+                $$I_{CA}=\int_2^0\frac{(-1)\,dy}{4+y^2}=\int_0^2\frac{dy}{4+y^2}=\frac{1}{2}\arctan\frac{y}{2}\Big|_0^2=\frac{\pi}{8}$$
+
+                因此
+
+                $$I=I_{AB}+I_{BC}=\pi-I_{CA}=\pi-\frac{\pi}{8}=\boxed{\frac{7\pi}{8}}$$
+
+                - 速度 $v=\dfrac{\text{路程}}{\text{时间}}$，$\overset{\text{def}}{=}$ 与 $\stackrel{?}{=}$，$\underbrace{1+\cdots+1}_{n}=n$
+                - $f(x)=\begin{cases} x^2, & x\ge 0 \\ -x, & x<0 \end{cases}$，$\therefore\ a\equiv b \pmod{3}$
+                - 比一行还长的在关系符和运算符后折行：$S_{10}=a_1+a_2+a_3+a_4+a_5+a_6+a_7+a_8+a_9+a_{10}\xrightarrow{\text{等差}}5(a_1+a_{10})$
+                - 自带颜色的按原色画，深色模式另画一份：$\color{red}{x^2}+\textcolor{blue}{y}$，$\colorbox{yellow}{重点}=1$，$\cancel{x}+\vec{v}\cdot\overrightarrow{AB}$
+
+                $$\begin{pmatrix} a & b \\ c & d \end{pmatrix}^{-1}=\frac{1}{ad-bc}\begin{pmatrix} d & -b \\ -c & a \end{pmatrix}\tag{1}$$
+                """#)]]),
+            event("turn/end", ["turn": 5, "reason": ["kind": "completed"]]),
+            // Code blocks wrap long lines, prose in a `text` block as well as code.
+            user("帮我写一段话，再给个读文件的例子"),
+            event("turn/start", ["turn": 6]),
+            assistant(6, id: "m7", [["type": "text", "text": .string(#"""
+                ```text
+                这几个月没白折腾，工具找着了，人也回来了，这回总该把心收回到稿子上了吧，别再拖了，编辑那边已经催了三回。
+                ```
+
+                ```swift
+                let text = try String(contentsOf: URL(fileURLWithPath: "/home/dsh/workspace/notes/very-long-file-name.md"), encoding: .utf8)
+                print(text.count)
+                ```
+                """#)]]),
+            event("turn/end", ["turn": 6, "reason": ["kind": "completed"]]),
+            // Voice messages: one alone, one after a few words; a long one is wider.
+            user("早上好呀"),
+            event("turn/start", ["turn": 7]),
+            assistant(7, id: "m8", [call("v1", "send_voice_message", ["text": "早上好！昨晚睡得怎么样？今天天气不错，记得吃早饭哦。"])]),
+            result("v1", "{\"sent\":true,\"characters\":25}"),
+            event("turn/end", ["turn": 7, "reason": ["kind": "completed"]]),
+            user("给我讲个睡前小故事吧"),
+            event("turn/start", ["turn": 8]),
+            assistant(8, id: "m9", [
+                ["type": "text", "text": "好呀，听我慢慢讲～"],
+                call("v2", "send_voice_message", ["text": .string("从前有一只小鲸鱼，它每天晚上都会游到海面上看星星。有一天，它发现有一颗星星特别亮，一闪一闪的，好像在跟它打招呼。小鲸鱼就问妈妈：那颗星星为什么这么亮呀？妈妈说：因为它在等一个愿意陪它聊天的朋友。于是小鲸鱼每天晚上都去找那颗星星说话，一直说到睡着。晚安，做个好梦。")]),
+            ]),
+            result("v2", "{\"sent\":true,\"characters\":140}"),
+            event("turn/end", ["turn": 8, "reason": ["kind": "completed"]]),
             // More images than fit across a phone: the thumbnails wrap.
             user("这几张截图里的蓝牙设备都是什么？", images: 7),
         ]

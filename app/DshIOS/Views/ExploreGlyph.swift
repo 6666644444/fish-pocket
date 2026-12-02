@@ -4,10 +4,16 @@ import SwiftUI
 /// piece that says what the entry does: the part being plugged in, the node that is lit, the
 /// phone in front of the computer. Drawn here rather than taken from SF Symbols, so the page has
 /// a look of its own, and in one color for all of them, so the page stays black and white.
+/// The Fish Pocket account page draws what credits are spent on with the same pen.
 ///
 /// Every icon is drawn on a 38-point grid and scaled to `size`.
 struct ExploreGlyph: View {
-    enum Kind { case plugins, connectors, capabilities, phoneControl, remote, watch, web, share }
+    enum Kind {
+        case models, miniApps, plugins, connectors, phoneControl, remote, watch, shortcuts, web, share, settings, shop
+        case rate, site, feedback, wechat, discord, follow
+        /// What Fish Pocket credits are spent on.
+        case chat, imageGen, voice
+    }
 
     let kind: Kind
     var size: CGFloat = 38
@@ -17,14 +23,27 @@ struct ExploreGlyph: View {
             context.scaleBy(x: canvas.width / 38, y: canvas.height / 38)
             var pen = Pen(context: context)
             switch kind {
+            case .models: pen.models()
+            case .miniApps: pen.miniApps()
             case .plugins: pen.plugins()
             case .connectors: pen.connectors()
-            case .capabilities: pen.capabilities()
             case .phoneControl: pen.phoneControl()
             case .remote: pen.remote()
             case .watch: pen.watch()
+            case .shortcuts: pen.shortcuts()
             case .web: pen.web()
             case .share: pen.share()
+            case .settings: pen.settings()
+            case .shop: pen.shop()
+            case .rate: pen.rate()
+            case .site: pen.site()
+            case .feedback: pen.feedback()
+            case .wechat: pen.wechat()
+            case .discord: pen.discord()
+            case .follow: pen.follow()
+            case .chat: pen.chat()
+            case .imageGen: pen.imageGen()
+            case .voice: pen.voice()
             }
         }
         .frame(width: size, height: size)
@@ -58,6 +77,12 @@ private struct Pen {
         }
     }
 
+    /// A square on a circle, as the Mini Apps tab's symbol was: something made, set on a round.
+    mutating func miniApps() {
+        stroke(dot(15, 15, 10))
+        fill(box(16, 16, 17, 17, 4.5))
+    }
+
     /// A block with a socket in its side, and the piece on its way in.
     mutating func plugins() {
         stroke(Path { path in
@@ -84,13 +109,6 @@ private struct Pen {
         fill(dot(19, 11, 4.5))
     }
 
-    /// This phone, and what is on it.
-    mutating func capabilities() {
-        stroke(box(11, 5, 16, 28, 4.5))
-        fill(dot(19, 15.5, 4.5))
-        stroke(lines([(15, 24.5), (23, 24.5)], [(15, 28), (20, 28)]))
-    }
-
     /// A phone, and a tap landing on it.
     mutating func phoneControl() {
         stroke(box(8, 5, 15, 27, 4.5))
@@ -112,6 +130,16 @@ private struct Pen {
         fill(dot(19, 19, 3.5))
     }
 
+    /// A tile of the Shortcuts app, and the spark that runs it.
+    mutating func shortcuts() {
+        stroke(box(5, 10, 22, 22, 6))
+        stroke(lines([(10.5, 19), (21.5, 19)], [(10.5, 24.5), (17, 24.5)]))
+        var bolt = lines([(28.5, 4), (22.5, 14.5), (27.5, 14.5), (25, 22.5), (32.5, 11.5), (27.5, 11.5), (30.5, 4)])
+        bolt.closeSubpath()
+        fill(bolt)
+        context.stroke(bolt, with: spot, style: StrokeStyle(lineWidth: 1, lineJoin: .round))
+    }
+
     /// A browser window with a page in it.
     mutating func web() {
         stroke(box(5, 7, 28, 24, 5))
@@ -119,6 +147,33 @@ private struct Pen {
         context.fill(dot(9.6, 10.9, 1).union(dot(13.2, 10.9, 1)), with: ink)
         fill(box(9.5, 18.5, 9, 8, 2.2))
         stroke(lines([(22.5, 20), (28.5, 20)], [(22.5, 24.5), (26, 24.5)]))
+    }
+
+    /// Two sliders, one of them being set.
+    mutating func settings() {
+        stroke(lines([(5, 12), (19, 12)], [(29, 12), (33, 12)], [(5, 26), (9, 26)], [(19, 26), (33, 26)]))
+        stroke(dot(24, 12, 4.5))
+        fill(dot(14, 26, 4.8))
+    }
+
+    /// A chip with its pins, the core lit: the models the app talks to.
+    mutating func models() {
+        stroke(box(9, 9, 20, 20, 4))
+        stroke(lines([(14, 4), (14, 9)], [(24, 4), (24, 9)], [(14, 29), (14, 34)], [(24, 29), (24, 34)],
+                     [(4, 14), (9, 14)], [(4, 24), (9, 24)], [(29, 14), (34, 14)], [(29, 24), (34, 24)]))
+        fill(box(14.5, 14.5, 9, 9, 2.5))
+    }
+
+    /// A card with an NFC chip in it, and the tap it answers.
+    mutating func shop() {
+        stroke(box(4, 9, 23, 20, 4))
+        stroke(lines([(9, 23), (15, 23)]))
+        context.stroke(Path { path in
+            path.addArc(center: CGPoint(x: 26, y: 19), radius: 5.5, startAngle: .degrees(-50), endAngle: .degrees(50), clockwise: false)
+            path.move(to: CGPoint(x: 32.4, y: 11.3))
+            path.addArc(center: CGPoint(x: 26, y: 19), radius: 10, startAngle: .degrees(-50), endAngle: .degrees(50), clockwise: false)
+        }, with: spot, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+        fill(box(9, 14, 7, 5.5, 1.6))
     }
 
     /// A tray, and what leaves it.
@@ -140,5 +195,112 @@ private struct Pen {
         head.closeSubpath()
         fill(head)
         context.stroke(head, with: spot, style: line)
+    }
+
+    /// A star, and the spark of the one just given.
+    mutating func rate() {
+        var star = Path()
+        for point in 0..<10 {
+            let radius: CGFloat = point.isMultiple(of: 2) ? 13 : 5.6
+            let angle = Double(point) * .pi / 5 - .pi / 2
+            let corner = CGPoint(x: 17 + radius * cos(angle), y: 21 + radius * sin(angle))
+            if point == 0 { star.move(to: corner) } else { star.addLine(to: corner) }
+        }
+        star.closeSubpath()
+        stroke(star)
+        var spark = lines([(31, 3.5), (32.3, 7.7), (36.5, 9), (32.3, 10.3), (31, 14.5), (29.7, 10.3), (25.5, 9), (29.7, 7.7)])
+        spark.closeSubpath()
+        fill(spark)
+    }
+
+    /// A compass, its needle set.
+    mutating func site() {
+        stroke(dot(19, 19, 13.5))
+        var needle = lines([(26.5, 11.5), (21.5, 21.5), (11.5, 26.5), (16.5, 16.5)])
+        needle.closeSubpath()
+        fill(needle)
+        context.fill(dot(19, 19, 1.6), with: ink)
+    }
+
+    /// A speech bubble with something to point out.
+    mutating func feedback() {
+        stroke(Path { path in
+            path.move(to: CGPoint(x: 13, y: 28))
+            path.addLine(to: CGPoint(x: 10, y: 33.5))
+            path.addLine(to: CGPoint(x: 19, y: 28))
+            path.addLine(to: CGPoint(x: 28, y: 28))
+            path.addArc(tangent1End: CGPoint(x: 33, y: 28), tangent2End: CGPoint(x: 33, y: 23), radius: 5)
+            path.addLine(to: CGPoint(x: 33, y: 10))
+            path.addArc(tangent1End: CGPoint(x: 33, y: 5), tangent2End: CGPoint(x: 28, y: 5), radius: 5)
+            path.addLine(to: CGPoint(x: 10, y: 5))
+            path.addArc(tangent1End: CGPoint(x: 5, y: 5), tangent2End: CGPoint(x: 5, y: 10), radius: 5)
+            path.addLine(to: CGPoint(x: 5, y: 23))
+            path.addArc(tangent1End: CGPoint(x: 5, y: 28), tangent2End: CGPoint(x: 10, y: 28), radius: 5)
+            path.closeSubpath()
+        })
+        fill(box(17.3, 9.5, 3.4, 10, 1.7).union(dot(19, 23.3, 1.9)))
+    }
+
+    /// A conversation: a bubble, and the answer in front of it.
+    mutating func wechat() {
+        stroke(Path { path in
+            path.addRoundedRect(in: CGRect(x: 4, y: 5, width: 22, height: 16), cornerSize: CGSize(width: 6, height: 6), style: .continuous)
+            path.move(to: CGPoint(x: 9, y: 21))
+            path.addLine(to: CGPoint(x: 7.5, y: 25.5))
+            path.addLine(to: CGPoint(x: 13, y: 21))
+        })
+        var tail = lines([(24, 28), (30.5, 34), (30, 26)])
+        tail.closeSubpath()
+        fill(box(14, 15, 20, 15, 6).union(tail))
+    }
+
+    /// A game controller, its buttons lit: a server to play and talk in.
+    mutating func discord() {
+        stroke(box(4, 10, 30, 19, 9.5))
+        stroke(lines([(9.5, 19.5), (16.5, 19.5)], [(13, 16), (13, 23)]))
+        fill(dot(24, 17, 2.3).union(dot(28.5, 21.5, 2.3)))
+    }
+
+    /// Someone, and the plus that follows them.
+    mutating func follow() {
+        stroke(dot(15, 13.5, 6))
+        stroke(Path { path in
+            path.addArc(center: CGPoint(x: 15, y: 33), radius: 11, startAngle: .degrees(180), endAngle: .degrees(360), clockwise: false)
+        })
+        context.stroke(lines([(30, 5), (30, 17)], [(24, 11), (36, 11)]), with: spot,
+                       style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+    }
+
+    /// A bubble with a reply in it, its last word still coming.
+    mutating func chat() {
+        stroke(Path { path in
+            path.move(to: CGPoint(x: 13, y: 27))
+            path.addLine(to: CGPoint(x: 10, y: 32.5))
+            path.addLine(to: CGPoint(x: 19, y: 27))
+            path.addLine(to: CGPoint(x: 28, y: 27))
+            path.addArc(tangent1End: CGPoint(x: 33, y: 27), tangent2End: CGPoint(x: 33, y: 22), radius: 5)
+            path.addLine(to: CGPoint(x: 33, y: 11))
+            path.addArc(tangent1End: CGPoint(x: 33, y: 6), tangent2End: CGPoint(x: 28, y: 6), radius: 5)
+            path.addLine(to: CGPoint(x: 10, y: 6))
+            path.addArc(tangent1End: CGPoint(x: 5, y: 6), tangent2End: CGPoint(x: 5, y: 11), radius: 5)
+            path.addLine(to: CGPoint(x: 5, y: 22))
+            path.addArc(tangent1End: CGPoint(x: 5, y: 27), tangent2End: CGPoint(x: 10, y: 27), radius: 5)
+            path.closeSubpath()
+        })
+        stroke(lines([(11, 13.5), (27, 13.5)], [(11, 19.5), (19, 19.5)]))
+        fill(box(21.5, 17, 5, 5, 1.4))
+    }
+
+    /// A picture: hills, and the sun over them.
+    mutating func imageGen() {
+        stroke(box(4.5, 7, 29, 24, 5))
+        stroke(lines([(5, 26.5), (14, 18), (20, 23.5), (24, 20), (33, 27.5)]))
+        fill(dot(24.5, 14, 3.6))
+    }
+
+    /// A sound wave, its loudest moment lit.
+    mutating func voice() {
+        stroke(lines([(7, 16), (7, 22)], [(13, 12), (13, 26)], [(25, 12), (25, 26)], [(31, 16), (31, 22)]))
+        fill(box(16.8, 6, 4.4, 26, 2.2))
     }
 }

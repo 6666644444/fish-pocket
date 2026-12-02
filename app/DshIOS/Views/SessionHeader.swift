@@ -2,12 +2,13 @@ import SwiftUI
 
 /// The sheets the conversation's top bar opens.
 enum SessionHeaderSheet: String, Identifiable {
-    case subagents, jobs, reminders, logExport
+    case subagents, jobs, reminders, logExport, voice, model
     var id: String { rawValue }
 }
 
-/// A started conversation's title in the top bar; a tap opens the session menu.
-/// Its header names the preset the session started with, which cannot change.
+/// A started conversation's title in the top bar; a tap opens the session menu, which starts with
+/// the model (and its level) the next turn runs on. Its header names the preset the session
+/// started with, which cannot change.
 struct SessionTitleMenu: View {
     let sessionId: String
     /// The title from the session's own stream, before the list has it.
@@ -15,7 +16,11 @@ struct SessionTitleMenu: View {
     let catalog: AgentPresetCatalog
     /// More icons share the bar: on a phone the title narrows so it stays between them.
     var crowded = false
+    /// 「DeepSeek-V4-Pro · High」, under 模型.
+    let modelSummary: String
+    let chooseModel: () -> Void
     let shareImage: () -> Void
+    let chooseVoice: () -> Void
     let exportLog: () -> Void
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -26,9 +31,15 @@ struct SessionTitleMenu: View {
     var body: some View {
         Menu {
             Section {
+                Button(action: chooseModel) {
+                    Text("模型")
+                    Text(modelSummary)
+                    Image(systemName: "cpu")
+                }
                 Button { app.renameRequest = RenameRequest(target: .session(sessionId), initial: durableTitle ?? "") } label: {
                     Label("重命名", systemImage: "pencil")
                 }
+                Button(action: chooseVoice) { Label("声音", systemImage: "waveform") }
                 Button { Task { await app.fork(session: sessionId, from: .current) } } label: {
                     Label("分叉会话", systemImage: "arrow.triangle.branch")
                 }

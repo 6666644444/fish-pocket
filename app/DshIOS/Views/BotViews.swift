@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Where the Bot pages go: the list, a Bot's own chat, a group chat.
-enum BotRoute: Hashable {
+/// Where the Bot pages go: the list, a Bot's own chat, a group chat. `Codable` for the one place
+/// its pages are read back out of a `NavigationPath` (`MainView.botStackInSplit`).
+enum BotRoute: Hashable, Codable {
     case bot(String)
     case room(String)
 }
@@ -289,9 +290,7 @@ struct BotHomeView: View {
     @State private var settingsOpen = false
     @State private var showHidden = false
     @State private var query = ""
-    /// The search page is up; `searchShown` fades it, `searchActive` is the system field's focus.
-    @State private var searchOpen = false
-    @State private var searchShown = false
+    /// The search field has the focus.
     @State private var searchActive = false
     /// What was said in the Bots' own chats that holds the search words, newest first.
     @State private var hits: [ChatHit] = []
@@ -324,10 +323,6 @@ struct BotHomeView: View {
             if let openDrawer { ToolbarItem(placement: .topBarLeading) { DrawerButton(action: openDrawer) } }
             if team.status == .ready {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { Haptics.tap(); openSearch() } label: { Image(systemName: "magnifyingglass") }
-                        .accessibilityLabel("搜索 Bot、群聊和私聊记录")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button { creating = .bot } label: { Label("新建 Bot", systemImage: "person.badge.plus") }
                         Button { creating = .room } label: { Label("新建群聊", systemImage: "person.2") }
@@ -351,8 +346,6 @@ struct BotHomeView: View {
         // Its own sheet, as 设置 is: the pages inside are the system's lists.
         .sheet(isPresented: $settingsOpen) { SheetStack { BotTeamSettingsView() }.settingsStyle() }
         .refreshable { await team.refreshState() }
-        // The field writes what it held back as the page goes: cleared again once it has gone.
-        .fullScreenCover(isPresented: $searchOpen, onDismiss: { query = "" }) { searchPage }
         .task(id: query) { await searchMessages() }
         // A key or a provider set in 设置 changes the models a Bot can run on; nothing on the
         // feed says so, so the list is read again when DSH says they changed.
@@ -406,7 +399,7 @@ struct BotHomeView: View {
         hits = Array(found.sorted { $0.time > $1.time }.prefix(30))
     }
 
-    /// Pinned first, then the main Bots in their order, then the most recently active. The list
+    /// Pinned first, then the most recently active. The list
     /// passes no words: what is typed on the search page filters that page only.
     private func bots(matching needle: String = "") -> [BotInfo] {
         let team = app.botTeam
@@ -423,49 +416,19 @@ struct BotHomeView: View {
         }.sorted(by: team.listOrder)
     }
 
+    /// The system's search field is in the bar above the list, out of sight until the list is
+    /// pulled down, as the 会话 tab's is; what is typed turns the list into the matches.
     private var list: some View {
-        List { rows }
+        List { if needle.isEmpty { rows } else { searchRows } }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .tabBarEdgeSoftened()
+        .tabEdgesSoftened()
+        .searchable(text: $query, isPresented: $searchActive, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索 Bot、群聊和私聊记录")
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
     }
 
     // MARK: Search
-
-    /// Search is a page of its own over the list, as the 会话 tab's is: the system's search field
-    /// (in glass at the bottom from iOS 26, in the bar before) and the matches. It fades in.
-    private var searchPage: some View {
-        NavigationStack {
-            List {
-                if !needle.isEmpty { searchRows }
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .overlay(alignment: .top) {
-                if needle.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass").font(.title2).foregroundStyle(Palette.ink)
-                        Text("搜索 Bot、群聊和私聊记录").font(.subheadline).foregroundStyle(Palette.secondary)
-                    }
-                    .padding(.top, 96)
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            .background(Palette.background)
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, isPresented: $searchActive, prompt: "搜索 Bot、群聊和私聊记录")
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .searchFieldAtBottom()
-            .modifier(SearchPageClose(action: closeSearch))
-        }
-        .inkTint()
-        .opacity(searchShown ? 1 : 0)
-        .presentationBackground(.clear)
-        .onAppear { withAnimation(.easeOut(duration: 0.2)) { searchShown = true } }
-        // The field's own ✕ (取消 before iOS 26) is the way out.
-        .onChange(of: searchActive) { if !searchActive { closeSearch() } }
-    }
 
     /// What matches: Bots and groups by name, then what was said in the Bots' own chats.
     @ViewBuilder
@@ -477,6 +440,7 @@ struct BotHomeView: View {
             Section("Bot") {
                 ForEach(botList) { bot in
                     Button { pick(.bot(bot.id)) } label: { botRow(bot) }.buttonStyle(.plain)
+                        .listRowBackground(Color.clear)
                 }
             }
         }
@@ -484,6 +448,7 @@ struct BotHomeView: View {
             Section("群聊") {
                 ForEach(roomList) { room in
                     Button { pick(.room(room.id)) } label: { roomRow(room) }.buttonStyle(.plain)
+                        .listRowBackground(Color.clear)
                 }
             }
         }
@@ -491,92 +456,47 @@ struct BotHomeView: View {
             Section("私聊里说过的") {
                 ForEach(hits) { hit in
                     Button { pick(.bot(hit.botId)) } label: { hitRow(hit, team: team) }.buttonStyle(.plain)
+                        .listRowBackground(Color.clear)
                 }
             }
         }
         if botList.isEmpty && roomList.isEmpty && hits.isEmpty {
-            Section { Text("没有找到「\(query)」").font(.footnote).foregroundStyle(Palette.secondary) }
+            Section { Text("没有找到「\(query)」").font(.footnote).foregroundStyle(Palette.secondary).listRowBackground(Color.clear) }
         }
     }
 
-    private func openSearch() {
-        guard !searchOpen else { return }
-        searchActive = true
-        withoutAnimation { searchOpen = true }
-    }
-
-    private func closeSearch() {
-        guard searchOpen, searchShown else { return }
-        searchActive = false
-        withAnimation(.easeIn(duration: 0.15)) { searchShown = false } completion: {
-            query = ""
-            withoutAnimation { searchOpen = false }
-        }
-    }
-
-    /// A match picked: the page goes at once, and the chat opens under it.
+    /// A match picked: the search ends, and the chat opens.
     private func pick(_ route: BotRoute) {
+        clearFocusedSearchField()
         query = ""
-        searchShown = false
         searchActive = false
-        withoutAnimation { searchOpen = false }
         if let selection { selection.wrappedValue = route } else { open(route) }
-    }
-
-    /// The cover's own slide is not wanted: the page fades.
-    private func withoutAnimation(_ change: () -> Void) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction, change)
     }
 
     @ViewBuilder
     private var rows: some View {
         let team = app.botTeam
         let hiddenCount = team.bots.filter(\.hidden).count + team.rooms.filter(\.hidden).count
-        let botList = bots()
-        let roomList = rooms()
+        // One list, as a chat app's: a Bot's chat and a group side by side, in the same order.
+        let entries = (bots().map(BotListEntry.bot) + rooms().map(BotListEntry.room)).sorted(by: team.listOrder)
         if let reason = team.readOnly {
             Section {
                 Label("另一个 DSH 正在管理这支团队，这里暂时只能看。", systemImage: "lock")
                     .font(.footnote).foregroundStyle(Palette.waiting)
                     .accessibilityHint(reason)
+                    .listRowBackground(Color.clear)
             }
         }
-        if !botList.isEmpty { Section {
-            ForEach(botList) { bot in
-                row(.bot(bot.id)) { botRow(bot) }
-                // Only a left swipe: a right swipe is the one that opens the sidebar.
-                .swipeActions(edge: .trailing) {
-                    if !team.isMain(bot) { hideButton(bot.id, hidden: bot.hidden) }
-                    pinButton(bot.id, pinned: bot.pinned)
+        if !entries.isEmpty { Section {
+            ForEach(entries) { entry in
+                switch entry {
+                case .bot(let bot): botListRow(bot)
+                case .room(let room): roomListRow(room)
                 }
-                .contextMenu {
-                    pinButton(bot.id, pinned: bot.pinned)
-                    // A main Bot takes the user's work, so it stays in sight.
-                    if !team.isMain(bot) { hideButton(bot.id, hidden: bot.hidden) }
-                    sessionButtons(bot.sessionId)
-                }
-                .listRowBackground(pickedFill(.bot(bot.id)))
             }
-        } header: { Text("Bot") } }
-        if !roomList.isEmpty {
-            Section {
-                ForEach(roomList) { room in
-                    row(.room(room.id)) { roomRow(room) }
-                    .swipeActions(edge: .trailing) {
-                        hideButton(room.id, hidden: room.hidden)
-                        pinButton(room.id, pinned: room.pinned)
-                    }
-                    .contextMenu {
-                        pinButton(room.id, pinned: room.pinned)
-                        hideButton(room.id, hidden: room.hidden)
-                        sessionButtons(room.sessionId)
-                    }
-                    .listRowBackground(pickedFill(.room(room.id)))
-                }
-            } header: { Text("群聊") }
         }
+        // No title over it, so no line over its first row either.
+        .listSectionSeparator(.hidden, edges: .top) }
         if hiddenCount > 0 {
             Section {
                 Button(showHidden ? String(localized: "收起已隐藏的") : String(localized: "显示 \(hiddenCount) 个已隐藏的")) {
@@ -584,8 +504,42 @@ struct BotHomeView: View {
                 }
                 .font(.footnote)
                 .foregroundStyle(Palette.secondary)
+                .listRowBackground(Color.clear)
             }
         }
+    }
+
+    /// A Bot's row: it can be pinned, and hidden unless it is a main Bot.
+    private func botListRow(_ bot: BotInfo) -> some View {
+        let team = app.botTeam
+        return row(.bot(bot.id)) { botRow(bot) }
+            // Only a left swipe: a right swipe is the one that opens the sidebar.
+            .swipeActions(edge: .trailing) {
+                if !team.isMain(bot) { hideButton(bot.id, hidden: bot.hidden) }
+                pinButton(bot.id, pinned: bot.pinned)
+            }
+            .contextMenu {
+                pinButton(bot.id, pinned: bot.pinned)
+                // A main Bot takes the user's work, so it stays in sight.
+                if !team.isMain(bot) { hideButton(bot.id, hidden: bot.hidden) }
+                sessionButtons(bot.sessionId)
+            }
+            .listRowBackground(pickedFill(.bot(bot.id)))
+    }
+
+    /// A group's row: it can be pinned and hidden.
+    private func roomListRow(_ room: RoomInfo) -> some View {
+        row(.room(room.id)) { roomRow(room) }
+            .swipeActions(edge: .trailing) {
+                hideButton(room.id, hidden: room.hidden)
+                pinButton(room.id, pinned: room.pinned)
+            }
+            .contextMenu {
+                pinButton(room.id, pinned: room.pinned)
+                hideButton(room.id, hidden: room.hidden)
+                sessionButtons(room.sessionId)
+            }
+            .listRowBackground(pickedFill(.room(room.id)))
     }
 
     private func botRow(_ bot: BotInfo) -> some View {
@@ -648,10 +602,14 @@ struct BotHomeView: View {
         }
     }
 
-    /// The fill of the row whose chat is beside the list; the list's own (nil) on the others,
-    /// and where rows push.
-    private func pickedFill(_ route: BotRoute) -> Color? {
-        selection?.wrappedValue == route ? Palette.bubble : nil
+    /// The fill of a row beside the chat: the picked one's mark, clear on the others, as the 会话
+    /// list has it; clear too where rows push. Every row has one from the start: the list keeps
+    /// up only a background the row had as its cell was made. One that first came with the
+    /// picking was drawn once and left so, and after light turned to dark (or back) the picked
+    /// row stayed light under a name now white. Left to the list (nil), a row was the system's
+    /// black in dark mode, darker than the page around it.
+    private func pickedFill(_ route: BotRoute) -> Color {
+        selection.map { $0.wrappedValue == route ? Palette.bubble : .clear } ?? .clear
     }
 
     @ViewBuilder
@@ -679,7 +637,9 @@ struct BotHomeView: View {
     private func trailing(sessionId: String) -> some View {
         VStack(alignment: .trailing, spacing: 6) {
             if let date = app.sessions[sessionId]?.updatedAt {
-                Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow)).font(.caption2).foregroundStyle(Palette.faint)
+                // As the 会话 list says it. The system's relative format counts seconds, which stand still
+                // until the row is drawn again, and a reply stamped just ahead of this clock read "in 0 seconds".
+                Text(DrawerView.relative(date)).font(.caption2).foregroundStyle(Palette.faint)
             }
             if app.completionUnread.contains(sessionId) { Circle().fill(Palette.ink).frame(width: 8, height: 8) }
         }

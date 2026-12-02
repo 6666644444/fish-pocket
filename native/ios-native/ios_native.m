@@ -17,12 +17,13 @@
 #import "DshNativeCapabilities.h"
 #import "DshNativeAudit.h"
 #import "eventkit_shared.h"
-// alarm, weather and browser are the capabilities implemented in Swift (AlarmKit and
-// WeatherKit have no ObjC surface; the browser is a SwiftUI view), so their declarations live with
-// their bridges, not in the shared header the other capabilities use.
+// alarm, weather, browser and call are the capabilities implemented in Swift (AlarmKit and
+// WeatherKit have no ObjC surface; the browser and the voice call are the app's), so their
+// declarations live with their bridges, not in the shared header the other capabilities use.
 #import "DshAlarmBridge.h"
 #import "DshWeatherBridge.h"
 #import "DshBrowserBridge.h"
+#import "DshCallBridge.h"
 #import <node_api.h>
 
 /// A capability may put a one-line account of what it did under this key. The
@@ -72,7 +73,6 @@ typedef struct {
 static const dsh_capability CAPABILITIES[] = {
   {"device",   dsh_native_device,   {"info", NULL}, NULL, {NULL}, false},
   {"notify",   dsh_native_notify,   {"schedule", "cancel", "pending", NULL}, "notifications", {NULL}, false},
-  {"speak",    dsh_native_speak,    {"say", "stop", NULL}, NULL, {NULL}, false},
   {"calendar", dsh_native_calendar, {"list", "calendars", "create", "update", "delete", NULL}, "calendar",
    {"create", "update", "delete", NULL}, false},
   {"reminders", dsh_native_reminders, {"list", "create", "complete", "delete", NULL}, "reminders",
@@ -151,6 +151,9 @@ static const dsh_capability CAPABILITIES[] = {
   // permission and no write policy. Swift behind DshBrowserBridge.h, which also
   // lists the operations (`catalog`): a new one is added there and nowhere else.
   {"browser",  dsh_native_browser, {NULL}, NULL, {NULL}, false, DshBrowserCatalog},
+  // Hang up the voice call once her goodbye has been heard (the `end-call`
+  // command). This app's own call, nothing of the user's. Swift behind DshCallBridge.h.
+  {"call",     dsh_native_call,    {"end", NULL}, NULL, {NULL}, false},
 };
 static const size_t CAPABILITY_COUNT = sizeof(CAPABILITIES) / sizeof(CAPABILITIES[0]);
 
@@ -487,14 +490,14 @@ static napi_value invoke(napi_env env, napi_callback_info info) {
     finish(call, nil,
            [NSString stringWithFormat:
             @"the user has not switched '%@' on for this app yet. Nothing was read or changed. Tell "
-             "them they can turn it on themselves under Device capabilities on the app's Explore "
+             "them they can turn it on themselves under Device capabilities in Connectors on the app's Explore "
              "tab (in the sidebar on an iPad before iOS 18) — only they can do it.", capabilityName]);
     return promise;
   }
 
   // Only the capabilities iOS itself guards, or that this app gates itself, are
   // recorded, and only when they succeeded. That is what the list is for — "what reached my data" — and
-  // recording `device.info` or every `speak.say` would push the one calendar
+  // recording every `device.info` would push the one calendar
   // read the user is looking for out of the ring.
   BOOL audited = cap->systemPermission != NULL || cap->appGated;
   NSString *auditedCapability = capabilityName;

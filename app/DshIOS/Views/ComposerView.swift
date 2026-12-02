@@ -3,93 +3,58 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The model picker in a blank conversation's top bar (a started one shows its
-/// title there: `SessionTitleMenu`). Catalogs above four models add a search
-/// sheet; providers that failed to load show with a retry.
+/// title there: `SessionTitleMenu`): the model, with the line and the reasoning level under it.
+/// A tap opens the model list (`ModelSearchSheet`); a model's levels open right under it there,
+/// so a model and its level are picked in one go, as in the old menu.
 struct ModelPicker: View {
     let model: SessionModel
     let context: ComposerContext
     @Environment(AppModel.self) private var app
-    @State private var searching = false
+    @State private var choosing = false
 
     var body: some View {
-        Menu {
-            if context.catalog.flatMap(\.models).count > 4 {
-                Button { searching = true } label: { Label("搜索模型…", systemImage: "magnifyingglass") }
-            }
-            ForEach(context.catalog) { group in
-                Section(group.name) {
-                    ForEach(group.models) { choice in modelItem(choice) }
-                }
-            }
-            if context.catalogLoaded && context.catalog.allSatisfy(\.models.isEmpty) {
-                Text("暂无可用模型")
-            }
-            if !context.catalogFailures.isEmpty {
-                Section {
-                    ForEach(context.catalogFailures, id: \.id) { failure in
-                        Label("\(failure.name) 加载失败：\(failure.message)", systemImage: "exclamationmark.triangle")
-                    }
-                    Button { Task { await context.loadCatalog(model) } } label: { Label("重新加载", systemImage: "arrow.clockwise") }
-                }
-            }
-        } label: {
-            // The full name the catalog publishes (`DeepSeek-V4.1-Flash`), with the
-            // reasoning level under it: the bar says exactly what the next turn runs on.
-            VStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    Text(context.modelName(model)).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
-                        .lineLimit(1).minimumScaleFactor(0.85).truncationMode(.middle)
-                    Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(Palette.secondary)
-                }
-                if let effort = context.effortName(model) {
-                    Text(effort).font(.caption2).foregroundStyle(Palette.secondary).lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 12)
-            .frame(maxWidth: 260)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .accessibilityLabel(context.effortName(model).map { Text("模型：\(context.modelName(model))，推理档位 \($0)") } ?? Text("模型：\(context.modelName(model))"))
-        .sheet(isPresented: $searching) { ModelSearchSheet(model: model, context: context) }
-        // MS-03: a provider's key or adapter changed; the catalog the menu shows follows.
-        .onChange(of: app.revision("llm/adapters-updated", "settings/document-updated", "credentials/record-updated", "credentials/reference-updated")) {
-            Task { await context.loadCatalog(model) }
+        Button {
+            Haptics.tap()
+            choosing = true
+        } label: { title }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("模型：\(context.modelName(model))") + Text(verbatim: detail.map { ", \($0)" } ?? ""))
+        .sheet(isPresented: $choosing) { ModelSearchSheet(model: model, context: context) }
+        // MS-03: a provider's key or adapter changed; the catalog the list shows follows.
+        .onChange(of: app.modelCatalogRevision) {
+            Task { await context.loadCatalog(app: app) }
         }
     }
 
-    @ViewBuilder
-    private func modelItem(_ choice: ModelChoice) -> some View {
-        let title = Self.title(choice)
-        if choice.reasoningEfforts.isEmpty {
-            Button { Haptics.select(); Task { await model.selectModel(choice, effort: nil) } } label: {
-                if isCurrent(choice) { Label(title, systemImage: "checkmark") } else { Text(title) }
+    /// The full name the catalog publishes (`DeepSeek-V4.1-Flash`), with the line and the level
+    /// under it: the bar says exactly what the next turn runs on, and how.
+    private var title: some View {
+        VStack(spacing: 1) {
+            HStack(spacing: 6) {
+                Text(context.modelName(model)).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                    .lineLimit(1).minimumScaleFactor(0.85).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(Palette.secondary)
             }
-        } else {
-            Menu {
-                ForEach(choice.reasoningEfforts, id: \.id) { effort in
-                    Button { Haptics.select(); Task { await model.selectModel(choice, effort: effort.id) } } label: {
-                        if isCurrent(choice) && (context.selection(model)?.effort ?? choice.defaultEffort) == effort.id { Label(effort.name, systemImage: "checkmark") } else { Text(effort.name) }
-                    }
-                }
-            } label: {
-                if isCurrent(choice) { Label(title, systemImage: "checkmark") } else { Text(title) }
+            if let detail {
+                Text(detail).font(.caption2).foregroundStyle(Palette.secondary).lineLimit(1)
             }
         }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: 260)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 
-    private func isCurrent(_ choice: ModelChoice) -> Bool {
-        let selection = context.selection(model)
-        return selection?.provider == choice.provider && selection?.model == choice.model
+    /// 「DeepSeek 账号 · Low」: the line, then the level when the model has levels.
+    private var detail: String? {
+        let parts = [context.lineName(model), context.effortName(model)].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// C-109: DeepSeek's `deepseek-flash` served as DeepSeek-V4.1-Flash carries the 「1017」 tag.
     static func is1017(_ choice: ModelChoice) -> Bool {
         ["deepseek-account", "deepseek-official"].contains(choice.provider) && choice.model == "deepseek-flash" && choice.name == "DeepSeek-V4.1-Flash"
     }
-
-    /// Menu rows are plain text: the tag follows the name.
-    static func title(_ choice: ModelChoice) -> String { is1017(choice) ? "\(choice.name)  1017" : choice.name }
 }
 
 /// The 「1017」 info tag after the model name.
@@ -98,94 +63,6 @@ struct Badge1017: View {
         Text("1017").font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
             .padding(.horizontal, 5).padding(.vertical, 1)
             .background(Color.accentColor.opacity(0.12), in: Capsule())
-    }
-}
-
-/// The model list with search (MS-01): provider sections, ranked by the fuzzy
-/// subsequence match within each provider, under the current model's level.
-/// It is a page of the ＋ tray and, wrapped in `ModelSearchSheet`, a sheet of its own.
-struct ModelSearchList: View {
-    let model: SessionModel
-    let context: ComposerContext
-    @State private var query = ""
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        List {
-            if query.isEmpty, let choice = context.currentChoice(model), !choice.reasoningEfforts.isEmpty {
-                Section("档位") { levels(choice) }
-            }
-            if context.catalogLoading { Text("正在刷新模型列表…").foregroundStyle(Palette.secondary) }
-            ForEach(context.catalogFailures, id: \.id) { failure in
-                HStack {
-                    Label("\(failure.name) 加载失败：\(failure.message)", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Palette.secondary)
-                    Spacer()
-                    Button("重新加载") { Task { await context.loadCatalog(model) } }.font(.footnote)
-                }
-            }
-            let groups = filtered
-            if groups.isEmpty {
-                Text(query.isEmpty ? "暂无可用模型" : "没有匹配的模型。").foregroundStyle(Palette.secondary)
-            }
-            ForEach(groups) { group in
-                Section(group.name) {
-                    ForEach(group.models) { choice in
-                        Button {
-                            Haptics.select()
-                            let selection = context.selection(model)
-                            // The same model keeps its level; another starts at its default.
-                            let effort = selection?.provider == choice.provider && selection?.model == choice.model ? selection?.effort : choice.defaultEffort
-                            Task { await model.selectModel(choice, effort: effort) }
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(choice.name).foregroundStyle(Palette.ink)
-                                if ModelPicker.is1017(choice) { Badge1017() }
-                                Spacer()
-                                if isCurrent(choice) { Image(systemName: "checkmark").foregroundStyle(Palette.ink) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索模型…")
-        .navigationTitle("模型")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    /// The level stays in the list: picking one keeps the model and the page.
-    /// Segments hold a handful of short names; an unusually long list falls back to a menu.
-    @ViewBuilder
-    private func levels(_ choice: ModelChoice) -> some View {
-        let picker = Picker("档位", selection: Binding(
-            get: { context.selection(model)?.effort ?? choice.defaultEffort ?? "" },
-            set: { effort in
-                Haptics.select()
-                Task { await model.selectModel(choice, effort: effort) }
-            }
-        )) {
-            ForEach(choice.reasoningEfforts, id: \.id) { effort in Text(effort.name).tag(effort.id) }
-        }
-        if choice.reasoningEfforts.count <= 5 {
-            picker.pickerStyle(.segmented).labelsHidden()
-        } else {
-            picker.pickerStyle(.menu)
-        }
-    }
-
-    private var filtered: [ModelGroup] {
-        let needle = query.trimmingCharacters(in: .whitespaces)
-        return context.catalog.map { group in
-            var group = group
-            group.models = FuzzyRank.rank(group.models, query: needle) { [$0.name] }
-            return group
-        }.filter { !$0.models.isEmpty }
-    }
-
-    private func isCurrent(_ choice: ModelChoice) -> Bool {
-        let selection = context.selection(model)
-        return selection?.provider == choice.provider && selection?.model == choice.model
     }
 }
 
@@ -219,7 +96,7 @@ struct ComposerView: View {
     /// A question the shell wrote for the reader (询问 AI): sent as soon as the conversation shows.
     var pendingPrompt: String?
     var consumePrompt: () -> Void = {}
-    /// Take the keyboard once shown (`dsh://new` from a widget).
+    /// Take the keyboard once shown (`fishpocket://new` from a widget).
     var focusOnAppear = false
     var consumeFocus: () -> Void = {}
     /// `/export`: the web downloads the ZIP itself, so this opens the log sheet instead of executing.
@@ -231,6 +108,10 @@ struct ComposerView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.botComposer) private var botComposer
+    /// The call button found no Volcengine key: the call settings, as a sheet.
+    @State private var callSetup = false
+    @State private var callMicrophoneOff = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var showPhotos = false
     @State private var showCamera = false
@@ -244,6 +125,8 @@ struct ComposerView: View {
     @State private var confirmingPermission: String?
     /// The token whose 「全部」 sheet is open.
     @State private var browsing: TriggerHit?
+    /// What Return does while the candidate panel is up; the panel keeps it current.
+    @State private var panelReturn: CandidatePanel.ReturnChoice = .wait
     /// Runs once the open sheet is gone: the next picker can only present then.
     @State private var afterSheet: (() -> Void)?
     /// The keyboard comes back when the open sheet or picker closes: it was up when ＋ opened
@@ -262,7 +145,8 @@ struct ComposerView: View {
         let trigger = activeTrigger
         VStack(alignment: .leading, spacing: 8) {
             if let trigger {
-                CandidatePanel(model: model, context: context, hit: trigger, pick: { pick($0, over: trigger) }, showAll: { refocus = true; browsing = trigger })
+                CandidatePanel(model: model, context: context, hit: trigger, pick: { pick($0, over: trigger) }, showAll: { refocus = true; browsing = trigger },
+                               onReturn: { panelReturn = $0 })
             }
             field
                 // While held, the bar's own fill over the surface: the waveform's ink, red to cancel.
@@ -278,7 +162,7 @@ struct ComposerView: View {
         }
         .task(id: pendingDraft) {
             guard let pendingDraft else { return }
-            // The same draft again (小工具's 开始做 tapped twice before sending) is not added twice.
+            // The same draft again (a Mini App's 让 Agent 修改 chosen twice before sending) is not added twice.
             if pendingDraft.utf16.count > ComposerModel.longTextLimit {
                 composer.addLongText(pendingDraft)
             } else if composer.text.isEmpty {
@@ -341,7 +225,28 @@ struct ComposerView: View {
         } message: {
             Text("按住说话需要用麦克风，请在系统设置里打开。")
         }
-        .sheet(isPresented: trayShown(sizeClass != .regular), onDismiss: sheetClosed) { tray }
+        .alert("麦克风权限已关闭", isPresented: $callMicrophoneOff) {
+            Button("取消", role: .cancel) {}
+            Button("去设置") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            }
+        } message: {
+            Text("语音通话需要用麦克风，请在系统设置里打开。")
+        }
+        .sheet(isPresented: $callSetup) {
+            NavigationStack {
+                VoiceCallSettingsPage {
+                    callSetup = false
+                    Task {
+                        // After the sheet has gone: the call's screen comes up over the conversation.
+                        try? await Task.sleep(for: .milliseconds(450))
+                        startCall()
+                    }
+                }
+                .closeButton { callSetup = false }
+            }
+        }
+        .sheet(isPresented: trayShown(sizeClass != .regular), onDismiss: sheetClosed) { tray() }
         .sheet(isPresented: $showEditor, onDismiss: sheetClosed) {
             DraftEditor(composer: composer) {
                 afterSheet = { send(.preferred) }
@@ -362,6 +267,7 @@ struct ComposerView: View {
         .permissionConfirmation($confirmingPermission, confirm: applyPermission)
         // A popover has no `onDismiss`. A picker presented before its dismissal ends never shows.
         .onChange(of: showTray) { _, open in
+            if open { warmCommands() }
             guard !open, sizeClass == .regular else { return }
             Task {
                 try? await Task.sleep(for: .milliseconds(450))
@@ -375,6 +281,7 @@ struct ComposerView: View {
         .onChange(of: focused) { _, now in
             // Anything that brings the keyboard back (a prompt placed, a tray choice) shows the text.
             if now { voice.mode = false }
+            if now { warmCommands() }
             focusChanged(now)
         }
         // A call or the app leaving the foreground ends the hold without a touch-up: throw it away.
@@ -391,9 +298,10 @@ struct ComposerView: View {
             }
         }
         // C-99 / C-110 / C-141: catalogs and the preference follow their engine events.
-        .onChange(of: app.revision("commands/change", "agent-preset/selected")) { Task { await context.loadCommands(model) } }
-        .onChange(of: app.revision("permission-presets/catalog-changed")) { Task { await context.loadPermissions(model) } }
-        .onChange(of: app.revision("settings/document-updated")) { Task { await context.loadSettings(model) } }
+        // Once read, the `/` catalog follows its events; before that it waits to be wanted.
+        .onChange(of: app.commandsRevision) { if context.commandsLoaded { Task { await context.loadCommands(model, app: app) } } }
+        .onChange(of: app.revision("permission-presets/catalog-changed")) { Task { await context.loadPermissions(app: app) } }
+        .onChange(of: app.settingsRevision) { Task { await context.loadSettings(app: app) } }
     }
 
     /// The `/` or `@` token being typed. It needs the keyboard: hiding it folds the panel.
@@ -410,13 +318,10 @@ struct ComposerView: View {
             // Held, the bar *is* the recording bar: one 54 pt capsule with the waveform in it.
             // The attachments step aside with the text, so the fill stays that capsule instead of
             // growing into a tall black box with a thumbnail stranded in its corner.
-            if composer.editingQueue != nil {
-                queueEditBanner
-            } else if voice.phase == .idle {
+            if voice.phase == .idle {
                 AttachmentRail(composer: composer)
                     .padding(.horizontal, 13)
                     .padding(.top, composer.attachments.isEmpty ? 0 : 6)
-                // A queued message being edited is text only: the draft's quotes wait with the draft.
                 QuoteRail(quotes: composer.quotes) { composer.removeQuote(at: $0) }
                     .padding(.horizontal, 13)
                     .padding(.top, composer.quotes.isEmpty ? 0 : 6)
@@ -438,6 +343,8 @@ struct ComposerView: View {
                 } else {
                     input
                         .padding(.vertical, 11)
+                        // Down to the bar's own edges.
+                        .focusesOnTap($focused, beyond: 5)
                 }
                 voiceToggle
                 mainButton.holdHidden(voice.phase != .idle)
@@ -457,9 +364,22 @@ struct ComposerView: View {
             .lineLimit(1...5)
             .focused($focused)
             .pastesAttachments(focused: focused, into: composer)
+            // Over the `/` or `@` panel, its first row (`CandidatePanel.ReturnChoice`); otherwise
+            // whatever the send button would do, and with nothing to send, nothing.
+            .returnKeySends(focused: focused) {
+                if let trigger = activeTrigger {
+                    switch panelReturn {
+                    case .pick(let candidate): return pick(candidate, over: trigger)
+                    case .wait: return
+                    case .send: break
+                    }
+                }
+                guard !composer.nothingToSend, !composer.executing else { return }
+                send(.preferred)
+            }
             .inkTint()
             .padding(.trailing, tall ? 30 : 0)
-            .onGeometryChange(for: Bool.self) { $0.size.height > threeLines } action: { tall = $0 }
+            .onGeometryChange(for: Bool.self) { $0.size.height > threeLines } action: { LayoutLoopGuard.tick("Composer.tall"); tall = $0 }
             .overlay(alignment: .topTrailing) {
                 if tall {
                     Button { refocus = true; showEditor = true } label: {
@@ -487,25 +407,6 @@ struct ComposerView: View {
         return context.hint(for: descriptor, hasGoal: composer.goal != nil)
     }
 
-    /// A queued message is in the input: the main button saves it back into its place.
-    private var queueEditBanner: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "pencil")
-            Text("编辑排队消息")
-            Spacer(minLength: 8)
-            Button("取消") {
-                if focused { clearFocusedTextInput() }
-                composer.cancelQueueEdit()
-            }
-            .foregroundStyle(Palette.ink)
-            .hitTarget()
-        }
-        .font(.footnote)
-        .foregroundStyle(Palette.secondary)
-        .padding(.leading, 13)
-        .padding(.trailing, 6)
-    }
-
     // MARK: Controls
 
     private var plusButton: some View {
@@ -520,8 +421,8 @@ struct ComposerView: View {
         .accessibilityLabel("添加附件、调用指令、切换模式")
         // A bottom sheet on a phone; with room to spare, a popover at the button.
         .popover(isPresented: trayShown(sizeClass == .regular), arrowEdge: .bottom) {
-            // A list has no height of its own to give a popover.
-            tray.frame(width: 380, height: 520)
+            // A list has no height of its own to give a popover: the tray says how tall (`ComposerTray.popover`).
+            tray(popover: true).frame(width: 380)
         }
     }
 
@@ -530,14 +431,15 @@ struct ComposerView: View {
         Binding(get: { here && showTray }, set: { if !$0 { showTray = false } })
     }
 
-    private var tray: some View {
+    private func tray(popover: Bool = false) -> some View {
         ComposerTray(
             model: model, context: context,
             camera: { leaveTray { showCamera = true } },
             photos: { leaveTray { showPhotos = true } },
             files: { leaveTray { showFiles = true } },
             pick: { candidate in leaveTray { pick(candidate, over: nil) } },
-            setPermission: applyPermission
+            setPermission: applyPermission,
+            popover: popover
         )
     }
 
@@ -553,18 +455,69 @@ struct ComposerView: View {
     @ViewBuilder
     private var mainButton: some View {
         let empty = composer.nothingToSend
-        let editing = composer.editingQueue != nil
         HStack(spacing: 0) {
-            if model.running { stopButton(prominent: (empty || voice.mode) && !editing) }
-            if !voice.mode && (!empty || editing || (!model.running && !micOffered)) { sendButton(empty: empty) }
+            if model.running { stopButton(prominent: empty || voice.mode) }
+            if !voice.mode && (!empty || (!model.running && !micOffered)) { sendButton(empty: empty) }
+            if callOffered { callButton }
         }
+    }
+
+    // MARK: Call
+
+    /// Where send would stand greyed out, with nothing typed and nothing running: a call. A
+    /// conversation or a Bot's own chat; not a group, whose members answer on their own, nor a
+    /// subagent, which answers its parent.
+    private var callOffered: Bool {
+        guard !voice.mode, micOffered, !model.running, composer.nothingToSend, model.subagentAddress == nil else { return false }
+        if case .room = botComposer { return false }
+        return true
+    }
+
+    private var callButton: some View {
+        Button(action: startCall) {
+            Image(systemName: "waveform")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Palette.onInk)
+                .frame(width: 38, height: 38)
+                .background(Palette.ink, in: Circle())
+                .hitTarget()
+        }
+        .accessibilityLabel("语音通话")
+        .transition(.scale(scale: 0.6).combined(with: .opacity))
+    }
+
+    /// A call needs the Volcengine key (its settings come up first without one) and the microphone.
+    private func startCall() {
+        guard VolcSpeech.shared.configured else {
+            Haptics.select()
+            focused = false
+            callSetup = true
+            return
+        }
+        switch MicrophoneAccess.state {
+        case .granted: break
+        case .denied:
+            callMicrophoneOff = true
+            return
+        case .undecided:
+            Task { if await MicrophoneAccess.request() { startCall() } }
+            return
+        }
+        focused = false
+        var botId: String?
+        var title = app.title(of: model.sessionId)
+        if case .bot(let id) = botComposer, let bot = app.botTeam.bot(id) {
+            botId = id
+            title = bot.name
+        }
+        CallCenter.shared.start(sessionId: model.sessionId, botId: botId, title: title, app: app)
     }
 
     // MARK: Voice
 
-    /// Nothing typed and no queued message open: the microphone is offered.
+    /// Nothing typed: the microphone is offered.
     private var micOffered: Bool {
-        composer.editingQueue == nil && composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// The bar's fill while held: the waveform's ink, red once letting go would cancel.
@@ -624,6 +577,11 @@ struct ComposerView: View {
     }
 
     private func beginHold() {
+        // The call has the microphone.
+        if CallCenter.shared.active {
+            app.showToast(String(localized: "通话中不能按住说话"))
+            return
+        }
         // The first press asks for the microphone; the system's prompt ends that press.
         switch MicrophoneAccess.state {
         case .granted: break
@@ -670,9 +628,8 @@ struct ComposerView: View {
     }
 
     private func sendButton(empty: Bool) -> some View {
-        let editing = composer.editingQueue != nil
-        let working = composer.executing || composer.savingQueueEdit
-        let ready = !empty && !working && (editing || !composer.uploadsPending)
+        let working = composer.executing
+        let ready = !empty && !working && !composer.uploadsPending
         return Button { send(.preferred) } label: {
             Group {
                 if working { ProgressView().controlSize(.small).tint(Palette.onInk) }
@@ -685,12 +642,16 @@ struct ComposerView: View {
         }
         // Pending uploads still answer a tap, with the reason (C-87).
         .disabled(empty || working)
-        // Not plain Return: on a hardware keyboard that also ends a pinyin composition.
+        // Plain Return is the input's own (`returnKeySends`): it can tell a pinyin composition apart.
         .keyboardShortcut(.return, modifiers: .command)
         .contextMenu {
-            if model.running && !editing {
-                Button { send(.queue) } label: { Label("排队发送", systemImage: "clock") }
-                Button { send(.steer) } label: { Label("插话发送", systemImage: "bolt") }
+            // The other way, a long press away.
+            if model.running {
+                if context.busyEnter == "steer" {
+                    Button { send(.queue) } label: { Label("排队发送", systemImage: "clock") }
+                } else {
+                    Button { send(.steer) } label: { Label("插话发送", systemImage: "arrow.up") }
+                }
             }
         }
         .accessibilityLabel(sendLabel)
@@ -702,31 +663,36 @@ struct ComposerView: View {
         model.running && !composer.text.trimmingCharacters(in: .whitespaces).hasPrefix("/")
     }
 
-    private var sendLabel: LocalizedStringKey {
-        if composer.editingQueue != nil { return "保存排队消息" }
-        guard goesToBusyAgent else { return "发送消息" }
-        return context.busyEnter == "steer" ? "插话发送" : "排队发送"
-    }
+    /// Steering is just talking to the agent while it works: the plain send. Only a send that
+    /// will wait for the turn to end (the person chose 「排队」) looks different.
+    private var queues: Bool { goesToBusyAgent && context.busyEnter != "steer" }
 
-    private var sendIcon: String {
-        if composer.editingQueue != nil { return "checkmark" }
-        guard goesToBusyAgent else { return "arrow.up" }
-        return context.busyEnter == "steer" ? "bolt.fill" : "clock"
-    }
+    private var sendLabel: LocalizedStringKey { queues ? "排队发送" : "发送消息" }
+
+    private var sendIcon: String { queues ? "clock" : "arrow.up" }
 
     // MARK: Sending
 
-    private func send(_ gesture: ComposerModel.Gesture) {
-        if composer.editingQueue != nil {
-            Haptics.tap()
-            composer.saveQueueEdit { if focused { clearFocusedTextInput() } }
-            return
-        }
+    /// The `/` catalog is read when the composer is first used (focus, the tray), not with the page.
+    private func warmCommands() {
+        guard !context.commandsLoaded else { return }
+        Task { await context.loadCommands(model, app: app) }
+    }
+
+    private func send(_ gesture: ComposerModel.Gesture, commandsRead: Bool = false) {
         let trimmed = composer.text.trimmingCharacters(in: .whitespacesAndNewlines)
         // The client's own commands, typed bare.
         if composer.attachments.isEmpty, trimmed == "/model" || trimmed == "/file" {
             composer.text = ""
             if trimmed == "/model" { showModels = true } else { showFiles = true }
+            return
+        }
+        // A `/` line sent before the catalog came: it is read first, so the command runs as one.
+        if trimmed.hasPrefix("/"), !context.commandsLoaded, !commandsRead {
+            Task {
+                await context.loadCommands(model, app: app)
+                send(gesture, commandsRead: true)
+            }
             return
         }
         // Bare `/permission` picks from the list, as the web's popup does (with an argument it executes).
@@ -933,14 +899,11 @@ private struct DraftEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let editingQueue = composer.editingQueue != nil
         NavigationStack {
             VStack(alignment: .leading, spacing: 8) {
-                if !editingQueue {
-                    QuoteRail(quotes: composer.quotes) { composer.removeQuote(at: $0) }
-                        .padding(.horizontal, 17)
-                        .padding(.top, composer.quotes.isEmpty ? 0 : 8)
-                }
+                QuoteRail(quotes: composer.quotes) { composer.removeQuote(at: $0) }
+                    .padding(.horizontal, 17)
+                    .padding(.top, composer.quotes.isEmpty ? 0 : 8)
                 TextEditor(text: $composer.text)
                     .font(.body)
                     .inkTint()
@@ -950,12 +913,12 @@ private struct DraftEditor: View {
                     .scrollContentBackground(.hidden)
             }
                 .background(Palette.background)
-                .navigationTitle(editingQueue ? "编辑排队消息" : "编辑消息")
+                .navigationTitle("编辑消息")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("收起") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button(editingQueue ? "保存" : "发送", action: send).disabled(composer.nothingToSend)
+                        Button("发送", action: send).disabled(composer.nothingToSend)
                     }
                 }
                 .onAppear { focused = true }
@@ -989,7 +952,7 @@ struct FittedSheet: ViewModifier {
 
     func body(content: Content) -> some View {
         ScrollView {
-            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { LayoutLoopGuard.tick("FittedSheet.height"); height = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
         .presentationDetents([.height(height)])

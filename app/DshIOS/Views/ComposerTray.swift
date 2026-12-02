@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// The ＋ tray, one for the new-conversation and the conversation layouts: three
-/// large buttons for what goes into a message, then references, commands, the
-/// model and the session's modes. Everything typing `/` or `@` reaches is here,
-/// for keyboards where those characters sit a page away.
+/// The ＋ tray, one for the new-conversation and the conversation layouts: large
+/// buttons for what goes into a message and the connectors, then the model, thinking
+/// and access mode, then references, commands and the session's other modes.
+/// Everything typing `/` or `@` reaches is here, for keyboards where those
+/// characters sit a page away.
 struct ComposerTray: View {
     let model: SessionModel
     let context: ComposerContext
@@ -12,14 +13,46 @@ struct ComposerTray: View {
     let files: () -> Void
     let pick: (Candidate) -> Void
     let setPermission: (String) -> Void
+    /// In a popover (a wide window), which takes its height from the tray: the first page's rows,
+    /// or room for a page the tray leads to.
+    var popover = false
     /// A Bot's chat or a group chat: the model and modes are not this session's to set.
     @Environment(\.botComposer) private var bot
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingPermission: String?
     @State private var confirmingTeamOff = false
+    @State private var showingConnectors = false
+    /// How tall the first page's rows are (`FittedTrayHeight`), from iOS 18.
+    @State private var contentHeight: CGFloat?
+    /// At full height: dragged there, or a page of the tray pushed.
+    @State private var expanded = false
 
     private var composer: ComposerModel { model.composer }
+
+    /// The tray is a few rows, not a half screen: the sheet is as tall as they are, rather than
+    /// ending in an empty half.
+    private var fitted: PresentationDetent? {
+        guard let contentHeight else { return nil }
+        return .height(contentHeight)
+    }
+
+    private var popoverHeight: CGFloat? {
+        guard popover else { return nil }
+        guard let contentHeight else { return 520 }
+        // A page the tray leads to never makes the popover shorter than the first page was.
+        return expanded ? max(520, contentHeight) : contentHeight
+    }
+
+    private var detent: Binding<PresentationDetent> {
+        Binding(get: { expanded ? .large : fitted ?? .medium }, set: { expanded = $0 == .large })
+    }
+
+    /// The pages the tray leads to are lists of their own: a sheet sized to the first page's
+    /// rows opens to full height for them.
+    private func expandsFitted(_ page: some View) -> some View {
+        page.onAppear { if fitted != nil { expanded = true } }
+    }
 
     var body: some View {
         NavigationStack {
@@ -30,19 +63,25 @@ struct ComposerTray: View {
                             .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
                         TrayTile(title: "照片", systemImage: "photo.on.rectangle", action: photos)
                         TrayTile(title: "文件", systemImage: "folder", action: files)
+                        // Ordinary conversations and Bots both reach the connected services.
+                        // A button, not a link: a link would take the whole row's taps.
+                        TrayTile(title: "连接器", systemImage: "point.3.connected.trianglepath.dotted") { showingConnectors = true }
                     }
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                 }
+                // A Bot's model, thinking level and permission are its own, set on its page;
+                // a group's members each answer on theirs.
+                if bot == nil { modelSettings }
                 Section {
                     NavigationLink {
-                        CandidateList(model: model, context: context, trigger: "@", pick: pick)
+                        expandsFitted(CandidateList(model: model, context: context, trigger: "@", pick: pick))
                     } label: {
                         Label(bot == nil ? "引用文件或对话" : "提到 Bot、文件或对话", systemImage: "at")
                     }
                     if bot == nil {
                         NavigationLink {
-                            CandidateList(model: model, context: context, trigger: "/", leading: composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, pick: pick)
+                            expandsFitted(CandidateList(model: model, context: context, trigger: "/", leading: composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, pick: pick))
                         } label: {
                             Label("指令", systemImage: "command")
                         }
@@ -67,26 +106,16 @@ struct ComposerTray: View {
                         }
                         .foregroundStyle(Palette.ink)
                     }
-                    // A Bot's model, thinking level and permission are its own, set on its page;
-                    // a group's members each answer on theirs.
-                    if bot == nil {
-                        NavigationLink {
-                            ModelSearchList(model: model, context: context)
-                        } label: {
-                            LabeledContent {
-                                Text(context.modelName(model)).lineLimit(1)
-                            } label: {
-                                Label("模型", systemImage: "cpu")
-                            }
-                        }
-                    }
                 }
                 .groupedRow()
                 if bot == nil { sessionModes }
             }
             .groupedList()
+            .modifier(FittedTrayHeight(height: $contentHeight))
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(isPresented: $showingConnectors) { expandsFitted(BotConnectorsPage().settingsStyle()) }
         }
+        .frame(height: popoverHeight)
         .inkTint()
         .permissionConfirmation($confirmingPermission, confirm: setPermission)
         .alert("确认停用智能体团队协作？", isPresented: $confirmingTeamOff) {
@@ -95,19 +124,22 @@ struct ComposerTray: View {
         } message: {
             Text("停用后，共享任务工具和团队协调指令不再提供给智能体。这可能影响缓存复用、增加后续的 token 用量，并影响当前任务的协作效果。")
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([fitted ?? .medium, .large], selection: detent)
         .presentationDragIndicator(.visible)
         .sheetNotices()
     }
 
-    /// An ordinary conversation: this session's modes.
-    private var sessionModes: some View {
+    /// An ordinary conversation: the model it answers with, whether it thinks, and what it may touch.
+    private var modelSettings: some View {
         Section {
-            if context.hasPlanMode || composer.planActive {
-                Toggle(isOn: Binding(get: { composer.planActive }, set: { on in Haptics.select(); composer.setPlan(on) })) {
-                    Label("计划模式", systemImage: "list.bullet.clipboard")
+            NavigationLink {
+                expandsFitted(ModelSearchList(model: model, context: context))
+            } label: {
+                LabeledContent {
+                    Text(context.modelName(model)).lineLimit(1)
+                } label: {
+                    Label("模型", systemImage: "cpu")
                 }
-                .disabled(composer.planSwitching)
             }
             if let thinking = context.thinking(model) {
                 Toggle(isOn: Binding(get: { thinking.isOn }, set: { on in
@@ -116,6 +148,29 @@ struct ComposerTray: View {
                 })) {
                     Label("思考", systemImage: "lightbulb")
                 }
+            }
+            if !context.permissionOptions.isEmpty, model.permission != nil {
+                Picker(selection: Binding(get: { model.permission ?? "" }, set: { choosePermission($0) })) {
+                    ForEach(context.permissionOptions, id: \.value) { option in
+                        Label(ComposerView.permissionTitle(option), systemImage: ComposerView.permissionIcon(option.value)).tag(option.value)
+                    }
+                } label: {
+                    Label("访问模式", systemImage: ComposerView.permissionIcon(model.permission ?? ""))
+                }
+                .pickerStyle(.menu)
+            }
+        }
+        .groupedRow()
+    }
+
+    /// An ordinary conversation: this session's other modes.
+    private var sessionModes: some View {
+        Section {
+            if context.hasPlanMode || composer.planActive {
+                Toggle(isOn: Binding(get: { composer.planActive }, set: { on in Haptics.select(); composer.setPlan(on) })) {
+                    Label("计划模式", systemImage: "list.bullet.clipboard")
+                }
+                .disabled(composer.planSwitching)
             }
             // A child is a member of its root's team, not a team of its own.
             if let team = composer.teamEnabled, model.subagentAddress == nil {
@@ -132,16 +187,6 @@ struct ComposerTray: View {
                     }
                 }
                 .disabled(composer.teamSwitching || composer.projection("modelSelection").isNull)
-            }
-            if !context.permissionOptions.isEmpty, model.permission != nil {
-                Picker(selection: Binding(get: { model.permission ?? "" }, set: { choosePermission($0) })) {
-                    ForEach(context.permissionOptions, id: \.value) { option in
-                        Label(ComposerView.permissionTitle(option), systemImage: ComposerView.permissionIcon(option.value)).tag(option.value)
-                    }
-                } label: {
-                    Label("访问模式", systemImage: ComposerView.permissionIcon(model.permission ?? ""))
-                }
-                .pickerStyle(.menu)
             }
         }
         .groupedRow()
@@ -167,6 +212,25 @@ struct ComposerTray: View {
     }
 }
 
+/// The height the tray's first page needs to show all its rows, insets included: from iOS 18,
+/// which reports a list's scroll geometry. Before it, the tray keeps the half-screen sheet.
+private struct FittedTrayHeight: ViewModifier {
+    @Binding var height: CGFloat?
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollGeometryChange(for: CGFloat.self) { geometry in
+                (geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom).rounded(.up)
+            } action: { _, new in
+                LayoutLoopGuard.tick("ComposerTray.height")
+                if new > 0 { height = new }
+            }
+        } else {
+            content
+        }
+    }
+}
+
 /// A large button in the tray's first row.
 private struct TrayTile: View {
     let title: LocalizedStringKey
@@ -178,7 +242,8 @@ private struct TrayTile: View {
         Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: systemImage).font(.system(size: 22))
-                Text(title).font(.footnote)
+                // Four to a row: a longer word in another language shrinks a little rather than wraps.
+                Text(title).font(.footnote).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(enabled ? Palette.ink : Palette.faint)
             .frame(maxWidth: .infinity, minHeight: 76)

@@ -40,7 +40,7 @@ final class ScheduleCatalog {
 ///
 /// `sessionId` narrows the list to one session (the session header's entry);
 /// `openSession` opens a session and leaves this page. Without it the page
-/// dismisses itself and opens `dsh://session/<id>`, which `RootView` hands to `MainView`.
+/// dismisses itself and opens `fishpocket://session/<id>`, which `RootView` hands to `MainView`.
 struct SchedulesView: View {
     var sessionId: String? = nil
     var openSession: ((String) -> Void)? = nil
@@ -755,10 +755,12 @@ private struct SavedPrompt: View {
 // MARK: Web fallback
 
 /// The engine's own web UI, for plugin interfaces that only exist in the browser. Its icon on the
-/// home screen (更多 → 添加到主屏幕) opens the app straight on it (`dsh://web`).
+/// home screen (更多 → 添加到主屏幕) opens the app straight on it (`fishpocket://web`).
 struct WebFallbackView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var addingToHome = false
 
     var body: some View {
         NavigationStack {
@@ -768,17 +770,26 @@ struct WebFallbackView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        Menu {
-                            Button("添加到主屏幕", systemImage: "plus.square.on.square") { HomeScreenShortcut.addWeb() }
-                        } label: {
-                            Image(systemName: "ellipsis")
+                        Group {
+                            Menu {
+                                Button("添加到主屏幕", systemImage: "plus.square.on.square") { addingToHome = true }
+                            } label: {
+                                Image(systemName: "ellipsis")
+                            }
+                            .accessibilityLabel("更多")
+                            Button { dismiss() } label: { Image(systemName: "xmark") }
+                                .accessibilityLabel("关闭")
                         }
-                        .accessibilityLabel("更多")
-                        Button { dismiss() } label: { Image(systemName: "xmark") }
-                            .accessibilityLabel("关闭")
+                        // iPhone Duo keeps the bar buttons in the column at its trailing edge, folded and
+                        // open. At a fold SwiftUI puts a new view on each bar item it already had, and with
+                        // the title off the bar that column often goes on holding the old one: the capsule
+                        // is left empty, nothing in it takes a tap, and the page has no other way out. Made
+                        // anew at each fold, the buttons are new items to the column, and it takes those.
+                        .id(ThisDevice.isDuo ? sizeClass : nil)
                     }
                 }
         }
+        .sheet(isPresented: $addingToHome) { AddToHomeScreenSheet(target: .web) }
     }
 }
 
@@ -812,14 +823,73 @@ struct EngineWebView: UIViewRepresentable {
         forMainFrameOnly: true
     )
 
+    /// The page's first frames are white until its own theme stylesheet has painted the canvas.
+    /// Keep the canvas transparent only for that window, then take the override away: the page
+    /// keeps its own theme colour, which can differ from the app's. That stylesheet comes with
+    /// DSH's theme plugin, after the page itself has loaded: until it defines
+    /// `--dsw-alias-bg-base`, the page's body falls back to white even in dark mode (the loading
+    /// screen over it is dark). The web view turns opaque at the same moment (`Coordinator`).
+    private static let clearPageCanvas = WKUserScript(
+        source: """
+        (function () {
+            function clear() {
+                if (!document.documentElement) { setTimeout(clear, 1); return; }
+                var style = document.createElement('style');
+                style.id = 'dsh-clear-page-canvas';
+                style.textContent = 'html, body { background: transparent !important }';
+                document.documentElement.appendChild(style);
+                var removed = false;
+                function restore() {
+                    if (removed) { return; }
+                    removed = true;
+                    var node = document.getElementById('dsh-clear-page-canvas');
+                    if (node) { node.remove(); }
+                    window.webkit.messageHandlers.\(pagePainted).postMessage(null);
+                }
+                (function waitForTheme() {
+                    if (removed) { return; }
+                    var body = document.body;
+                    if (body && getComputedStyle(body).getPropertyValue('--dsw-alias-bg-base').trim()) { restore(); }
+                    else { setTimeout(waitForTheme, 50); }
+                })();
+                // A page whose theme never arrives still must not keep the app's colour.
+                setTimeout(restore, 5000);
+            }
+            clear();
+        })();
+        """,
+        injectionTime: .atDocumentStart,
+        forMainFrameOnly: true
+    )
+
+    /// The message `clearPageCanvas` posts once the page paints its own background.
+    private static let pagePainted = "dshPagePainted"
+
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addUserScript(Self.keepShellSurface)
+        configuration.userContentController.addUserScript(Self.clearPageCanvas)
+        configuration.userContentController.add(context.coordinator, name: Self.pagePainted)
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.isInspectable = true
+        // The page paints its own surface. Before it does, the web view must not lay a white sheet
+        // over the app: it stays clear, and what shows through is the app's own background. Once
+        // the page paints its own background it is opaque again: only an opaque web view has WebKit
+        // paint the safe area around the page in the page's background (see `FloatingBar`), and the
+        // scroll view's colour and `underPageBackgroundColor` are left to WebKit for the same reason.
+        view.isOpaque = false
+        view.backgroundColor = .clear
         view.load(URLRequest(url: url))
         return view
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator: NSObject, WKScriptMessageHandler {
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            message.webView?.isOpaque = true
+        }
+    }
 }

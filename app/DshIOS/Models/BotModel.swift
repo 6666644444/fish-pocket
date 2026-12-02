@@ -12,6 +12,15 @@ struct BotInfo: Identifiable, Hashable {
     var sessionId: String { json["sessionId"].string ?? "" }
     /// Earlier parts of its own chat.
     var parts: [String] { json["parts"].array.compactMap(\.string) }
+    /// Every Session of its own chat: the current part, the earlier ones, and the parts opened
+    /// while it was busy (`openParts`, each with its own earlier parts), which ds-bot counts as
+    /// its own chat too.
+    var chatSessions: [String] {
+        let open = json["openParts"].array.flatMap { part in
+            [part["sessionId"].string].compactMap { $0 } + part["parts"].array.compactMap(\.string)
+        }
+        return ([sessionId] + parts + open).filter { !$0.isEmpty }
+    }
     var colorKey: String? { json["color"].string }
     /// Holds its greeting until the user picks a model (web: the model picker).
     var waiting: Bool { json["waiting"].bool ?? false }
@@ -37,6 +46,30 @@ struct BotInfo: Identifiable, Hashable {
 }
 
 /// One group chat.
+/// A row of the Bot page's list: a Bot's chat or a group, listed together.
+enum BotListEntry: Identifiable {
+    case bot(BotInfo), room(RoomInfo)
+
+    var id: String {
+        switch self {
+        case .bot(let bot): "bot:\(bot.id)"
+        case .room(let room): "room:\(room.id)"
+        }
+    }
+    var pinned: Bool {
+        switch self {
+        case .bot(let bot): bot.pinned
+        case .room(let room): room.pinned
+        }
+    }
+    var sessionId: String {
+        switch self {
+        case .bot(let bot): bot.sessionId
+        case .room(let room): room.sessionId
+        }
+    }
+}
+
 struct RoomInfo: Identifiable, Hashable {
     let json: JSON
     var id: String { json["id"].string ?? "" }
@@ -98,6 +131,8 @@ final class BotModel {
     private static let liveKeys = ["connectors", "capabilityStatuses", "learning", "learningSettled", "memoryReviews", "imStatus", "imVia"]
     /// The route answered: the plugin is loaded in this engine.
     private(set) var reachable = false
+    /// The team has been read: which Sessions are the Bots' is known.
+    var teamLoaded: Bool { reachable && !team.isNull }
     /// Replies being written, by Session: the text so far.
     private(set) var writing: [String: String] = [:]
     /// Bumped whenever the feed (re)connects: what it missed is read again.
@@ -113,6 +148,13 @@ final class BotModel {
     /// `{rows, open, active, speaking}`. `open` is the newest round, whose rows grow as the group
     /// goes on; `active` says its members are at work, `speaking` who is answering.
     private(set) var relayRows: [String: JSON] = [:]
+    /// The Fish Pocket service's refusals found in each group's member Sessions, by the group's id:
+    /// when each came and what it said. A member's line in the group's book is one of them when it
+    /// says the same at about the same time (the book keeps no more of the answer than its text).
+    private(set) var moderationMarks: [String: [ModerationMark]] = [:]
+    /// Group rounds with a refused line, by the round's relay call id: their message from the user
+    /// is hidden (`TimelineList`).
+    private(set) var moderatedRelays: Set<String> = []
     /// Open the scheduled tasks of the Bot or group whose chat asked (its ＋ tray).
     var scheduleRequest: BotComposer?
     /// Open a side question on the Bot whose chat asked (its ＋ tray).
@@ -169,6 +211,19 @@ final class BotModel {
     var mainBotId: String? { team["mainBotId"].string }
     var mainBot: BotInfo? { bots.first { $0.id == mainBotId } ?? bots.first }
     func bot(_ id: String) -> BotInfo? { bots.first { $0.id == id } }
+    /// The Bot whose own chat `sessionId` is, any part of it (`chatSessions`).
+    func botOwning(_ sessionId: String) -> BotInfo? {
+        guard !sessionId.isEmpty else { return nil }
+        return bots.first { $0.chatSessions.contains(sessionId) }
+    }
+    /// The chat a Session of the team is shown in: its Bot's, or its group's (a member's Session
+    /// there included). Nil for a Session the team does not run.
+    func route(ofSession sessionId: String) -> BotRoute? {
+        guard !sessionId.isEmpty else { return nil }
+        if let bot = botOwning(sessionId) { return .bot(bot.id) }
+        if let room = rooms.first(where: { $0.sessionId == sessionId || $0.sessions.contains(sessionId) }) { return .room(room.id) }
+        return nil
+    }
     /// The Bots that take the user's work first; the first is `mainBotId`.
     var mainBotIds: [String] { team["mainBotIds"].array.compactMap(\.string) }
     func isMain(_ bot: BotInfo) -> Bool { mainBotIds.contains(bot.id) }
@@ -177,16 +232,21 @@ final class BotModel {
         if a.pinned != b.pinned { return a.pinned }
         return (app.sessions[a.sessionId]?.updatedAt ?? .distantPast) > (app.sessions[b.sessionId]?.updatedAt ?? .distantPast)
     }
-    /// The Bot list's order: pinned first, then the main Bots in their order, then the most recently active.
-    func listOrder(_ a: BotInfo, _ b: BotInfo) -> Bool {
+    /// The Bot list's order: pinned first, then the most recently active.
+    func listOrder(_ a: BotInfo, _ b: BotInfo) -> Bool { listOrder(.bot(a), .bot(b)) }
+    /// The Bot page's one list, Bots and groups together in the same order: pinned first, then
+    /// the most recently active, whichever kind it is. A main Bot has no place of its own.
+    func listOrder(_ a: BotListEntry, _ b: BotListEntry) -> Bool {
         if a.pinned != b.pinned { return a.pinned }
-        let main = mainBotIds
-        let ia = main.firstIndex(of: a.id) ?? .max, ib = main.firstIndex(of: b.id) ?? .max
-        if ia != ib { return ia < ib }
         return (app.sessions[a.sessionId]?.updatedAt ?? .distantPast) > (app.sessions[b.sessionId]?.updatedAt ?? .distantPast)
     }
-    /// The models this DSH serves: `{ref, name, providerName, needsKey?}`.
-    var models: [JSON] { team["models"].array }
+    /// The models this DSH serves: `{ref, name, providerName, needsKey?}`, the Fish Pocket ones
+    /// first (as in a conversation's picker); the others keep the team's order.
+    var models: [JSON] {
+        let all = team["models"].array
+        let prefix = FishPocketAPI.provider + "/"
+        return all.filter { $0["ref"].string?.hasPrefix(prefix) == true } + all.filter { $0["ref"].string?.hasPrefix(prefix) != true }
+    }
     func modelName(_ ref: String?) -> String? {
         guard let ref else { return nil }
         return models.first { $0["ref"].string == ref }?["name"].string ?? ref
@@ -246,7 +306,7 @@ final class BotModel {
     var teamSessionIds: Set<String> {
         guard reachable else { return [] }
         var ids = Set<String>()
-        for bot in bots { ids.insert(bot.sessionId); ids.formUnion(bot.parts) }
+        for bot in bots { ids.formUnion(bot.chatSessions) }
         for room in rooms { ids.insert(room.sessionId); ids.formUnion(room.sessions) }
         ids.remove("")
         return ids
@@ -324,6 +384,12 @@ final class BotModel {
     func usesAppMark(_ bot: BotInfo) -> Bool {
         let shape = bot.json["avatar"]["shape"].string
         return bot.id == mainBotId && (shape == nil || shape == "whale") && bot.json["avatar"]["image"].isNull
+    }
+
+    /// The Bot shows a picture (a photo the user gave it, or the app's own 大肥鱼), not one of the
+    /// drawn characters.
+    func showsPicture(_ bot: BotInfo) -> Bool {
+        usesAppMark(bot) || bot.avatarImage.flatMap(BotPicture.image) != nil
     }
 
     /// The card a Bot is waiting on, in its own chat: `{id, question, detail?, options:[{label, description?}], multiSelect}`.
@@ -412,7 +478,14 @@ final class BotModel {
             await app.arrivalLanded()
             // Each write tells every view that reads it, so only a change is written.
             if !reachable { reachable = true }
-            if value["unchanged"].bool != true, team != value { team = value }
+            if value["unchanged"].bool != true, team != value {
+                let gone = value["bots"].isNull ? [] : Set(bots.map(\.id)).subtracting(value["bots"].array.compactMap { $0["id"].string })
+                team = value
+                // A deleted Bot's browser goes with it, however it was deleted.
+                for id in gone where !id.isEmpty { BrowserModel.forget(BrowserOwnership.key(bot: id)) }
+                // Which sessions are Bot chats and which belong to groups decides where voice messages go.
+                VoiceMessageSync.shared.sync()
+            }
             if !value["activity"].isNull, activity != value["activity"].object { activity = value["activity"].object }
             if !value["work"].isNull, work != value["work"] { work = value["work"]; announceApprovals() }
             for key in Self.liveKeys where !value[key].isNull && live[key] != value[key] { live[key] = value[key] }
@@ -540,6 +613,52 @@ final class BotModel {
     }
 
     func round(_ callId: String) -> JSON? { rounds.first { $0["callId"].string == callId } }
+
+    struct ModerationMark: Hashable {
+        let time: Double
+        let text: String
+    }
+
+    /// Read the refusals in a group's member Sessions (`FishPocketModeration`): their latest
+    /// snapshot each, the way a conversation opens.
+    func loadModerationMarks(roomId: String) async {
+        guard let room = rooms.first(where: { $0.id == roomId || $0.sessionId == roomId }) else { return }
+        var marks: [ModerationMark] = []
+        for sessionId in room.sessions where sessionId != room.sessionId {
+            for event in await snapshotEvents(sessionId) where event["type"].string == "assistant/message" {
+                let message = event["data"]["message"]
+                guard FishPocketModeration.refused(message) else { continue }
+                let text = message["content"].array.filter { $0["type"].string == "text" }.compactMap { $0["text"].string }.joined()
+                marks.append(ModerationMark(time: event["time"].double ?? 0, text: text))
+            }
+        }
+        if moderationMarks[room.id] != marks { moderationMarks[room.id] = marks }
+    }
+
+    private func snapshotEvents(_ sessionId: String) async -> [JSON] {
+        let stream = app.mux.open("session/follow", ["request": [
+            "address": ["kind": "session", "sessionId": .string(sessionId)],
+            "maxMessages": 200,
+            "turnWindow": ["minMessages": 20, "minTurns": 2],
+        ]])
+        do {
+            for try await frame in stream where frame["type"].string == "snapshot" {
+                return frame["records"].array.map { $0["event"] }
+            }
+        } catch {}
+        return []
+    }
+
+    /// Whether a member's line in a group round is the Fish Pocket service's refusal.
+    func refusedLine(_ reply: JSON, roomId: String) -> Bool {
+        guard let text = reply["text"].string, let time = reply["time"].double,
+              let room = rooms.first(where: { $0.id == roomId || $0.sessionId == roomId }) else { return false }
+        return moderationMarks[room.id]?.contains { $0.text == text && abs($0.time - time) < 60_000 } ?? false
+    }
+
+    func markModerated(relay callId: String) {
+        if !moderatedRelays.contains(callId) { moderatedRelays.insert(callId) }
+    }
 
     /// Read a ranged round's rows from the group's book. `roomId` may be the group's Session.
     func loadRows(of relay: RoomRelay, roomId: String) async {

@@ -12,8 +12,12 @@ struct MarkdownView: View {
     /// Off in the timeline: there a long press is the reply's menu, which has 「选择文本」.
     var selectable = true
     @Environment(\.fileMentions) private var fileMentions
+    /// A remote session: code spans naming a file on the computer open it, as in its own clients.
+    @Environment(\.fileLinkScope) private var linkScope
     /// Formulas are drawn at the text's size, so they are redrawn when it changes.
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// A formula with colours of its own is drawn for each.
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -91,8 +95,9 @@ struct MarkdownView: View {
     private func inline(_ text: String, _ style: UIFont.TextStyle = .body) -> some View {
         var string = cached ? MarkdownCache.inline(text) : MarkdownCache.render(text)
         if linksFiles && !fileMentions.isEmpty { string = Self.linkMentions(string, fileMentions) }
+        if linkScope?.isRemote == true { string = Self.linkRemotePaths(string) }
         // Links are blue, as in every chat app; the app's own tint is the text's ink.
-        return MathText.text(string, size: UIFont.preferredFont(forTextStyle: style).pointSize, linkMarks: true)
+        return MathText.text(string, size: UIFont.preferredFont(forTextStyle: style).pointSize, dark: colorScheme == .dark, linkMarks: true)
             .tint(Palette.link)
     }
 
@@ -105,6 +110,20 @@ struct MarkdownView: View {
                 string[run.range].link = LinkTarget.fileURL(path)
                 string[run.range].backgroundColor = nil
             }
+        }
+        return string
+    }
+}
+
+extension MarkdownView {
+    /// Code spans that name a file on a remote session's computer (`` `out/报告.docx` ``) link to it.
+    static func linkRemotePaths(_ source: AttributedString) -> AttributedString {
+        var string = source
+        for run in source.runs where run.inlinePresentationIntent?.contains(.code) == true && run.link == nil {
+            let value = String(source[run.range].characters)
+            guard let reference = RemoteFileLinks.reference(code: value), let url = RemoteFileLinks.url(reference) else { continue }
+            string[run.range].link = url
+            string[run.range].backgroundColor = nil
         }
         return string
     }
@@ -228,6 +247,10 @@ enum MarkdownCache {
 struct FileLinkScope: Equatable {
     let sessionId: String
     let root: String?
+    /// A remote session's computer: its files are read from there, not from this phone's engine.
+    var deviceId: String? = nil
+
+    var isRemote: Bool { deviceId != nil }
 }
 
 extension EnvironmentValues {
@@ -239,6 +262,7 @@ extension EnvironmentValues {
 
 /// Where a conversation's web links open: its own browser (S-87), the page the agent drives too.
 struct BrowserLinks: Equatable {
+    /// The session the links are in; whose browser that is, `BrowserOwnership` says.
     let sessionId: String
     let origin: URL
     /// The workbench shows that browser beside the conversation, so the page opens there.
@@ -287,7 +311,7 @@ struct LinkOpening: ViewModifier {
                 case .web, .app:
                     EmptyView()
                 case .file(let path, let lines, let scope):
-                    FilePreviewSheet(sessionId: scope.sessionId, path: path, root: scope.root, lines: lines)
+                    FilePreviewSheet(scope: scope, path: path, lines: lines)
                 }
             }
     }
@@ -298,12 +322,15 @@ struct LinkOpening: ViewModifier {
             InAppSafari.open(url)
             return
         }
-        let model = BrowserModel.session(links.sessionId, origin: links.origin)
-        // A tab of its own: the page the user or the agent had open stays as it was.
-        model.openLink(url.absoluteString)
-        if !links.beside {
-            dismissKeyboard()
-            browser = model
+        guard let app = EngineConnection.shared.app else {
+            InAppSafari.open(url)
+            return
+        }
+        if !links.beside { dismissKeyboard() }
+        BrowserOwnership.open(links.sessionId, in: app) { model in
+            // A tab of its own: the page the user or the agent had open stays as it was.
+            model.openLink(url.absoluteString)
+            if !links.beside { browser = model }
         }
     }
 }
@@ -332,9 +359,19 @@ enum LinkTarget: Identifiable {
             guard let id = url.host(), !id.isEmpty else { return nil }
             self = .app(id)
         case nil, "file":
+            guard let scope else { return nil }
+            if scope.isRemote {
+                guard let reference = RemoteFileLinks.reference(url) else { return nil }
+                self = .file(path: reference.path, lines: reference.lines, scope: scope)
+                return
+            }
             let path = url.path(percentEncoded: false)
-            guard let scope, !path.isEmpty else { return nil }
+            guard !path.isEmpty else { return nil }
             self = .file(path: path, lines: Self.lines(url.fragment(percentEncoded: false)), scope: scope)
+        case let scheme? where scheme.count == 1 && scope?.isRemote == true:
+            // A Windows path on the computer (`C:\…`): the drive letter reads as a scheme.
+            guard let scope, let reference = RemoteFileLinks.reference(url) else { return nil }
+            self = .file(path: reference.path, lines: reference.lines, scope: scope)
         default:
             return nil
         }
@@ -389,14 +426,15 @@ struct CodeBlockView: View {
             .padding(.trailing, 2)
             .padding(.vertical, picture ? 10 : 0)
             let lines = code.components(separatedBy: "\n")
-            SidewaysScroll {
-                Text(expanded || lines.count <= cap ? code : lines.prefix(cap).joined(separator: "\n"))
-                    // A size down in a picture, where long lines wrap instead of scrolling.
-                    .font(.system(picture ? .footnote : .subheadline, design: .monospaced))
-                    .lineSpacing(2)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, lines.count > cap ? 4 : 12)
-            }
+            // Long lines wrap, as in the web app, rather than scrolling sideways.
+            Text(expanded || lines.count <= cap ? code : lines.prefix(cap).joined(separator: "\n"))
+                // A size down in a picture.
+                .font(.system(picture ? .footnote : .subheadline, design: .monospaced))
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.bottom, lines.count > cap ? 4 : 12)
             if lines.count > cap {
                 Button { expanded.toggle() } label: {
                     Text(expanded ? "收起" : "展开全部（\(lines.count) 行）").font(.caption).foregroundStyle(Palette.secondary).hitTarget()

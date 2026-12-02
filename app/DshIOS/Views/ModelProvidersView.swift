@@ -139,15 +139,14 @@ final class ModelProvidersModel {
 
 // MARK: - 模型 page
 
-/// 设置 → 模型 (M-01…M-13): the default model, one row per configured provider with its
-/// key state, an editor page per provider, and the add flow in a sheet of its own.
+/// 探索 → 模型设置 → 模型 (M-01…M-13): one row per configured provider with its key state,
+/// an editor page per provider, and the add flow in a sheet of its own.
 struct ModelProvidersPage: View {
     @Environment(AppModel.self) private var app
     @State private var model = ModelProvidersModel()
     @State private var deleteTarget: ProviderRow?
     @State private var deleting = false
     @State private var adding = false
-    @State private var defaultModel: String?
 
     var body: some View {
         List {
@@ -163,17 +162,11 @@ struct ModelProvidersPage: View {
             } else if !model.ready {
                 Section { HStack { Spacer(); ProgressView(); Spacer() } }.groupedRow()
             } else {
-                if app.settings.serves("agent-default-model") {
-                    Section {
-                        NavigationLink {
-                            NamespaceFormView(title: String(localized: "默认模型"), ns: "agent-default-model")
-                        } label: {
-                            LabeledContent("默认模型", value: defaultModel ?? "")
-                        }
-                    }
-                    .groupedRow()
-                }
+                // No 默认模型 row: like the web client, the default for new sessions is whatever
+                // was last picked in a session (session/selectModel saves it), never typed in.
                 Section {
+                    // First: its models are bought, not keyed, and people who bought credits look here.
+                    if app.fishPocket.available { fishPocketRow }
                     ForEach(configured) { row in providerRow(row) }
                 } footer: {
                     Text("填入提供商的 API 密钥即可使用其模型。")
@@ -192,10 +185,7 @@ struct ModelProvidersPage: View {
         .navigationTitle("模型")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $adding) { AddProviderSheet(model: model) }
-        .task(id: app.settingsRevision) {
-            await model.load(app)
-            await loadDefaultModel()
-        }
+        .task(id: app.settingsRevision) { await model.load(app) }
         .refreshable { await app.settings.reload(); await model.load(app) }
         .alert(deleteTarget.map { String(localized: "删除 \($0.targetLabel)？") } ?? "", isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }), presenting: deleteTarget) { target in
             Button("取消", role: .cancel) {}
@@ -207,14 +197,24 @@ struct ModelProvidersPage: View {
         }
     }
 
-    private func loadDefaultModel() async {
-        guard let value = try? await app.client.call("session/modelCatalog") else { return }
-        let provider = value["default"]["provider"].string, id = value["default"]["model"].string
-        let group = value["groups"].array.first { $0["id"].string == provider }
-        defaultModel = group?["models"].array.first { $0["id"].string == id }?["name"].string ?? id
-    }
-
     private var configured: [ProviderRow] { model.rows.filter(\.configured) }
+
+    /// Fish Pocket credits: signing in and buying are on its own page.
+    private var fishPocketRow: some View {
+        let account = app.fishPocket
+        return NavigationLink { FishPocketPage() } label: {
+            HStack(spacing: 8) {
+                Text("Fish Pocket 账号").foregroundStyle(Palette.ink)
+                Spacer(minLength: 8)
+                if account.signedIn {
+                    Text(account.balance.map { String(localized: "\($0) 积分") } ?? String(localized: "已登录"))
+                        .font(.footnote).foregroundStyle(Palette.running)
+                } else {
+                    Text("未登录").font(.footnote).foregroundStyle(Palette.secondary)
+                }
+            }
+        }
+    }
 
     @ViewBuilder
     private func providerRow(_ row: ProviderRow) -> some View {
@@ -1432,7 +1432,14 @@ private struct ModelRowEditor: View {
             Section("模型选项") {
                 DraftTextField(title: "上下文窗口", placeholder: contextHint, text: Binding(get: { contextText }, set: { contextText = $0; write(model.setting(["contextWindow"], parseCapacity($0))) }))
                 DraftTextField(title: "最大输出 token 数", placeholder: tokensHint, text: Binding(get: { tokensText }, set: { tokensText = $0; write(model.setting(["maxTokens"], parseCapacity($0))) }))
+            }
+            .groupedRow()
+            Section {
                 inputTypes
+            } header: {
+                Text("输入类型")
+            } footer: {
+                Text("至少保留一种，只剩一种时不能关。")
             }
             .groupedRow()
             if !reasoningLevels.isEmpty { ReasoningEditor(model: model, levels: reasoningLevels, levelsOnly: reasoningLevelsOnly, write: write) }
@@ -1463,21 +1470,20 @@ private struct ModelRowEditor: View {
         return list.isEmpty ? (inputFallback ?? ["text"]) : list
     }
 
+    /// One row per type, like every other switch in the list: stacked in one row, the system
+    /// switches of iOS 26 ran into each other.
     private var inputTypes: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("输入类型").font(.caption).foregroundStyle(Palette.secondary)
-            ForEach(["text", "image"], id: \.self) { modality in
-                let isOn = selected.contains(modality)
-                Toggle(modality == "text" ? "文本" : "图片", isOn: Binding(get: { isOn }, set: { on in
-                    let next = ["text", "image"].filter { $0 == modality ? on : selected.contains($0) }
-                    var row = model.setting([inputField], .array(next.map(JSON.string)))
-                    if inputField == "inputModalities" && !next.contains("image") {
-                        row = row.setting(["imagePixelBudget"], nil).setting(["imageMaxBytes"], nil)
-                    }
-                    write(row)
-                }))
-                .disabled(selected.count == 1 && isOn)
-            }
+        ForEach(["text", "image"], id: \.self) { modality in
+            let isOn = selected.contains(modality)
+            Toggle(modality == "text" ? "文本" : "图片", isOn: Binding(get: { isOn }, set: { on in
+                let next = ["text", "image"].filter { $0 == modality ? on : selected.contains($0) }
+                var row = model.setting([inputField], .array(next.map(JSON.string)))
+                if inputField == "inputModalities" && !next.contains("image") {
+                    row = row.setting(["imagePixelBudget"], nil).setting(["imageMaxBytes"], nil)
+                }
+                write(row)
+            }))
+            .disabled(selected.count == 1 && isOn)
         }
     }
 }

@@ -104,6 +104,10 @@ private struct ThumbRows: Layout {
 struct ReplyImage: View {
     let alt: String
     let destination: String
+    /// Fills whatever box it is given, cropped, instead of sizing itself to the picture.
+    var fills = false
+    /// Shown instead of the alt text when the file is not a readable image.
+    var fallback: AnyView?
     @Environment(\.fileLinkScope) private var scope
     @State private var image: UIImage?
     @State private var failed = false
@@ -124,36 +128,58 @@ struct ReplyImage: View {
             if let image {
                 let size = ImageGroup.singleSize(image.size)
                 Button { viewing = true } label: {
-                    Image(uiImage: image).resizable().scaledToFill()
-                        .frame(width: size.width, height: size.height)
+                    Picture(image: image)
+                        .frame(width: fills ? nil : size.width, height: fills ? nil : size.height)
+                        .frame(minWidth: fills ? 0 : nil, maxWidth: fills ? .infinity : nil, minHeight: fills ? 0 : nil, maxHeight: fills ? .infinity : nil)
                         .clipped()
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .accessibilityLabel(Text(name))
                 .accessibilityHint("查看大图")
             } else if failed {
-                Text(name).foregroundStyle(Palette.secondary)
+                if let fallback { fallback } else { Text(name).foregroundStyle(Palette.secondary) }
             } else {
                 let size = ImageGroup.singleSize(nil)
-                Palette.field.overlay(ProgressView()).frame(width: size.width, height: size.height)
+                Palette.field.overlay(ProgressView())
+                    .frame(width: fills ? nil : size.width, height: fills ? nil : size.height)
+                    .frame(minWidth: fills ? 0 : nil, maxWidth: fills ? .infinity : nil, minHeight: fills ? 0 : nil, maxHeight: fills ? .infinity : nil)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
         }
         .task(id: destination) {
             image = nil
             failed = false
+            if let scope, let deviceId = scope.deviceId {
+                await loadRemote(deviceId: deviceId, root: scope.root)
+                return
+            }
             guard let url = Self.file(destination, root: scope?.root) else { failed = true; return }
             let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0
             let key = "\(url.path)#\(modified)" as NSString
             if let hit = Self.cache.object(forKey: key) { image = hit; return }
-            guard let decoded = await Task.detached(priority: .userInitiated, operation: { ZoomableImage.decode(url) }).value else { failed = true; return }
-            Self.cache.setObject(decoded, forKey: key, cost: (decoded.cgImage?.bytesPerRow ?? 0) * (decoded.cgImage?.height ?? 0))
+            guard let decoded = await Task.detached(priority: .userInitiated, operation: { AnimatedPicture.decode(url) ?? ZoomableImage.decode(url) }).value else { failed = true; return }
+            Self.cache.setObject(decoded, forKey: key, cost: max(AnimatedPicture.cost(decoded), (decoded.cgImage?.bytesPerRow ?? 0) * (decoded.cgImage?.height ?? 0)))
             image = decoded
         }
         .fullScreenCover(isPresented: $viewing) {
             if let image { ImageViewer(image: image, name: name) }
         }
+    }
+
+    /// A remote session's picture is on its computer: read from there once, then kept like the rest.
+    private func loadRemote(deviceId: String, root: String?) async {
+        guard let reference = RemoteFileLinks.reference(destination: destination) else { failed = true; return }
+        let key = "remote:\(deviceId):\(root ?? ""):\(reference.path)" as NSString
+        if let hit = Self.cache.object(forKey: key) { image = hit; return }
+        guard let data = try? await RemoteFile.device(deviceId: deviceId, root: root, path: reference.path).data(),
+              let decoded = await Task.detached(priority: .userInitiated, operation: { AnimatedPicture.picture(data) }).value else {
+            failed = true
+            return
+        }
+        Self.cache.setObject(decoded, forKey: key, cost: max(AnimatedPicture.cost(decoded), (decoded.cgImage?.bytesPerRow ?? 0) * (decoded.cgImage?.height ?? 0)))
+        image = decoded
     }
 
     /// Where `destination` is on disk, if it is there. The model writes paths as they are
@@ -188,7 +214,7 @@ struct AttachmentThumb: View {
         Group {
             if let image {
                 Button { viewing = true } label: {
-                    Image(uiImage: image).resizable().scaledToFill()
+                    Picture(image: image)
                         .frame(width: size.width, height: size.height)
                         .clipped()
                 }
@@ -228,11 +254,16 @@ struct AttachmentThumb: View {
     }
 }
 
-/// Full-screen image: pinch or double-tap to zoom, drag to pan, share or close.
+/// Full-screen image: pinch or double-tap to zoom, drag to pan, share or close. Opened from a
+/// conversation, 标注 draws on it and puts the marked copy into that conversation's draft.
 struct ImageViewer: View {
     let image: UIImage
     var name: String?
     @Environment(\.dismiss) private var dismiss
+    /// The conversation the picture is in; nil where there is no draft to add to.
+    @Environment(\.sessionModel) private var model
+    @Environment(AppModel.self) private var app: AppModel?
+    @State private var marking = false
     @State private var scale: CGFloat = 1
     @State private var lastScale: CGFloat = 1
     @State private var offset: CGSize = .zero
@@ -241,9 +272,7 @@ struct ImageViewer: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFit()
+            Picture(image: image, contentMode: .fit)
                 .scaleEffect(scale)
                 .offset(offset)
                 .gesture(
@@ -286,7 +315,7 @@ struct ImageViewer: View {
                 }
                 .accessibilityLabel("关闭")
                 Spacer()
-                ShareLink(item: Image(uiImage: image), preview: SharePreview(name ?? String(localized: "图片"), image: Image(uiImage: image))) {
+                ShareLink(item: Image(uiImage: image.still), preview: SharePreview(name ?? String(localized: "图片"), image: Image(uiImage: image.still))) {
                     Image(systemName: "square.and.arrow.up").font(.body.weight(.semibold)).frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("分享")
@@ -294,6 +323,29 @@ struct ImageViewer: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 8)
         }
+        .overlay(alignment: .bottom) {
+            if model != nil {
+                Button { marking = true } label: {
+                    Label("标注", systemImage: "pencil.tip.crop.circle")
+                        .font(.body.weight(.semibold))
+                        .padding(.horizontal, 20)
+                        .frame(minHeight: 44)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+                .foregroundStyle(.white)
+                .environment(\.colorScheme, .dark)
+                .padding(.bottom, 12)
+            }
+        }
         .statusBarHidden()
+        .fullScreenCover(isPresented: $marking) {
+            MarkupCanvas(picture: image.still) { marked in
+                if let refusal = model?.composer.addImage(marked, name: String(localized: "标注") + ".jpg") {
+                    app?.showToast(refusal)
+                }
+                // Back to the conversation, where the marked copy now waits in the draft.
+                DispatchQueue.main.async { dismiss() }
+            }
+        }
     }
 }

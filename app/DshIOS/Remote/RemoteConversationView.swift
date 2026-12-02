@@ -64,9 +64,11 @@ struct RemoteConversationView: View {
     private func content(_ model: RemoteSessionModel) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                RemoteTimelineList(model: model)
-                    .modifier(LinkOpening())
-                Color.clear.frame(height: 1).id(Self.bottomId)
+                TimelineRows {
+                    RemoteTimelineList(model: model)
+                        .modifier(LinkOpening())
+                    Color.clear.frame(height: 1).id(Self.bottomId)
+                }
             }
             .environment(\.timelineScroll, TimelineScroll(scrollBox, top: timelineTop) { id in
                 Task { @MainActor in
@@ -107,7 +109,6 @@ struct RemoteConversationView: View {
                 .padding(.top, 6)
                 .padding(.bottom, 8)
                 .readableWidth()
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { app.composerHeight = $0 }
         }
         .navigationTitle(model.meta?.displayTitle ?? "")
         .navigationBarTitleDisplayMode(.inline)
@@ -117,7 +118,9 @@ struct RemoteConversationView: View {
             if let openDrawer {
                 ToolbarItem(placement: .topBarLeading) { DrawerButton(action: openDrawer) }
             }
-            if let meta = model.meta {
+            // Off the bar while the app is out of sight on iPhone Duo, as the conversation's
+            // (`ConversationView.barButtonsAway`).
+            if let meta = model.meta, !barButtonsAway {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
                         Haptics.tap()
@@ -129,7 +132,9 @@ struct RemoteConversationView: View {
                 }
             }
             ToolbarItem(placement: .principal) { RemoteTitleMenu(model: model) }
-            ToolbarItem(placement: .topBarTrailing) { moreMenu(model) }
+            if !barButtonsAway {
+                ToolbarItem(placement: .topBarTrailing) { moreMenu(model) }
+            }
         }
         .environment(\.conversationActions, ConversationActions(actionsBox, .init(
             openChanges: { panel = .changes },
@@ -178,6 +183,9 @@ struct RemoteConversationView: View {
         } message: {
             Text(model.error ?? "")
         }
+        // Files a reply, a tool or a plan names are on the computer: links and paths open them from
+        // there, in the timeline and in the sheets over it.
+        .environment(\.fileLinkScope, FileLinkScope(sessionId: sessionId, root: model.cwd, deviceId: model.meta?.deviceId ?? ""))
     }
 
     private func takeoverMessage(_ enable: Bool, _ model: RemoteSessionModel) -> String {
@@ -245,6 +253,9 @@ struct RemoteConversationView: View {
             Haptics.tap()
         }
     }
+
+    /// Whether the bar's buttons are off it: while the app is out of sight on iPhone Duo.
+    private var barButtonsAway: Bool { ThisDevice.isDuo && scenePhase == .background }
 
     private func moreMenu(_ model: RemoteSessionModel) -> some View {
         Menu {
@@ -536,7 +547,7 @@ private struct RemoteImageThumb: View {
         Group {
             if let image {
                 Button { viewing = true } label: {
-                    Image(uiImage: image).resizable().scaledToFill()
+                    Picture(image: image)
                 }
                 .buttonStyle(.plain)
             } else if failed {
@@ -553,10 +564,14 @@ private struct RemoteImageThumb: View {
         .task(id: "\(attachment.id)-\(model.meta?.deviceOnline ?? true)") {
             guard image == nil else { return }
             failed = false
-            if case .local(let data) = attachment.source { image = UIImage(data: data); failed = image == nil; return }
+            if case .local(let data) = attachment.source {
+                image = await Task.detached(priority: .userInitiated) { AnimatedPicture.picture(data) }.value
+                failed = image == nil
+                return
+            }
             guard let client = app.remote.client,
                   let data = try? await RemoteFileFetch.data(attachment, client: client, deviceId: model.meta?.deviceId, cwd: model.cwd, online: model.meta?.deviceOnline ?? true),
-                  let loaded = UIImage(data: data) else { failed = true; return }
+                  let loaded = await Task.detached(priority: .userInitiated, operation: { AnimatedPicture.picture(data) }).value else { failed = true; return }
             image = loaded
         }
         .fullScreenCover(isPresented: $viewing) {
@@ -565,18 +580,20 @@ private struct RemoteImageThumb: View {
     }
 }
 
-/// A document a message carries, opened in Quick Look on a tap.
+/// A document a message carries, shown in place on a tap: Markdown laid out, PDFs, Office documents.
 private struct RemoteAttachmentCard: View {
     let attachment: RemoteAttachment
     let model: RemoteSessionModel
-    @Environment(AppModel.self) private var app
+    @State private var open = false
 
     var body: some View {
-        RemoteFileButton(name: attachment.name, mediaType: attachment.mediaType) {
-            guard let client = app.remote.client else { throw RemoteError(kind: .unauthorized, message: String(localized: "尚未登录")) }
-            return try await RemoteFileFetch.data(attachment, client: client, deviceId: model.meta?.deviceId, cwd: model.cwd, online: model.meta?.deviceOnline ?? true)
-        } label: { loading in
-            RemoteFileCard(name: attachment.name, bytes: attachment.size, loading: loading)
+        Button { Haptics.tap(); open = true } label: {
+            FileCard(name: attachment.name, bytes: attachment.size).contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(Text("打开预览"))
+        .sheet(isPresented: $open) {
+            RemoteFilePreviewSheet(file: .attachment(attachment, deviceId: model.meta?.deviceId, cwd: model.cwd), size: attachment.size)
         }
     }
 }
@@ -585,21 +602,23 @@ private struct RemoteAttachmentCard: View {
 private struct RemoteMadeFile: View {
     let path: String
     let model: RemoteSessionModel
-    @Environment(AppModel.self) private var app
+    @State private var open = false
 
-    private var name: String { (path as NSString).lastPathComponent }
+    private var name: String { RemoteFileLinks.displayName(path) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("生成了文件").font(.footnote).foregroundStyle(Palette.secondary)
-            RemoteFileButton(name: name) {
-                guard let client = app.remote.client else { throw RemoteError(kind: .unauthorized, message: String(localized: "尚未登录")) }
-                return try await RemoteFileFetch.device(path: path, root: model.cwd, client: client, deviceId: model.meta?.deviceId, online: model.meta?.deviceOnline ?? true)
-            } label: { loading in
-                RemoteFileCard(name: name, loading: loading)
+            Button { Haptics.tap(); open = true } label: {
+                FileCard(name: name).contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
+            .buttonStyle(.plain)
+            .accessibilityHint(Text("打开预览"))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .sheet(isPresented: $open) {
+            RemoteFilePreviewSheet(file: .device(deviceId: model.meta?.deviceId ?? "", root: model.cwd, path: path))
+        }
     }
 }
 

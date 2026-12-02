@@ -57,9 +57,11 @@ struct BotDetailView: View {
                 case .profile: EmptyView()
                 }
             }
-            // Inside the stack: the new-task sheet is one of this page's, drawn as it is.
-            .botSchedules(schedules, app: app)
         }
+        // On the stack, not its root: opened straight on 定时任务 (the chat's ＋), the root
+        // never appears, so a read hung on it would never run and the page would spin for good.
+        // Inside the style: the new-task sheet is drawn as this page is.
+        .botSchedules(schedules, app: app)
         .settingsStyle()
     }
 
@@ -116,15 +118,14 @@ struct BotDetailView: View {
             } label: {
                 row("工作说明", "doc.text", bot.instructions.isEmpty ? String(localized: "未填写") : ToolCall.firstLine(bot.instructions))
             }
+            NavigationLink { VoicePickerPage(owner: .bot(bot.id)) } label: {
+                row("声音", "waveform", VoiceChoices.shared.summary(of: .bot(bot.id)))
+            }
         }
         Section {
-            NavigationLink { BotModelPage(botId: bot.id) } label: {
-                row("模型", "cpu", team.modelName(bot.model) ?? String(localized: "未选择"))
-            }
-            if bot.model != nil {
-                NavigationLink { BotEffortPage(botId: bot.id) } label: {
-                    row("思考强度", "brain", team.effortName(of: bot) ?? String(localized: "模型默认"))
-                }
+            // The model and its level, picked in one go in the same list as a conversation's.
+            NavigationLink { CatalogModelPage(target: .bot(bot.id)) } label: {
+                row("模型", "cpu", team.modelName(bot.model).map { name in [name, team.effortName(of: bot)].compactMap { $0 }.joined(separator: " · ") } ?? String(localized: "未选择"))
             }
             if !team.permissionOptions.isEmpty {
                 NavigationLink { BotPermissionPage(botId: bot.id) } label: {

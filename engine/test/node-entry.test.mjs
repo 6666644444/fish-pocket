@@ -34,3 +34,23 @@ test('spawning the placeholder runs a Node program', async () => {
   });
   assert.equal(out.trim(), '42');
 });
+
+test('node options reach the worker, not just the argv parser', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ios-node-entry-'));
+  const out = await new Promise((resolve, reject) => {
+    cp.execFile(process.execPath, ['--experimental-vm-modules', '-e', 'console.log(typeof require("node:vm").SourceTextModule)'], { cwd: root }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+  });
+  assert.equal(out.trim(), 'function');
+});
+
+test('a heap cap lowers the worker limit and never raises it', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ios-node-entry-'));
+  const limit = (flags) => new Promise((resolve, reject) => {
+    cp.execFile(process.execPath, [...flags, '-e', 'console.log(require("node:v8").getHeapStatistics().heap_size_limit)'], { cwd: root }, (error, stdout) => (error ? reject(error) : resolve(Number(stdout.trim()))));
+  });
+  const plain = await limit([]);
+  const capped = await limit(['--max-old-space-size=64']);
+  // The young generation counts too, so the capped limit is above 64 MB; it is still well under the default.
+  assert.ok(Number.isSafeInteger(capped) && capped > 0 && capped < plain, `${capped} vs ${plain}`);
+  assert.equal(await limit([`--max-old-space-size=${Math.ceil(plain / 2 ** 20) * 4}`]), plain);
+});

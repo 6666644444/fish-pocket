@@ -9,6 +9,11 @@ enum Palette {
     static let link = Color(uiColor: .link)
     static let onInk = Color("OnInk")
     static let secondary = Color("TextSecondary")
+    /// A swipe action's button. The system draws its label white, and the ink is near white in
+    /// dark mode, which hid 归档 and 取消归档: there it is the secondary grey, as 置顶 is.
+    static let swipe = Color(uiColor: UIColor { traits in
+        UIColor(named: traits.userInterfaceStyle == .dark ? "TextSecondary" : "Ink") ?? .label
+    })
     static let faint = Color("TextFaint")
     /// Composer and command blocks.
     static let field = Color("Field")
@@ -223,13 +228,13 @@ extension View {
     /// The background of a page that puts something of its own (tabs, an empty state) around a `groupedList()`.
     func pageBackground() -> some View { modifier(PageBackground()) }
 
-    /// A tab's own list, under the tab bar: from iOS 26 what scrolls under the bar softens, as on
-    /// the system's pages. Left to the system, the 会话 and Bot lists (plain lists on the app's own
-    /// background) kept a sharp edge there while 探索 (a grouped list) softened, so it is said.
+    /// A tab's own list, between the title bar and the tab bar: from iOS 26 both bars are
+    /// see-through and what scrolls under them softens, as on the system's pages. Left to the
+    /// system the bottom edge stayed sharp, and the top was a frosted band ending in a line.
     @ViewBuilder
-    func tabBarEdgeSoftened() -> some View {
+    func tabEdgesSoftened() -> some View {
         if #available(iOS 26.0, *) {
-            scrollEdgeEffectStyle(.soft, for: .bottom)
+            scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
         } else {
             self
         }
@@ -263,12 +268,13 @@ extension View {
 
     /// A conversation's composer at the bottom. From iOS 26 it floats as the top bar does:
     /// the messages run on under it and soften at the edge. Before, on the page colour.
+    /// The dock tells its window where it starts (`BottomDocks`), for the notices above it.
     @ViewBuilder
     func conversationDock(@ViewBuilder _ dock: () -> some View) -> some View {
         if #available(iOS 26.0, *) {
-            safeAreaBar(edge: .bottom, spacing: 0, content: dock)
+            safeAreaBar(edge: .bottom, spacing: 0) { dock().modifier(DockReport()) }
         } else {
-            safeAreaInset(edge: .bottom, spacing: 0) { dock().background(Palette.background) }
+            safeAreaInset(edge: .bottom, spacing: 0) { dock().modifier(DockReport()).background(Palette.background) }
         }
     }
 
@@ -293,6 +299,18 @@ extension View {
             glassEffect(.regular, in: shape)
         } else {
             background(Palette.field, in: shape)
+        }
+    }
+
+    /// A text field in a bar answers only on its lines; the bar's room above and below them,
+    /// `beyond` past the field's own frame, puts the caret in it too. With one line that room is
+    /// most of the bar, and a tap there went nowhere: it took a second tap. A UIKit tap, as a
+    /// SwiftUI one this close to the bottom of the screen arrives late on a device.
+    func focusesOnTap(_ focus: FocusState<Bool>.Binding, beyond: CGFloat = 0) -> some View {
+        background {
+            FocusTap { focus.wrappedValue = true }
+                .padding(.vertical, -beyond)
+                .accessibilityHidden(true)
         }
     }
 
@@ -445,6 +463,17 @@ func clearFocusedTextInput() {
     }
 }
 
+/// The same for the system's search field, when code ends its search (a match was picked).
+/// Left alone, the field commits what a Chinese input method was composing as it closes and
+/// writes it back to the binding just emptied: the list stays on the matches, with the field
+/// out of sight. Only a search field: beside a conversation the keyboard may be the composer's.
+@MainActor
+func clearFocusedSearchField() {
+    guard let field = UIResponder.focused as? UISearchTextField else { return }
+    field.unmarkText()
+    field.text = ""
+}
+
 extension UIResponder {
     /// The text view holding the keyboard, if one does (a multi-line SwiftUI field is one).
     @MainActor static var focusedTextView: UITextView? { focused as? UITextView }
@@ -499,8 +528,10 @@ private struct StatusBarSoftening: View {
 
     var body: some View {
         // The window's top inset is the status bar (or the Dynamic Island's band); this view's own
-        // inset also holds the navigation bar, which is left clear.
-        let height = Self.statusBarHeight
+        // inset also holds the navigation bar, which is left clear. With no status bar along the
+        // top (iPhone Duo unfolded keeps it in a column at the side) the inset is next to nothing,
+        // and the messages were cut off hard at the screen's edge: a band of its own still fades them.
+        let height = max(Self.statusBarHeight, 24)
         Rectangle()
             .fill(.ultraThinMaterial)
             .overlay(Palette.background.opacity(0.35))
@@ -521,5 +552,53 @@ private struct StatusBarSoftening: View {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? scenes.first?.windows.first
         return window?.safeAreaInsets.top ?? 54
+    }
+}
+
+/// The tap behind a bar's text field (`focusesOnTap`).
+private struct FocusTap: UIViewRepresentable {
+    let tapped: () -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap)))
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { context.coordinator.tapped = tapped }
+
+    func makeCoordinator() -> Coordinator { Coordinator(tapped: tapped) }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var tapped: () -> Void
+        init(tapped: @escaping () -> Void) { self.tapped = tapped }
+        @objc func tap() { tapped() }
+    }
+}
+
+/// A dock reporting its place to its window's `BottomDocks`, while it is on screen.
+private struct DockReport: ViewModifier {
+    /// The fallback edge of a tab's pages rather than a dock of its own.
+    var edge = false
+    @Environment(BottomDocks.self) private var docks: BottomDocks?
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { docks?.move(id, to: $0) }
+            .onAppear { docks?.show(id, edge: edge) }
+            .onDisappear { docks?.hide(id) }
+    }
+}
+
+extension View {
+    /// The bottom of this page's room, over the tab bar where there is one, as the fallback place
+    /// for the notices (`BottomDocks`): on a page without a composer they sit above the bar.
+    func tabBarEdgeForNotices() -> some View {
+        overlay(alignment: .bottom) {
+            Color.clear.frame(height: 0).modifier(DockReport(edge: true)).allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
 }

@@ -74,17 +74,14 @@ enum AppLinks {
     static let repository = URL(string: "https://github.com/\(UpdateChecker.repository)")!
     /// The website, which sends each reader on to the App Store or the public beta.
     static let site = URL(string: "https://fish.deepseek1024.com")!
-    /// The app's App Store page, with no storefront so each reader lands in their own. The share
-    /// poster's QR code is a picture of this link: scripts/make-share-qr.swift redraws it.
-    static let appStore = URL(string: "https://apps.apple.com/app/id6830703602")!
+    /// This edition's App Store page; the share poster's QR code points at it too.
+    static let appStore = AppStoreApp.page
     /// The same page with the App Store's review sheet already open.
-    static let appStoreReview = URL(string: "https://apps.apple.com/app/id6830703602?action=write-review")!
-    /// The public beta's TestFlight invitation, at the foot of 设置 under the website.
-    static let testFlight = URL(string: "https://testflight.apple.com/join/2SCftb2M")!
-    /// The WeChat group's QR code at the bottom of 设置. It expires every 7 days; the website swaps
+    static let appStoreReview = appStore.appending(queryItems: [URLQueryItem(name: "action", value: "write-review")])
+    /// The WeChat group's QR code at the foot of the 探索 tab. It expires every 7 days; the website swaps
     /// the picture at this same path, so the app always shows the current one without an update.
     static let wechatGroupCode = site.appending(path: "wechat-group.png")
-    /// The community's Discord server, at the foot of 设置 next to the WeChat group.
+    /// The community's Discord server, next to the WeChat group.
     static let discord = URL(string: "https://discord.gg/VSzN4jUwWm")!
     /// 本机能力 → 操控其他 App: installing iCTRL (SideStore, iLoader, Developer Mode) and its FAQ.
     /// The page lives on the website so it can follow those tools' releases without an app update.
@@ -94,6 +91,20 @@ enum AppLinks {
         let prefix = language.hasPrefix("zh") ? "" : ["ja", "ko"].first { language.hasPrefix($0) } ?? "en"
         return site.appending(path: prefix.isEmpty ? "phone-control/" : "\(prefix)/phone-control/")
     }
+    /// The privacy policy on the website: Chinese at /privacy/, the site's other languages under
+    /// their prefix, English for the rest. The Fish Pocket page links it beside its subscriptions.
+    static var privacyPolicy: URL {
+        let language = Bundle.main.preferredLocalizations.first ?? "en"
+        let prefix = language.hasPrefix("zh") ? "" : ["ja", "ko"].first { language.hasPrefix($0) } ?? "en"
+        return site.appending(path: prefix.isEmpty ? "privacy/" : "\(prefix)/privacy/")
+    }
+    /// The terms subscriptions are sold under: Apple's standard licence agreement (EULA).
+    static let termsOfUse = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
+    /// 探索 › 实物小店: the website's page of the goods (NFC cards and charms), and the stores they
+    /// are sold in. Only in Chinese: they are sold in mainland China only.
+    static let shop = site.appending(path: "shop/")
+    /// The 实物小店 row is for a Simplified Chinese interface only, the page's one language.
+    static var shopsHere: Bool { Bundle.main.preferredLocalizations.first == "zh-Hans" }
     /// 我的应用 › 添加到主屏幕: the page Safari puts an app on the home screen from (`MiniAppHomeScreen`).
     /// Installed apps all open this path, so it stays where it is on the website.
     static var addToHomeScreen: URL {

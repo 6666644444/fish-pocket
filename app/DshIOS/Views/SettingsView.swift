@@ -2,34 +2,65 @@ import SafariServices
 import SwiftUI
 import WatchConnectivity
 
-/// Settings: only what people come here for (账号, 模型, 访问模式, 插件, 自动化, 后台运行: 有后台任务时保持运行,
-/// 任务续跑, 小组件), then the rarely touched 外观, App 图标 and 语言. Developer pages sit behind 高级, versions and
-/// engine status behind 关于. 本机能力 and 远程控制 are on the 探索 tab (in the sidebar on an iPad before iOS 18), not here.
-/// 分享 Fish Pocket and Apple Watch open the list (pushed from the 探索 tab they are on that page instead); the star, rating, website, source, feedback and author links,
-/// then the WeChat group's QR code and the Discord server, close it.
+/// Settings: only what people come here for (插件, 自动化, 后台运行: 有后台任务时保持运行, 任务续跑, 小组件), then
+/// the rarely touched 外观, App 图标 and 语言. The accounts, models, voice, 生图 and the default
+/// access mode are 模型设置, a page of their own (`ModelSettingsPage`). Developer pages sit behind 高级, versions and
+/// engine status behind 关于, and 已归档会话 on its own below them. 本机能力 (under 连接器) and 远程控制 are on the 探索 tab (in the sidebar on an iPad before iOS 18), not here.
+/// 分享 Fish Pocket and Apple Watch open the list and the rating, website, feedback and community
+/// links close it (`SupportLink`) only on an iPad before iOS 18: elsewhere they are on the 探索 tab.
 /// The engine card shows here only while the engine is not running. Every page reads the shared
 /// settings mirror, so a write anywhere shows everywhere.
 struct SettingsView: View {
+    /// A page of the 探索 tab, pushed from its top row, rather than a sheet: that tab's navigation
+    /// stack and back button, no ✕. The stack sets the settings look for it (`ExploreTabView`).
+    var pushed = false
+
+    var body: some View {
+        if pushed { SettingsList(pushed: true) } else { SettingsSheet() }
+    }
+}
+
+extension SettingsView {
+    /// A permission preset in the words the app uses everywhere (`{value, name}`).
+    static func permissionName(_ option: JSON) -> String {
+        switch option["value"].string {
+        case "read-only": String(localized: "仅可查看")
+        case "workspace-write": String(localized: "工作区内修改")
+        case "danger-full-access": String(localized: "完全权限")
+        case "auto": String(localized: "自动审查")
+        default: localized(option["name"]) ?? option["value"].string ?? ""
+        }
+    }
+}
+
+/// 设置 as a sheet, with its ✕. `dismiss` is read here, outside the stack, and not by the list:
+/// the list pushes further, and a pushed page that reads it and pushes on freezes the app before
+/// iOS 26 (see `dismisses(when:)`). Pushed from the 探索 tab the list is such a page: there
+/// 插件 and 自动化 never opened and the app had to be killed.
+private struct SettingsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack { SettingsList(pushed: false).closeButton(dismiss) }
+            // 设置 and every page pushed or presented from it: the system's lists, not the monochrome ones.
+            .settingsStyle()
+    }
+}
+
+private struct SettingsList: View {
     @Environment(AppModel.self) private var app
     @EnvironmentObject private var engine: NodeEngine
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.openSession) private var openSession
-    @State private var defaultModel: String?
     @State private var pluginCount: Int?
     @State private var engineVersion: String?
-    @State private var permissionOptions: [JSON] = []
-    /// What new sessions start with until the user picks: the setting's value is empty then.
-    @State private var catalogDefaultPermission = ""
-    @State private var confirmingFullAccess = false
     @AppStorage(BackgroundKeeper.enabledKey) private var keepAlive = true
     @State private var confirmingKeepAliveOff = false
     @State private var languageChoice = AppLanguage.chosen ?? "system"
     @State private var languageChanged = false
     @AppStorage(BackgroundKeeper.continuedKey) private var continuedProcessing = false
     @AppStorage(WidgetSnapshotWriter.showTitlesKey) private var widgetTitles = true
-    /// A page of the 探索 tab, pushed from its gear, rather than a sheet: that tab's navigation
-    /// stack and back button, no ✕. The stack sets the settings look for it (`ExploreTabView`).
-    var pushed = false
+    /// Pushed from the 探索 tab rather than the root of the sheet (`SettingsView.pushed`).
+    let pushed: Bool
 
     private var mirror: SettingsMirror { app.settings }
 
@@ -39,16 +70,6 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        if pushed {
-            page
-        } else {
-            NavigationStack { page }
-                // 设置 and every page pushed or presented from it: the system's lists, not the monochrome ones.
-                .settingsStyle()
-        }
-    }
-
-    private var page: some View {
         List {
             if !engineRunning {
                 Section { EngineCard() }
@@ -65,42 +86,11 @@ struct SettingsView: View {
                 }
             }
 
-            // The ways to reach a model, each on its own: Fish Pocket credits (when this build
-            // has the service), the DeepSeek account, an API key.
-            Section {
-                if app.fishPocket.available {
-                    NavigationLink { FishPocketPage() } label: {
-                        row("Fish Pocket 账号", "sparkles", app.fishPocket.signedIn
-                            ? (app.fishPocket.balance.map { String(localized: "\($0) 积分") } ?? String(localized: "已登录"))
-                            : String(localized: "未登录"))
-                    }
-                }
-                NavigationLink { AccountPage() } label: {
-                    row("DeepSeek 账号", "person.crop.circle", app.account.signedIn ? (app.account.displayName ?? String(localized: "已登录")) : String(localized: "未登录"))
-                }
-                DeepSeekKeyRow()
-            } header: {
-                Text("连接方式")
-            } footer: {
-                Text("几种方式相互独立，配置任意一种就能开始对话。")
-            }
-
-            Section {
-                NavigationLink { ModelProvidersPage() } label: { row("模型", "cpu", defaultModel ?? "") }
-                NavigationLink { VoiceInputSettingsPage() } label: {
-                    row("语音输入", "mic", VoicePreferences.shared.source == .volcengine && !VolcSpeech.shared.configured ? String(localized: "未设置") : VoicePreferences.shared.source.title)
-                }
-                NavigationLink { ReadAloudSettingsPage() } label: {
-                    row("朗读", "speaker.wave.2", VoicePreferences.shared.readingVoice.title)
-                }
-                if mirror.serves("permission") { permissionPicker }
-            }
-
             Section {
                 NavigationLink { PluginsView() } label: {
                     row("插件", "puzzlepiece.extension", pluginCount.map { String(localized: "\($0) 个") } ?? "")
                 }
-                NavigationLink { SchedulesView(openSession: openSession) } label: {
+                NavigationLink { SchedulesView(openSession: openSession.map { open in { open($0) } }) } label: {
                     row("自动化", "clock.arrow.2.circlepath", app.scheduleCount.map { String(localized: "\($0) 个") } ?? "")
                 }
             }
@@ -175,65 +165,33 @@ struct SettingsView: View {
                 NavigationLink { AboutPage(engineVersion: engineVersion) } label: { row("关于", "info.circle", aboutValue) }
             }
 
+            // Out of the sessions list: a tap there is to open a conversation, and an archived one does not open.
             Section {
-                // The App Store page, from any install: rating it there is what helps most now.
-                linkRow("给个评分", "star", "App Store", AppLinks.appStore)
-                    .environment(\.openURL, OpenURLAction { _ in SupportPrompt.settle(); return .systemAction })
-                linkRow("官网", "safari", AppLinks.site.host() ?? "", AppLinks.site)
-                linkRow("加入公测", "paperplane","TestFlight", AppLinks.testFlight)
-                linkRow("开源仓库", "chevron.left.forwardslash.chevron.right", UpdateChecker.repository, Self.repositoryURL)
-                linkRow("问题反馈", "exclamationmark.bubble", "GitHub Issues", Self.issuesURL)
-                // The site's picture is swapped in place when the 7-day code expires: always the current one.
-                linkRow("微信交流群", "bubble.left.and.bubble.right", String(localized: "扫码加群"), AppLinks.wechatGroupCode)
-                linkRow("Discord 社区", "person.2.circle", "discord.gg", AppLinks.discord)
-                linkRow("作者", "at", "sai · imsai.cc", Self.authorURL)
-            } footer: {
-                Text("觉得好用的话，去 App Store 给个评分 ⭐️，这是对项目最大的支持。")
+                NavigationLink { DrawerView.archive() } label: {
+                    let count = DrawerView.archivedCount(app)
+                    row("已归档会话", "archivebox", count > 0 ? "\(count)" : "")
+                }
+                NavigationLink { DataExportPage() } label: { row("导出 Bot", "square.and.arrow.up") }
             }
+
+            // On the 探索 tab when there is one; an iPad before iOS 18 has 设置 as a sheet and no such tab.
+            if !pushed { SupportLinksSection() }
 
         }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(pushed ? .inline : .large)
-        .modifier(SettingsClose(shown: !pushed, dismiss: dismiss))
         .alert("重启 App 后生效", isPresented: $languageChanged) {
             Button("好", role: .cancel) {}
         } message: {
             Text("退出 Fish Pocket 再重新打开，界面就会换成新的语言。")
         }
-        .alert("启用完全权限？", isPresented: $confirmingFullAccess) {
-            Button("取消", role: .cancel) {}
-            Button("启用", role: .destructive) { Task { await write("permission", ["defaultPreset"], "danger-full-access") } }
-        } message: {
-            Text("新会话将减少确认步骤，可以直接改文件、跑命令。仅在信任后续任务时使用。")
-        }
         .followSettings()
         .task { await load() }
-        .task(id: app.settingsRevision) { await loadDerived() }
-        .task(id: app.revision("permission-presets/catalog-changed")) { await loadPermissions() }
     }
 
     private var aboutValue: String {
         if case .available = UpdateChecker.shared.status { return String(localized: "有新版本") }
         return ""
-    }
-
-    private static let repositoryURL = AppLinks.repository
-    private static let issuesURL = repositoryURL.appending(path: "issues")
-    private static let authorURL = URL(string: "https://imsai.cc")!
-
-    /// Opens in the browser; the arrow says it leaves the app.
-    private func linkRow(_ title: LocalizedStringKey, _ icon: String, _ value: String, _ url: URL) -> some View {
-        Link(destination: url) {
-            LabeledContent {
-                HStack(spacing: 6) {
-                    Text(value).lineLimit(1)
-                    Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.tertiary)
-                }
-                .foregroundStyle(.secondary)
-            } label: {
-                Label(title, systemImage: icon)
-            }
-        }
     }
 
     private func row(_ title: LocalizedStringKey, _ icon: String, _ value: String = "") -> some View {
@@ -242,25 +200,6 @@ struct SettingsView: View {
         } label: {
             Label(title, systemImage: icon)
         }
-    }
-
-    /// G-01: the permission new sessions start with; full access asks first.
-    private var permissionPicker: some View {
-        let current = mirror.namespace("permission")?["value"]["defaultPreset"].string ?? catalogDefaultPermission
-        return Picker(selection: Binding(get: { current }, set: { value in
-            if value == "danger-full-access" { confirmingFullAccess = true }
-            else { Task { await write("permission", ["defaultPreset"], .string(value)) } }
-        })) {
-            ForEach(permissionOptions, id: \.self) { option in
-                Text(Self.permissionName(option)).tag(option["value"].string ?? "")
-            }
-            if !permissionOptions.contains(where: { $0["value"].string == current }) {
-                Text(current).tag(current)
-            }
-        } label: {
-            Label("默认访问模式", systemImage: "lock.shield")
-        }
-        .pickerValueTint()
     }
 
     /// 任务续跑 is on and available (BackgroundKeeper's continued task needs iOS 26).
@@ -283,39 +222,11 @@ struct SettingsView: View {
             : String(localized: "「待办」里有进行中的会话、后台任务或开启的自动化时，离开 App 后播放无声音频让它们继续运行，会多耗一些电；都没有时不做额外保活，App 照常被系统暂停，回来时自动恢复。")
     }
 
-    /// A permission preset in the words the app uses everywhere (`{value, name}`).
-    static func permissionName(_ option: JSON) -> String {
-        switch option["value"].string {
-        case "read-only": String(localized: "仅可查看")
-        case "workspace-write": String(localized: "工作区内修改")
-        case "danger-full-access": String(localized: "完全权限")
-        case "auto": String(localized: "自动审查")
-        default: localized(option["name"]) ?? option["value"].string ?? ""
-        }
-    }
-
     private func load() async {
         if let value = try? await app.client.call("pluginManager/listBundles") {
             let bundles = value.array
             pluginCount = bundles.filter { $0["enabled"].bool == true && !PluginManagerModel.builtInProfileBundles.contains($0["name"].string ?? "") }.count
             engineVersion = bundles.first { $0["name"].string == "@deepseek-ai/dsh-base" }?["version"].string
-        }
-        await app.account.refresh()
-    }
-
-    /// What the rows show that depends on settings.
-    private func loadDerived() async {
-        if let value = try? await app.client.call("session/modelCatalog") {
-            let provider = value["default"]["provider"].string, model = value["default"]["model"].string
-            let group = value["groups"].array.first { $0["id"].string == provider }
-            defaultModel = group?["models"].array.first { $0["id"].string == model }?["name"].string ?? model
-        }
-    }
-
-    private func loadPermissions() async {
-        if let value = try? await app.client.call("permissionPresets/catalog") {
-            permissionOptions = value["defaultOptions"].array.isEmpty ? value["options"].array : value["defaultOptions"].array
-            catalogDefaultPermission = value["defaultPreset"].string ?? ""
         }
     }
 
@@ -491,7 +402,9 @@ private struct AllSettingsPage: View {
             (String(localized: "模型"), { $0.hasPrefix("llm-") || $0.contains("model") }),
             (String(localized: "智能体与工具"), { ["agent-loop", "subagent", "bash-sandbox", "web", "agent-preset-registry", "session-log-deepseek"].contains($0) || $0.hasPrefix("web-") }),
         ]
-        var used = Set<String>()
+        // The default model has no form of its own, as on the web: picking a model in a
+        // session saves it, so a typed-in provider or model id never reaches it.
+        var used: Set<String> = ["agent-default-model"]
         var result: [(String, [JSON])] = []
         for (title, match) in groups {
             let items = mirror.namespaces.filter { match($0["ns"].string ?? "") && !used.contains($0["ns"].string ?? "") }
@@ -637,6 +550,13 @@ private struct EngineLogView: View {
         }
         .defaultScrollAnchor(.bottom)
         .background(Palette.grouped)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            LogPrivacyNote()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.bar)
+        }
         .navigationTitle("引擎日志")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -672,12 +592,90 @@ private struct ShareAppRow: View {
     }
 }
 
-/// The settings sheet's ✕; pushed from the 探索 tab it has the back button instead.
-private struct SettingsClose: ViewModifier {
-    let shown: Bool
-    let dismiss: DismissAction
+/// The rating, website, feedback and community links that close the 探索 tab, drawn there as its
+/// other rows are (`ExploreTabView`), and 设置 in the system's look on an iPad before iOS 18,
+/// which has no such tab (`SupportLinksSection`). Each opens in the browser.
+struct SupportLink: Identifiable {
+    let title: LocalizedStringKey
+    let symbol: String
+    let glyph: ExploreGlyph.Kind
+    /// What it says on the right in 设置.
+    let value: String
+    /// The line under the name on the 探索 tab.
+    let detail: Text
+    let url: URL
+    /// The App Store page: opening it settles the rating ask (`SupportPrompt`).
+    var rates = false
 
-    func body(content: Content) -> some View {
-        if shown { content.closeButton(dismiss) } else { content }
+    var id: URL { url }
+
+    static var all: [SupportLink] {
+        let site = AppLinks.site.host() ?? ""
+        return [
+            // The App Store page, from any install: rating it there is what helps most now.
+            SupportLink(title: "给个评分", symbol: "star", glyph: .rate, value: "App Store",
+                        detail: Text("在 App Store 打分、写评价"), url: AppLinks.appStore, rates: true),
+            SupportLink(title: "官网", symbol: "safari", glyph: .site, value: site,
+                        detail: Text(verbatim: site), url: AppLinks.site),
+            SupportLink(title: "问题反馈", symbol: "exclamationmark.bubble", glyph: .feedback, value: "GitHub Issues",
+                        detail: Text("在 GitHub Issues 提问题和建议"), url: AppLinks.repository.appending(path: "issues")),
+            // The site's picture is swapped in place when the 7-day code expires: always the current one.
+            SupportLink(title: "微信交流群", symbol: "bubble.left.and.bubble.right", glyph: .wechat,
+                        value: String(localized: "扫码加群"), detail: Text("扫码加群"), url: AppLinks.wechatGroupCode),
+            SupportLink(title: "Discord 社区", symbol: "person.2.circle", glyph: .discord, value: "discord.gg",
+                        detail: Text(verbatim: "discord.gg"), url: AppLinks.discord),
+            SupportLink(title: "关注我们", symbol: "at", glyph: .follow, value: "imsai.cc",
+                        detail: Text(verbatim: "imsai.cc"), url: URL(string: "https://imsai.cc")!),
+        ]
+    }
+
+    static let footer = Text("觉得好用的话，去 App Store 给个评分 ⭐️，这是对项目最大的支持。")
+}
+
+extension View {
+    /// Opening the App Store page from a rating link settles the rating ask.
+    @ViewBuilder func settlesRating(_ rates: Bool) -> some View {
+        if rates {
+            environment(\.openURL, OpenURLAction { _ in SupportPrompt.settle(); return .systemAction })
+        } else {
+            self
+        }
+    }
+}
+
+/// `SupportLink`s in 设置 on an iPad before iOS 18; the arrow says each leaves the app.
+struct SupportLinksSection: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Section {
+            // 实物小店 is a row of the 探索 tab elsewhere (see there): Chinese only, when the service says so.
+            if app.fishPocket.shopEntry && AppLinks.shopsHere {
+                Link(destination: AppLinks.shop) {
+                    LabeledContent {
+                        Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.tertiary)
+                    } label: {
+                        Label { Text(verbatim: "实物小店") } icon: { Image(systemName: "wave.3.right.circle") }
+                    }
+                }
+            }
+            ForEach(SupportLink.all) { link in
+                Link(destination: link.url) {
+                    LabeledContent {
+                        HStack(spacing: 6) {
+                            Text(link.value).lineLimit(1)
+                            Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.tertiary)
+                        }
+                        .foregroundStyle(.secondary)
+                    } label: {
+                        Label(link.title, systemImage: link.symbol)
+                    }
+                }
+                .settlesRating(link.rates)
+            }
+        } footer: {
+            SupportLink.footer
+        }
+        .task { await app.fishPocket.loadAppOptions() }
     }
 }

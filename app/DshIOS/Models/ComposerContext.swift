@@ -20,13 +20,77 @@ struct CommandRow: Identifiable, Hashable {
     var id: String { name }
 }
 
-/// What the composer and the model picker read from the engine for one
-/// conversation: the `/` catalog, the model catalog, permission presets and
-/// the busy-Enter preference. Each reloads on its engine event.
+/// What every conversation reads from the engine that is the same for all of them: the model
+/// catalog, the permission presets, the Agent preset roster, and each session's `/` commands. Held
+/// once per engine connection and read again only when the engine says one changed, as the web
+/// holds them (`ModelCatalogDirectory`, the permission preset catalog, the command directories):
+/// opening a conversation used to read every one of them again, on the engine's one thread, in
+/// front of whatever the person did next.
+@MainActor
+final class EngineCatalogs {
+    /// One value and the revision (`app.revision(…)`) it was read at; callers at the same revision
+    /// share a read that is out.
+    @MainActor
+    final class Slot {
+        private var held: (revision: Int, value: JSON)?
+        private var reading: (revision: Int, token: Int, task: Task<JSON?, Never>)?
+        private var reads = 0
+
+        /// What was read at `revision`, reading it if not yet; `force` reads again regardless
+        /// (a key saved just now that the event has not caught up with). Nil when it failed and
+        /// nothing was held before.
+        func value(at revision: Int, force: Bool = false, read: @escaping @MainActor () async -> JSON?) async -> JSON? {
+            if !force {
+                if let held, held.revision == revision { return held.value }
+                if let reading, reading.revision == revision { return await reading.task.value ?? held?.value }
+            }
+            reads += 1
+            let token = reads
+            let task = Task { await read() }
+            reading = (revision, token, task)
+            let value = await task.value
+            if reading?.token == token { reading = nil }
+            if let value, held.map({ $0.revision <= revision }) ?? true { held = (revision, value) }
+            return value ?? held?.value
+        }
+
+        var loaded: Bool { held != nil }
+    }
+
+    let catalog = Slot()
+    let permissions = Slot()
+    let roster = Slot()
+    private var commands: [String: Slot] = [:]
+
+    func commands(of sessionId: String) -> Slot {
+        if let slot = commands[sessionId] { return slot }
+        let slot = Slot()
+        commands[sessionId] = slot
+        return slot
+    }
+}
+
+extension AppModel {
+    /// The connection's shared catalogs.
+    var catalogs: EngineCatalogs { sharedModel(&SharedModelKey.catalogs) { EngineCatalogs() } }
+
+    /// The engine events after which the model catalog is read again (the web's `catalog.refresh()`).
+    var modelCatalogRevision: Int {
+        revision("llm/adapters-updated", "llm/models-updated", "settings/document-updated", "credentials/record-updated", "credentials/reference-updated")
+    }
+
+    var commandsRevision: Int { revision("commands/change", "agent-preset/selected") }
+}
+
+/// What the composer and the model picker show of the engine for one conversation: the `/` catalog,
+/// the model catalog, permission presets and the busy-Enter preference. The values come from the
+/// connection's shared catalogs (`EngineCatalogs`, the settings mirror); each follows its engine event.
 @MainActor
 @Observable
 final class ComposerContext {
     private(set) var commands: [CommandDescriptor] = []
+    /// The `/` catalog has been read for this conversation: it is read when first wanted.
+    private(set) var commandsLoaded = false
     /// Providers in the web's order: DeepSeek account, DeepSeek official, then the rest.
     private(set) var catalog: [ModelGroup] = []
     /// Providers whose model list failed to load (`failures`), shown with a retry.
@@ -35,19 +99,25 @@ final class ComposerContext {
     private(set) var catalogLoaded = false
     private(set) var catalogLoading = false
     private(set) var permissionOptions: [(value: String, name: String)] = []
-    /// `ui-conversation.busyEnter` (C-141): what Send does while the agent runs.
-    private(set) var busyEnter = "queue"
+    /// `ui-conversation.busyEnter` (C-141): what Send does while the agent runs; steer unless set to queue.
+    private(set) var busyEnter = "steer"
 
-    func load(_ model: SessionModel) async {
-        async let commands: Void = loadCommands(model)
-        async let catalog: Void = loadCatalog(model)
-        async let permissions: Void = loadPermissions(model)
-        async let settings: Void = loadSettings(model)
-        _ = await (commands, catalog, permissions, settings)
+    /// What a conversation page needs as it opens; the `/` catalog waits until it is wanted.
+    func load(app: AppModel) async {
+        async let catalog: Void = loadCatalog(app: app)
+        async let permissions: Void = loadPermissions(app: app)
+        async let settings: Void = loadSettings(app: app)
+        _ = await (catalog, permissions, settings)
     }
 
-    func loadCommands(_ model: SessionModel) async {
-        guard let value = try? await model.client.call("commands/list", ["agentId": .string(model.sessionId)]) else { return }
+    /// The session's `/` commands, read the first time the composer wants them (it takes focus,
+    /// the tray opens, a `/` line is sent), as the web reads them when its `/` menu warms.
+    func loadCommands(_ model: SessionModel, app: AppModel) async {
+        let client = model.client, sessionId = model.sessionId
+        guard let value = await app.catalogs.commands(of: sessionId).value(at: app.commandsRevision, read: {
+            try? await client.call("commands/list", ["agentId": .string(sessionId)])
+        }) else { return }
+        commandsLoaded = true
         commands = value.array.map {
             CommandDescriptor(
                 name: $0["name"].string ?? "",
@@ -59,10 +129,15 @@ final class ComposerContext {
         }
     }
 
-    func loadCatalog(_ model: SessionModel) async {
+    /// The model catalog, shared by every conversation and the model lists without one. `force`
+    /// reads it again now: after a write here whose engine event may not have arrived yet.
+    func loadCatalog(app: AppModel, force: Bool = false) async {
         catalogLoading = true
         defer { catalogLoading = false }
-        guard let value = try? await model.client.call("session/modelCatalog") else { return }
+        let client = app.client
+        guard let value = await app.catalogs.catalog.value(at: app.modelCatalogRevision, force: force, read: {
+            try? await client.call("session/modelCatalog")
+        }) else { return }
         catalogLoaded = true
         if let provider = value["default"]["provider"].string, let id = value["default"]["model"].string {
             catalogDefault = (provider, id, value["default"]["reasoningEffort"].string)
@@ -86,16 +161,21 @@ final class ComposerContext {
         }
     }
 
-    func loadPermissions(_ model: SessionModel) async {
-        if let value = try? await model.client.call("permissionPresets/catalog") {
-            permissionOptions = value["options"].array.map { ($0["value"].string ?? "", $0["name"].string ?? "") }
-        }
+    func loadPermissions(app: AppModel) async {
+        let client = app.client
+        guard let value = await app.catalogs.permissions.value(at: app.revision("permission-presets/catalog-changed"), read: {
+            try? await client.call("permissionPresets/catalog")
+        }) else { return }
+        permissionOptions = value["options"].array.map { ($0["value"].string ?? "", $0["name"].string ?? "") }
     }
 
-    func loadSettings(_ model: SessionModel) async {
-        guard let value = try? await model.client.call("settings/describe") else { return }
-        let section = value["namespaces"].array.first { $0["ns"].string == "ui-conversation" }
-        busyEnter = section?["value"]["busyEnter"].string == "steer" ? "steer" : "queue"
+    /// From the connection's settings mirror, which reads `settings/describe` once per change.
+    func loadSettings(app: AppModel) async {
+        await app.settings.refresh(revision: app.settingsRevision)
+        guard app.settings.loaded else { return }
+        // The web's own default is to queue; here a send while the agent works steers it unless the
+        // person chose 「排队」 in the web's settings (`user` holds only what they set).
+        busyEnter = app.settings.namespace("ui-conversation")?["user"]["busyEnter"].string == "queue" ? "queue" : "steer"
     }
 
     static func providerName(_ id: String, _ name: String?) -> String {
@@ -106,12 +186,13 @@ final class ComposerContext {
         }
     }
 
-    /// The account, Fish Pocket and official providers first; the others keep their catalog order.
+    /// Fish Pocket first (people who bought credits look for it here), then the DeepSeek account and
+    /// official providers; the others keep their catalog order.
     static func ordered(_ groups: [ModelGroup]) -> [ModelGroup] {
         func rank(_ id: String) -> Int {
             switch id {
-            case "deepseek-account": 0
-            case FishPocketAPI.provider: 1
+            case FishPocketAPI.provider: 0
+            case "deepseek-account": 1
             case "deepseek-official": 2
             default: 3
             }
@@ -138,13 +219,18 @@ final class ComposerContext {
     /// while a new session starts on the new default and works. And a conversation that
     /// has sent nothing runs on the default: signing in to Fish Pocket offers its models
     /// but leaves the default on DeepSeek official, where the first message would fail.
-    /// The target is the catalog default, else the first offered model (the account's
-    /// first, as `session/initializeDefaultModel` picks it, when that call has not landed yet).
-    func adoptRoutableModel(_ model: SessionModel) async {
+    /// The target is the catalog default, else the first model of a line signing in or a key
+    /// opens (Fish Pocket, the DeepSeek account, DeepSeek's own API), as
+    /// `session/initializeDefaultModel` picks the account's first when that call has not landed
+    /// yet. Never a provider the person added: signed out of everything with only such a one
+    /// left (a test entry, an address that no longer answers), the message went there and
+    /// retried for a minute. Left on the gone model instead, the turn fails at once as signed
+    /// out, and that opens the sign-in sheet (`credentialProblem == .missing`).
+    func adoptRoutableModel(_ model: SessionModel, app: AppModel) async {
         guard model.subagentAddress == nil, let chosen = selection(model),
               choice(chosen.provider, chosen.model) == nil else { return }
         // The catalog in hand may predate the sign-in or the key: read it again before deciding.
-        await loadCatalog(model)
+        await loadCatalog(app: app, force: true)
         // A provider whose list failed to load this time is not known to be gone: leave it be.
         guard catalogLoaded, let current = selection(model), choice(current.provider, current.model) == nil,
               !catalogFailures.contains(where: { $0.id == current.provider }) else { return }
@@ -153,7 +239,7 @@ final class ComposerContext {
         if let fallback = catalogDefault, let found = choice(fallback.provider, fallback.model) {
             next = found
             effort = fallback.effort
-        } else if let first = catalog.first?.models.first {
+        } else if let first = catalog.first(where: { Self.signInLines.contains($0.id) })?.models.first {
             next = first
         } else {
             return
@@ -168,6 +254,9 @@ final class ComposerContext {
         }
     }
 
+    /// The lines a sign-in or the official key opens: the only ones a conversation is moved to unasked.
+    static let signInLines: Set<String> = [FishPocketAPI.provider, "deepseek-account", "deepseek-official"]
+
     func currentChoice(_ model: SessionModel) -> ModelChoice? {
         guard let selection = selection(model) else { return nil }
         return catalog.flatMap(\.models).first { $0.provider == selection.provider && $0.model == selection.model }
@@ -180,11 +269,22 @@ final class ComposerContext {
         return currentChoice(model)?.name ?? selection.model
     }
 
+    /// The line (provider) the next turn goes through, as the model list names it; nil before the catalog knows it.
+    func lineName(_ model: SessionModel) -> String? {
+        guard let provider = selection(model)?.provider else { return nil }
+        return catalog.first { $0.id == provider }?.name
+    }
+
     /// The reasoning level in force, named as the catalog names it; nil when the model has none.
     func effortName(_ model: SessionModel) -> String? {
         guard let choice = currentChoice(model), !choice.reasoningEfforts.isEmpty,
               let current = selection(model)?.effort ?? choice.defaultEffort else { return nil }
         return choice.reasoningEfforts.first { $0.id == current }?.name
+    }
+
+    /// 「DeepSeek-V4-Pro · High」: the model and its level, for a menu row's subtitle.
+    func modelSummary(_ model: SessionModel) -> String {
+        [modelName(model), effortName(model)].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// 「思考」maps to the adapter's `off` level and the model's default level.

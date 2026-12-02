@@ -12,6 +12,8 @@ struct DshIOSApp: App {
         WhatsNew.noteLaunch()
         // Siri, Shortcuts and the Control Center button: the window in front follows the link.
         DshIntentBridge.open = { LinkInbox.shared.request = LinkRequest(link: $0) }
+        // The phrases that name a Bot or a Mini App, from the lists the app last wrote.
+        DshShortcuts.updateAppShortcutParameters()
         WatchLink.shared.activate()
         // 我的应用: the compiler is ready before the first app opens.
         MiniAppCompiler.shared.warmUp()
@@ -38,7 +40,7 @@ struct DshIOSApp: App {
     }
 }
 
-/// A `dsh://` link a window received; the token tells a repeat of the same link apart.
+/// A `fishpocket://` (or old `dsh://`) link a window received; the token tells a repeat of the same link apart.
 struct LinkRequest: Equatable {
     let link: DshLink
     let token = UUID()
@@ -87,7 +89,7 @@ struct RootView: View {
     @EnvironmentObject private var engine: NodeEngine
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(ThemePreference.key) private var themePreference = ThemePreference.system
-    /// A `dsh://` link, held here because a widget can launch the app: the main view
+    /// A `fishpocket://` link, held here because a widget can launch the app: the main view
     /// is not up until the engine is, and follows it then.
     @State private var link: LinkRequest?
     private let connection = EngineConnection.shared
@@ -97,6 +99,8 @@ struct RootView: View {
         content
             .background(WindowAppearance(style: ThemePreference.style(themePreference)))
             .onOpenURL { url in
+                // The call's own link brings its screen back over whatever is open.
+                if DshLink(url: url) == .call { CallCenter.shared.expand(); return }
                 if let parsed = DshLink(url: url) { follow(LinkRequest(link: parsed)) }
             }
             .onChange(of: inbox.request?.token, initial: true) {
@@ -108,10 +112,10 @@ struct RootView: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { MiniAppStore.shared.refresh() }
             }
-            // A `dsh://` link goes to a window that is already open. Any window may also take a plain
-            // launch: unless one allows it, iPadOS opens another window on every tap of the app's icon.
-            // `preferring` stays narrow, so `openWindow` still gets its new window.
-            .handlesExternalEvents(preferring: ["\(DshLink.scheme)://"], allowing: ["*"])
+            // A `fishpocket://` link, or an old `dsh://` one, goes to a window that is already open. Any
+            // window may also take a plain launch: unless one allows it, iPadOS opens another window on
+            // every tap of the app's icon. `preferring` stays narrow, so `openWindow` still gets its new window.
+            .handlesExternalEvents(preferring: Set(DshLink.schemes.map { "\($0)://" }), allowing: ["*"])
     }
 
     /// An app of 我的应用 opens at once, over whatever is up: it needs no engine. The rest
@@ -203,6 +207,18 @@ private struct StartupView: View {
     }
 }
 
+/// Said wherever the engine's log is copied or shared. Plugins write into it what
+/// they please, so it is not safe to post as it is; the app cannot clean every
+/// plugin's lines, so it says so instead.
+struct LogPrivacyNote: View {
+    var body: some View {
+        Label("日志可能含有隐私信息，分享前请先检查，只发给你信任的人。", systemImage: "hand.raised")
+            .font(.footnote)
+            .foregroundStyle(Palette.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// The engine never reached the interface: it is still being waited for long past a
 /// normal launch, or it has exited. `engine.log` says which and why, and it was only
 /// reachable through 设置 → 引擎日志 — behind the interface that is missing. A launch that
@@ -229,7 +245,6 @@ private struct EngineTrouble: View {
                 } else if let since {
                     Text("已等待 ") + Text(since, style: .timer).monospacedDigit() + Text("，还在等")
                 }
-                Text("下面是引擎日志。复制或分享出去，就能看出卡在哪一步。")
             }
             .font(.subheadline)
             .foregroundStyle(Palette.secondary)
@@ -249,6 +264,8 @@ private struct EngineTrouble: View {
             if let repair {
                 EngineRepair(engine: repair)
             }
+
+            LogPrivacyNote()
 
             HStack(spacing: 12) {
                 Button("复制报告") { copyToPasteboard(report()) }

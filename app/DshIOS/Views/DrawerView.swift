@@ -23,18 +23,14 @@ struct DrawerView: View {
         }
     }
 
-    /// What it is drawn as: the sidebar on an iPad before iOS 18 (a drawer where the window is narrow), or on the tab
-    /// bar the 会话 tab's list (search included) and the archive pushed on it.
+    /// What it is drawn as: the sidebar on an iPad before iOS 18 (a drawer where the window is narrow), on the tab
+    /// bar the 会话 tab's list (search included), or 设置 → 已归档会话 (`archive()`).
     enum Style { case sidebar, sessions, archived }
 
-    /// The pages of the 会话 tab's stack (`MainView`); the sidebar's own stack pushes only the archive.
+    /// The pages of the 会话 tab's stack (`MainView`).
     enum Route: Hashable {
-        case archived
-        case session(String)
-
-        var session: String? {
-            if case .session(let id) = self { id } else { nil }
-        }
+        /// The conversation `MainView` has open (`pushedSession`): one page for whichever it is.
+        case conversation
     }
 
     @Environment(AppModel.self) private var app
@@ -115,24 +111,21 @@ struct DrawerView: View {
                 BotDrawerEntry()
                     .padding(.top, 4)
                     .plainRow()
+                // As on the tab bar: 待办 after Bot, then what 探索 holds.
                 todoRow
+                modelSettingsRow
                 pluginsRow
                 miniAppsRow
                 phoneControlRow
                 connectorsRow
-                capabilitiesRow
                 webRow
+                shortcutsRow
                 remoteControlRow
                 sessionsHeader
                 if app.remote.expired { remoteExpiredRow }
                 if grouping == .time { timeList } else { groupList }
-                archivedEntry
             }
             .sessionList()
-            .refreshable {
-                await app.refreshSessions()
-                await app.remote.refresh()
-            }
             // Both bars float: the list scrolls under them, up to the screen's edges.
             .floatingBars(top: topBar, bottom: bottomBar)
             .background(Palette.background)
@@ -145,7 +138,6 @@ struct DrawerView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: Route.self) { _ in archivedPage }
         }
         .onChange(of: searchRequest) { openSearch() }
         .fullScreenCover(isPresented: $searchOpen, onDismiss: { search = "" }) { searchPage }
@@ -154,42 +146,41 @@ struct DrawerView: View {
     // MARK: On the tab bar
 
     /// The 会话 tab: the sessions alone, under a small title. What the sidebar also holds has tabs
-    /// of its own (Bot, 工具); search, the view menu and a new conversation are in the bar. Search
-    /// is not often wanted, so it is a button, and the search page of the sidebar opens from it.
+    /// of its own (Bot, 工具); the view menu and a new conversation are in the bar, and the system's
+    /// search field is above the list, shown by pulling down.
     /// The stack around it is the shell's, which pushes the conversation.
     private var sessionsTab: some View {
         List {
-            if let engineStatus {
-                Text(engineStatus).font(.footnote).foregroundStyle(Palette.secondary).padding(.horizontal, 12).plainRow()
+            if !search.trimmingCharacters(in: .whitespaces).isEmpty {
+                searchResults
+            } else {
+                if let engineStatus {
+                    Text(engineStatus).font(.footnote).foregroundStyle(Palette.secondary).padding(.horizontal, 12).plainRow()
+                }
+                if app.remote.expired { remoteExpiredRow }
+                if grouping == .time { timeList } else { groupList }
             }
-            if app.remote.expired { remoteExpiredRow }
-            if grouping == .time { timeList } else { groupList }
-            archivedEntry
         }
         .sessionList()
-        .refreshable {
-            await app.refreshSessions()
-            await app.remote.refresh()
-        }
         .background(Palette.background)
-        .tabBarEdgeSoftened()
+        .tabEdgesSoftened()
         .navigationTitle(Self.sessionsTitle)
         // A small title, as every tab's: a large one only takes room.
         .navigationBarTitleDisplayMode(.inline)
+        // The system's field in the bar, out of sight above the list until it is pulled down; what
+        // is typed turns the list into the matches.
+        .searchable(text: $search, isPresented: $searchActive, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索会话")
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
         // ⌘F and the like.
-        .onChange(of: searchRequest) { openSearch() }
-        .fullScreenCover(isPresented: $searchOpen, onDismiss: { search = "" }) { searchPage }
+        .onChange(of: searchRequest) { searchActive = true }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { Haptics.tap(); openSearch() } label: { Image(systemName: "magnifyingglass") }
-                    .accessibilityLabel("搜索会话")
-            }
             ToolbarItem(placement: .topBarTrailing) { viewMenu(compact: true) }
             ToolbarItem(placement: .topBarTrailing) {
                 newConversationControl {
-                    Image(systemName: "square.and.pencil")
+                    NewSessionIcon(starting: app.startingSession)
                 }
-                .accessibilityLabel("新会话")
+                .accessibilityLabel(app.startingSession ? Text("正在新建会话") : Text("新会话"))
             }
         }
     }
@@ -284,6 +275,11 @@ struct DrawerView: View {
             searchShown = false
             searchActive = false
             withoutAnimation { searchOpen = false }
+        } else if style == .sessions, searchActive || !search.isEmpty {
+            // The 会话 tab's own field: back from the conversation, the list is whole again.
+            clearFocusedSearchField()
+            search = ""
+            searchActive = false
         }
         select(id)
     }
@@ -324,7 +320,7 @@ struct DrawerView: View {
         if remote.signedIn, !remote.devices.isEmpty {
             Menu {
                 Button { startLocalConversation() } label: { Label("在本机", systemImage: "iphone") }
-                    .disabled(app.workspaces.isEmpty)
+                    .disabled(app.workspaces.isEmpty || app.startingSession)
                 Section("在电脑上") {
                     ForEach(remote.devices) { device in
                         Button { app.remoteSessionRequest = RemoteSessionTarget(deviceId: device.id) } label: {
@@ -340,18 +336,19 @@ struct DrawerView: View {
         } else {
             Button(action: startLocalConversation) { label() }
                 .buttonStyle(.plain)
-                .disabled(app.workspaces.isEmpty)
+                .disabled(app.workspaces.isEmpty || app.startingSession)
                 .opacity(app.workspaces.isEmpty ? 0.4 : 1)
         }
     }
 
     private var newConversationLabel: some View {
         HStack(spacing: 8) {
-            Image(systemName: "square.and.pencil")
+            NewSessionIcon(starting: app.startingSession)
             Text("新会话").lineLimit(1).fixedSize()
         }
         .font(.callout.weight(.semibold))
         .foregroundStyle(Palette.onInk)
+        .tint(Palette.onInk)
         .padding(.horizontal, 18)
         .frame(minHeight: 46)
         .background(Palette.ink, in: Capsule())
@@ -361,6 +358,24 @@ struct DrawerView: View {
 
     private func startLocalConversation() {
         if let target = workspace ?? app.workspaces.first { newConversation(target) }
+    }
+
+    /// 模型设置: the accounts, the API key, the models, voice, 生图 and the access mode, out of 设置 as on the 探索 tab.
+    private var modelSettingsRow: some View {
+        Button { Haptics.tap(); app.modelSettingsRequest = UUID() } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "cpu").font(.callout).foregroundStyle(Palette.ink).frame(width: 22)
+                Text("模型设置").font(.subheadline).foregroundStyle(Palette.ink)
+                Spacer()
+                Text("账号、模型、语音、生图和访问模式").font(.footnote).foregroundStyle(Palette.secondary)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, 2)
+        .plainRow()
     }
 
     /// Plugins are found here rather than three levels down in settings.
@@ -381,8 +396,11 @@ struct DrawerView: View {
         .plainRow()
     }
 
-    /// What the agent can reach over MCP (GitHub, Notion…). The services come with the Bot plugin
-    /// but every conversation gets their tools, so the way in is here, not only in the Bot team's settings.
+    /// What the agent can reach: services over MCP (GitHub, Notion…) and, as a category of their
+    /// own, this phone's device capabilities. The MCP services come with the Bot plugin but every
+    /// conversation gets their tools, so the way in is here, not only in the Bot team's settings.
+    /// The row is always there: the device capabilities need no plugin, and if this row is hard to
+    /// find they are simply never switched on (docs/native-services.md §5.5).
     private var connectorsRow: some View {
         let team = app.botTeam
         let connected = team.status == .ready ? team.connectors.filter { $0["state"].string == "ready" }.count : 0
@@ -391,26 +409,7 @@ struct DrawerView: View {
                 Image(systemName: "point.3.connected.trianglepath.dotted").font(.callout).foregroundStyle(Palette.ink).frame(width: 22)
                 Text("连接器").font(.subheadline).foregroundStyle(Palette.ink)
                 Spacer()
-                Text(connected > 0 ? String(localized: "\(connected) 个已连接") : String(localized: "外部服务")).font(.footnote).foregroundStyle(Palette.secondary)
-            }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 46)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.bottom, 2)
-        .plainRow()
-    }
-
-    /// This phone's own capabilities. A row of their own: they need no plugin, and if the way in is
-    /// hard to find they are simply never switched on (docs/native-services.md §5.5).
-    private var capabilitiesRow: some View {
-        Button { Haptics.tap(); app.nativeCapabilitiesRequest = UUID() } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "iphone").font(.callout).foregroundStyle(Palette.ink).frame(width: 22)
-                Text("本机能力").font(.subheadline).foregroundStyle(Palette.ink)
-                Spacer()
-                Text("日历、健康、照片等").font(.footnote).foregroundStyle(Palette.secondary)
+                Text(connected > 0 ? String(localized: "\(connected) 个已连接") : String(localized: "服务和本机能力")).font(.footnote).foregroundStyle(Palette.secondary)
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 46)
@@ -445,9 +444,9 @@ struct DrawerView: View {
         Button { Haptics.tap(); app.miniAppsRequest = UUID() } label: {
             HStack(spacing: 12) {
                 Image(systemName: "apps.iphone").font(.callout).foregroundStyle(Palette.ink).frame(width: 22)
-                Text("小工具").font(.subheadline).foregroundStyle(Palette.ink)
+                Text(MiniAppsPage.tabTitle).font(.subheadline).foregroundStyle(Palette.ink)
                 Spacer()
-                Text(miniApps.apps.isEmpty ? String(localized: "小工具和小游戏") : String(localized: "\(miniApps.apps.count) 个小工具")).font(.footnote).foregroundStyle(Palette.secondary)
+                Text(miniApps.apps.isEmpty ? String(localized: "小工具和小游戏") : String(localized: "\(miniApps.apps.count) 个 Mini App")).font(.footnote).foregroundStyle(Palette.secondary)
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 46)
@@ -495,6 +494,24 @@ struct DrawerView: View {
                 Text("网页版").font(.subheadline).foregroundStyle(Palette.ink)
                 Spacer()
                 Text("插件界面").font(.footnote).foregroundStyle(Palette.secondary)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, 2)
+        .plainRow()
+    }
+
+    /// 快捷指令: what Siri and the Shortcuts app can open, and how to make an automation of it.
+    private var shortcutsRow: some View {
+        Button { Haptics.tap(); app.shortcutsRequest = UUID() } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "square.2.layers.3d").font(.callout).foregroundStyle(Palette.ink).frame(width: 22)
+                Text("快捷指令").font(.subheadline).foregroundStyle(Palette.ink)
+                Spacer()
+                Text("Siri 和自动化").font(.footnote).foregroundStyle(Palette.secondary)
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 46)
@@ -691,9 +708,15 @@ struct DrawerView: View {
     /// project on a computer, most recently used first. A project is a folder on one machine:
     /// two machines' projects of the same name stay two groups, each saying whose it is.
     private var placeGroups: [SessionGroup] {
-        // The Bot team's workspace holds only its sessions, which the Bot card lists.
+        // The Bots' own sessions are already left out (`sessions(in:)`), so the Bot team's
+        // workspace shows only the user's own conversations there: the team can be moved to
+        // a workspace the user also works in. Left with none, it is no group of its own.
         let team = app.botTeam.teamWorkspaceId
-        var result = app.workspaces.filter { $0.id != team }.map { SessionGroup(id: $0.id, workspace: $0, title: $0.displayTitle, rows: app.sessions(in: $0).map(Entry.local)) }
+        var result = app.workspaces.compactMap { workspace -> SessionGroup? in
+            let rows = app.sessions(in: workspace).map(Entry.local)
+            if workspace.id == team, rows.isEmpty { return nil }
+            return SessionGroup(id: workspace.id, workspace: workspace, title: workspace.displayTitle, rows: rows)
+        }
         let loose = app.sessions(in: nil)
         if !loose.isEmpty { result.append(SessionGroup(id: Self.ungrouped, title: String(localized: "未分组"), rows: loose.map(Entry.local))) }
         guard remote.signedIn else { return result }
@@ -807,10 +830,17 @@ struct DrawerView: View {
         .plainRow()
         .contextMenu {
             if let workspace = group.workspace {
-                Button { setExpanded(group, true); newConversation(workspace) } label: { Label("新会话", systemImage: "square.and.pencil") }
+                // New conversations stay out of the Bot team's workspace (see `MainView.workspace`).
+                let team = workspace.id == app.botTeam.teamWorkspaceId
+                if !team {
+                    Button { setExpanded(group, true); newConversation(workspace) } label: { Label("新会话", systemImage: "square.and.pencil") }
+                }
                 Button { app.renameRequest = RenameRequest(target: .workspace(workspace.id), initial: workspace.displayTitle) } label: { Label("重命名", systemImage: "pencil") }
                 Button { copyToPasteboard(workspace.path); app.showToast(String(localized: "已复制"), tone: .success) } label: { Label("复制路径", systemImage: "doc.on.doc") }
-                Button(role: .destructive) { removingWorkspace = workspace } label: { Label("删除工作区", systemImage: "trash") }
+                // The Bots work in it: the team's own settings move them elsewhere first.
+                if !team {
+                    Button(role: .destructive) { removingWorkspace = workspace } label: { Label("删除工作区", systemImage: "trash") }
+                }
             } else if let device = group.device {
                 Button { app.remoteSessionRequest = RemoteSessionTarget(deviceId: device.id, projectId: group.project?.id) } label: {
                     Label("新会话", systemImage: "square.and.pencil")
@@ -978,23 +1008,19 @@ struct DrawerView: View {
         allSessions(includeArchived: true).filter { app.isArchived($0.id) }.sorted { $0.updatedAt > $1.updatedAt }
     }
 
-    /// The way to the archive, at the end of the list; nothing archived, nothing to see.
-    @ViewBuilder
-    private var archivedEntry: some View {
-        let count = archivedRows.count + remote.listed(archived: true).count
-        if count > 0 {
-            NavigationLink(value: Route.archived) {
-                HStack(spacing: 10) {
-                    Image(systemName: "archivebox").font(.system(size: 15)).foregroundStyle(Palette.secondary).frame(width: 22)
-                    Text("已归档").font(.subheadline).foregroundStyle(Palette.ink)
-                    Spacer(minLength: 4)
-                    Text("\(count)").font(.caption).foregroundStyle(Palette.faint)
-                }
-                .padding(.leading, 12)
-            }
-            .padding(.top, 8)
-            .plainRow()
-        }
+    /// 设置 → 已归档会话: the archive alone, local and remote. Its rows do not open (they offer to come back),
+    /// so nothing here selects or starts a conversation.
+    static func archive() -> DrawerView {
+        DrawerView(selection: nil, workspace: nil, rowFrames: DrawerRowFrames(),
+                   select: { _ in }, newConversation: { _ in }, openSettings: {}, openSchedules: {}, openCordis: {},
+                   openSignIn: {}, style: .archived)
+    }
+
+    /// How many conversations are archived, here and on the user's computers.
+    @MainActor static func archivedCount(_ app: AppModel) -> Int {
+        let local = (app.workspaces.flatMap { app.sessions(in: $0, includeArchived: true) } + app.sessions(in: nil, includeArchived: true))
+            .filter { app.isArchived($0.id) }.count
+        return local + app.remote.listed(archived: true).count
     }
 
     private var archivedPage: some View {
@@ -1009,7 +1035,7 @@ struct DrawerView: View {
         }
         .sessionList()
         .background(Palette.background)
-        .navigationTitle("已归档")
+        .navigationTitle("已归档会话")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Palette.background, for: .navigationBar)
     }
@@ -1188,7 +1214,7 @@ struct DrawerView: View {
             } label: {
                 Label(archived ? "取消归档" : "归档", systemImage: archived ? "tray.and.arrow.up" : "archivebox")
             }
-            .inkTint()
+            .tint(Palette.swipe)
         }
         .contextMenu { menu(for: session) }
         .reportsFrame(session.id, to: rowFrames)
@@ -1261,7 +1287,7 @@ struct DrawerView: View {
             } label: {
                 Label(session.archived ? "取消归档" : "归档", systemImage: session.archived ? "tray.and.arrow.up" : "archivebox")
             }
-            .inkTint()
+            .tint(Palette.swipe)
         }
         .contextMenu {
             if let openInWindow, !session.archived {
@@ -1502,6 +1528,20 @@ extension View {
             toolbar { DefaultToolbarItem(kind: .search, placement: .bottomBar) }
         } else {
             self
+        }
+    }
+}
+
+/// The 新会话 buttons' icon, a spinner in its place while a new conversation is on its way
+/// (`AppModel.startingSession`): a busy engine shows as a wait, not as a tap that did nothing.
+struct NewSessionIcon: View {
+    let starting: Bool
+
+    var body: some View {
+        // The icon keeps its room, so the bar does not shift as they swap.
+        ZStack {
+            Image(systemName: "square.and.pencil").opacity(starting ? 0 : 1)
+            if starting { ProgressView().controlSize(.small) }
         }
     }
 }

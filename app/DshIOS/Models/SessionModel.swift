@@ -62,6 +62,9 @@ final class SessionModel {
     @ObservationIgnored weak var modelCatalog: ComposerContext?
     /// Composer state (draft, local echoes, attachments): one per open conversation.
     @ObservationIgnored private(set) lazy var composer = ComposerModel(session: self, app: app)
+    /// The voice call on this conversation hears its turns here: each start and end, and the
+    /// answer's text as it streams, every delta as it comes (the view's own copy waits 80 ms).
+    @ObservationIgnored var callListener: ((CallSignal) -> Void)?
 
     /// Durable events folded so far (the source of `items`).
     @ObservationIgnored private var timeline = TimelineBuilder()
@@ -71,6 +74,8 @@ final class SessionModel {
     @ObservationIgnored private var followTask: Task<Void, Never>?
     @ObservationIgnored private var projectionTask: Task<Void, Never>?
     @ObservationIgnored private var liveAttempt: String?
+    /// The turn and step of the live attempt, from its `start` frame: they name its thinking.
+    @ObservationIgnored private var liveStep: (turn: Int?, step: Int?) = (nil, nil)
     @ObservationIgnored private var livePartials: [Int: (kind: String, text: String, toolId: String?, toolName: String?)] = [:]
     /// Pending publish of `live`: chunks arrive per token, the view redraws at most this often.
     @ObservationIgnored private var livePublish: Task<Void, Never>?
@@ -79,6 +84,8 @@ final class SessionModel {
     @ObservationIgnored private let imageCache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 60
+        // Only animated pictures count (`AnimatedPicture.cost`): their frames are decoded up front.
+        cache.totalCostLimit = 120 << 20
         return cache
     }()
     @ObservationIgnored private let previewCache: NSCache<NSString, UIImage> = {
@@ -103,6 +110,7 @@ final class SessionModel {
 
     func start() {
         guard followTask == nil else { return }
+        noteBlankOrigin()
         followTask = Task { [weak self] in
             while let self, !Task.isCancelled {
                 do {
@@ -120,6 +128,17 @@ final class SessionModel {
                     }
                 } catch {
                     if Task.isCancelled { return }
+                    if (error as? EngineError)?.code == "session/not-found" {
+                        // A blank conversation the engine lost while it was on screen (the engine restarted as
+                        // it was being made: the first launch of an update installs its plugins and restarts
+                        // twice) gives way to a new one, and nothing shows.
+                        if await self.replaceLostBlank() { self.followTask = nil; return }
+                        // Gone for good: said once. Asking again every second brought the alert back
+                        // each time it was closed.
+                        self.error = error.localizedDescription
+                        self.followTask = nil
+                        return
+                    }
                     // The engine refusing the stream is worth saying. A dropped connection is not: the
                     // engine restarting (after a plugin change) drops it, it is followed again in a
                     // second, and the shell's banner speaks for a connection that stays down.
@@ -129,6 +148,35 @@ final class SessionModel {
             }
         }
         refreshProjections()
+    }
+
+    /// Where this conversation was made while the list knows it as blank: what `replaceLostBlank`
+    /// makes its successor in.
+    @ObservationIgnored private var blankOrigin: (workspaceId: String, agentPreset: String?)?
+
+    private func noteBlankOrigin() {
+        guard subagentAddress == nil, let summary = app.sessions[sessionId], summary.blank,
+              let workspace = app.workspace(of: sessionId) else { return }
+        blankOrigin = (workspace.id, app.presetId(of: sessionId))
+    }
+
+    /// The blank conversation the engine no longer has, replaced by a new blank one in the same
+    /// workspace and preset, with its draft; the windows showing it show the new one
+    /// (`blankConversationReplaced`). Not made again under the same id: the workspace still lists
+    /// that id from before, takes it as already checked, and drops it from its members on the next
+    /// write, so the conversation is in no workspace. Not when something was sent in it: that is
+    /// not a blank conversation lost, and replacing it would hide the loss.
+    private func replaceLostBlank() async -> Bool {
+        guard let origin = blankOrigin, composer.pending.isEmpty,
+              !items.contains(where: { if case .user = $0 { true } else { false } }) else { return false }
+        blankOrigin = nil
+        await app.refreshSessions()
+        guard let workspace = app.workspaces.first(where: { $0.id == origin.workspaceId }),
+              let made = try? await app.createSession(in: workspace, agentPreset: origin.agentPreset),
+              !made.isEmpty, made != sessionId else { return false }
+        if let draft = DraftStore.shared.read(sessionId) { DraftStore.shared.write(draft, for: made) }
+        NotificationCenter.default.post(name: .blankConversationReplaced, object: nil, userInfo: ["lost": sessionId, "made": made])
+        return true
     }
 
     func stop() {
@@ -168,16 +216,14 @@ final class SessionModel {
             if subagentAddress == nil {
                 PhoneRecorder.shared.observe(event, session: sessionId, request: items.lastUserText)
             }
-            // Only a live turn end prompts for quota or support; history replays never do.
+            // Only a live turn end prompts for credentials or support; history replays never do.
             if event["type"].string == "turn/end" {
                 if let failure = TurnFailure(reason: event["data"]["reason"]) {
+                    // Out of balance is the conversation's card to say (QuotaNotice), never a popup:
+                    // only re-read the balances it offers to top up.
                     if failure.isQuota {
-                        // Fish Pocket credits are topped up in the app; DeepSeek balances on Platform.
-                        if modelCatalog?.selection(self)?.provider == FishPocketAPI.provider {
-                            app.fishPocket.reportQuota()
-                        } else {
-                            app.account.reportQuota(code: failure.code ?? "QUOTA")
-                        }
+                        if app.fishPocket.signedIn { Task { await app.fishPocket.refresh() } }
+                        if failure.code == "ACCOUNT_QUOTA" { Task { await app.account.refreshDetails() } }
                     }
                     // A key that stopped working is the conversation's card to explain; none at all is the first step.
                     if failure.credentialProblem == .missing {
@@ -188,10 +234,16 @@ final class SessionModel {
                     app.noteCompletedTurn()
                 }
             }
+            if let callListener {
+                switch event["type"].string {
+                case "turn/start": callListener(.turnStarted)
+                case "turn/end": callListener(.turnEnded(failed: TurnFailure(reason: event["data"]["reason"]) != nil))
+                default: break
+                }
+            }
             switch event["type"].string {
             case "turn/end", "session/title", "tool/result", "user/message", "turn/start":
                 refreshProjections()
-                app.scheduleRefresh()
             default:
                 break
             }
@@ -208,6 +260,7 @@ final class SessionModel {
         case "start":
             resetLive()
             liveAttempt = frame["attemptId"].string
+            liveStep = (frame["turn"].int, frame["step"].int)
             running = true
         case "chunk":
             guard frame["attemptId"].string == liveAttempt else { return }
@@ -219,6 +272,7 @@ final class SessionModel {
                 var partial = livePartials[index] ?? (kind, "", nil, nil)
                 partial.text += chunk["text"].string ?? ""
                 livePartials[index] = partial
+                if kind == "text", let text = chunk["text"].string, !text.isEmpty { callListener?(.text(text)) }
             case "tool-call-delta":
                 var partial = livePartials[index] ?? ("tool", "", nil, nil)
                 partial.toolId = chunk["id"].string ?? partial.toolId
@@ -251,7 +305,9 @@ final class SessionModel {
             let partial = livePartials[index]!
             switch partial.kind {
             case "text": return .text(id: "live-\(index)", text: partial.text)
-            case "reasoning": return .reasoning(id: "live-\(index)", text: partial.text)
+            case "reasoning":
+                let id = AssistantBlock.reasoningId(turn: liveStep.turn, step: liveStep.step, index: index)
+                return .reasoning(id: id ?? "live-\(index)", text: partial.text)
             default:
                 let args = (try? JSONDecoder().decode(JSON.self, from: Data(partial.text.utf8))) ?? .null
                 return .tool(ToolCall(id: partial.toolId ?? "live-\(index)", name: partial.toolName ?? "…", arguments: args, rawArguments: partial.text))
@@ -263,6 +319,7 @@ final class SessionModel {
         livePublish?.cancel()
         livePublish = nil
         liveAttempt = nil
+        liveStep = (nil, nil)
         livePartials = [:]
         if !live.isEmpty { live = [] }
     }
@@ -276,6 +333,19 @@ final class SessionModel {
         hasItems = !items.isEmpty
         if turnInfo != timeline.turnInfo { turnInfo = timeline.turnInfo }
         publishTimelineState()
+        retitleIfFirstTurnRefused()
+    }
+
+    /// A conversation whose first message the Fish Pocket service refused gets a neutral title in
+    /// place of the automatic one, which would come from that message. A rename also supersedes an
+    /// automatic title still on its way. Not for Bots and groups, whose titles are their names.
+    private func retitleIfFirstTurnRefused() {
+        guard subagentAddress == nil, title != FishPocketModeration.neutralTitle,
+              FishPocketModeration.firstTurnRefused(items),
+              !app.botTeam.teamSessionIds.contains(sessionId),
+              FishPocketModeration.claimRetitle(sessionId) else { return }
+        let app = app, sessionId = sessionId
+        Task { try? await app.rename(session: sessionId, to: FishPocketModeration.neutralTitle) }
     }
 
     private func publishTimelineState() {
@@ -446,7 +516,7 @@ final class SessionModel {
     /// `session/prompt` as the web sends it: attachments before the text, the
     /// client's request id (it comes back as `source.rpcId` on the durable message).
     func prompt(content: [JSON], steer: Bool, requestId: String) async throws {
-        await modelCatalog?.adoptRoutableModel(self)
+        await modelCatalog?.adoptRoutableModel(self, app: app)
         if let subagentAddress {
             try await client.call("subagents/prompt", ["request": [
                 "requestId": .string(requestId),
@@ -457,6 +527,8 @@ final class SessionModel {
             ]])
             return
         }
+        // The list shows the conversation from its first message, before the engine says so.
+        app.noteEngaged(sessionId)
         try await client.call("session/prompt", ["request": [
             "requestId": .string(requestId),
             "sessionId": .string(sessionId),
@@ -707,8 +779,12 @@ final class SessionModel {
     func image(_ attachment: Attachment) async -> UIImage? {
         guard let attachmentId = attachment.attachmentId else { return nil }
         if let hit = imageCache.object(forKey: attachmentId as NSString) { return hit }
-        guard let data = await loadAttachment(attachment), let image = UIImage(data: data) else { return nil }
-        imageCache.setObject(image, forKey: attachmentId as NSString)
+        // An animation this device sent plays from its original; the engine keeps only a still.
+        var data = SentAnimations.data(for: attachmentId)
+        if data == nil { data = await loadAttachment(attachment) }
+        guard let data,
+              let image = await Task.detached(priority: .userInitiated, operation: { AnimatedPicture.picture(data) }).value else { return nil }
+        imageCache.setObject(image, forKey: attachmentId as NSString, cost: AnimatedPicture.cost(image))
         return image
     }
 
@@ -731,10 +807,17 @@ extension SessionModel: KeptSession {
     func close() { stop() }
 }
 
-private extension [TimelineItem] {
+extension [TimelineItem] {
     /// The user's latest message: what the running turn answers.
     var lastUserText: String? {
         for item in reversed() { if case .user(_, let text, _, _) = item { return text } }
         return nil
     }
+}
+
+extension Notification.Name {
+    /// A blank conversation the engine lost while it was on screen gave way to a new one
+    /// (`userInfo`: `lost`, `made`). Not a property of `AppModel`: the engine restart that lost it
+    /// brought a new `AppModel`, and the page's `SessionModel` still holds the one before.
+    static let blankConversationReplaced = Notification.Name("dsh.blankConversationReplaced")
 }

@@ -1,10 +1,12 @@
 # 参与贡献
 
-欢迎提 issue 和 PR，中文或英文都可以。较大的改动请先开 issue 讨论方向。
+欢迎提 issue 和 PR，中文或英文都可以。
+
+**提 PR 之前务必先开 issue**，写清楚要解决的问题或想加的功能；改动较大的，先在 issue 里把方向讨论好再动手。PR 描述里用 `Fixes #<编号>` 关联这个 issue，合并后它会自动关闭。
 
 ## 开始之前
 
-构建和运行见 [README](README.md#快速开始)。提交 PR 前请运行测试，首次运行要先构建 git addon：
+构建和运行见 [README](README.md#快速开始)，代码怎么分层、一块功能在哪些目录，先看 [架构说明](docs/architecture.md)。提交 PR 前请运行测试，首次运行要先构建 git addon：
 
 ```bash
 scripts/build-git-addon.sh
