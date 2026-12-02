@@ -200,6 +200,7 @@ enum VolcCredential: Sendable, Equatable {
                 + (service == .recognition ? "/v1/speech/recognition" : "/v1/speech/synthesis")
             request = URLRequest(url: components.url!)
             request.setValue("Bearer \(runtimeKey)", forHTTPHeaderField: "Authorization")
+            request.setValue(FishPocketAPI.clientBundle, forHTTPHeaderField: FishPocketAPI.clientBundleHeader)
         }
         request.setValue(id, forHTTPHeaderField: "X-Api-Connect-Id")
         if service == .recognition {

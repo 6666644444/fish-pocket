@@ -23,6 +23,13 @@ test('the catalog description routes plugin work and iCTRL discovery here', () =
   assert.match(description, /\biCTRL\b/);
 });
 
+test('device work goes to the small device skill, not to this one', () => {
+  // Loading this page (about 20,000 characters) to run one `device` command costs more than the
+  // command saves; the catalog description stays about the shell.
+  assert.doesNotMatch(/^description: (.+)$/m.exec(text)[1], /\bdevice\b/);
+  assert.match(/## Device capabilities\n([\s\S]*?)\n## /.exec(text)[1], /load the `device` skill/);
+});
+
 test('every command listed as existing exists', () => {
   const section = /## Commands that exist\n([\s\S]*?)\n## /.exec(text)[1];
   const listed = [...section.matchAll(/`([^`]+)`/g)].flatMap((m) => m[1].split(' '));
@@ -30,7 +37,7 @@ test('every command listed as existing exists', () => {
   // Shell builtins are not commands of the world.
   const builtin = new Set(['type', 'command']);
   // FFmpeg and open (the native addon) exist in the app only: a development machine has no binding for them.
-  const appOnly = new Set([...FFMPEG_COMMANDS, ...OPEN_COMMANDS]);
+  const appOnly = new Set([...FFMPEG_COMMANDS, ...OPEN_COMMANDS, 'browser', 'device']);
   assert.deepEqual(listed.filter((name) => !COMMANDS.has(name) && !builtin.has(name) && !appOnly.has(name)), []);
 });
 

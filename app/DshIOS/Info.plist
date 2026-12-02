@@ -11,7 +11,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Fish Pocket</string>
+	<string>$(DSH_DISPLAY_NAME)</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -37,7 +37,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.wsw.dsh-ios</string>
+			<string>$(DSH_BUNDLE_ID)</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>$(DSH_URL_SCHEME)</string>
@@ -49,6 +49,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>DshAppGroup</key>
 	<string>$(DSH_APP_GROUP)</string>
+	<key>DshAppStoreID</key>
+	<string>$(DSH_APP_STORE_ID)</string>
 	<key>DshLegacyURLScheme</key>
 	<string>$(DSH_LEGACY_URL_SCHEME)</string>
 	<key>DshURLScheme</key>
@@ -130,6 +132,27 @@
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Fish Pocket Export</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.wsw.fishpocket.export</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>fishpocket</string>
+				</array>
+			</dict>
+		</dict>
 	</array>
 </dict>
 </plist>

@@ -401,6 +401,8 @@ final class FishPocketAccount {
     func loadPacks() async {
         guard let http else { return }
         do {
+            // App Store product ids belong to one app: the service answers with the ids this app sells
+            // them under (Fish Pocket Global's are its own), by the bundle every call names (FishPocketAPI.clientBundle).
             let reply = try await http.send("GET", "v1/products")
             // The first rate is the model this route offers.
             if let rate = reply["rates"].array.first, let input = rate["inputTokensPerCredit"].int,

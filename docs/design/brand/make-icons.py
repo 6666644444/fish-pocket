@@ -107,6 +107,14 @@ for name, hue, saturation in [("Pink", 335, 0.9), ("Mint", 165, 0.85), ("Violet"
     save_appearances(variant, mascot_mask, folder)
     preview(variant, name)
 
+# Fish Pocket Global's main icon (app/project.yml, DSH_APP_ICON): the mascot in coral, a colour none of
+# the icons above has, so it stands apart from the mainland app on the same home screen. The watch app
+# shows the same picture.
+global_icon = recolored(icon, 12, 0.75)
+save_appearances(global_icon, mascot_mask, CATALOG + "AppIconGlobal.appiconset/")
+global_icon.save("app/Watch/Assets.xcassets/AppIconGlobal.appiconset/AppIcon.png", optimize=True)
+preview(global_icon, "Global")
+
 # Drawn by make-drawn-icons.swift and make-wordmark-icons.swift, run first.
 for name in ["Whale", "WordPixel", "WordPoster", "WordMono"]:
     preview(Image.open(CATALOG + f"AppIcon-{name}.appiconset/AppIcon.png").convert("RGB"), name)
