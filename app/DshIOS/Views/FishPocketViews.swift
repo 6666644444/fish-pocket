@@ -123,8 +123,10 @@ struct FishPocketPage: View {
         .modifier(ManageSubscriptions(isPresented: $managingSubscription, group: account.plans.first?.product.subscription?.subscriptionGroupID))
         // Back from the App Store's page: the plan may have changed or been cancelled.
         .onChange(of: managingSubscription) { _, open in
+            account.toastHeld = open
             if !open { Task { await account.refresh() } }
         }
+        .onDisappear { account.toastHeld = false }
         .task { await account.refresh() }
         #if DEBUG
         .task { if UserDefaults.standard.string(forKey: "dshOpen") == "credits", account.signedIn, !topUp { recordsOpen = true } }
@@ -1106,7 +1108,10 @@ struct FishPocketNotices: View {
                     .padding(.vertical, 10)
                     .background(Palette.ink, in: Capsule())
                     .transition(.move(edge: .top).combined(with: .opacity))
-                    .task(id: toast) {
+                    // Counts down only once nothing covers it: a purchase made on the App Store's
+                    // subscription page is credited while that page is still up.
+                    .task(id: app.fishPocket.toastHeld ? nil : toast) {
+                        guard !app.fishPocket.toastHeld else { return }
                         // Cancelled by a newer toast: leave that one up.
                         do { try await Task.sleep(for: .seconds(3)) } catch { return }
                         withAnimation { app.fishPocket.toast = nil }

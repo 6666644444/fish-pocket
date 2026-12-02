@@ -161,6 +161,8 @@ final class FishPocketAccount {
     /// The packs, about buying more: opened from a conversation's out-of-balance card.
     var quotaPrompt = false
     var toast: String?
+    /// The App Store's subscription page covers the app: a toast waits for it to close.
+    var toastHeld = false
     /// This device's runtime key changed (issued, replaced, or gone on signing out).
     @ObservationIgnored var onRuntimeKeyChange: (() -> Void)?
 
