@@ -841,6 +841,8 @@ final class AppModel {
             eventsClientId = frame["clientId"].string
             connected = true
             generation += 1
+            // Read before any page asks: a conversation opened now names its model in its first frame.
+            Task { await ModelCatalog.shared.load(app: self) }
             if reconnect { await refreshSessions() }
             await cordis.refresh(app: self)
         case "waterfall":

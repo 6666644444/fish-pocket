@@ -271,6 +271,7 @@ App 的链接前缀是 `fishpocket://`（`DSH_URL_SCHEME`）。早先用的 `dsh
 - **卡片朴素**：只有连接方式的名字和模型行，不放图标、按连接方式筛选的胶囊、「添加连接方式」入口。Fish Pocket 和别的卡片结构一样，没登录时卡里是一行普通黑字的「登录 Fish Pocket ›」，不加描边、大按钮、红字；唯一的强调色是选中它的模型时的对勾。
 - **Fish Pocket 的模型由服务端下发**（`engine/plugins/fish-pocket`）：引擎读服务的 `GET /v1/models`，每个模型自带名称、上下文、输出上限、能不能看图、思考档位和请求写法（`compat`，不写就是 DeepSeek 的写法）；没写上下文的条目（生图模型）不是对话模型，跳过。服务按 `x-client-bundle` 给两个版本各自的模型，加模型、换模型都不用发版。列表存在 `$DSH_IOS_DATA/fish-pocket-models.json`，下次启动先用它，从没读到过时用内置的 `deepseek-flash`；目录被读到时，上次读满一小时（读失败后五分钟）或者运行时密钥换了就重读，请求了不认识的模型先重读一次（一分钟最多一次）。读到新列表发 `llm/models-updated`，模型列表和 Bot 的模型页跟着刷新。
 - **默认模型**：在会话里换模型，引擎会顺手存成新会话的默认（`session/selectModel`，和网页版一样）。「模型设置」里另有「默认模型」一组（会话、Bot），不要做成任由输入的文本框（`agent-default-model` 的 schema 是三个字符串，网页版本身不生成这个表单，「全部设置」里也不列它）。
+- **新会话顶栏的默认模型等它停稳才换**（`ModelCatalog`，#452）：DS Bot 每次把自己的会话切到 Bot 的模型，DSH 都会顺手把它存成默认，DS Bot 零点几秒后再改回，引擎一重启群里每个成员各来一次。别的地方改的默认，要等目录事件停下 0.8 秒、再读一次还是它才显示；App 自己改的（`SessionModel.applyModel`、`SettingsMirror` 写 `agent-default-model`）立即显示。以后新加改默认模型、又不经过 `SettingsMirror` 的入口，自己调 `ModelCatalog.shared.adoptDefault`（登录 DeepSeek 账号后的 `session/initializeDefaultModel` 没接，等它停稳，约晚 1 秒）。
 
 ## Bot：只用 DS Bot 的后端
 
