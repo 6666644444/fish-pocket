@@ -43,7 +43,7 @@ struct ConversationView: View {
     @State private var headerSheet: SessionHeaderSheet?
     /// 「分享为图片」, from the title's menu (every round) or a reply's (its round).
     @State private var sharing: ShareFocus?
-    @State private var presets = AgentPresetCatalog()
+    private var presets: AgentPresetCatalog { app.agentPresets }
     /// The reader is at the end of the timeline, so it follows new output (C-12).
     @State private var atBottom = true
     @State private var showTurns = false
@@ -87,10 +87,10 @@ struct ConversationView: View {
                 if app.sessions[sessionId] == nil { await app.refreshSessions() }
                 hold()
             }
-            if let model { await context.load(model) }
+            if let model { await context.load(app: app) }
         }
         .task(id: "\(sessionId)-\(app.generation)") { await jobs.follow(sessionId: sessionId, app: app) }
-        .task(id: app.generation) { await presets.load(app.client) }
+        .task(id: AgentPresetCatalog.revision(app)) { await app.agentPresets.load(app: app) }
         .onDisappear {
             guard held else { return }
             held = false
@@ -99,7 +99,7 @@ struct ConversationView: View {
         .trackKeyboard($keyboardUp)
         // A key saved or an account signed in changes what the model picker can offer.
         .task(id: app.revision("llm/adapters-updated", "settings/document-updated", "credentials/reference-updated", "credentials/record-updated")) {
-            if let model { await context.load(model) }
+            if model != nil { await context.load(app: app) }
         }
         #if DEBUG
         .task {
@@ -353,9 +353,10 @@ struct ConversationView: View {
                         Haptics.tap()
                         app.newSessionRequest = NewSessionRequest(workspaceId: app.workspace(of: sessionId)?.id)
                     } label: {
-                        Image(systemName: "square.and.pencil")
+                        NewSessionIcon(starting: app.startingSession)
                     }
-                    .accessibilityLabel("新会话")
+                    .disabled(app.startingSession)
+                    .accessibilityLabel(app.startingSession ? Text("正在新建会话") : Text("新会话"))
                 }
             }
             // A Bot's chat has the Bot's own title instead of the session's.

@@ -14682,6 +14682,40 @@
         }
       }
     },
+    "正在新建会话" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creating session"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creando sesión"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションを作成中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 세션을 만드는 중"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在新增對話"
+          }
+        }
+      }
+    },
     "正在查看手表…" : {
       "localizations" : {
         "en" : {
@@ -55738,6 +55772,40 @@
         }
       }
     },
+    "引擎正忙，没有及时回应" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The engine is busy and didn’t respond in time"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El motor está ocupado y no respondió a tiempo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エンジンが処理中のため、時間内に応答がありませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "엔진이 바빠서 제때 응답하지 않았어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引擎正忙，沒有及時回應"
+          }
+        }
+      }
+    },
     "引擎没有接受这个值，请修改后再保存。" : {
       "localizations" : {
         "en" : {
@@ -55938,6 +56006,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "引擎還沒準備好，稍後再試"
+          }
+        }
+      }
+    },
+    "引擎还没准备好，请稍后再试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The engine isn’t ready yet. Try again later."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El motor aún no está listo. Inténtalo más tarde."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エンジンの準備がまだできていません。しばらくしてからもう一度お試しください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "엔진이 아직 준비되지 않았어요. 잠시 후 다시 시도하세요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引擎還沒準備好，請稍後再試"
           }
         }
       }

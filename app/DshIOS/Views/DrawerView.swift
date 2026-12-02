@@ -176,9 +176,9 @@ struct DrawerView: View {
             ToolbarItem(placement: .topBarTrailing) { viewMenu(compact: true) }
             ToolbarItem(placement: .topBarTrailing) {
                 newConversationControl {
-                    Image(systemName: "square.and.pencil")
+                    NewSessionIcon(starting: app.startingSession)
                 }
-                .accessibilityLabel("新会话")
+                .accessibilityLabel(app.startingSession ? Text("正在新建会话") : Text("新会话"))
             }
         }
     }
@@ -318,7 +318,7 @@ struct DrawerView: View {
         if remote.signedIn, !remote.devices.isEmpty {
             Menu {
                 Button { startLocalConversation() } label: { Label("在本机", systemImage: "iphone") }
-                    .disabled(app.workspaces.isEmpty)
+                    .disabled(app.workspaces.isEmpty || app.startingSession)
                 Section("在电脑上") {
                     ForEach(remote.devices) { device in
                         Button { app.remoteSessionRequest = RemoteSessionTarget(deviceId: device.id) } label: {
@@ -334,18 +334,19 @@ struct DrawerView: View {
         } else {
             Button(action: startLocalConversation) { label() }
                 .buttonStyle(.plain)
-                .disabled(app.workspaces.isEmpty)
+                .disabled(app.workspaces.isEmpty || app.startingSession)
                 .opacity(app.workspaces.isEmpty ? 0.4 : 1)
         }
     }
 
     private var newConversationLabel: some View {
         HStack(spacing: 8) {
-            Image(systemName: "square.and.pencil")
+            NewSessionIcon(starting: app.startingSession)
             Text("新会话").lineLimit(1).fixedSize()
         }
         .font(.callout.weight(.semibold))
         .foregroundStyle(Palette.onInk)
+        .tint(Palette.onInk)
         .padding(.horizontal, 18)
         .frame(minHeight: 46)
         .background(Palette.ink, in: Capsule())
@@ -1506,6 +1507,20 @@ extension View {
             toolbar { DefaultToolbarItem(kind: .search, placement: .bottomBar) }
         } else {
             self
+        }
+    }
+}
+
+/// The 新会话 buttons' icon, a spinner in its place while a new conversation is on its way
+/// (`AppModel.startingSession`): a busy engine shows as a wait, not as a tap that did nothing.
+struct NewSessionIcon: View {
+    let starting: Bool
+
+    var body: some View {
+        // The icon keeps its room, so the bar does not shift as they swap.
+        ZStack {
+            Image(systemName: "square.and.pencil").opacity(starting ? 0 : 1)
+            if starting { ProgressView().controlSize(.small) }
         }
     }
 }

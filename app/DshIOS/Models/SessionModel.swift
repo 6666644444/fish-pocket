@@ -201,7 +201,6 @@ final class SessionModel {
             switch event["type"].string {
             case "turn/end", "session/title", "tool/result", "user/message", "turn/start":
                 refreshProjections()
-                app.scheduleRefresh()
             default:
                 break
             }
@@ -470,7 +469,7 @@ final class SessionModel {
     /// `session/prompt` as the web sends it: attachments before the text, the
     /// client's request id (it comes back as `source.rpcId` on the durable message).
     func prompt(content: [JSON], steer: Bool, requestId: String) async throws {
-        await modelCatalog?.adoptRoutableModel(self)
+        await modelCatalog?.adoptRoutableModel(self, app: app)
         if let subagentAddress {
             try await client.call("subagents/prompt", ["request": [
                 "requestId": .string(requestId),
@@ -481,6 +480,8 @@ final class SessionModel {
             ]])
             return
         }
+        // The list shows the conversation from its first message, before the engine says so.
+        app.noteEngaged(sessionId)
         try await client.call("session/prompt", ["request": [
             "requestId": .string(requestId),
             "sessionId": .string(sessionId),
