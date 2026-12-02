@@ -74,6 +74,8 @@ final class SessionModel {
     @ObservationIgnored private var followTask: Task<Void, Never>?
     @ObservationIgnored private var projectionTask: Task<Void, Never>?
     @ObservationIgnored private var liveAttempt: String?
+    /// The turn and step of the live attempt, from its `start` frame: they name its thinking.
+    @ObservationIgnored private var liveStep: (turn: Int?, step: Int?) = (nil, nil)
     @ObservationIgnored private var livePartials: [Int: (kind: String, text: String, toolId: String?, toolName: String?)] = [:]
     /// Pending publish of `live`: chunks arrive per token, the view redraws at most this often.
     @ObservationIgnored private var livePublish: Task<Void, Never>?
@@ -218,6 +220,7 @@ final class SessionModel {
         case "start":
             resetLive()
             liveAttempt = frame["attemptId"].string
+            liveStep = (frame["turn"].int, frame["step"].int)
             running = true
         case "chunk":
             guard frame["attemptId"].string == liveAttempt else { return }
@@ -262,7 +265,9 @@ final class SessionModel {
             let partial = livePartials[index]!
             switch partial.kind {
             case "text": return .text(id: "live-\(index)", text: partial.text)
-            case "reasoning": return .reasoning(id: "live-\(index)", text: partial.text)
+            case "reasoning":
+                let id = AssistantBlock.reasoningId(turn: liveStep.turn, step: liveStep.step, index: index)
+                return .reasoning(id: id ?? "live-\(index)", text: partial.text)
             default:
                 let args = (try? JSONDecoder().decode(JSON.self, from: Data(partial.text.utf8))) ?? .null
                 return .tool(ToolCall(id: partial.toolId ?? "live-\(index)", name: partial.toolName ?? "…", arguments: args, rawArguments: partial.text))
@@ -274,6 +279,7 @@ final class SessionModel {
         livePublish?.cancel()
         livePublish = nil
         liveAttempt = nil
+        liveStep = (nil, nil)
         livePartials = [:]
         if !live.isEmpty { live = [] }
     }
