@@ -168,6 +168,12 @@ final class SettingsMirror {
         switch await call.value {
         case .success(let next):
             fold(next)
+            // The default new sessions start on, set here (the 默认模型 page, 一键全部使用
+            // Fish Pocket): 新会话 shows it now (`ModelCatalog`).
+            let value = next["value"]
+            if ns == FishPocketEverywhere.modelNamespace, let provider = value["provider"].string, let model = value["model"].string {
+                ModelCatalog.shared.adoptDefault((provider, model, value["reasoningEffort"].string))
+            }
             return next
         case .failure(let failure):
             await reload()

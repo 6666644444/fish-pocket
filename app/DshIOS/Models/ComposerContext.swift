@@ -55,6 +55,8 @@ final class EngineCatalogs {
         }
 
         var loaded: Bool { held != nil }
+        /// The newest value read, whichever call read it.
+        var latest: JSON? { held?.value }
     }
 
     let catalog = Slot()
@@ -82,22 +84,174 @@ extension AppModel {
     var commandsRevision: Int { revision("commands/change", "agent-preset/selected") }
 }
 
+/// The model catalog as the pages show it: one parsed copy for the whole app, as the web keeps one
+/// `ModelCatalogDirectory`. A conversation page opened later names its model in its first frame.
+/// With a copy of its own it showed 「正在加载模型…」 until its read came back, and the bar, laid
+/// out for that, showed the name cut short until the push ended: 新会话 flashed every time. A read
+/// leaves what is shown in place until its answer replaces it.
+///
+/// The default a new session starts on is taken only once it holds still (#452). DSH saves every
+/// `session/selectModel` as that default, DS Bot's own calls included, so when DS Bot puts one of
+/// its Sessions on a Bot's model (every group member's after each engine start, a member's first
+/// turn, a chat's next part) the default is the Bot's for a moment, until DS Bot writes the
+/// person's back. Read in between, 新会话 named the Bot's line and then its own again, once for
+/// each such Session. So a default that differs from the one shown waits (`pending`) until the
+/// catalog events have been quiet for `quiet` and a read then still says the same. What the app
+/// sets itself (a pick in a conversation, the 默认模型 page, 一键全部使用 Fish Pocket) is not in
+/// doubt and is shown at once (`adoptDefault`).
+@MainActor
+@Observable
+final class ModelCatalog {
+    typealias Selection = (provider: String, model: String, effort: String?)
+
+    static let shared = ModelCatalog()
+
+    /// How long the catalog events stay quiet before a changed default counts. DS Bot writes the
+    /// person's default back 0.15–0.25 s after replacing it on the simulator; a phone is slower.
+    static let quiet: Duration = .milliseconds(800)
+
+    /// Providers in the app's order (`ComposerContext.ordered`).
+    private(set) var groups: [ModelGroup] = []
+    /// Providers whose model list failed to load (`failures`), shown with a retry.
+    private(set) var failures: [(id: String, name: String, message: String)] = []
+    private(set) var defaultSelection: Selection?
+    private(set) var loaded = false
+    private var reads = 0
+    var loading: Bool { reads > 0 }
+
+    /// The connection that asked last: one replaced since (an engine restart) no longer writes here.
+    @ObservationIgnored private weak var asker: AppModel?
+    /// The answer parsed into what is shown; the same answer again changes nothing on screen.
+    @ObservationIgnored private var shown: JSON?
+    /// A default read that differs from the one shown, not yet known to hold.
+    @ObservationIgnored private var pending: Selection?
+    @ObservationIgnored private var settling: Task<Void, Never>?
+
+    private init() {}
+
+    /// Through the connection's slot (`EngineCatalogs.catalog`), which reads only when
+    /// `app.modelCatalogRevision` moved, or `force` asks.
+    func load(app: AppModel, force: Bool = false) async {
+        asker = app
+        reads += 1
+        defer { reads -= 1 }
+        let client = app.client, slot = app.catalogs.catalog
+        _ = await slot.value(at: app.modelCatalogRevision, force: force) { try? await client.call("session/modelCatalog") }
+        guard asker === app, let value = slot.latest else { return }
+        show(value)
+        weigh(Self.defaultOf(value))
+    }
+
+    /// The default the app has just set itself: shown now, without waiting for it to hold.
+    func adoptDefault(_ selection: Selection) {
+        stopSettling()
+        defaultSelection = selection
+    }
+
+    /// A default just read: the first is shown as it comes, the one shown again ends any wait, and
+    /// another waits until it holds (`settle`).
+    private func weigh(_ read: Selection?) {
+        guard let read else { return }
+        guard defaultSelection != nil else {
+            defaultSelection = read
+            return
+        }
+        if Self.same(read, defaultSelection) { return stopSettling() }
+        if Self.same(read, pending), settling != nil { return }
+        pending = read
+        if settling == nil { settling = Task { [weak self] in await self?.settle() } }
+    }
+
+    /// Waits until no catalog event has come for `quiet`, reads again and takes the default if it
+    /// is still the one pending; one that moved on waits again.
+    private func settle() async {
+        while pending != nil, let app = asker {
+            var revision: Int
+            repeat {
+                revision = app.modelCatalogRevision
+                try? await Task.sleep(for: Self.quiet)
+                if Task.isCancelled { return }
+            } while app.modelCatalogRevision != revision
+            let client = app.client
+            let value = await app.catalogs.catalog.value(at: revision, force: true) { try? await client.call("session/modelCatalog") }
+            if Task.isCancelled { return }
+            // A read that failed leaves the wait to the next one a page or an event makes.
+            guard asker === app, let value else { break }
+            show(value)
+            // Something changed while it was read: wait for quiet again.
+            guard app.modelCatalogRevision == revision else { continue }
+            let read = Self.defaultOf(value)
+            if read == nil || Self.same(read, defaultSelection) {
+                pending = nil
+            } else if Self.same(read, pending) {
+                defaultSelection = read
+                pending = nil
+            } else {
+                pending = read
+            }
+        }
+        settling = nil
+    }
+
+    private func stopSettling() {
+        pending = nil
+        settling?.cancel()
+        settling = nil
+    }
+
+    private static func defaultOf(_ value: JSON) -> Selection? {
+        guard let provider = value["default"]["provider"].string, let model = value["default"]["model"].string else { return nil }
+        return (provider, model, value["default"]["reasoningEffort"].string)
+    }
+
+    private static func same(_ a: Selection?, _ b: Selection?) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        return a.provider == b.provider && a.model == b.model && a.effort == b.effort
+    }
+
+    /// The providers and failures of an answer; the default is weighed apart (`weigh`).
+    private func show(_ value: JSON) {
+        guard value != shown else { return }
+        shown = value
+        loaded = true
+        groups = ComposerContext.ordered(value["groups"].array.map { group in
+            let id = group["id"].string ?? ""
+            return ModelGroup(id: id, name: ComposerContext.providerName(id, group["name"].string), models: group["models"].array.map { m in
+                ModelChoice(
+                    provider: id,
+                    model: m["id"].string ?? "",
+                    name: m["name"].string ?? m["id"].string ?? "",
+                    reasoningEfforts: m["reasoning"]["efforts"].array.map { ($0["id"].string ?? "", $0["name"].string ?? "") },
+                    defaultEffort: m["reasoning"]["defaultEffort"].string
+                )
+            })
+        })
+        failures = value["failures"].array.map {
+            let id = $0["id"].string ?? ""
+            return (id, ComposerContext.providerName(id, $0["name"].string), $0["message"].string ?? "")
+        }
+    }
+}
+
 /// What the composer and the model picker show of the engine for one conversation: the `/` catalog,
 /// the model catalog, permission presets and the busy-Enter preference. The values come from the
-/// connection's shared catalogs (`EngineCatalogs`, the settings mirror); each follows its engine event.
+/// connection's shared catalogs (`EngineCatalogs`, `ModelCatalog`, the settings mirror); each
+/// follows its engine event.
 @MainActor
 @Observable
 final class ComposerContext {
     private(set) var commands: [CommandDescriptor] = []
     /// The `/` catalog has been read for this conversation: it is read when first wanted.
     private(set) var commandsLoaded = false
-    /// Providers in the web's order: DeepSeek account, DeepSeek official, then the rest.
-    private(set) var catalog: [ModelGroup] = []
+    /// The model catalog: the app's one copy, so a page that opens has it already.
+    private var models: ModelCatalog { .shared }
+    /// Providers in the app's order: Fish Pocket, the DeepSeek account, DeepSeek official, then the rest.
+    var catalog: [ModelGroup] { models.groups }
     /// Providers whose model list failed to load (`failures`), shown with a retry.
-    private(set) var catalogFailures: [(id: String, name: String, message: String)] = []
-    private(set) var catalogDefault: (provider: String, model: String, effort: String?)?
-    private(set) var catalogLoaded = false
-    private(set) var catalogLoading = false
+    var catalogFailures: [(id: String, name: String, message: String)] { models.failures }
+    var catalogDefault: (provider: String, model: String, effort: String?)? { models.defaultSelection }
+    var catalogLoaded: Bool { models.loaded }
+    var catalogLoading: Bool { models.loading }
     private(set) var permissionOptions: [(value: String, name: String)] = []
     /// `ui-conversation.busyEnter` (C-141): what Send does while the agent runs; steer unless set to queue.
     private(set) var busyEnter = "steer"
@@ -132,33 +286,7 @@ final class ComposerContext {
     /// The model catalog, shared by every conversation and the model lists without one. `force`
     /// reads it again now: after a write here whose engine event may not have arrived yet.
     func loadCatalog(app: AppModel, force: Bool = false) async {
-        catalogLoading = true
-        defer { catalogLoading = false }
-        let client = app.client
-        guard let value = await app.catalogs.catalog.value(at: app.modelCatalogRevision, force: force, read: {
-            try? await client.call("session/modelCatalog")
-        }) else { return }
-        catalogLoaded = true
-        if let provider = value["default"]["provider"].string, let id = value["default"]["model"].string {
-            catalogDefault = (provider, id, value["default"]["reasoningEffort"].string)
-        }
-        let groups = value["groups"].array.map { group in
-            let id = group["id"].string ?? ""
-            return ModelGroup(id: id, name: Self.providerName(id, group["name"].string), models: group["models"].array.map { m in
-                ModelChoice(
-                    provider: id,
-                    model: m["id"].string ?? "",
-                    name: m["name"].string ?? m["id"].string ?? "",
-                    reasoningEfforts: m["reasoning"]["efforts"].array.map { ($0["id"].string ?? "", $0["name"].string ?? "") },
-                    defaultEffort: m["reasoning"]["defaultEffort"].string
-                )
-            })
-        }
-        catalog = Self.ordered(groups)
-        catalogFailures = value["failures"].array.map {
-            let id = $0["id"].string ?? ""
-            return (id, Self.providerName(id, $0["name"].string), $0["message"].string ?? "")
-        }
+        await models.load(app: app, force: force)
     }
 
     func loadPermissions(app: AppModel) async {

@@ -757,6 +757,8 @@ final class SessionModel {
         if let effort { request["reasoningEffort"] = .string(effort) }
         try await client.call("session/selectModel", ["request": .object(request)])
         modelSelection = (provider, model, effort)
+        // The engine saves a pick as the default new sessions start on: 新会话 shows it now.
+        ModelCatalog.shared.adoptDefault((provider, model, effort))
         refreshProjections()
     }
 

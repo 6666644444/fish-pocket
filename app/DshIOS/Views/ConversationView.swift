@@ -87,7 +87,7 @@ struct ConversationView: View {
                 if app.sessions[sessionId] == nil { await app.refreshSessions() }
                 hold()
             }
-            if let model { await context.load(app: app) }
+            if model != nil { await context.load(app: app) }
         }
         .task(id: "\(sessionId)-\(app.generation)") { await jobs.follow(sessionId: sessionId, app: app) }
         .task(id: AgentPresetCatalog.revision(app)) { await app.agentPresets.load(app: app) }
@@ -97,8 +97,9 @@ struct ConversationView: View {
             app.localSessions.release(sessionId)
         }
         .trackKeyboard($keyboardUp)
-        // A key saved or an account signed in changes what the model picker can offer.
-        .task(id: app.revision("llm/adapters-updated", "settings/document-updated", "credentials/reference-updated", "credentials/record-updated")) {
+        // A key saved, an account signed in or a provider's models changed change what the model
+        // picker can offer (MS-03).
+        .task(id: app.modelCatalogRevision) {
             if model != nil { await context.load(app: app) }
         }
         #if DEBUG
