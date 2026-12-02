@@ -65,6 +65,20 @@ function normalizeStdio(stdio) {
 /** Our own stdout or stderr. */
 const ourStream = (std) => (std === 1 ? process.stdout : process.stderr);
 
+/**
+ * DSH_IOS_TRACE_SPAWN=1 prints each spawn, how it is served, where its output
+ * goes and what goes wrong on the way (debugging aid).
+ */
+function trace(line) {
+  if (process.env.DSH_IOS_TRACE_SPAWN === '1') process.stderr.write(`[spawn] ${line}\n`);
+}
+
+/** A command and where its output goes, for the trace. */
+function described(file, args, stdio) {
+  const streams = stdio.map((s) => (typeof s === 'string' ? s : s.std ? `our ${s.std === 1 ? 'stdout' : 'stderr'}` : `fd ${s.fd}`));
+  return `${JSON.stringify([file, ...args]).slice(0, 300)} stdio=[${streams.join(', ')}]`;
+}
+
 /** native/root's binding in the app; undefined on a development machine. */
 function linkedRoot() {
   try { return process._linkedBinding('dsh_root'); } catch { return undefined; }
@@ -79,8 +93,11 @@ function linkedRoot() {
 function copyDescriptor(fd) {
   const root = linkedRoot();
   try {
-    return root ? root.dup(fd) : fs.openSync(`/dev/fd/${fd}`, fs.constants.O_WRONLY);
-  } catch {
+    const copy = root ? root.dup(fd) : fs.openSync(`/dev/fd/${fd}`, fs.constants.O_WRONLY);
+    trace(`fd ${fd} held as fd ${copy} (${root ? 'dup' : '/dev/fd'})`);
+    return copy;
+  } catch (error) {
+    trace(`fd ${fd} could not be held, its output is dropped: ${error.message}`);
     return undefined;
   }
 }
@@ -117,18 +134,27 @@ function fdSink(fd) {
   let broken = false;
   return new Writable({
     write(chunk, encoding, callback) {
-      if (!broken) { try { writeAll(fd, chunk); } catch { broken = true; } }
+      if (!broken) broken = !writeAll(fd, chunk);
       callback();
     },
   });
 }
 
-/** Write all of `data` to `fd`: one write to a pipe or socket may take less. */
+/**
+ * Write all of `data` to `fd` (one write to a pipe or socket may take less).
+ * False if a write fails: the descriptor went away (ENXIO, EBADF, EPIPE).
+ */
 function writeAll(fd, data) {
-  for (let at = 0; at < data.length;) {
-    const written = fs.writeSync(fd, data, at);
-    if (written <= 0) break;
-    at += written;
+  try {
+    for (let at = 0; at < data.length;) {
+      const written = fs.writeSync(fd, data, at);
+      if (written <= 0) break;
+      at += written;
+    }
+    return true;
+  } catch (error) {
+    trace(`fd ${fd} cannot be written, output dropped: ${error.message}`);
+    return false;
   }
 }
 
@@ -159,11 +185,7 @@ function spawn(file, args, options) {
   const draining = [];
   const env = stringEnv(options.env ?? process.env);
   const plan = route(file, args, options, env);
-  // DSH_IOS_TRACE_SPAWN=1 prints each spawn and how it is served (debugging aid).
-  if (process.env.DSH_IOS_TRACE_SPAWN === '1') {
-    const streams = stdio.map((s) => (typeof s === 'string' ? s : s.std ? `our ${s.std === 1 ? 'stdout' : 'stderr'}` : `fd ${s.fd}`)).join(', ');
-    process.stderr.write(`[spawn] ${plan.kind} ${JSON.stringify([file, ...args]).slice(0, 300)} shell=${Boolean(options.shell)} stdio=[${streams}]\n`);
-  }
+  trace(`${plan.kind} ${described(file, args, stdio)} shell=${Boolean(options.shell)}`);
   let stop = () => {};
   // fork(): messages sent before the worker starts are queued.
   const outbox = [];
@@ -386,9 +408,10 @@ function spawnSync(file, args, options) {
   // Output not piped back goes out once the command has finished: to our own
   // stream, or to the caller's descriptor, still open since the caller was blocked.
   const stdio = normalizeStdio(options.stdio);
+  trace(`sync ${described(file, args, stdio)} status=${result.status} out=${result.stdout.length}B err=${result.stderr.length}B`);
   for (const [i, data] of [[1, result.stdout], [2, result.stderr]]) {
     if (stdio[i].std) ourStream(stdio[i].std).write(data);
-    else if (stdio[i].fd !== undefined) { try { writeAll(stdio[i].fd, data); } catch {} }
+    else if (stdio[i].fd !== undefined) writeAll(stdio[i].fd, data);
   }
   const out = {
     pid: result.pid ?? 0,
