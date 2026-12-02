@@ -381,6 +381,13 @@ struct MainView: View {
         .onChange(of: app.archived) { _, archived in
             if let selection, archived.contains(selection) { self.selection = nil }
         }
+        // A blank conversation lost to an engine restart: its successor takes its place, the page
+        // staying where it is (no sheet closed, no tab changed).
+        .onReceive(NotificationCenter.default.publisher(for: .blankConversationReplaced)) { note in
+            guard let lost = note.userInfo?["lost"] as? String, let made = note.userInfo?["made"] as? String else { return }
+            if selection == lost { selection = made }
+            if pushedSession == lost { pushedSession = made }
+        }
         // `app.open(session:)`: toasts, the subagent catalog, schedules…
         .onChange(of: app.openRequest?.token) { _, token in
             guard token != nil, scenePhase != .background, let id = app.openRequest?.id else { return }
