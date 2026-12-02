@@ -42464,6 +42464,40 @@
         }
       }
     },
+    "后台任务、开启的自动化、连着的聊天软件、打开的浏览器和设好的闹钟，都会列在这里。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Background jobs, automations that are on, connected chat apps, open browsers and alarms that have been set all show up here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aquí aparecerán las tareas en segundo plano, las automatizaciones activadas, las apps de chat conectadas, los navegadores abiertos y las alarmas programadas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドジョブ、オンのオートメーション、接続中のチャットアプリ、開いているブラウザ、設定済みのアラームがここに表示されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드 작업, 켜진 자동화, 연결된 채팅 앱, 열려 있는 브라우저, 설정된 알람이 모두 여기에 표시돼요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "背景任務、開啟的自動化、連著的聊天軟體、開啟的瀏覽器和設好的鬧鐘，都會列在這裡。"
+          }
+        }
+      }
+    },
     "后台任务状态更新" : {
       "localizations" : {
         "en" : {

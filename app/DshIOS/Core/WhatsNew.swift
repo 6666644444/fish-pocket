@@ -69,7 +69,7 @@ enum WhatsNew {
     /// the entry is not shown. Entries of one version are shown together, newest first.
     static let releases: [Release] = [
         Release(version: "1.2.2", build: 129, features: [
-            Feature(symbol: "list.bullet.clipboard",
+            Feature(symbol: "checkmark.square",
                     title: "新的「待办」页",
                     detail: "后台任务、自动化、连着的聊天软件、打开的浏览器和设好的闹钟都列在这里"),
             Feature(symbol: "leaf",

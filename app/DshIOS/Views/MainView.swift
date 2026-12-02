@@ -982,7 +982,7 @@ struct MainView: View {
             Tab(value: HomeTab.todo) {
                 NavigationStack { TodoPage(asTab: true, open: openWork) }.tabBarEdgeForNotices()
             } label: {
-                tabLabel(Text(TodoPage.title), "list.bullet.clipboard")
+                tabLabel(Text(TodoPage.title), "fp.todo", custom: true)
             }
             Tab(value: HomeTab.explore) {
                 ExploreTabView(path: $explorePath).tabBarEdgeForNotices()
@@ -1017,7 +1017,7 @@ struct MainView: View {
                 .badge(badges.botPending)
             NavigationStack { TodoPage(asTab: true, open: openWork) }
                 .tabBarEdgeForNotices()
-                .tabItem { tabLabel(Text(TodoPage.title), "list.bullet.clipboard") }
+                .tabItem { tabLabel(Text(TodoPage.title), "fp.todo", custom: true) }
                 .tag(HomeTab.todo)
             ExploreTabView(path: $explorePath)
                 .tabBarEdgeForNotices()

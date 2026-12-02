@@ -426,7 +426,7 @@ struct DrawerView: View {
         let count = app.runningWork.count + app.liveJobs.count + app.armedSchedules.count + app.chatAppLinks.count + app.openBrowsers.count
         return Button { Haptics.tap(); app.todoRequest = UUID() } label: {
             HStack(spacing: 12) {
-                Image(systemName: "list.bullet.clipboard").font(.callout).foregroundStyle(Palette.ink).frame(width: 22)
+                Image("fp.todo").font(.callout).foregroundStyle(Palette.ink).frame(width: 22)
                 Text(TodoPage.title).font(.subheadline).foregroundStyle(Palette.ink)
                 Spacer()
                 Text(count == 0 ? String(localized: "后台运行的事") : String(localized: "\(count) 项")).font(.footnote).foregroundStyle(Palette.secondary)
