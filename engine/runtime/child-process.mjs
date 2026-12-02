@@ -58,23 +58,39 @@ function normalizeStdio(stdio) {
 }
 
 /**
+ * A descriptor of our own for what `fd` refers to, or undefined. In the app,
+ * dup() from native/root: the iOS sandbox refuses to open /dev/fd/N. On a
+ * development machine opening /dev/fd/N duplicates N (Darwin) or reopens its
+ * file (Linux).
+ */
+function copyDescriptor(fd) {
+  let root;
+  try { root = process._linkedBinding('dsh_root'); } catch {}
+  if (typeof root?.dup === 'function') {
+    try { return root.dup(fd); } catch {}
+  }
+  try { return fs.openSync(`/dev/fd/${fd}`, fs.constants.O_WRONLY); } catch {}
+  return undefined;
+}
+
+/**
  * A real child inherits copies of the descriptors it is given, so callers
- * close theirs right after spawning (Claude Code's Bash tool does). Keep our
- * own copies: on Darwin opening /dev/fd/N duplicates N. Returns the copies to
- * close when the child is done.
+ * close theirs right after spawning (Claude Code's Bash tool, billion-context's
+ * proxy log). Keep copies of our own. Without a copy the output is dropped, not
+ * written to the caller's number: once the caller closes it, the next file,
+ * socket or worker event loop opened takes that number, and the child's output
+ * would land in it (writes to a worker's kqueue fail with ENXIO). Returns the
+ * copies to close when the child is done.
  */
 function holdDescriptors(stdio) {
   const copies = new Map();
-  for (const entry of stdio) {
+  for (const [i, entry] of stdio.entries()) {
     if (entry?.fd === undefined) continue;
-    if (!copies.has(entry.fd)) {
-      let copy = entry.fd;
-      try { copy = fs.openSync(`/dev/fd/${entry.fd}`, fs.constants.O_WRONLY); } catch {}
-      copies.set(entry.fd, copy);
-    }
-    entry.fd = copies.get(entry.fd);
+    if (!copies.has(entry.fd)) copies.set(entry.fd, copyDescriptor(entry.fd));
+    const copy = copies.get(entry.fd);
+    stdio[i] = copy === undefined ? 'ignore' : { fd: copy };
   }
-  return [...copies].filter(([fd, copy]) => fd !== copy).map(([, copy]) => copy);
+  return [...copies.values()].filter((copy) => copy !== undefined);
 }
 
 /**
@@ -124,7 +140,10 @@ function spawn(file, args, options) {
   const env = stringEnv(options.env ?? process.env);
   const plan = route(file, args, options, env);
   // DSH_IOS_TRACE_SPAWN=1 prints each spawn and how it is served (debugging aid).
-  if (process.env.DSH_IOS_TRACE_SPAWN === '1') process.stderr.write(`[spawn] ${plan.kind} ${JSON.stringify([file, ...args]).slice(0, 300)} shell=${Boolean(options.shell)}\n`);
+  if (process.env.DSH_IOS_TRACE_SPAWN === '1') {
+    const streams = stdio.map((s) => (typeof s === 'string' ? s : s.fd !== undefined ? `fd ${s.fd}` : `our ${s.std}`)).join(', ');
+    process.stderr.write(`[spawn] ${plan.kind} ${JSON.stringify([file, ...args]).slice(0, 300)} shell=${Boolean(options.shell)} stdio=[${streams}]\n`);
+  }
   let stop = () => {};
   // fork(): messages sent before the worker starts are queued.
   const outbox = [];
