@@ -1,15 +1,63 @@
+import Observation
 import SwiftUI
 
-/// 设置 → 存储空间: what the app keeps on the phone, in the shape people know from 微信's
-/// 存储空间 — the phone's space at the top, then one card per kind of file, and only the cache
-/// one offering 清理. What can be cleared is a derivative something else writes again; the rest
-/// is either the conversation itself or the app that runs it, so it is shown for its size only.
+/// What the storage page counts: measured once when the page opens, and again after a clear.
+/// `progress` follows the real walk — five sizes take the bulk of the time, each one moves the
+/// number along — so the page can say how far it has got instead of spinning.
+@MainActor
+@Observable
+final class StorageUsage {
+    private(set) var cache: Int64 = 0
+    /// The conversation itself, shown but never cleared from here.
+    private(set) var conversation: Int64 = 0
+    /// Everything the app takes: its own bundle, the engine's data and the caches.
+    private(set) var app: Int64 = 0
+    private(set) var deviceTotal: Int64 = 0
+    private(set) var deviceFree: Int64 = 0
+    private(set) var progress: Double = 0
+    private(set) var measured = false
+
+    /// What is left once the cache and the conversation are out: the app itself, the engine and
+    /// the plugins, which cannot go without taking the app with them.
+    var necessary: Int64 { max(0, app - cache - conversation) }
+
+    /// The rest of the phone, this app aside.
+    var deviceOther: Int64 { max(0, deviceTotal - deviceFree - app) }
+
+    func measure() async {
+        measured = false
+        progress = 0.02
+        let device = StorageFootprint.deviceSpace()
+        deviceTotal = device.total
+        deviceFree = device.free
+        progress = 0.08
+        let bundle = await StorageFootprint.size(of: [Bundle.main.bundleURL])
+        progress = 0.34
+        let engine = await StorageFootprint.size(of: [EnginePaths.data])
+        progress = 0.6
+        let caches = await StorageFootprint.size(of: [StorageFootprint.cachesRoot])
+        progress = 0.72
+        let cache = await StorageFootprint.size(of: StorageFootprint.cacheFolders)
+        progress = 0.86
+        let conversation = await StorageFootprint.size(of: StorageFootprint.conversationFolders)
+        self.cache = cache
+        self.conversation = conversation
+        app = bundle + engine + caches
+        progress = 1
+        measured = true
+    }
+}
+
+/// 设置 → 存储空间: what the app keeps on the phone, in the shape people know from 微信's 存储空间 —
+/// the phone's space at the top, then one card per kind of file. The cache card opens the list of
+/// what may be cleared; the conversation card opens what takes the room, size only: deleting it
+/// is not something the app can do yet.
 struct StoragePage: View {
     @Environment(AppModel.self) private var app
-    @State private var usage = Usage()
-    @State private var measured = false
-    @State private var confirming = false
-    @State private var clearing = false
+    @State private var usage = StorageUsage()
+    @State private var route: Route?
+
+    private enum Route: Hashable { case cache, data }
 
     var body: some View {
         List {
@@ -19,18 +67,18 @@ struct StoragePage: View {
                     .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 4, trailing: 20))
             }
 
-            ForEach(Kind.allCases, id: \.self) { kind in
-                Section { card(kind) }
-            }
+            Section { cacheCard }
+            Section { dataCard }
+            Section { necessaryCard }
         }
         .navigationTitle("存储空间")
         .navigationBarTitleDisplayMode(.inline)
-        .task { if !measured { await measure() } }
-        .confirmationDialog("清理缓存？", isPresented: $confirming, titleVisibility: .visible) {
-            Button("清理", role: .destructive) { Task { await clear() } }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("删掉的文件在用到时会重新生成或重新下载，会话和已经发出去的消息不受影响。")
+        .task { if !usage.measured { await usage.measure() } }
+        .navigationDestination(item: $route) { route in
+            switch route {
+            case .cache: ClearCachePage(usage: usage)
+            case .data: DataPage()
+            }
         }
     }
 
@@ -41,8 +89,10 @@ struct StoragePage: View {
             GeometryReader { proxy in
                 let width = proxy.size.width
                 HStack(spacing: 0) {
-                    Rectangle().fill(Palette.ink).frame(width: width * fraction(usage.app))
-                    Rectangle().fill(Palette.secondary).frame(width: width * fraction(usage.deviceOther))
+                    if usage.measured {
+                        Rectangle().fill(Palette.ink).frame(width: width * fraction(usage.app))
+                        Rectangle().fill(Palette.secondary).frame(width: width * fraction(usage.deviceOther))
+                    }
                     Rectangle().fill(Palette.control)
                 }
             }
@@ -59,11 +109,17 @@ struct StoragePage: View {
                 Text("Fish Pocket 已用空间")
                     .font(.subheadline)
                     .foregroundStyle(Palette.secondary)
-                Text(text(usage.app))
-                    .font(.system(size: 34, weight: .semibold))
-                    .foregroundStyle(Palette.ink)
-                    .monospacedDigit()
-                Text(shareLine)
+                if usage.measured {
+                    Text(StorageFootprint.text(usage.app))
+                        .font(.system(size: 34, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                        .monospacedDigit()
+                } else {
+                    Text("正在计算 \(percentText)")
+                        .font(.system(size: 33, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                }
+                Text(usage.measured ? shareLine : String(localized: "可能需要一些时间，请稍等。"))
                     .font(.footnote)
                     .foregroundStyle(Palette.secondary)
             }
@@ -83,11 +139,14 @@ struct StoragePage: View {
         .foregroundStyle(Palette.secondary)
     }
 
-    /// How much of the phone the app takes, in the words the page above uses.
+    /// The percentage goes in as a string: a `%` inside a format string is not worth the risk.
+    private var percentText: String { "\(Int(usage.progress * 100))%" }
+
+    /// How much of the phone the app takes, in the words the legend uses.
     private var shareLine: String {
-        guard measured, usage.deviceTotal > 0 else { return " " }
-        let percent = Double(usage.app) / Double(usage.deviceTotal) * 100
-        let text = percent >= 10 ? String(Int(percent.rounded())) + "%" : String(format: "%.1f%%", percent)
+        guard usage.deviceTotal > 0 else { return " " }
+        let share = Double(usage.app) / Double(usage.deviceTotal) * 100
+        let text = share >= 10 ? String(Int(share.rounded())) + "%" : String(format: "%.1f%%", share)
         return String(localized: "占据设备 \(text) 存储空间")
     }
 
@@ -96,167 +155,58 @@ struct StoragePage: View {
         return min(1, max(0, CGFloat(Double(bytes) / Double(usage.deviceTotal))))
     }
 
-    // MARK: One kind of file
+    // MARK: The cards
 
-    private func card(_ kind: Kind) -> some View {
+    private var cacheCard: some View {
+        card("缓存",
+             bytes: usage.cache,
+             hint: "插件图标、图片请求缓存、语音消息和 Mini App 编译产物。清掉后用到时会重新生成或重新下载，会话和已经发出去的消息不受影响；语音消息要重新合成，会再消耗一次用量。") {
+            Button("清理") { route = .cache }
+                .buttonStyle(.capsule(.primary, height: 36, fill: false))
+                .disabled(!usage.measured || usage.cache == 0)
+        }
+    }
+
+    private var dataCard: some View {
+        card("对话数据",
+             bytes: usage.conversation,
+             hint: "附件、会话记录和发出的动图。点开看看占用；删除还没有做，这一页先只用来看。") {
+            Button("管理") { route = .data }
+                .buttonStyle(.capsule(.secondary, height: 36, fill: false))
+                .disabled(!usage.measured)
+        }
+    }
+
+    private var necessaryCard: some View {
+        card("必要文件",
+             bytes: usage.necessary,
+             hint: "App 本体、内置引擎和插件。删了 App 就不能运行。") { EmptyView() }
+    }
+
+    private func card<Action: View>(_ title: LocalizedStringKey, bytes: Int64, hint: LocalizedStringKey, @ViewBuilder action: () -> Action) -> some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(kind.title)
+                Text(title)
                     .font(.subheadline)
                     .foregroundStyle(Palette.ink)
-                Text(text(bytes(kind)))
-                    .font(.system(size: 28, weight: .semibold))
-                    .foregroundStyle(Palette.ink)
-                    .monospacedDigit()
-                Text(kind.detail)
+                if usage.measured {
+                    Text(StorageFootprint.text(bytes))
+                        .font(.system(size: 28, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                        .monospacedDigit()
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(height: 34, alignment: .leading)
+                }
+                Text(hint)
                     .font(.footnote)
                     .foregroundStyle(Palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            if kind == .cache {
-                Button("清理") { confirming = true }
-                    .buttonStyle(.capsule(.primary, height: 36, fill: false))
-                    .disabled(clearing || usage.cache == 0)
-            }
+            action()
         }
         .padding(.vertical, 6)
-    }
-
-    private func bytes(_ kind: Kind) -> Int64 {
-        switch kind {
-        case .cache: usage.cache
-        case .conversation: usage.conversation
-        case .necessary: usage.necessary
-        }
-    }
-
-    private func text(_ value: Int64) -> String {
-        measured ? Self.size(value) : "…"
-    }
-
-    // MARK: Measuring and clearing
-
-    private func measure() async {
-        async let cache = Self.footprint(of: Self.cacheFolders)
-        async let conversation = Self.footprint(of: Self.conversationFolders)
-        async let engine = Self.footprint(of: [EnginePaths.data])
-        async let bundle = Self.footprint(of: [Bundle.main.bundleURL])
-        let device = await Task.detached(priority: .utility) { Self.deviceSpace() }.value
-        let (cacheBytes, conversationBytes, engineBytes, bundleBytes) = await (cache, conversation, engine, bundle)
-        usage = Usage(cache: cacheBytes, conversation: conversationBytes, app: engineBytes + bundleBytes,
-                      deviceTotal: device.total, deviceFree: device.free)
-        measured = true
-    }
-
-    private func clear() async {
-        clearing = true
-        for folder in Self.cacheFolders { await Self.empty(folder) }
-        await measure()
-        clearing = false
-        Haptics.success()
-        app.showToast(String(localized: "已清理"))
-    }
-
-    /// Every cache folder the app and the engine write again on demand.
-    nonisolated static var cacheFolders: [URL] {
-        [cachesRoot.appendingPathComponent("plugin-store", isDirectory: true),
-         cachesRoot.appendingPathComponent("miniapp-compiled", isDirectory: true),
-         cachesRoot.appendingPathComponent("voice-messages", isDirectory: true),
-         EnginePaths.dshHome.appendingPathComponent("cache", isDirectory: true)
-            .appendingPathComponent("attachments", isDirectory: true)
-            .appendingPathComponent("request-images", isDirectory: true)]
-    }
-
-    /// The conversation itself: attachments, the records of every turn, and the animated original
-    /// of an image a message went out with (the engine keeps only a still, so that copy is the
-    /// only one there is). Not a cache: nothing here is offered for clearing.
-    nonisolated static var conversationFolders: [URL] {
-        [EnginePaths.dshHome.appendingPathComponent("attachments", isDirectory: true),
-         EnginePaths.dshHome.appendingPathComponent("sessions", isDirectory: true),
-         cachesRoot.appendingPathComponent("sent-animations", isDirectory: true)]
-    }
-
-    nonisolated static var cachesRoot: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-    }
-
-    /// Allocated bytes under the folders, as 关于 counts them.
-    nonisolated static func footprint(of folders: [URL]) async -> Int64 {
-        var total: Int64 = 0
-        for folder in folders { total += await footprint(of: folder) }
-        return total
-    }
-
-    nonisolated static func footprint(of folder: URL) async -> Int64 {
-        await Task.detached(priority: .utility) {
-            guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.totalFileAllocatedSizeKey]) else { return 0 }
-            var total: Int64 = 0
-            while let file = walker.nextObject() as? URL {
-                total += Int64((try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
-            }
-            return total
-        }.value
-    }
-
-    /// Removes what is inside, not the folder itself: the caches write into it again.
-    nonisolated static func empty(_ folder: URL) async {
-        await Task.detached(priority: .utility) {
-            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-            for file in files { try? FileManager.default.removeItem(at: file) }
-        }.value
-    }
-
-    /// The phone's own capacity, not the app's.
-    nonisolated static func deviceSpace() -> (total: Int64, free: Int64) {
-        let home = URL(fileURLWithPath: NSHomeDirectory())
-        let values = try? home.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
-        return (Int64(values?.volumeTotalCapacity ?? 0), values?.volumeAvailableCapacityForImportantUsage ?? 0)
-    }
-
-    nonisolated static func size(_ bytes: Int64) -> String {
-        bytes == 0 ? "0 KB" : ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-    }
-
-    // MARK: The numbers
-
-    private struct Usage {
-        var cache: Int64 = 0
-        /// The conversation itself, shown but never cleared from here.
-        var conversation: Int64 = 0
-        /// Everything the app takes: its own bundle and the engine's data.
-        var app: Int64 = 0
-        var deviceTotal: Int64 = 0
-        var deviceFree: Int64 = 0
-
-        /// What is left once the cache and the conversation are taken out: the app itself, the
-        /// engine and the plugins, which cannot go without taking the app with them.
-        var necessary: Int64 { max(0, app - cache - conversation) }
-
-        /// The rest of the phone, other than this app.
-        var deviceOther: Int64 { max(0, deviceTotal - deviceFree - app) }
-    }
-
-    private enum Kind: CaseIterable {
-        case cache, conversation, necessary
-
-        var title: LocalizedStringKey {
-            switch self {
-            case .cache: "缓存"
-            case .conversation: "对话数据"
-            case .necessary: "必要文件"
-            }
-        }
-
-        var detail: LocalizedStringKey {
-            switch self {
-            case .cache:
-                "插件图标、图片请求缓存、语音消息和 Mini App 编译产物。清掉后用到时会重新生成或重新下载，会话和已经发出去的消息不受影响；语音消息要重新合成，会再消耗一次用量。"
-            case .conversation:
-                "附件、会话记录和发出的动图。它们是对话内容本身，这里只显示占用，不提供清理。"
-            case .necessary:
-                "App 本体、内置引擎和插件。删了 App 就不能运行。"
-            }
-        }
     }
 }

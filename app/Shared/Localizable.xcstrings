@@ -2844,6 +2844,40 @@
         }
       }
     },
+    "%lld 个对话" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld conversations"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld conversaciones"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 個のセッション"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세션 %lld개"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 個對話"
+          }
+        }
+      }
+    },
     "%lld 个对话无法导入" : {
       "localizations" : {
         "en" : {
@@ -6369,6 +6403,40 @@
         }
       }
     },
+    "Mini App 编译产物" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mini App builds"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compilaciones de miniapps"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ミニアプリのビルド生成物"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미니 앱 빌드 결과물"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mini App 編譯產物"
+          }
+        }
+      }
+    },
     "Siri 也能直接用，比如说「用 Fish Pocket 打开大肥鱼」。Bot 或 Mini App 改了名字，过一会儿 Siri 就认得新名字。" : {
       "localizations" : {
         "en" : {
@@ -7946,6 +8014,40 @@
         }
       }
     },
+    "其他对话" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other conversation"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otra conversación"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのセッション"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 세션"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他對話"
+          }
+        }
+      }
+    },
     "再做一个 Mini App…" : {
       "localizations" : {
         "en" : {
@@ -8258,6 +8360,40 @@
         }
       }
     },
+    "删除对话还没有做，这一页先只用来看。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleting conversations is not there yet; this page is for looking."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Borrar conversaciones todavía no está; esta página es solo para mirar."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションの削除はまだできません。このページは確認用です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세션 삭제는 아직 안 됩니다. 이 페이지는 확인용이에요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除對話還沒有做，這一頁先用來查看。"
+          }
+        }
+      }
+    },
     "删除录像" : {
       "localizations" : {
         "en" : {
@@ -8394,6 +8530,40 @@
         }
       }
     },
+    "功能暂未实现，先看看占用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not available yet — this page shows what takes the space"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todavía no está disponible; aquí solo se ve lo que ocupa"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "まだ使えません。ここでは使用量だけを確認できます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 지원하지 않아요. 여기서는 사용량만 볼 수 있어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "功能尚未實作，先看看佔用"
+          }
+        }
+      }
+    },
     "加载失败：%@" : {
       "localizations" : {
         "en" : {
@@ -8430,6 +8600,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "載入失敗：%@"
+          }
+        }
+      }
+    },
+    "动图" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Animation"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Animación"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アニメーション"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "움직이는 이미지"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "動圖"
           }
         }
       }
@@ -8678,6 +8882,40 @@
         }
       }
     },
+    "可能需要一些时间，请稍等。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This may take a moment."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esto puede tardar un poco."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "少し時間がかかる場合があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시간이 조금 걸릴 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可能需要一些時間，請稍等。"
+          }
+        }
+      }
+    },
     "启动后智能体才能操作其他 App。如果点了没反应、或 iCTRL 打不开，多半是签名过期了：免费 Apple ID 签的 App 每 7 天要在 SideStore 里刷新一次。" : {
       "localizations" : {
         "en" : {
@@ -8912,6 +9150,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "回看 AI 代理的操作"
+          }
+        }
+      }
+    },
+    "图片请求缓存" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Image request cache"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caché de solicitudes de imágenes"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像リクエストのキャッシュ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지 요청 캐시"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "圖片請求快取"
           }
         }
       }
@@ -11689,6 +11961,74 @@
         }
       }
     },
+    "按对话大小排序" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sort by conversation size"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordenar por tamaño de conversación"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションサイズ順"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세션 크기순"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "依對話大小排序"
+          }
+        }
+      }
+    },
+    "按文件大小排序" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sort by file size"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordenar por tamaño de archivo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルサイズ順"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 크기순"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "依檔案大小排序"
+          }
+        }
+      }
+    },
     "按生成的张数扣，图越大、参考图越多扣得越多；没生成出来的不扣。" : {
       "localizations" : {
         "en" : {
@@ -11870,6 +12210,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "外掛圖示、圖片請求快取、語音訊息和 Mini App 編譯產物。清掉的東西用到時會重新產生或重新下載，對話和已經送出的訊息不受影響；語音訊息要重新合成，會再消耗一次用量。"
+          }
+        }
+      }
+    },
+    "插件图标与索引" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plugin icons and indexes"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iconos e índices de complementos"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プラグインのアイコンとインデックス"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플러그인 아이콘 및 인덱스"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外掛圖示與索引"
           }
         }
       }
@@ -12392,6 +12766,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "改用 Fish Pocket 傳送"
+          }
+        }
+      }
+    },
+    "文档" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Document"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Documento"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書類"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "문서"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件"
           }
         }
       }
@@ -14750,6 +15158,40 @@
         }
       }
     },
+    "正在统计…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Measuring…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Midiendo…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "計測中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계산 중…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在統計…"
+          }
+        }
+      }
+    },
     "正在翻译思考内容" : {
       "localizations" : {
         "en" : {
@@ -14780,6 +15222,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在翻譯思考內容"
+          }
+        }
+      }
+    },
+    "正在计算 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calculating %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calculando %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 計算中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 계산 중"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在計算 %@"
           }
         }
       }
@@ -15170,6 +15646,40 @@
         }
       }
     },
+    "没有对话。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No conversations."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay conversaciones."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションはありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세션이 없어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有對話。"
+          }
+        }
+      }
+    },
     "没有配对的 Apple Watch" : {
       "localizations" : {
         "en" : {
@@ -15200,6 +15710,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "沒有配對的 Apple Watch"
+          }
+        }
+      }
+    },
+    "没有附件。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No attachments."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay adjuntos."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添付ファイルはありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "첨부 파일이 없어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有附件。"
           }
         }
       }
@@ -15438,6 +15982,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "清理"
+          }
+        }
+      }
+    },
+    "清理缓存" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear Cache"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limpiar caché"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャッシュを消去"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "캐시 정리"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清理快取"
           }
         }
       }
@@ -17183,6 +17761,40 @@
         }
       }
     },
+    "管理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gestionar"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "관리"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理"
+          }
+        }
+      }
+    },
     "系统语言是繁体中文时自动切换，用词按台湾的习惯；也可以在设置 → 语言里选繁體中文。" : {
       "localizations" : {
         "en" : {
@@ -18809,6 +19421,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "語音訊息播放失敗：%@"
+          }
+        }
+      }
+    },
+    "语音消息清掉后要重新合成，会再消耗一次用量。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A cleared voice message is synthesized again before it can be played, which uses up another round of whatever pays for it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un mensaje de voz borrado se vuelve a sintetizar antes de poder escucharlo, lo que consume otra vez lo que sea que lo pague."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "消去した音声メッセージは再生前に再合成されるため、支払い方法の利用がもう一度発生します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "삭제한 음성 메시지는 다시 들으려면 다시 합성해야 하므로, 결제 수단이 한 번 더 사용돼요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語音訊息清掉後要重新合成，會再消耗一次用量。"
           }
         }
       }
@@ -108268,6 +108914,108 @@
         }
       }
     },
+    "附件、会话记录和发出的动图。点开看看占用；删除还没有做，这一页先只用来看。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attachments, session records and the animated images you sent. Open it to see what they take; deleting is not there yet, so this page is for looking."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adjuntos, registros de sesión e imágenes animadas enviadas. Ábrelo para ver cuánto ocupan; borrar todavía no está, así que esta página es solo para mirar."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添付ファイル、セッションの記録、送信したアニメーション画像。開くと使用量が見られます。削除はまだできません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "첨부 파일, 세션 기록, 보낸 움직이는 이미지. 열어서 사용량을 볼 수 있어요. 삭제는 아직 안 됩니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "附件、對話紀錄和送出的動圖。點開看看佔用；刪除還沒有做，這一頁先用來查看。"
+          }
+        }
+      }
+    },
+    "附件、会话记录和发出的动图是对话内容本身。删除还没有做，这里先看占用。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attachments, session records and the animated images are the conversation itself. Deleting is not there yet; this page shows what they take."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los adjuntos, los registros de sesión y las imágenes animadas son la conversación en sí. Borrar todavía no está; aquí solo se muestra lo que ocupan."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添付ファイル、セッションの記録、送信したアニメーション画像は会話そのものです。削除はまだできないので、ここでは使用量だけを表示します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "첨부 파일, 세션 기록, 보낸 움직이는 이미지는 대화 내용 자체입니다. 삭제는 아직 안 되며, 여기서는 사용량만 보여 줍니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "附件、對話紀錄和送出的動圖是對話內容本身。刪除還沒有做，這裡先看佔用。"
+          }
+        }
+      }
+    },
+    "附件在库里没有文件名，只能看到类型和大小。删除还没有做。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The store keeps no file names, so only the type and size are shown. Deleting is not there yet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El almacén no guarda nombres, así que solo se ven el tipo y el tamaño. Borrar todavía no está."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保管庫にファイル名はないため、種類とサイズだけを表示します。削除はまだできません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장소에 파일 이름이 없어 종류와 크기만 표시합니다. 삭제는 아직 안 됩니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "附件在資料庫裡沒有檔案名稱，只能看到類型和大小。刪除還沒有做。"
+          }
+        }
+      }
+    },
     "附件没有放回输入框，需要的话重新添加。" : {
       "localizations" : {
         "en" : {
@@ -109359,6 +110107,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "調整順序"
+          }
+        }
+      }
+    },
+    "预估" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estimate"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estimado"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推定"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "예상"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預估"
           }
         }
       }
