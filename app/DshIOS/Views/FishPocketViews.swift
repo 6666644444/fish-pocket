@@ -6,7 +6,7 @@ struct FishPocketPrivacyNote: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "lock.fill").font(.caption)
-            Text("登录信息只发给 Fish Pocket 服务器，用来识别账号和记录积分。对话、提示词和声音经服务器转给 DeepSeek 模型的服务商和火山引擎，你发出的消息文字还会送腾讯云做内容安全审核。按安全评估的规定，服务器保存你发出的消息文字、生图提示词和访问日志 6 个月；模型的回复、图片、文件和录音不保存。详见隐私政策。")
+            Text("登录信息只发给 Fish Pocket 服务器，用来识别账号和记录积分。对话、提示词和声音经服务器转给所用模型的服务商和火山引擎，你发出的消息文字还会送腾讯云做内容安全审核。按安全评估的规定，服务器保存你发出的消息文字、生图提示词和访问日志 6 个月；模型的回复、图片、文件和录音不保存。详见隐私政策。")
                 .font(.footnote)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -90,13 +90,13 @@ struct FishPocketPage: View {
                     // Opened to buy more: the switch comes after what is for sale, there for
                     // whoever has just bought and wants the credits used everywhere.
                     if topUp, !FishPocketEverywhere.applied(app) { FishPocketEverywhereCard() }
-                    FishPocketUses(rate: account.tokensPerCredit)
+                    FishPocketUses(models: account.chatRates)
                     FishPocketRules(subscriptions: subscriptionsInPlay)
                     if !topUp { accountCard }
                     if account.canPurchase { subscriptionTerms }
                 } else {
                     FishPocketIntro()
-                    FishPocketUses(rate: account.tokensPerCredit)
+                    FishPocketUses(models: account.chatRates)
                     plans
                     packs
                     FishPocketRules(subscriptions: subscriptionsInPlay)
@@ -709,9 +709,11 @@ struct FishPocketBalance: View {
 
 /// What credits are spent on: chat, images and speech, each with its model and how it is charged.
 /// Speech lists its features: input, reading aloud (when it is set to Volcengine), voice messages, calls.
+/// Chat follows the models the service offers this app: one is named with its rate; several are
+/// summed up in a line (how many, the first two names), not listed model by model.
 struct FishPocketUses: View {
-    /// What one credit buys of chat, once the server has said.
-    var rate: (input: Int, output: Int)?
+    /// The chat models on offer and what one credit buys of each, once the server has said.
+    var models: [FishPocketChatRate] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -720,10 +722,8 @@ struct FishPocketUses: View {
                 .foregroundStyle(Palette.secondary)
                 .padding(.horizontal, 4)
             VStack(spacing: 0) {
-                use(.chat, Text("对话"), model: "DeepSeek-V4.1-Flash") {
-                    note(rate.map {
-                        Text("支持深度思考和工具调用。1 积分约 \($0.input) 个输入 Token 或 \($0.output) 个输出 Token。")
-                    } ?? Text("支持深度思考和工具调用，按 Token 扣积分。"))
+                use(.chat, Text("对话"), model: chatLabel) {
+                    note(chatNote)
                 }
                 Divider().padding(.leading, 64)
                 use(.imageGen, Text("生图"), model: "Seedream 5.5") {
@@ -746,18 +746,42 @@ struct FishPocketUses: View {
         }
     }
 
-    private func use(_ icon: ExploreGlyph.Kind, _ title: Text, model: String, @ViewBuilder _ detail: () -> some View) -> some View {
+    /// Beside 对话: the model's name, or how many there are.
+    private var chatLabel: String? {
+        switch models.count {
+        case 0: nil
+        case 1: models[0].name
+        default: String(localized: "\(models.count) 个模型")
+        }
+    }
+
+    private var chatNote: Text {
+        if models.count == 1, let rate = models.first {
+            return Text("支持深度思考和工具调用。1 积分约 \(rate.inputTokensPerCredit) 个输入 Token 或 \(rate.outputTokensPerCredit) 个输出 Token。")
+        }
+        if models.count == 2 {
+            return Text("\(models[0].name) 和 \(models[1].name) 随时切换，支持深度思考和工具调用，按 Token 扣积分。")
+        }
+        if models.count > 2 {
+            return Text("\(models[0].name)、\(models[1].name) 等模型随时切换，支持深度思考和工具调用，按 Token 扣积分。")
+        }
+        return Text("支持深度思考和工具调用，按 Token 扣积分。")
+    }
+
+    private func use(_ icon: ExploreGlyph.Kind, _ title: Text, model: String?, @ViewBuilder _ detail: () -> some View) -> some View {
         HStack(alignment: .top, spacing: 14) {
             ExploreGlyph(kind: icon, size: 34)
                 .padding(.top, -5)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     title.font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
-                    Text(verbatim: model)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Palette.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                    if let model {
+                        Text(verbatim: model)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Palette.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
                 }
                 detail()
             }

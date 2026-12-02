@@ -17,5 +17,6 @@ run FishPocketBillingTests app/DshIOS/Core/JSON.swift app/DshIOS/Models/FishPock
 run BrowserPreviewSettingTests app/DshIOS/Browser/BrowserPreviewSetting.swift
 run GroupMembersTests app/DshIOS/Browser/GroupMembers.swift
 run OutputCutTests app/DshIOS/Core/OutputCut.swift
+run BareLinksTests app/DshIOS/Core/BareLinks.swift
 run BottomDocksTests app/DshIOS/Core/BottomDocks.swift
 run CallFarewellTests app/DshIOS/Call/CallFarewell.swift
