@@ -240,6 +240,8 @@ enum SharedModelKey {
     nonisolated(unsafe) static var install: UInt8 = 0
     nonisolated(unsafe) static var bots: UInt8 = 0
     nonisolated(unsafe) static var imageGen: UInt8 = 0
+    nonisolated(unsafe) static var catalogs: UInt8 = 0
+    nonisolated(unsafe) static var agentPresets: UInt8 = 0
 }
 
 extension AppModel {
