@@ -480,9 +480,16 @@ final class BotModel {
             if !reachable { reachable = true }
             if value["unchanged"].bool != true, team != value {
                 let gone = value["bots"].isNull ? [] : Set(bots.map(\.id)).subtracting(value["bots"].array.compactMap { $0["id"].string })
+                let roomsNow = value["rooms"].array.map(RoomInfo.init)
+                let goneRooms: Set<String> = value["rooms"].isNull ? [] : Set(rooms.map(\.id)).subtracting(roomsNow.map(\.id))
+                let goneGroupSessions: Set<String> = value["rooms"].isNull ? [] : GroupBrowsers.sessions(of: rooms).subtracting(GroupBrowsers.sessions(of: roomsNow))
                 team = value
                 // A deleted Bot's browser goes with it, however it was deleted.
                 for id in gone where !id.isEmpty { BrowserModel.forget(BrowserOwnership.key(bot: id)) }
+                // So do a deleted group's, and those of members' Sessions no group lists any more.
+                GroupBrowsers.forget(rooms: goneRooms, sessions: goneGroupSessions)
+                // A member's new Session in a group still carries its name: whose it is, kept.
+                GroupBrowsers.learn(in: app)
                 // Which sessions are Bot chats and which belong to groups decides where voice messages go.
                 VoiceMessageSync.shared.sync()
             }

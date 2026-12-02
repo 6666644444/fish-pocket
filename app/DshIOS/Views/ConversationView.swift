@@ -184,7 +184,7 @@ struct ConversationView: View {
                 TimelineRows {
                     TimelineList(model: model)
                         .modifier(LinkOpening())
-                    TimelineFoot(sessionId: sessionId, jobs: jobs, browserShown: browserBeside, chips: !blank && hasTools).id(Self.bottomId)
+                    TimelineFoot(sessionId: sessionId, roomId: roomId, showsJobs: hasTools, jobs: jobs, browserShown: browserBeside, chips: !blank && (hasTools || roomId != nil)).id(Self.bottomId)
                 }
             }
             // Until the first read answers; a conversation known to be blank shows its own start.
@@ -257,10 +257,11 @@ struct ConversationView: View {
             }
             // Opposite the scroll buttons: the agent's page and its background jobs, one tap from the chat.
             .overlay(alignment: .bottomLeading) {
-                if !blank && hasTools {
+                if !blank && (hasTools || roomId != nil) {
                     ConversationActivity(
                         sessionId: sessionId, jobs: jobs,
                         browserShown: browserBeside,
+                        roomId: roomId, showsJobs: hasTools,
                         openBrowser: openBrowser,
                         openJobs: { headerSheet = .jobs }
                     )
@@ -391,7 +392,9 @@ struct ConversationView: View {
                     // its background jobs float over the chat's foot.
                     if bot == nil { SessionHeaderActions(sessionId: sessionId) { headerSheet = $0 } }
                     if let menu = bot?.menu {
-                        menu(model, hasTools ? BotChatTools(toggleWorkbench: toggleWorkbench, openBrowser: openBrowser) : nil)
+                        // A group chat has no workbench of its own, only its members' browsers and its own.
+                        menu(model, hasTools ? BotChatTools(toggleWorkbench: toggleWorkbench, openBrowser: openBrowser)
+                            : roomId != nil ? BotChatTools(toggleWorkbench: nil, openBrowser: openBrowser) : nil)
                     }
                     // A Bot's chat keeps its bar to the title and its menu: the workbench is in the menu.
                     if bot == nil {
@@ -427,7 +430,7 @@ struct ConversationView: View {
         }
         .fullScreenCover(isPresented: Binding(get: { fullBrowser != nil }, set: { if !$0 { fullBrowser = nil } })) {
             if let fullBrowser {
-                FullScreenBrowser(model: fullBrowser) {
+                FullScreenBrowser(model: fullBrowser, roomId: roomId) {
                     // The chat's picture of the page is taken while the page is still on screen.
                     fullBrowser.thumbnailStale(settle: 0)
                     self.fullBrowser = nil
@@ -490,7 +493,7 @@ struct ConversationView: View {
             Text(model.error ?? "")
         }
         .environment(\.fileLinkScope, FileLinkScope(sessionId: sessionId, root: model.workingDirectory))
-        .modifier(BrowserLinkScope(sessionId: sessionId, beside: browserBeside))
+        .modifier(BrowserLinkScope(sessionId: sessionId, roomId: roomId, beside: browserBeside))
         .environment(\.sessionModel, model)
     }
 
@@ -520,10 +523,19 @@ struct ConversationView: View {
     /// conversations and a Bot's chat, not a group's session.
     private var hasTools: Bool { bot?.tools ?? true }
 
+    /// A group chat: it shows its members' browsers and its own (`GroupBrowsers`).
+    private var roomId: String? { bot?.roomId }
+
     /// From the chat the browser opens full screen, the page alone: the workbench's other tabs are not
     /// what the user came for. A subagent's page is its parent conversation's, a Bot's chat's the Bot's.
+    /// A group chat's opens on the browser its picture shows, the one used last; with none used yet,
+    /// on the group's own.
     private func openBrowser() {
         dismissKeyboard()
+        if let roomId, let latest = GroupBrowsers.latest(GroupBrowsers.list(roomId: roomId, in: app)) {
+            fullBrowser = latest.model
+            return
+        }
         BrowserOwnership.open(sessionId, in: app) { fullBrowser = $0 }
     }
 
@@ -1051,10 +1063,11 @@ private struct RowOrColumn: Layout {
 private struct BrowserLinkScope: ViewModifier {
     @Environment(AppModel.self) private var app
     let sessionId: String
+    let roomId: String?
     let beside: Bool
 
     func body(content: Content) -> some View {
-        content.environment(\.browserLinks, BrowserLinks(sessionId: sessionId, origin: app.client.origin, beside: beside))
+        content.environment(\.browserLinks, BrowserLinks(sessionId: sessionId, origin: app.client.origin, beside: beside, roomId: roomId))
     }
 }
 
@@ -1064,13 +1077,15 @@ private struct BrowserLinkScope: ViewModifier {
 private struct TimelineFoot: View {
     @Environment(AppModel.self) private var app
     let sessionId: String
+    let roomId: String?
+    let showsJobs: Bool
     let jobs: JobsModel
     let browserShown: Bool
     /// The conversation shows chips at all.
     let chips: Bool
 
     var body: some View {
-        Color.clear.frame(height: chips ? max(1, ConversationActivity.room(sessionId: sessionId, jobs: jobs, browserShown: browserShown, in: app)) : 1)
+        Color.clear.frame(height: chips ? max(1, ConversationActivity.room(sessionId: sessionId, roomId: roomId, showsJobs: showsJobs, jobs: jobs, browserShown: browserShown, in: app)) : 1)
     }
 }
 
