@@ -1,0 +1,73 @@
+import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { loadProfile } from '@deepseek-ai/dsh-app-boot';
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
+
+const packages = ['dsh-feiyu-mood', 'dsh-memewiki', 'dsh-fish-tone', 'dsh-fish-tone-flavor'];
+const localModules = '.firefly-chat/node_modules';
+
+async function exists(file) {
+  try { await lstat(file); return true; } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+// Each package gets a writable copy: upstream stores the editable dictionary
+// and tone configuration beside its code. pnpm can recreate the same links.
+export async function seedChatPlugins({ home, installAnchor, source }) {
+  const dir = path.join(home, 'profiles', 'web');
+  const file = path.join(dir, 'package.json');
+  if (!await exists(file)) loadProfile('dsh', 'web', installAnchor, home);
+  const manifest = JSON.parse(await readFile(file, 'utf8'));
+  const seeded = new Set(manifest.fireflyChatDefaults ?? []);
+  const dependencies = manifest.dependencies ??= {};
+  const dsh = manifest.dsh ??= {};
+  const profile = dsh.profile ??= {};
+  const selected = profile.bundles ??= [];
+  let changed = false;
+  for (const name of packages) {
+    const spec = `link:./${localModules}/${name}`;
+    const ours = dependencies[name] === spec;
+    if (!ours && seeded.has(name)) continue;
+    const link = path.join(dir, 'node_modules', name);
+    const target = path.join(dir, localModules, name);
+    const linked = await exists(link);
+    // A previous attempt may have published our link before committing the manifest.
+    const recoverable = linked && !dependencies[name] && !seeded.has(name) && await exists(target)
+      && await realpath(link).catch((error) => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      }) === await realpath(target);
+    if (ours || (!dependencies[name] && !selected.includes(name) && (!linked || recoverable))) {
+      if (!await exists(target)) {
+        await mkdir(path.dirname(target), { recursive: true });
+        const stage = await mkdtemp(path.join(path.dirname(target), '.stage-'));
+        try {
+          await cp(path.join(source, name), stage, { recursive: true });
+          if (name === 'dsh-fish-tone-flavor') {
+            await writeFile(path.join(stage, 'config.json'), '{"enabled":true}\n', { flag: 'wx' });
+          }
+          await rename(stage, target);
+        } finally {
+          await rm(stage, { recursive: true, force: true });
+        }
+      }
+      if (!linked) {
+        await mkdir(path.dirname(link), { recursive: true });
+        if (process.platform === 'win32') await symlink(target, link, 'junction');
+        else await symlink(path.relative(path.dirname(link), target), link, 'dir');
+      }
+      if (!ours) {
+        dependencies[name] = spec;
+        selected.push(name);
+      }
+    }
+    if (!seeded.has(name)) { seeded.add(name); changed = true; }
+  }
+  if (changed) {
+    manifest.fireflyChatDefaults = [...seeded];
+    await writeFileAtomic(file, JSON.stringify(manifest, null, 2) + '\n', { mode: 0o600 });
+  }
+  return { defaultTone: dependencies['dsh-fish-tone'] === `link:./${localModules}/dsh-fish-tone` };
+}

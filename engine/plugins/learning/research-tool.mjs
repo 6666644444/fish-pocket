@@ -11,7 +11,7 @@
 // the app killed) is resumed with `deep_research` action `resume`, from where it stopped.
 import { BlockAssembler } from '@deepseek-ai/dsh-llm';
 import { defineTool } from '@deepseek-ai/dsh-tools';
-import { runResearch, TERMINAL, topicSimilarity } from './research.mjs';
+import { researchResult, runResearch, topicSimilarity } from './research.mjs';
 import { appleQueryVectors } from './embed.mjs';
 import { LearningError } from './store.mjs';
 import { plain } from './wire.mjs';
@@ -30,12 +30,18 @@ export async function callModel(llm, target, { system, user, maxTokens }, signal
     maxTokens,
     ...(signal ? { signal } : {}),
   };
-  for await (const chunk of llm.stream(options)) assembler.push(chunk);
-  const finish = assembler.finish;
-  if (finish?.kind === 'error' || finish?.kind === 'aborted') {
-    throw new Error(finish.failure?.message ?? `the model request ended: ${finish.kind}`);
+  let finish;
+  for await (const chunk of llm.stream(options)) {
+    assembler.push(chunk);
+    if (chunk.type === 'finish') finish = chunk.reason;
   }
-  return assembler.blocks().filter((block) => block.type === 'text').map((block) => block.text).join('');
+  if (!finish) throw Object.assign(new Error('the model connection closed before the response finished'), { code: 'TRANSPORT' });
+  if (finish.kind === 'error' || finish.kind === 'aborted') {
+    throw Object.assign(new Error(finish.failure?.message ?? `the model request ended: ${finish.kind}`), finish.failure);
+  }
+  const text = assembler.blocks().filter((block) => block.type === 'text').map((block) => block.text).join('');
+  if (!text.trim()) throw Object.assign(new Error('the model returned no text'), { code: 'EMPTY_RESPONSE' });
+  return text;
 }
 
 /** The provider and model a session's agent uses, or undefined. */
@@ -117,6 +123,7 @@ export function jobOutcome(final) {
 export function finalLine(jobId, final) {
   if (final.status === 'done') return `Research #${jobId} finished. Read the report with ${TOOL} action "report", id ${jobId}.\n`;
   if (final.status === 'paused') {
+    if (final.phase === 'provider-busy') return `Research #${jobId} paused because the model service is temporarily unavailable. Progress is saved. Tell the user they can resume it.\n`;
     return `Research #${jobId} was stopped before it finished and is paused. Do not resume it on your own: `
       + 'tell the user, who can continue it if they want.\n';
   }
@@ -167,13 +174,14 @@ export class ResearchRunner {
     if (this.running.has(jobId)) return { started: false, reason: 'already running' };
     const store = this.open();
     const job = store.getResearchJob({ id: jobId, withReport: false });
-    if (TERMINAL.includes(job.status)) return { started: false, reason: job.status };
+    if (job.status === 'done' || job.status === 'cancelled') return { started: false, reason: job.status };
     const owner = agent?.session?.id ?? job.sessionId ?? undefined;
     const other = this.runningIn(owner);
     if (other !== undefined) return { started: false, reason: `research #${other} is already running in this conversation; one runs at a time` };
     const target = sessionTarget(agent) ?? job.target ?? undefined;
     const llm = this.get('llm');
     if (!llm || !target) throw new LearningError('unavailable', `${TOOL}: no model is available for research in this session`);
+    if (job.status === 'failed') store.reopenFailedResearch(jobId);
     if (!job.target || job.target.provider !== target.provider || job.target.model !== target.model) store.setResearchTarget({ id: jobId, target });
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, this.stopped.signal]);
@@ -215,7 +223,9 @@ export class ResearchRunner {
 
   /** Mark a job cancelled: a running one stops after the step in progress (PLAN §10). */
   cancel(jobId) {
-    return this.open().cancelResearch({ id: jobId });
+    const job = this.open().cancelResearch({ id: jobId });
+    this.running.get(job.id)?.controller.abort();
+    return job;
   }
 
   /** Abort every run (plugin disposal); jobs stay `paused` in the library. */
@@ -231,7 +241,7 @@ const DESCRIPTION = 'Deep research: plans the question, researches each part wit
   + 'Use it when the user asks for research, a deep dive or a sourced report, not for a quick fact. '
   + '`start` with a clear topic (clarify the scope with the user first if it is vague) returns a job id at once; you are told when it ends. '
   + '`status` shows progress, `report` returns the finished report (show it to the user as it is, with its sources), '
-  + '`resume` continues a paused job, only when the user asks for it; `cancel` stops one, `list` shows recent jobs. '
+  + '`resume` continues a paused or failed job from its saved steps when the user asks; `cancel` stops one, `list` shows recent jobs. '
   + 'Never start or resume research because a background job ended: tell the user and let them decide.';
 
 /**
@@ -289,7 +299,7 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
       if (!Number.isInteger(args.id)) throw new Error(`${TOOL}: ${args.action} needs the job id`);
       if (args.action === 'resume') return { ...runner.start(args.id, { agent }), job: store.getResearchJob({ id: args.id, withReport: false }) };
       if (args.action === 'cancel') return { job: runner.cancel(args.id) };
-      const job = store.getResearchJob({ id: args.id, withReport: args.action === 'report' });
+      const job = args.action === 'report' ? researchResult(store, args.id) : store.getResearchJob({ id: args.id, withReport: false });
       return { job };
     })()),
   });
@@ -303,6 +313,7 @@ function render(action, value) {
   if (value.refused) return `Not started: ${value.reason}.`;
   const j = value.job;
   if (action === 'report' && j.status === 'done') return j.report ?? '(no report)';
+  if (action === 'report' && j.partialReport) return `Partial report — ${j.blocksDone}/${j.blocks} parts complete.\n\n${j.partialReport}`;
   const head = `Research #${j.id} — ${j.status}${j.phase && j.phase !== j.status ? `, ${j.phase}` : ''}${j.progress ? ` (${j.progress})` : ''}`;
   const extra = value.started === false && value.reason ? ` Not started: ${value.reason}.` : value.started ? ' Running in the background; you will be told when it ends.' : '';
   const resumed = value.resumed ? ` This continues paused research #${j.id} on the same question (finished parts are kept) instead of starting a new one.` : '';

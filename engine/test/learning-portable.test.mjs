@@ -8,11 +8,24 @@ import { test } from 'node:test';
 import Learning, { ROUTE } from '../plugins/learning/index.mjs';
 import {
   EXPORT_FORMAT, BEFORE_RESTORE, backupLibrary, documentText, dumpLibrary, exportLibrary, importExport, importLibrary, inspectBackup,
-  isEmpty, listBackups, safeName, stamp,
+  isEmpty, listBackups, restoreLibrary, safeName, stamp,
 } from '../plugins/learning/portable.mjs';
 import { LearningStore, SCHEMA_VERSION } from '../plugins/learning/store.mjs';
 
 const temp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+
+test('a failed backup copy leaves the live learning database intact', (t) => {
+  const dir = temp('learning-restore-copy-');
+  const file = path.join(dir, 'learning.db');
+  const live = new LearningStore(file);
+  const backup = backupLibrary(live, dir);
+  live.createMemory({ content: 'written after the backup' });
+  live.close();
+  const before = fs.readFileSync(file);
+  t.mock.method(fs, 'copyFileSync', () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); });
+  assert.throws(() => restoreLibrary(file, backup.path, () => null), { code: 'ENOSPC' });
+  assert.deepEqual(fs.readFileSync(file), before);
+});
 
 /** A library with something in every part. */
 function filled(store) {

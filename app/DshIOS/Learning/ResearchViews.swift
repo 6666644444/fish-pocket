@@ -24,11 +24,12 @@ struct ResearchJob: Codable, Identifiable, Hashable, Sendable {
     let error: String?
     /// Only in `research.get`.
     let report: String?
+    var partialReport: String?
     let createdAt: Double
     let updatedAt: Double
 
     var isActive: Bool { status == "running" || status == "planned" }
-    var canResume: Bool { status == "paused" || status == "planned" }
+    var canResume: Bool { status == "paused" || status == "planned" || status == "failed" }
 }
 
 struct ResearchClaim: Codable, Hashable, Sendable {
@@ -168,10 +169,17 @@ struct ResearchJobPage: View {
             if let job {
                 Section {
                     LabeledContent("状态") { Text(ResearchText.status(job)) }
-                    if job.isActive && !job.progress.isEmpty { LabeledContent("进度") { Text(job.progress).lineLimit(2) } }
+                    if job.isActive && !job.progress.isEmpty {
+                        LabeledContent("进度") {
+                            if job.phase == "retrying" { Text("等待重试模型请求") }
+                            else { Text(job.progress).lineLimit(2) }
+                        }
+                    }
                     LabeledContent("深度") { Text(ResearchText.depth(job.depth)) }
                     LabeledContent("已研究") { Text("\(job.blocksDone)/\(job.blocks) 部分，\(job.citations) 个来源") }
-                    if let error = job.error { Text(error).font(.footnote).foregroundStyle(.red) }
+                    if job.phase == "provider-busy", job.status == "paused" {
+                        Text("模型服务暂时不可用，已保存研究进度。").font(.footnote)
+                    } else if let error = job.error { Text(error).font(.footnote).foregroundStyle(.red) }
                 } header: {
                     Text(job.topic)
                 }
@@ -194,12 +202,13 @@ struct ResearchJobPage: View {
                         Text("关键结论核查")
                     }
                 }
-                if let report = job.report, job.status == "done" {
+                if let report = job.status == "done" ? job.report : job.partialReport {
                     Section {
                         Text(Self.markdown(report)).textSelection(.enabled)
                         ShareLink(item: report) { Label("分享报告", systemImage: "square.and.arrow.up") }
                     } header: {
-                        Text("报告")
+                        if job.status == "done" { Text("报告") }
+                        else { Text("阶段性报告") }
                     }
                 }
             } else {
@@ -212,12 +221,11 @@ struct ResearchJobPage: View {
         .confirmationDialog("删除这个研究任务？", isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("删除任务、来源和报告", role: .destructive) { Task { await delete() } }
         }
-        .task {
-            // Follow a running job until it settles.
-            while !Task.isCancelled {
+        .task { await load() }
+        .task(id: job?.isActive == true) {
+            while job?.isActive == true && !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 await load()
-                guard job?.isActive == true else { break }
-                try? await Task.sleep(for: .seconds(3))
             }
         }
         .refreshable { await load() }

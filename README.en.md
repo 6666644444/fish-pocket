@@ -4,6 +4,8 @@
 
 <h3 align="center">Fish Pocket</h3>
 
+Firefly's mood integration derives from [Feiyu Mood by Yuuyuko-uu](https://github.com/Yuuyuko-uu/dsh-feiyu-mood). It ships the original ornament and adds native settings, Bot session tracking, a learning-mode pause and mood summaries. The mood plugin and its adaptation retain the included Yuuyuko-uu Plugin License 1.2.
+
 <h1 align="center">DSH (DeepSeek Harness) running on your iPhone and iPad, with a fully native interface</h1>
 
 <p align="center">

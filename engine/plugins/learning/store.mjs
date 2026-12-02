@@ -1377,11 +1377,15 @@ export class LearningStore {
     `).all(Math.min(Math.max(1, Number(limit) || 50), LIMITS.page)).map((row) => researchRow(row, false));
   }
 
-  setResearchStatus({ id: jobId, status, phase, progress }) {
+  reopenFailedResearch(jobId) {
+    this.db.prepare("UPDATE research_jobs SET status = 'paused', error = NULL, cancel_requested = 0 WHERE id = ? AND status = 'failed'").run(id(jobId));
+  }
+
+  setResearchStatus({ id: jobId, status, phase, progress, error }) {
     this.db.prepare(`
-      UPDATE research_jobs SET status = ?, phase = coalesce(?, phase), progress = coalesce(?, progress), updated_at = ?
+      UPDATE research_jobs SET status = ?, phase = coalesce(?, phase), progress = coalesce(?, progress), error = ?, updated_at = ?
       WHERE id = ? AND status NOT IN ('done', 'failed', 'cancelled')
-    `).run(status, phase ?? null, progress ?? null, this.now(), id(jobId));
+    `).run(status, phase ?? null, progress ?? null, error ?? null, this.now(), id(jobId));
   }
 
   finishResearch({ id: jobId, status, report, error }) {

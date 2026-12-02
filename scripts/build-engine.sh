@@ -16,6 +16,7 @@ cp -R "$src/plugins" "$out/plugins"
 cp -R "$src/shims" "$out/shims"
 cp -R "$src/runtime" "$out/runtime"
 cp -R "$src/skills" "$out/skills"
+python3 "$root/scripts/bundle-chat-plugins.py" "$out/chat-plugins"
 [ -f "$src/package-lock.json" ] && cp "$src/package-lock.json" "$out/"
 
 (cd "$out" && npm install --omit=dev --os=ios --cpu=arm64 --ignore-scripts --no-audit --no-fund --loglevel=error)

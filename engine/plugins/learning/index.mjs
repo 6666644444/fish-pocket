@@ -22,6 +22,7 @@
 // so an engine start never waits on it or fails because of it; it closes when the plugin
 // is disposed.
 import { LearningError, LearningStore, libraryFile, SCHEMA_VERSION } from './store.mjs';
+import { researchResult } from './research.mjs';
 import { MODES, MODE_IDS, botSections, learnerTextOf, leftSections, memberSections, modeInstructions, noteMessage, noteSections, pickMemories, teacherSections, userTextOf } from './modes.mjs';
 import { TeamIndex, learningOwner, learningTurn, ownerKey, teamFile } from './dsbot.mjs';
 import { chatPluginPreferences, installChatPluginPolicies, setChatPluginPreference, setTonePreference, tonePreference } from './chat-plugin-policy.mjs';
@@ -155,7 +156,7 @@ export const METHODS = {
   // M5: research jobs. The model starts them with the deep_research tool; the app lists them,
   // reads reports, resumes a paused job (with the model it started with) and cancels.
   'research.list': ({ store }, p) => store.listResearchJobs(p),
-  'research.get': ({ store }, p) => store.getResearchJob({ id: p.id }),
+  'research.get': ({ store }, p) => researchResult(store, p.id),
   'research.claims': ({ store }, p) => store.listClaims({ jobId: store.getResearchJob({ id: p.id, withReport: false }).id }),
   'research.resume': ({ store, runner }, p) => ({ ...runner.start(store.getResearchJob({ id: p.id, withReport: false }).id), job: store.getResearchJob({ id: p.id, withReport: false }) }),
   'research.cancel': ({ runner }, p) => runner.cancel(p.id),
@@ -246,10 +247,11 @@ export function pausedResearchNote(store, sessionId, { running, told, keyOf = (i
     .filter((j) => j.sessionId && keyOf(j.sessionId) === key && j.status === 'paused' && !running.has(j.id) && !told.has(j.id));
   if (!paused.length) return undefined;
   for (const j of paused) told.add(j.id);
-  const lines = paused.map((j) => `- research #${j.id} "${j.topic}": ${j.blocksDone}/${j.blocks} parts done`);
+  const lines = paused.map((j) => `- research #${j.id} "${j.topic}": ${j.blocksDone}/${j.blocks} parts done`
+    + (j.phase === 'provider-busy' ? ' (model service temporarily unavailable)' : ''));
   return noteMessage([{
     name: 'learning-research',
-    text: 'Deep research in this conversation was paused when the app was closed:\n'
+    text: 'Deep research in this conversation is paused:\n'
       + `${lines.join('\n')}\n`
       + 'If the user wants to go on with it, call deep_research with action "resume" and that id: it continues from where '
       + 'it stopped, keeping finished parts. Do not start a new research on the same question. If the user has not '

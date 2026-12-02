@@ -9,7 +9,8 @@ final class StreamMux: NSObject, @unchecked Sendable, URLSessionWebSocketDelegat
     private let client: EngineClient
     private var task: URLSessionWebSocketTask?
     private var opened = false
-    private var waiters: [CheckedContinuation<Void, Error>] = []
+    private typealias SocketWaiter = CheckedContinuation<URLSessionWebSocketTask, Error>
+    private var waiters: [SocketWaiter] = []
     private var streams: [String: AsyncThrowingStream<JSON, Error>.Continuation] = [:]
     private let lock = NSLock()
 
@@ -57,27 +58,28 @@ final class StreamMux: NSObject, @unchecked Sendable, URLSessionWebSocketDelegat
 
     private func socket() async throws -> URLSessionWebSocketTask {
         if let task = lock.withLock({ opened ? self.task : nil }) { return task }
-        if lock.withLock({ task == nil }) {
-            var components = URLComponents(url: client.origin, resolvingAgainstBaseURL: false)!
-            components.scheme = components.scheme == "https" ? "wss" : "ws"
-            components.path = "/api/remote.mux"
-            let request = client.request(components.url!)
-            let session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
-            let task = session.webSocketTask(with: request)
-            task.maximumMessageSize = 64 * 1024 * 1024
-            lock.withLock { self.task = task }
-            task.resume()
-            receive(on: task)
-        }
-        try await withCheckedThrowingContinuation { continuation in
-            let ready = lock.withLock { () -> Bool in
-                if opened { return true }
+        return try await withCheckedThrowingContinuation { continuation in
+            let connecting = lock.withLock { () -> URLSessionWebSocketTask? in
+                if opened, let task {
+                    continuation.resume(returning: task)
+                    return nil
+                }
                 waiters.append(continuation)
-                return false
+                guard task == nil else { return nil }
+                var components = URLComponents(url: client.origin, resolvingAgainstBaseURL: false)!
+                components.scheme = components.scheme == "https" ? "wss" : "ws"
+                components.path = "/api/remote.mux"
+                let session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
+                let socket = session.webSocketTask(with: client.request(components.url!))
+                socket.maximumMessageSize = 64 * 1024 * 1024
+                task = socket
+                return socket
             }
-            if ready { continuation.resume() }
+            if let connecting {
+                connecting.resume()
+                receive(on: connecting)
+            }
         }
-        return lock.withLock { task! }
     }
 
     private func send(_ frame: JSON) async throws {
@@ -122,7 +124,7 @@ final class StreamMux: NSObject, @unchecked Sendable, URLSessionWebSocketDelegat
 
     /// The socket closed: every stream on it ends with the failure, and the next open reconnects.
     private func drop(_ task: URLSessionWebSocketTask, _ error: Error) {
-        let (continuations, pending) = lock.withLock { () -> ([AsyncThrowingStream<JSON, Error>.Continuation], [CheckedContinuation<Void, Error>]) in
+        let (continuations, pending) = lock.withLock { () -> ([AsyncThrowingStream<JSON, Error>.Continuation], [SocketWaiter]) in
             guard self.task === task else { return ([], []) }
             self.task = nil
             opened = false
@@ -137,14 +139,14 @@ final class StreamMux: NSObject, @unchecked Sendable, URLSessionWebSocketDelegat
     }
 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
-        let pending = lock.withLock { () -> [CheckedContinuation<Void, Error>] in
+        let pending = lock.withLock { () -> [SocketWaiter] in
             guard task === webSocketTask else { return [] }
             opened = true
             let waiting = waiters
             waiters.removeAll()
             return waiting
         }
-        pending.forEach { $0.resume() }
+        pending.forEach { $0.resume(returning: webSocketTask) }
     }
 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {

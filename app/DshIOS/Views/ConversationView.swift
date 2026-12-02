@@ -15,6 +15,14 @@ struct ConversationView: View {
     var bot: BotChrome?
     @AppStorage("dsh.chat.mood.ornamentVisible") private var moodOrnamentVisible = true
     @Environment(\.botTimeline) private var botTimeline
+    @Environment(\.botComposer) private var botComposer
+    private var ornamentBotID: String? {
+        switch botComposer {
+        case .bot(let id): id
+        case .room: nil
+        case nil: app.botTeam.botOwning(sessionId)?.id
+        }
+    }
     /// The global automation page (the reminders sheet leads there).
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -79,7 +87,7 @@ struct ConversationView: View {
             }
         }
         .task(id: app.revision("plugin-manager/changed")) {
-            if bot != nil { await app.plugins.refresh(revision: app.revision("plugin-manager/changed")) }
+            if bot != nil || ornamentBotID != nil { await app.plugins.refresh(revision: app.revision("plugin-manager/changed")) }
         }
         .task {
             // A child opens by its parent's address, which the list knows.
@@ -245,7 +253,7 @@ struct ConversationView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
                     }
                     if moodOrnamentVisible, ChatPlugin.mood.enabled(in: app.plugins),
-                       let botID = app.botTeam.botOwning(sessionId)?.id {
+                       let botID = ornamentBotID {
                         ChatMoodOrnament(sessionID: sessionId, botID: botID, available: timelineSize)
                             .id(sessionId)
                     }

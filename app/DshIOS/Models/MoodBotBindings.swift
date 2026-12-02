@@ -32,6 +32,33 @@ final class MoodBotBindings {
         }
     }
 
+    /// On a fresh bundled install, give the first private chat the unused default
+    /// slot. Saving any binding (including an empty choice) finishes setup.
+    func bindFirstBotIfNeeded(_ bot: BotInfo, engine: EngineClient) async {
+        guard !saving, pending == nil, !bot.chatSessions.isEmpty,
+              UserDefaults.standard.object(forKey: Self.storageKey) == nil,
+              !FileManager.default.fileExists(atPath: EnginePaths.dshHome.appendingPathComponent("feiyu-mood/config.json").path)
+        else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            let current = try await engine.chatPluginRequest(Self.route)["config"]
+            let slots = current["slots"].array
+            guard slots.count == 1, let slot = slots.first, let id = slot["id"].string,
+                  current["模式"].string != "workspace", slot["sessions"].array.isEmpty,
+                  (slot["bot"].string ?? "").isEmpty, (slot["工作区"].string ?? "").isEmpty,
+                  !Task.isCancelled else { return }
+            let following = [id: bot.id]
+            let sessions = Self.sessions(for: following, in: [bot])
+            _ = try await write([:], sessions: sessions, engine: engine, current: current)
+            bots = following
+            lastSessions = sessions
+            UserDefaults.standard.set(following, forKey: Self.storageKey)
+        } catch {
+            // The open chat retries when the plugin is ready.
+        }
+    }
+
     func apply(_ patch: [String: JSON], following: [String: String], bots team: [BotInfo], engine: EngineClient) async throws -> JSON {
         guard !saving else {
             throw EngineError(code: nil, message: String(localized: "心情设置正在保存"), detail: .null)
@@ -54,8 +81,10 @@ final class MoodBotBindings {
         }
     }
 
-    private func write(_ patch: [String: JSON], sessions: [String: [String]], engine: EngineClient) async throws -> JSON {
-        let current = try await engine.chatPluginRequest(Self.route)["config"]
+    private func write(_ patch: [String: JSON], sessions: [String: [String]], engine: EngineClient, current initial: JSON? = nil) async throws -> JSON {
+        let current: JSON
+        if let initial { current = initial }
+        else { current = try await engine.chatPluginRequest(Self.route)["config"] }
         var changes = patch
         let slots = changes["slots"] ?? current["slots"]
         let mode = changes["模式"] ?? current["模式"]

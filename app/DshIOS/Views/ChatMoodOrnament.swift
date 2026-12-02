@@ -92,6 +92,14 @@ struct ChatMoodOrnament: View {
     @State private var reading = Reading.loading
     @State private var showingDetails = false
     @State private var artwork: (name: String, image: UIImage)?
+    private static func bundledImage(_ name: String) -> UIImage? {
+        let url = EnginePaths.real("/opt/dsh/nodejs-project/chat-plugins/dsh-feiyu-mood/assets/\(name)")
+        return UIImage(contentsOfFile: url.path)
+    }
+    private static let neutral = bundledImage("feiyu.png")
+    private var usesBundledPlugin: Bool {
+        app.plugins.package(ChatPlugin.mood.rawValue)?.source?.hasSuffix("/.firefly-chat/node_modules/dsh-feiyu-mood") == true
+    }
     let sessionID: String
     let botID: String?
     let available: CGSize
@@ -134,12 +142,12 @@ struct ChatMoodOrnament: View {
     }
 
     var body: some View {
-        Group {
-            if let artwork {
+        ZStack {
+            if let image = artwork?.image ?? Self.neutral {
                 Button {
                     showingDetails = true
                 } label: {
-                    Image(uiImage: artwork.image)
+                    Image(uiImage: image)
                         .renderingMode(.original)
                         .resizable()
                         .scaledToFit()
@@ -177,10 +185,13 @@ struct ChatMoodOrnament: View {
                     case .unavailable:
                         ContentUnavailableView("加载失败", systemImage: "wifi.exclamationmark")
                     case .loaded(nil):
-                        ContentUnavailableView(
-                            "未绑定心情", systemImage: "link",
-                            description: Text("在「设置 → 插件 → 鱼的心情」中绑定当前 Bot 或会话。")
-                        )
+                        ContentUnavailableView {
+                            Label("未绑定心情", systemImage: "link")
+                        } description: {
+                            Text("在「设置 → 插件 → 鱼的心情」中绑定当前 Bot 或会话。")
+                        } actions: {
+                            NavigationLink("鱼的心情") { ChatMoodSettings().navigationTitle("鱼的心情") }
+                        }
                     case .loaded(let snapshot?):
                         moodDetails(snapshot)
                     }
@@ -199,6 +210,9 @@ struct ChatMoodOrnament: View {
             guard scenePhase == .active else { return }
             let engine = app.client
             while !Task.isCancelled {
+                if snapshot == nil, usesBundledPlugin, let botID, let bot = app.botTeam.bot(botID) {
+                    await app.moodBindings.bindFirstBotIfNeeded(bot, engine: engine)
+                }
                 do {
                     let next = try await ChatMoodSnapshot.read(engine: engine, sessionID: sessionID, botID: botID)
                     guard !Task.isCancelled else { return }
@@ -223,6 +237,10 @@ struct ChatMoodOrnament: View {
         default: "feiyu-sad.png"
         }
         guard artwork?.name != name else { return }
+        if usesBundledPlugin, let image = Self.bundledImage(name) {
+            artwork = (name, image)
+            return
+        }
 
         let url = engine.origin.appendingPathComponent("dsh-feiyu-mood/\(name)")
         var request = engine.request(url)

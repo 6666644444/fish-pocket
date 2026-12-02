@@ -5,7 +5,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import {
-  DEPTHS, checkCitations, citationOrder, numberCitations, parseJson, runResearch, topicSimilarity,
+  DEPTHS, checkCitations, citationOrder, numberCitations, parseJson, researchResult, runResearch, topicSimilarity,
 } from '../plugins/learning/research.mjs';
 import { APPLICATION_ID, LearningStore, MIGRATIONS, SCHEMA_VERSION } from '../plugins/learning/store.mjs';
 
@@ -262,6 +262,75 @@ test('knowledge-base only: citations carry the document position; no sources at 
   const failed = await runResearch(store, none.id, { llm: fakeModel().llm, tools: {} });
   assert.equal(failed.status, 'failed');
   assert.match(failed.error, /no research source/);
+});
+
+test('retrying a section after a 503 honors the provider delay and never checkpoints the failed attempt', async () => {
+  const store = new LearningStore(':memory:');
+  const job = newJob(store);
+  const model = fakeModel();
+  const delays = [];
+  let sectionAttempts = 0;
+  const done = await runResearch(store, job.id, {
+    tools: fakeTools().tools,
+    sleep: async (ms) => { delays.push(ms); },
+    llm: async (prompt) => {
+      if (prompt.system.startsWith('Write section') && ++sectionAttempts === 1) {
+        throw Object.assign(new Error('503: {"code":"system_cpu_overloaded"}'), { providerRetryAfterMs: 16_000 });
+      }
+      return model.llm(prompt);
+    },
+  });
+  assert.deepEqual(delays, [16_000]);
+  assert.equal(done.status, 'done', done.error);
+  assert.equal(done.callsUsed, model.calls());
+  assert.match(done.report, /Finding one \[1\]/);
+  store.close();
+});
+
+test('persistent overload pauses with cited findings and resumes from the same step', async () => {
+  const store = new LearningStore(':memory:');
+  const job = newJob(store);
+  const model = fakeModel();
+  const { tools, used } = fakeTools();
+  const delays = [];
+  let attempts = 0;
+  const paused = await runResearch(store, job.id, {
+    tools, sleep: async (ms) => { delays.push(ms); },
+    llm: async (prompt) => {
+      if (prompt.system.startsWith('From the research summaries')) {
+        attempts++;
+        throw Object.assign(new Error('service overloaded'), { status: 503 });
+      }
+      return model.llm(prompt);
+    },
+  });
+  assert.equal(attempts, 4);
+  assert.equal(delays.length, 3);
+  assert.equal(paused.status, 'paused');
+  assert.equal(paused.phase, 'provider-busy');
+  assert.match(researchResult(store, job.id).partialReport, /1\. .+ — https:\/\/example\.com/);
+  const previousSearches = used.slice();
+  const previousCitations = store.listCitations({ jobId: job.id });
+  const done = await runResearch(store, job.id, { llm: model.llm, tools });
+  assert.equal(done.status, 'done', done.error);
+  assert.equal(done.error, null);
+  assert.deepEqual(store.listCitations({ jobId: job.id }).slice(0, previousCitations.length), previousCitations);
+  for (const [, query] of previousSearches) assert.ok(!used.slice(previousSearches.length).some(([, q]) => query === q));
+  assert.equal(done.callsUsed, model.calls());
+  store.close();
+});
+
+test('cancelling during overload backoff stops without a second request', async () => {
+  const store = new LearningStore(':memory:');
+  const job = newJob(store);
+  let attempts = 0;
+  const cancelled = await runResearch(store, job.id, {
+    llm: async () => { attempts++; throw Object.assign(new Error('model unavailable'), { code: 'SERVER' }); },
+    tools: fakeTools().tools, sleep: async () => { store.cancelResearch({ id: job.id }); },
+  });
+  assert.equal(attempts, 1);
+  assert.equal(cancelled.status, 'cancelled');
+  store.close();
 });
 
 test('a model that fails outright leaves the job failed with the reason', async () => {

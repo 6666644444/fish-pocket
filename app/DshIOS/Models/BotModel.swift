@@ -147,6 +147,7 @@ final class BotModel {
     private(set) var rounds: [JSON] = []
     /// The group whose rounds `rounds` follows.
     private(set) var roundsRoom: String?
+    @ObservationIgnored private var roundsFollower: UUID?
     /// The rows of group rounds read from the group's book (`group-rows`), by the round's call id:
     /// `{rows, open, active, speaking}`. `open` is the newest round, whose rows grow as the group
     /// goes on; `active` says its members are at work, `speaking` who is answering.
@@ -603,13 +604,21 @@ final class BotModel {
 
     /// Follow a group chat's rounds while it is open: every second while one runs.
     func followRounds(of roomId: String) async {
+        let follower = UUID()
+        roundsFollower = follower
+        if roundsRoom != roomId { rounds = [] }
         roundsRoom = roomId
         defer {
-            if !rounds.isEmpty { rounds = [] }
-            if roundsRoom == roomId { roundsRoom = nil }
+            if roundsFollower == follower {
+                rounds = []
+                roundsRoom = nil
+                roundsFollower = nil
+            }
         }
-        while !Task.isCancelled {
-            if let value = try? await call("room-progress", ["roomId": .string(roomId)]), value.array != rounds { rounds = value.array }
+        while !Task.isCancelled && roundsFollower == follower {
+            let value = try? await call("room-progress", ["roomId": .string(roomId)])
+            guard !Task.isCancelled, roundsFollower == follower else { return }
+            if let value, value.array != rounds { rounds = value.array }
             try? await Task.sleep(for: .seconds(rounds.isEmpty ? 3 : 1))
         }
     }

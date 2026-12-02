@@ -13,12 +13,35 @@
 // No I/O of its own: the model and the tools are passed in (index.mjs wires ctx.llm,
 // ctx.web and the knowledge base; tests pass fakes).
 
+import { setTimeout as sleep } from 'node:timers/promises';
+
 export const DEPTHS = {
   quick: { subtopics: 2, queue: 4, iterations: 3, verifyClaims: 3, gapRounds: 1, calls: 40 },
   standard: { subtopics: 4, queue: 8, iterations: 5, verifyClaims: 6, gapRounds: 2, calls: 90 },
   deep: { subtopics: 6, queue: 10, iterations: 6, verifyClaims: 10, gapRounds: 2, calls: 150 },
 };
 export const TERMINAL = ['done', 'failed', 'cancelled'];
+
+function transientModelError(error) {
+  const status = error?.status ?? error?.statusCode
+    ?? /^(?:HTTP\s+)?(\d{3})\b/i.exec(error?.message ?? '')?.[1];
+  if (status != null) return [408, 429, 500, 502, 503, 504].includes(Number(status));
+  return ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'RATE_LIMIT', 'RATE_LIMITED', 'SERVER', 'TIMEOUT',
+    'TRANSPORT', 'EMPTY_RESPONSE', 'system_cpu_overloaded'].includes(error?.code)
+    || /\bsystem_cpu_overloaded\b/.test(error?.message ?? '');
+}
+
+/** An interrupted report can show already finished findings without another model call. */
+export function researchResult(store, id) {
+  const job = store.getResearchJob({ id });
+  if (!['paused', 'failed'].includes(job.status) || !job.blocksDone) return job;
+  const summaries = store.listResearchBlocks({ jobId: id }).filter((b) => b.status === 'done' && b.summary)
+    .map((b) => `## ${b.title}\n\n${b.summary}`).join('\n\n');
+  if (!summaries) return job;
+  const citations = new Map(store.listCitations({ jobId: id }).map((c) => [c.citId, c]));
+  const { body, references } = numberCitations(summaries, citations);
+  return { ...job, partialReport: [body, references.join('\n')].filter(Boolean).join('\n\n') };
+}
 /** A fetched page with less text than this was not really read (a login wall, a script-only page). */
 export const MIN_PAGE_TEXT = 200;
 /** A fetched page shorter than this is kept as it is instead of being condensed by the model. */
@@ -169,7 +192,7 @@ const PROMPTS = {
  *   tools:{ search?:(q:string)=>Promise<{results:{title:string,url:string,snippet:string}[]}>,
  *     fetch?:(url:string)=>Promise<{title?:string,url:string,text:string}>,
  *     kb?:(q:string)=>Promise<{results:{label:string,excerpt:string,documentTitle:string,chunkId:number}[]}> },
- *   language?:string, onProgress?:(line:string)=>void, signal?:AbortSignal }} deps
+ *   language?:string, onProgress?:(line:string)=>void, signal?:AbortSignal, sleep?:typeof sleep }} deps
  */
 export async function runResearch(store, jobId, deps) {
   let job = store.getResearchJob({ id: jobId });
@@ -196,7 +219,25 @@ export async function runResearch(store, jobId, deps) {
     if (done) return done.output;
     checkCancel();
     if (!unlimited && store.getResearchJob({ id: jobId, withReport: false }).callsUsed >= depth.calls) throw new BudgetExhausted();
-    const output = await deps.llm({ ...prompt, maxTokens });
+    let output;
+    let previous;
+    for (let attempt = 0; ; attempt++) {
+      checkCancel();
+      try {
+        output = await deps.llm({ ...prompt, maxTokens });
+        break;
+      } catch (error) {
+        if (!transientModelError(error)) throw error;
+        checkCancel();
+        const requested = Number(error.providerRetryAfterMs) || 0;
+        if (attempt >= 3 || requested > 120_000) throw error;
+        previous ??= store.getResearchJob({ id: jobId, withReport: false });
+        const delay = Math.max(requested, 3_000 * 3 ** attempt + Math.floor(Math.random() * 1_000));
+        progress('retrying', `Model temporarily unavailable. Retry ${attempt + 1}/3 in ${Math.ceil(delay / 1000)}s.`);
+        await (deps.sleep ?? sleep)(delay, undefined, { signal: deps.signal });
+      }
+    }
+    if (previous) progress(previous.phase, previous.progress);
     store.putResearchStep({ jobId, key, kind: 'llm', output: String(output ?? '') });
     return String(output ?? '');
   };
@@ -343,10 +384,14 @@ export async function runResearch(store, jobId, deps) {
     store.finishResearch({ id: jobId, status: 'done', report });
     deps.onProgress?.('done');
   } catch (error) {
-    if (deps.signal?.aborted || (error instanceof ResearchCancelled && error.message === 'stopped')) {
+    if (store.getResearchJob({ id: jobId, withReport: false }).cancelRequested) {
+      store.finishResearch({ id: jobId, status: 'cancelled' });
+    } else if (deps.signal?.aborted || (error instanceof ResearchCancelled && error.message === 'stopped')) {
       store.setResearchStatus({ id: jobId, status: 'paused' });
     } else if (error instanceof ResearchCancelled) {
       store.finishResearch({ id: jobId, status: 'cancelled' });
+    } else if (transientModelError(error)) {
+      store.setResearchStatus({ id: jobId, status: 'paused', phase: 'provider-busy', progress: '', error: String(error.message ?? error) });
     } else {
       store.finishResearch({ id: jobId, status: 'failed', error: String(error?.message ?? error) });
     }

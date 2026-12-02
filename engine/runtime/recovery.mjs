@@ -16,7 +16,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 /** The profile the app runs (`dsh web`). */
-const PROFILE = path.join('profiles', 'web');
+const PROFILE = 'profiles/web';
 /**
  * Files there that are not settings: the lockfile goes with the installed packages,
  * which are not put back; the anonymous id names the install and is no setting.
@@ -45,20 +45,20 @@ export async function settingsFiles(home) {
     }
     for (const entry of entries) {
       if (!entry.isFile() || NOT_SETTINGS.has(entry.name)) continue;
-      const file = path.join(dir, entry.name);
+      const file = path.posix.join(dir, entry.name);
       if ((await fs.stat(path.join(home, file))).size <= MAX_SIZE) found.push(file);
     }
   }
   return found.sort();
 }
 
-async function readFiles(root, files) {
+async function readFiles(root, files, { required = false } = {}) {
   const contents = new Map();
   for (const file of files) {
     try {
       contents.set(file, await fs.readFile(path.join(root, file)));
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (required || error.code !== 'ENOENT') throw error;
     }
   }
   return contents;
@@ -85,7 +85,8 @@ export async function loadCheckpoint(store) {
     if (error.code === 'ENOENT') return null;
     throw error;
   }
-  return { at: meta.at, contents: await readFiles(path.join(store, 'files'), meta.files) };
+  const files = meta.files.map((file) => file.split(path.sep).join('/'));
+  return { at: meta.at, contents: await readFiles(path.join(store, 'files'), files, { required: true }) };
 }
 
 const same = (a, b) => a.size === b.size && [...a].every(([file, data]) => b.get(file)?.equals(data));
@@ -125,6 +126,10 @@ export async function saveCheckpoint(home, store, now = new Date()) {
 export async function checkpointChanges(home, store) {
   const saved = await loadCheckpoint(store);
   if (!saved) return null;
+  return changesSince(home, saved);
+}
+
+async function changesSince(home, saved) {
   const current = await readFiles(home, await settingsFiles(home));
   const changes = [];
   for (const file of new Set([...current.keys(), ...saved.contents.keys()])) {
@@ -163,8 +168,8 @@ export async function backupFolder(root, action, now = new Date()) {
  */
 export async function restoreCheckpoint(home, store, backup) {
   const saved = await loadCheckpoint(store);
-  const diff = await checkpointChanges(home, store);
-  if (!saved || !diff) throw new Error('no settings have been kept yet');
+  if (!saved) throw new Error('no settings have been kept yet');
+  const diff = await changesSince(home, saved);
   if (diff.changes.length === 0) throw new Error('the settings are already as they were');
   for (const { path: file } of diff.changes) {
     const there = path.join(home, file);

@@ -337,11 +337,25 @@ export function inspectBackup(file) {
  * @param {() => object} snapshot - backs the current library up; returns its info.
  */
 export function restoreLibrary(libraryFile, backupFile, snapshot) {
-  const info = inspectBackup(backupFile);
-  const safety = snapshot();
-  for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${libraryFile}${suffix}`, { force: true });
-  fs.copyFileSync(backupFile, libraryFile);
-  return { restored: path.basename(backupFile), schemaVersion: info.schemaVersion, previous: safety?.name ?? null };
+  const staging = fs.mkdtempSync(path.join(path.dirname(libraryFile), '.restore-'));
+  const copy = path.join(staging, 'learning.db');
+  try {
+    fs.copyFileSync(backupFile, copy);
+    const info = inspectBackup(copy);
+    const db = new DatabaseSync(copy, { readOnly: true });
+    try {
+      if (db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok') {
+        throw new LearningError('invalid', 'the learning library backup is damaged');
+      }
+    } finally { db.close(); }
+    const safety = snapshot();
+    // The caller has closed the last connection, checkpointing its WAL.
+    for (const suffix of ['-wal', '-shm']) fs.rmSync(`${libraryFile}${suffix}`, { force: true });
+    fs.renameSync(copy, libraryFile);
+    return { restored: path.basename(backupFile), schemaVersion: info.schemaVersion, previous: safety?.name ?? null };
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
 }
 
 /** Remove all learning data: the `learning/` folder whole. The caller closes the library first. */

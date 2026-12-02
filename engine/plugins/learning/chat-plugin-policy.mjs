@@ -27,14 +27,13 @@ function toneKey({ kind, id }) {
 
 export function tonePreference(store, target) {
   const row = store.db.prepare('SELECT value FROM meta WHERE key = ?').get(toneKey(target));
-  return { enabled: row?.value === '1' };
+  return { enabled: row ? row.value === '1' : process.env.FIREFLY_DEFAULT_BOT_TONE === '1' };
 }
 
 export function setTonePreference(store, target) {
   const key = toneKey(target);
   if (typeof target.enabled !== 'boolean') throw new LearningError('invalid', 'enabled must be a boolean');
-  if (target.enabled) store.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)').run(key, '1');
-  else store.db.prepare('DELETE FROM meta WHERE key = ?').run(key);
+  store.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)').run(key, target.enabled ? '1' : '0');
   return { enabled: target.enabled };
 }
 

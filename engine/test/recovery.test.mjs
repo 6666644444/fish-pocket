@@ -35,6 +35,16 @@ const read = (dir, file) => fs.readFileSync(path.join(dir, file), 'utf8');
 const exists = (dir, file) => fs.existsSync(path.join(dir, file));
 const broken = 'version: 1\nrecords:\n  ZHIPU_API_KEY: zk-2\n';
 
+test('a missing checkpoint member prevents restoration before live files are touched', async () => {
+  const { home, store, backups } = layout();
+  const file = 'profiles/web/package.json';
+  const live = read(home, file);
+  await saveCheckpoint(home, store);
+  fs.unlinkSync(path.join(store, 'files', file));
+  await assert.rejects(restoreCheckpoint(home, store, backups), { code: 'ENOENT' });
+  assert.equal(read(home, file), live);
+});
+
 test('settings are the files in $DSH_HOME and the profile folder; data, packages, lockfile and the install id are not', async () => {
   const { home } = layout();
   assert.deepEqual(await settingsFiles(home), [
@@ -83,7 +93,9 @@ test('restoring puts back what was kept, moves what is new aside, and backs up w
   assert.equal(read(backup, '.credentials.yaml'), broken);
   assert.equal(read(backup, 'settings.yaml'), 'new: 1\n');
   assert.equal(exists(backup, 'profiles/web/cordis.patch.yml'), false);
-  assert.equal(fs.statSync(path.join(home, '.credentials.yaml')).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.join(home, '.credentials.yaml')).mode & 0o777, 0o600);
+  }
   // Data and packages stay where they were.
   assert.equal(read(home, 'sessions/a/session.jsonl'), '{}\n');
   assert.equal(exists(home, 'profiles/web/node_modules/some-plugin/package.json'), true);

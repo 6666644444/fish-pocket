@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { parse as parseYaml } from 'yaml';
 import { isRemoteJsonValue } from '@deepseek-ai/dsh-typert-protocol';
 import Learning, { ROUTE, pausedResearchNote } from '../plugins/learning/index.mjs';
-import { TOOL, backgroundOnly, fetchPage, finalLine, jobOutcome, researchTools, sessionTarget } from '../plugins/learning/research-tool.mjs';
+import { TOOL, backgroundOnly, callModel, fetchPage, finalLine, jobOutcome, researchTools, sessionTarget } from '../plugins/learning/research-tool.mjs';
 import { LearningStore } from '../plugins/learning/store.mjs';
 import { canDecodeGbk, decodeGbk, htmlTitle, htmlToText, legacyCharset, metaCharset, nativeGbk, refusedCharset } from '../plugins/learning/webtext.mjs';
 
@@ -68,6 +68,18 @@ const agent = {
   session: { id: 'sess-r', header: {}, requestHeader: () => ({ config: { provider: 'deepseek', model: 'deepseek-chat' } }) },
   options: {},
 };
+
+test('the model adapter preserves retry hints and rejects disconnected or empty responses', async () => {
+  const call = (...chunks) => callModel({ stream: async function* () { yield* chunks; } },
+    { provider: 'p', model: 'm' }, { system: '', user: '', maxTokens: 50 });
+  await assert.rejects(call({ type: 'finish', reason: { kind: 'error', failure: {
+    code: 'SERVER', status: 503, message: 'system_cpu_overloaded', providerRetryAfterMs: 7_000,
+  } } }), { status: 503, providerRetryAfterMs: 7_000 });
+  const text = { type: 'block-end', index: 0, block: { type: 'text', text: 'draft' } };
+  await assert.rejects(call(text), { code: 'TRANSPORT' });
+  await assert.rejects(call({ type: 'finish', reason: { kind: 'stop' } }), { code: 'EMPTY_RESPONSE' });
+  assert.equal(await call(text, { type: 'finish', reason: { kind: 'stop' } }), 'draft');
+});
 
 test('the deep-research skill ships with valid frontmatter and points at the tool', () => {
   const text = fs.readFileSync(new URL('../skills/deep-research/SKILL.md', import.meta.url), 'utf8');
@@ -162,6 +174,39 @@ test('an engine restart pauses a running job; the app resumes it with the model 
   assert.equal((await post('research.get', { id: job.id })).result.status, 'done');
   assert.equal((await post('research.resume', { id: job.id })).result.started, false, 'a finished job does not start again');
   assert.equal((await post('research.delete', { id: job.id })).result.deleted, true);
+});
+
+test('app resumes a legacy failed 4-of-7 job with all 140 original citations intact', async (t) => {
+  const p = plugin();
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const { id } = store.createResearchJob({ topic: 'Compare admission rules', depth: 'standard' });
+  store.setResearchTarget({ id, target: { provider: 'deepseek', model: 'deepseek-chat' } });
+  const blocks = store.addResearchBlocks({ jobId: id, origin: 'plan',
+    blocks: Array.from({ length: 7 }, (_, i) => ({ title: 'Part ' + (i + 1) })) });
+  for (const blockId of blocks.slice(0, 4)) {
+    const cites = store.addCitations({ jobId: id, blockId, stepKey: 'original-' + blockId, tool: 'search', query: 'original',
+      items: Array.from({ length: 35 }, (_, n) => ({ title: 'Original source', url: 'https://example.org/' + blockId + '/' + n, raw: 'Evidence' })) });
+    store.setResearchBlock({ id: blockId, status: 'done', summary: 'Original finding [' + cites[0].citId + '].' });
+  }
+  const originals = store.listCitations({ jobId: id });
+  const completed = store.listResearchBlocks({ jobId: id }).slice(0, 4);
+  store.finishResearch({ id, status: 'failed', error: '503: {"code":"system_cpu_overloaded"}' });
+  const old = (await p.post('research.get', { id })).body.result;
+  assert.deepEqual([old.status, old.blocksDone, old.blocks, old.citations], ['failed', 4, 7, 140]);
+  assert.match(old.partialReport, /Original finding \[1\]/);
+  assert.match(old.partialReport, /https:\/\/example.org/);
+  assert.doesNotMatch(old.partialReport, /Part 5/);
+  assert.equal((await p.post('research.resume', { id })).body.result.started, true);
+  await p.instance.research.running.get(id)?.settled;
+  const final = (await p.post('research.get', { id })).body.result;
+  assert.equal(final.status, 'done', final.error);
+  assert.equal(final.blocksDone, 7);
+  assert.match(final.report, /# Report/);
+  assert.deepEqual(store.listCitations({ jobId: id }).slice(0, 140), originals);
+  assert.deepEqual(store.listResearchBlocks({ jobId: id }).slice(0, 4), completed);
+  assert.equal((await p.post('research.resume', { id })).body.result.started, false);
 });
 
 test('cancel through the app; delete refuses a running job', async () => {

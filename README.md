@@ -4,6 +4,8 @@
 
 <h3 align="center">Fish Pocket</h3>
 
+Firefly 的心情功能派生自[鱼的心情](https://github.com/Yuuyuko-uu/dsh-feiyu-mood)，原作者 Yuuyuko-uu。原版挂饰随包提供。Firefly 增加了原生设置、Bot 换段跟随、学习时暂停判断和心情摘要。心情插件及其适配沿用插件随附的《Yuuyuko-uu 插件许可 1.2》。
+
 <h1 align="center">在 iPhone 和 iPad 上本机运行 DSH（DeepSeek Harness），界面完全原生</h1>
 
 <p align="center">
