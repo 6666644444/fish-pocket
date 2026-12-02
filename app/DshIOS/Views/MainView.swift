@@ -42,6 +42,8 @@ struct MainView: View {
     @State private var tab = HomeTab.sessions
     /// The 会话 tab's stack: the conversation on screen (`selection`) on top of the list.
     @State private var sessionsPath: [DrawerView.Route]
+    /// What the page pushed there shows. Left as it is when the page goes, as it slides off.
+    @State private var pushedSession: String?
     /// The 探索 tab's stack: the plugin store is pushed on it when something asks for it.
     @State private var explorePath: [ExploreTabView.Route] = []
     /// The 会话 tab's own split view, where it is wide: the list can make way for the workbench.
@@ -82,7 +84,8 @@ struct MainView: View {
     /// `session`: the one this window opened on, when it opened on one.
     init(session: String? = nil, link: Binding<LinkRequest?> = .constant(nil)) {
         _selection = State(initialValue: session)
-        _sessionsPath = State(initialValue: session.map { [.session($0)] } ?? [])
+        _sessionsPath = State(initialValue: session == nil ? [] : [.conversation])
+        _pushedSession = State(initialValue: session)
         _placeRestored = State(initialValue: session != nil)
         _link = link
     }
@@ -290,9 +293,8 @@ struct MainView: View {
         .onChange(of: botOpen) { _, open in if usesTabs, open { tab = .bot } }
         // Back to the list on the 会话 tab: no conversation on screen any more.
         .onChange(of: sessionsPath) { _, path in
-            guard usesTabs else { return }
-            let top = path.last?.session
-            if top != selection { selection = top }
+            guard usesTabs, path.isEmpty, selection != nil else { return }
+            selection = nil
         }
     }
 
@@ -487,19 +489,13 @@ struct MainView: View {
         remember(workspaceOf: id)
         launchedUnderBot = false
         tab = .sessions
-        guard sessionsPath.last != .session(id) else { return }
-        guard !sessionsPath.isEmpty else {
-            sessionsPath = [.session(id)]
-            return
-        }
-        // Over a conversation (新会话 in its bar), swapping the stack's one page for another in place
-        // leaves the old page on screen on a device: the new one showed only when something else
-        // redrew, half a minute later. A push always shows, so push it, then drop what is under it.
-        sessionsPath.append(.session(id))
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(700))
-            if sessionsPath.last == .session(id), sessionsPath.count > 1 { sessionsPath = [.session(id)] }
-        }
+        // Over a conversation (新会话 in its bar), the page stays and shows the other one. The stack
+        // is not touched: a page of each conversation, swapped for another in place, left the old
+        // one on screen on a device until something else redrew; pushed over it and the old one
+        // dropped after, it played a pop (the new page slid off and came back), and unanimated
+        // it rebuilt the page, blank for a moment.
+        pushedSession = id
+        if sessionsPath.isEmpty { sessionsPath = [.conversation] }
     }
 
     #if DEBUG
@@ -977,7 +973,7 @@ struct MainView: View {
             drawer(.sessions)
                 .navigationDestination(for: DrawerView.Route.self) { route in
                     switch route {
-                    case .session(let id): pushedConversation(id)
+                    case .conversation: if let pushedSession { pushedConversation(pushedSession) }
                     }
                 }
         }
