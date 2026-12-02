@@ -144,36 +144,38 @@ struct ChatMoodOrnament: View {
     var body: some View {
         ZStack {
             if let image = artwork?.image ?? Self.neutral {
-                Button {
-                    showingDetails = true
-                } label: {
-                    Image(uiImage: image)
-                        .renderingMode(.original)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: artworkSize, height: artworkSize)
-                        .overlay(alignment: .bottomTrailing) {
-                            if compact, let snapshot {
-                                Text(snapshot.mood, format: .number)
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 24, height: 24)
-                                    .background(Color(white: 0.11).opacity(0.94), in: Circle())
-                            }
+                Image(uiImage: image)
+                    .renderingMode(.original)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: artworkSize, height: artworkSize)
+                    .overlay(alignment: .bottomTrailing) {
+                        if compact, let snapshot {
+                            Text(snapshot.mood, format: .number)
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 24, height: 24)
+                                .background(Color(white: 0.11).opacity(0.94), in: Circle())
                         }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("鱼的心情"))
-                .accessibilityValue(spokenState)
-                .simultaneousGesture(DragGesture(minimumDistance: 12)
-                    .updating($drag) { value, state, _ in state = value.translation }
-                    .onEnded { value in
-                        let offset = dragOffset(value.translation)
-                        positionX = offset.width
-                        positionY = offset.height
-                    })
-                .offset(dragOffset(drag))
+                    }
+                    .contentShape(Rectangle())
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel(Text("鱼的心情"))
+                    .accessibilityValue(spokenState)
+                    .onTapGesture {
+                        showingDetails = true
+                    }
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                            .updating($drag) { value, state, _ in state = value.translation }
+                            .onEnded { value in
+                                let offset = dragOffset(value.translation)
+                                positionX = offset.width
+                                positionY = offset.height
+                            }
+                    )
+                    .offset(dragOffset(drag))
             }
         }
         .sheet(isPresented: $showingDetails) {

@@ -145,11 +145,27 @@ function patchFlavor(source) {
   source = replace(source, '  const pool = searchMemes({ ...opts, limit: 999 })', '  const pool = matchingMemes(opts)');
   source = replace(source, "  const cute = cfg.mode === 'cute'\n", [
     "  const cute = cfg.mode === 'cute'",
-    "  const frequency = { low: '少量使用（低）', normal: '遇到合适的句子可以用（标准）', high: '在合适的闲聊里可以更常用（高）' }",
-    '  const density = frequency[cfg.rate] ?? frequency.low',
+    "  const rate = cfg.rate || 'low'",
+    "  const frequency = { low: '少量使用（低）', normal: '自然使用（中）', high: '明显使用（高）' }",
+    '  const density = frequency[rate] ?? frequency.low',
+    "  const cuteRule = rate === 'high'",
+    "    ? '日常闲聊里大方展现可爱俏皮感，多自然使用软语气词（呀 / 诶 / 嘛 / 啦 / 呜 / 哟 / 捏）和亲切轻快的口吻，让对方一眼就能感受到可爱性格。'",
+    "    : rate === 'normal'",
+    "      ? '闲聊时自然带上可爱的软语气词（呀 / 诶 / 嘛 / 啦 / 呜 / 哟）和轻快亲切的表达，每段可以自然出现几处，不用刻意压着。'",
+    "      : '句尾偶尔挂一个软语气词（呀 / 诶 / 嘛 / 啦 / 呜 / 哟），一句最多一个，一段最多两处。'",
+    "  const abstractRule = rate === 'high'",
+    "    ? '日常闲聊里大方玩热梗和抽象幽默（典 / 绝了 / 这很难评 / 我不理解 / 就这 / 好家伙等），接话机灵带梗感，但意思要贴合语境。'",
+    "    : rate === 'normal'",
+    "      ? '闲聊时在合适的评价句自然带出热梗（典 / 绝了 / 这很难评 / 我不理解 / 就这 / 好家伙），一段可以出现一两处，轻松自然。'",
+    "      : '句尾偶尔用一个热梗收尾（典 / 绝了 / 这很难评 / 我不理解 / 就这 / 好家伙），一段最多一处，不连用。'",
+    "  const restraintRule = rate === 'low'",
+    "    ? '全篇都是梗的是营销号，不是人。**越省着用越像人。**'",
+    "    : '保持自然真诚，贴合当下话题，别生硬堆砌。'",
     '',
   ].join('\n'));
   source = replace(source, '密度很低，低到对方不一定说得出来哪句怪。', '当前密度：${density}。');
+  source = replace(source, "    ? '句尾偶尔挂一个软语气词（呀 / 诶 / 嘛 / 啦 / 呜 / 哟），一句最多一个，一段最多两处。'\n    : '句尾偶尔用一个热梗收尾（典 / 绝了 / 这很难评 / 我不理解 / 就这 / 好家伙），一段最多一处，不连用。'}", '    ? cuteRule\n    : abstractRule}');
+  source = replace(source, '- 全篇都是梗的是营销号，不是人。**越省着用越像人。**', '- ${restraintRule}');
   source = replace(source, '        const list = searchMemes({ query: q, vibe, limit: Number(url.searchParams.get(\'limit\')) || 8 })', [
     "        const limit = Number(url.searchParams.get('limit')) || 8",
     "        const kind = url.searchParams.get('kind')",
@@ -182,10 +198,11 @@ function patchMemeWiki(source) {
     '      const txt = 取文本(payload)',
     '      if (txt) return txt',
   ].join('\n'));
-  const rules = source.indexOf('const 接梗规则 =');
-  const style = source.indexOf('function 串子文案()', rules);
-  if (rules < 0 || style < 0) throw new Error('MemeWiki chat rules were not found');
-  source = replace(source, source.slice(rules, style), '');
+  source = replace(
+    source,
+    "  '4. 说话用短句，别用客服腔；\\n' +\n  '5. 用户纠正你、或主动告诉你某个梗的来历（「这个梗不是这么用的」「出处错了」「这是康康的梗」）时，先接住、别辩解；然后问一句「要不要把这个纠正反馈给梗维基？」——他同意才调 feedback_meme_wiki，别自己偷偷发。'",
+    "  '4. 说话用短句，别用客服腔。'",
+  );
   source = replace(source, [
     '          // 用户主动讲了一个梗的来历：先接住、再问要不要反馈',
     '          const 教梗 = 提取教梗(文本)',
@@ -195,11 +212,6 @@ function patchMemeWiki(source) {
     '          }',
     '          const q = 提取查询(文本)',
   ].join('\n'), '          const q = 提取查询(文本)');
-  source = replace(source, "\n        return 接梗规则 + '\\n' + 串子文案() + '\\n' + 词条文本(row)", '\n        return 词条文本(row)');
-  source = replace(source, "\n          return 接梗规则 + '\\n' + 串子文案() + '\\n' + 词条文本(row)", "\n          return [词条文本(row), 串子文案()].filter(Boolean).join('\\n\\n')");
-  source = replace(source, "      description: '查网络梗、缩写、黑话的意思。内置 6792 条词库，本地毫秒级返回。\\n'\n        + '⚠️ 看到没有十足把握的新词/梗/缩写，先查它，别硬猜、别编。',",
-    "      description: '应用户请求，查网络梗、缩写和黑话的含义、用法与出处。',");
-  source = replace(source, '。别硬解释——说不知道，或者反问一句「这什么梗」。', '。');
   return source;
 }
 

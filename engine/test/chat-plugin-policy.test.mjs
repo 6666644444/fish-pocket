@@ -12,7 +12,10 @@ import { LearningStore } from '../plugins/learning/store.mjs';
 async function setup(t) {
   const store = new LearningStore(':memory:');
   const indexed = indexTeam({
-    bots: { bird: { sessionId: 'bird-now', segments: [{ sessionId: 'bird-old' }] } },
+    bots: {
+      bird: { sessionId: 'bird-now', segments: [{ sessionId: 'bird-old' }] },
+      fresh: { id: 'fresh', name: '新鱼' },
+    },
     rooms: { group: { members: ['bird'], admin: 'bird', sessions: { bird: 'bird-group' } } },
   });
   const team = { ownerOf: (sessionId) => indexed.sessions.get(sessionId), room: (id) => indexed.rooms.get(id) };
@@ -62,17 +65,22 @@ test('Fish Tone follows each Bot or group across their parts, and learning pause
   assert.equal((await inspect('bird-now')).voice, undefined);
   setTonePreference(store, { ...bot, enabled: true });
   const oldPart = await inspect('bird-old');
-  assert.match(oldPart.voice, /established voice/);
+  assert.equal(oldPart.voice, 'stock voice');
+  assert.ok(oldPart.prompt.sections.some(({ name }) => name === 'firefly:chat-voice-priority'));
   assert.ok(oldPart.names.includes('fish_tone'));
   assert.ok(oldPart.names.includes('search_meme_wiki'));
   assert.ok(oldPart.names.includes('other'));
   assert.ok(!oldPart.names.includes('feedback_meme_wiki'));
-  assert.ok(oldPart.prompt.sections.some(({ text }) => text.includes('only if the user explicitly asks')));
-  assert.deepEqual(oldPart.prompt.contexts.map(({ name }) => name), ['feiyu-mood']);
-  assert.equal(prefetchRuns, 0);
+  assert.ok(oldPart.prompt.sections.some(({ name, text }) => name === 'firefly:memewiki' && text.includes('search_meme_wiki')));
+  assert.deepEqual(oldPart.prompt.contexts.map(({ name }) => name), ['feiyu-mood', 'memewiki:prefetch']);
+  assert.equal(prefetchRuns, 2);
   assert.equal((await inspect('plain')).voice, undefined);
   assert.equal((await inspect('bird-now', 'subagent')).voice, undefined);
   assert.equal((await inspect('bird-group')).voice, undefined);
+
+  // A newly created Bot without a separate `sessionId` field (before first handoff) works too.
+  setTonePreference(store, { kind: 'bot', id: 'fresh', enabled: true });
+  assert.equal((await inspect('fresh')).voice, 'stock voice');
 
   const group = { kind: 'room', id: 'group' };
   setTonePreference(store, { ...group, enabled: true });
@@ -82,6 +90,7 @@ test('Fish Tone follows each Bot or group across their parts, and learning pause
   const studying = await inspect('bird-group');
   assert.equal(studying.voice, undefined);
   assert.ok(!studying.names.includes('fish_tone'));
+  assert.ok(!studying.prompt.sections.some(({ name }) => name === 'firefly:memewiki'));
   assert.deepEqual(studying.prompt.contexts, []);
   assert.equal(moodRuns, moodBeforeLearning);
   assert.equal((await inspect('bird-now')).voice, oldPart.voice);
@@ -146,36 +155,63 @@ test('Fish Tone Flavor follows the resolved chat and pauses for learning even wi
   store.setOwnerMode({ ...room, mode: 'qa' });
   assert.deepEqual(await inspect('bird-group'), off);
   ctx.systemPrompt.section({ name: 'fish-tone:voice', order: 920, text: 'stock voice' });
-  assert.match((await inspect('bird-now')).voice, /enabled personality style sparingly/);
+  assert.equal((await inspect('bird-now')).voice, 'stock voice');
   store.setOwnerMode({ ...bot, mode: 'qa' });
   assert.deepEqual(await inspect('bird-now'), off);
 });
 
-test('native settings restore the stock tone and opt in to prefetch without changing learning', async (t) => {
+test('native settings default to stock tone and prefetch on, can turn both off, and preserve one-shot mood across refreshContext', async (t) => {
   const { ctx, store, agent, admit } = await setup(t);
   const bot = { kind: 'bot', id: 'bird' };
   setTonePreference(store, { ...bot, enabled: true });
   ctx.systemPrompt.section({ name: 'fish-tone:voice', order: 920, text: 'stock voice' });
   let lookups = 0;
   ctx.systemPrompt.context({ name: 'memewiki:prefetch', order: 950, text: () => { lookups += 1; return 'stock entry'; } });
+  let moodPending = true;
+  ctx.systemPrompt.context({ name: 'feiyu-mood', order: 900, text: () => {
+    if (!moodPending) return '';
+    moodPending = false;
+    return '[当前心情] 心情很不错';
+  } });
   const inspect = async (origin) => {
     const owner = agent('bird-now', origin);
     const toolSet = await admit(owner);
-    try { return await ctx.systemPrompt.assemble({ agent: owner, scope: owner, toolSet }); }
-    finally { toolSet.dispose(); }
+    try {
+      const assembled = await ctx.systemPrompt.assemble({ agent: owner, scope: owner, toolSet });
+      const refreshed = ctx.systemPrompt.refreshContext(assembled, { agent: owner, scope: owner });
+      return { assembled, refreshed };
+    } finally { toolSet.dispose(); }
   };
-  assert.deepEqual(chatPluginPreferences(store), { memePrefetch: false, toneOriginal: false });
+  assert.deepEqual(chatPluginPreferences(store), { memePrefetch: true, toneOriginal: true });
   assert.throws(() => setChatPluginPreference(store, { key: 'other', enabled: true }), /choose a chat plugin setting/);
+
+  const first = await inspect();
+  assert.equal(first.assembled.sections.find(({ name }) => name === 'fish-tone:voice')?.text, 'stock voice');
+  assert.equal(first.assembled.contexts.find(({ name }) => name === 'memewiki:prefetch')?.text, 'stock entry');
+  // One-shot feiyu-mood must survive refreshContext() right before LLM request admission.
+  assert.equal(first.refreshed.contexts.find(({ name }) => name === 'feiyu-mood')?.text, '[当前心情] 心情很不错');
+  assert.ok(lookups >= 1);
+
+  // Next turn with no new mood update does not repeat the consumed mood note.
+  const second = await inspect();
+  assert.equal(second.refreshed.contexts.find(({ name }) => name === 'feiyu-mood')?.text ?? '', '');
+
+  // Explicitly turning preferences off switches to lightweight tone prompt and disables prefetch.
+  setChatPluginPreference(store, { key: 'memePrefetch', enabled: false });
+  setChatPluginPreference(store, { key: 'toneOriginal', enabled: false });
+  assert.deepEqual(chatPluginPreferences(store), { memePrefetch: false, toneOriginal: false });
+  const lookupsBefore = lookups;
+  const muted = await inspect();
+  assert.match(muted.assembled.sections.find(({ name }) => name === 'fish-tone:voice')?.text, /natural and conversational/);
+  assert.equal(muted.assembled.contexts.find(({ name }) => name === 'memewiki:prefetch'), undefined);
+  assert.equal(lookups, lookupsBefore);
+
+  assert.equal((await inspect('subagent')).assembled.contexts.length, 0);
   setChatPluginPreference(store, { key: 'memePrefetch', enabled: true });
-  setChatPluginPreference(store, { key: 'toneOriginal', enabled: true });
-  const original = await inspect();
-  assert.equal(original.sections.find(({ name }) => name === 'fish-tone:voice')?.text, 'stock voice');
-  assert.equal(original.contexts.find(({ name }) => name === 'memewiki:prefetch')?.text, 'stock entry');
-  assert.equal(lookups, 1);
-  assert.equal((await inspect('subagent')).contexts.length, 0);
+  moodPending = true;
   store.setOwnerMode({ ...bot, mode: 'qa' });
   const learning = await inspect();
-  assert.equal(learning.sections.find(({ name }) => name === 'fish-tone:voice'), undefined);
-  assert.equal(learning.contexts.length, 0);
-  assert.equal(lookups, 1);
+  assert.equal(learning.assembled.sections.find(({ name }) => name === 'fish-tone:voice'), undefined);
+  assert.equal(learning.assembled.contexts.length, 0);
+  assert.equal(moodPending, true, 'learning mode pauses mood before it consumes its one-shot state');
 });

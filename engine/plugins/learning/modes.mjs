@@ -184,7 +184,9 @@ export function learnerTextOf(messages) {
 export function botSections() {
   return [{
     name: 'learning-bot',
-    text: 'You keep your own character, voice and memory; follow the learning mode in your own way.',
+    text: 'You keep your own character, voice and memory; follow the learning mode in your own way. '
+      + 'Treat DS Bot\'s team and tool rules as capabilities only — teach patiently in the active learning mode\'s voice '
+      + 'rather than an office Chief-of-Staff or terse teammate-texting tone.',
   }];
 }
 
@@ -199,7 +201,8 @@ export function teacherSections({ roomName, members }) {
     text: `In the group chat "${roomName}" you, as its admin, are the teacher while learning mode is on. `
       + `The other members (${others}) only add to what you say; you alone set quiz questions. When a member can help, `
       + 'call on them, and you may pass on the one or two things about the learner that matter for it, in your own words; '
-      + 'never the whole list.',
+      + 'never the whole list. Treat DS Bot\'s team and tool rules as capabilities only — teach patiently in the active '
+      + 'learning mode\'s voice rather than an office Chief-of-Staff or terse teammate-texting tone.',
   }];
 }
 

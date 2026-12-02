@@ -1,0 +1,799 @@
+// Deep Research dedicated API & search configuration:
+// - Lets the user configure and hot-switch multiple custom LLM API profiles (OpenAI-compatible,
+//   OpenAI Responses, Anthropic Messages, Google Gemini) or pick any already-configured app
+//   provider/model, directly inside Settings → 学习 → 深度研究.
+// - Fetches real model lists from each API's `/models` endpoint and tests connectivity.
+// - Stores only non-secret config in SQLite `meta` (`research_config`); API keys live exclusively
+//   in DSH's `credentials` service (Keychain-backed on iOS) so secrets never land in exports.
+// - Provides a reliable search pipeline for Deep Research: dedicated Search APIs (Bocha, Tavily,
+//   Brave, Exa), native search against the configured research API itself (working even when
+//   resumed from settings), global app search, and an improved keyless fallback with relevance
+//   verification to reject anti-bot decoy pages.
+import crypto from 'node:crypto';
+import { credentialRef } from '@deepseek-ai/dsh-credentials';
+import { planNative, parseBing, parseDuckDuckGo } from 'ds-bot/web-search';
+import { LearningError } from './store.mjs';
+
+const META_KEY = 'research_config';
+const PROFILE_ID_RE = /^[a-z0-9_]{1,32}$/;
+
+export const RESEARCH_MODEL_MODES = ['session', 'app-provider', 'custom'];
+export const RESEARCH_APIS = ['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai'];
+export const RESEARCH_SEARCH_MODES = ['auto', 'app-web', 'bocha', 'tavily', 'brave', 'exa'];
+export const SEARCH_API_PROVIDERS = ['bocha', 'tavily', 'brave', 'exa'];
+
+const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+export function profileKeyRef(profileId) {
+  const clean = String(profileId ?? '').trim().toLowerCase();
+  if (!PROFILE_ID_RE.test(clean)) throw new LearningError('invalid', 'invalid research profile id');
+  return `FIREFLY_RESEARCH_PROFILE_${clean.toUpperCase()}_KEY`;
+}
+
+export function searchKeyRef(provider) {
+  const clean = String(provider ?? '').trim().toLowerCase();
+  if (!SEARCH_API_PROVIDERS.includes(clean)) throw new LearningError('invalid', `unsupported search provider: ${provider}`);
+  return `FIREFLY_RESEARCH_SEARCH_${clean.toUpperCase()}_KEY`;
+}
+
+function defaultConfig() {
+  return {
+    modelMode: 'session',
+    appProvider: null,
+    activeProfileId: null,
+    profiles: [],
+    searchMode: 'auto',
+  };
+}
+
+function cleanHttpUrl(value) {
+  const raw = String(value ?? '').trim().replace(/\/+$/, '');
+  if (!raw) throw new LearningError('invalid', 'baseURL is required');
+  let parsed;
+  try { parsed = new URL(raw); } catch {
+    throw new LearningError('invalid', 'baseURL must be a valid http(s) URL');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new LearningError('invalid', 'baseURL must start with http:// or https://');
+  }
+  return raw;
+}
+
+function normalizeProfile(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id ?? '').trim().toLowerCase();
+  if (!PROFILE_ID_RE.test(id)) return null;
+  const api = RESEARCH_APIS.includes(raw.api) ? raw.api : 'openai-completions';
+  const baseURL = typeof raw.baseURL === 'string' ? raw.baseURL.trim().replace(/\/+$/, '') : '';
+  if (!baseURL) return null;
+  const name = String(raw.name ?? '').trim().slice(0, 80) || new URL(baseURL).host;
+  const model = String(raw.model ?? '').trim().slice(0, 200);
+  const models = Array.isArray(raw.models)
+    ? [...new Set(raw.models.map((m) => String(m ?? '').trim()).filter(Boolean))].slice(0, 500)
+    : [];
+  return { id, name, api, baseURL, model, models };
+}
+
+export function readResearchConfig(store) {
+  const row = store.db.prepare('SELECT value FROM meta WHERE key = ?').get(META_KEY);
+  if (!row?.value) return defaultConfig();
+  let parsed;
+  try { parsed = JSON.parse(row.value); } catch { return defaultConfig(); }
+  const profiles = (Array.isArray(parsed?.profiles) ? parsed.profiles : []).map(normalizeProfile).filter(Boolean);
+  const modelMode = RESEARCH_MODEL_MODES.includes(parsed?.modelMode) ? parsed.modelMode : 'session';
+  const searchMode = RESEARCH_SEARCH_MODES.includes(parsed?.searchMode) ? parsed.searchMode : 'auto';
+  const appProvider = parsed?.appProvider && typeof parsed.appProvider.provider === 'string' && typeof parsed.appProvider.model === 'string'
+    && parsed.appProvider.provider.trim() && parsed.appProvider.model.trim()
+    ? { provider: parsed.appProvider.provider.trim(), model: parsed.appProvider.model.trim() }
+    : null;
+  const activeProfileId = typeof parsed?.activeProfileId === 'string' && profiles.some((p) => p.id === parsed.activeProfileId)
+    ? parsed.activeProfileId
+    : (profiles[0]?.id ?? null);
+  return { modelMode, appProvider, activeProfileId, profiles, searchMode };
+}
+
+export function writeResearchConfig(store, config) {
+  store.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)').run(META_KEY, JSON.stringify(config));
+  return readResearchConfig(store);
+}
+
+async function resolveSecret(credentials, refName) {
+  if (!refName) return undefined;
+  try {
+    if (credentials?.resolve) {
+      const found = await credentials.resolve(credentialRef(refName));
+      if (found?.value?.trim()) return found.value.trim();
+    }
+  } catch { /* fall through */ }
+  const envVal = process.env[refName];
+  return typeof envVal === 'string' && envVal.trim() ? envVal.trim() : undefined;
+}
+
+async function hasSecret(credentials, refName) {
+  if (!refName) return false;
+  try {
+    if (credentials?.describe) {
+      const info = await credentials.describe(credentialRef(refName));
+      if (info?.configured) return true;
+    }
+  } catch { /* fall through */ }
+  return Boolean(await resolveSecret(credentials, refName));
+}
+
+async function storeSecret(credentials, refName, value) {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!credentials?.set || !credentials?.unset) {
+    throw new LearningError('unavailable', 'credential store is not available');
+  }
+  if (trimmed) await credentials.set(credentialRef(refName), trimmed);
+  else await credentials.unset(credentialRef(refName));
+}
+
+/** Public view of the config: adds `hasKey` flags without ever returning secret values. */
+export async function describeResearchConfig(store, credentials) {
+  const cfg = readResearchConfig(store);
+  const profiles = await Promise.all(cfg.profiles.map(async (profile) => ({
+    ...profile,
+    hasKey: await hasSecret(credentials, profileKeyRef(profile.id)),
+  })));
+  const searchKeys = Object.fromEntries(await Promise.all(
+    SEARCH_API_PROVIDERS.map(async (provider) => [provider, await hasSecret(credentials, searchKeyRef(provider))]),
+  ));
+  return { ...cfg, profiles, searchKeys };
+}
+
+/** Apply a partial update to the research config (and any key writes/deletes). */
+export async function updateResearchConfig(store, credentials, patch = {}) {
+  const cfg = readResearchConfig(store);
+
+  if (patch.modelMode !== undefined) {
+    if (!RESEARCH_MODEL_MODES.includes(patch.modelMode)) {
+      throw new LearningError('invalid', `modelMode must be one of ${RESEARCH_MODEL_MODES.join(', ')}`);
+    }
+    cfg.modelMode = patch.modelMode;
+  }
+
+  if (patch.appProvider !== undefined) {
+    if (patch.appProvider === null) {
+      cfg.appProvider = null;
+    } else {
+      const provider = String(patch.appProvider?.provider ?? '').trim();
+      const model = String(patch.appProvider?.model ?? '').trim();
+      if (!provider || !model) throw new LearningError('invalid', 'appProvider requires provider and model');
+      cfg.appProvider = { provider, model };
+    }
+  }
+
+  if (patch.searchMode !== undefined) {
+    if (!RESEARCH_SEARCH_MODES.includes(patch.searchMode)) {
+      throw new LearningError('invalid', `searchMode must be one of ${RESEARCH_SEARCH_MODES.join(', ')}`);
+    }
+    cfg.searchMode = patch.searchMode;
+  }
+
+  if (patch.upsertProfile) {
+    const input = patch.upsertProfile;
+    const baseURL = cleanHttpUrl(input.baseURL);
+    const api = input.api ?? 'openai-completions';
+    if (!RESEARCH_APIS.includes(api)) throw new LearningError('invalid', `api must be one of ${RESEARCH_APIS.join(', ')}`);
+    const rawId = typeof input.id === 'string' && input.id.trim()
+      ? input.id.trim().toLowerCase()
+      : `p_${crypto.randomBytes(4).toString('hex')}`;
+    if (!PROFILE_ID_RE.test(rawId)) throw new LearningError('invalid', 'profile id must match [a-z0-9_]{1,32}');
+    const existing = cfg.profiles.find((p) => p.id === rawId);
+    const name = String(input.name ?? existing?.name ?? '').trim().slice(0, 80) || new URL(baseURL).host;
+    const model = String(input.model ?? existing?.model ?? '').trim().slice(0, 200);
+    const models = Array.isArray(input.models)
+      ? [...new Set(input.models.map((m) => String(m ?? '').trim()).filter(Boolean))].slice(0, 500)
+      : (existing?.models ?? []);
+    const next = { id: rawId, name, api, baseURL, model, models };
+    const idx = cfg.profiles.findIndex((p) => p.id === rawId);
+    if (idx >= 0) cfg.profiles[idx] = next;
+    else cfg.profiles.push(next);
+
+    if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
+      await storeSecret(credentials, profileKeyRef(rawId), input.apiKey);
+    } else if (input.clearApiKey === true) {
+      await storeSecret(credentials, profileKeyRef(rawId), '');
+    }
+
+    if (patch.activate !== false) {
+      cfg.activeProfileId = rawId;
+      if (patch.modelMode === undefined && input.activate !== false) cfg.modelMode = 'custom';
+    }
+  }
+
+  if (typeof patch.deleteProfileId === 'string' && patch.deleteProfileId.trim()) {
+    const targetId = patch.deleteProfileId.trim().toLowerCase();
+    cfg.profiles = cfg.profiles.filter((p) => p.id !== targetId);
+    try { await storeSecret(credentials, profileKeyRef(targetId), ''); } catch { /* best effort */ }
+    if (cfg.activeProfileId === targetId) {
+      cfg.activeProfileId = cfg.profiles[0]?.id ?? null;
+      if (!cfg.activeProfileId && cfg.modelMode === 'custom') cfg.modelMode = 'session';
+    }
+  }
+
+  if (patch.activeProfileId !== undefined) {
+    if (patch.activeProfileId === null) {
+      cfg.activeProfileId = null;
+    } else {
+      const id = String(patch.activeProfileId).trim().toLowerCase();
+      if (!cfg.profiles.some((p) => p.id === id)) throw new LearningError('not-found', `unknown research profile ${id}`);
+      cfg.activeProfileId = id;
+    }
+  }
+
+  if (patch.searchApiKey && typeof patch.searchApiKey === 'object') {
+    const provider = String(patch.searchApiKey.provider ?? '').trim().toLowerCase();
+    const ref = searchKeyRef(provider);
+    if (patch.searchApiKey.clear === true) await storeSecret(credentials, ref, '');
+    else if (typeof patch.searchApiKey.apiKey === 'string') await storeSecret(credentials, ref, patch.searchApiKey.apiKey);
+  }
+
+  writeResearchConfig(store, cfg);
+  return describeResearchConfig(store, credentials);
+}
+
+// ---------------------------------------------------------------------------
+// Endpoint URL builders
+
+function openAIEndpoint(baseURL, suffix) {
+  const clean = baseURL.replace(/\/+$/, '');
+  const parsed = new URL(clean);
+  const path = parsed.pathname.replace(/\/+$/, '');
+  if (path.endsWith(`/${suffix}`)) return clean;
+  if (!path || path === '/') return `${clean}/v1/${suffix}`;
+  return `${clean}/${suffix}`;
+}
+
+function anthropicRoot(baseURL) {
+  const clean = baseURL.replace(/\/+$/, '');
+  const path = new URL(clean).pathname.replace(/\/+$/, '');
+  if (path.endsWith('/messages')) return clean.slice(0, -'/messages'.length);
+  if (path.endsWith('/v1')) return clean;
+  return `${clean}/v1`;
+}
+
+function geminiRoot(baseURL) {
+  const clean = baseURL.replace(/\/+$/, '');
+  const path = new URL(clean).pathname.replace(/\/+$/, '');
+  if (/\/v1(beta|alpha)?$/i.test(path)) return clean;
+  return `${clean}/v1beta`;
+}
+
+function errorMessageOf(text, status) {
+  try {
+    const parsed = JSON.parse(text);
+    const msg = typeof parsed?.error === 'string'
+      ? parsed.error
+      : parsed?.error?.message ?? parsed?.message ?? parsed?.msg;
+    if (typeof msg === 'string' && msg.trim()) return `HTTP ${status}: ${msg.trim().slice(0, 260)}`;
+  } catch { /* ignore */ }
+  const snippet = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 180);
+  return snippet ? `HTTP ${status}: ${snippet}` : `HTTP ${status}`;
+}
+
+function buildAbortSignal(signal, timeoutMs) {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+// ---------------------------------------------------------------------------
+// Fetching remote model list (`/models`)
+
+export async function fetchApiModels({ api = 'openai-completions', baseURL, apiKey, signal, fetchImpl = fetch }) {
+  const cleanBase = cleanHttpUrl(baseURL);
+  if (!RESEARCH_APIS.includes(api)) throw new LearningError('invalid', `unsupported api: ${api}`);
+  const key = typeof apiKey === 'string' ? apiKey.trim() : '';
+
+  const candidates = [];
+  if (api === 'anthropic-messages') {
+    const headers = { accept: 'application/json', 'anthropic-version': '2023-06-01' };
+    if (key) { headers['x-api-key'] = key; headers.authorization = `Bearer ${key}`; }
+    candidates.push({ url: `${anthropicRoot(cleanBase)}/models`, headers });
+  } else if (api === 'google-generative-ai') {
+    const headers = { accept: 'application/json' };
+    if (key) headers['x-goog-api-key'] = key;
+    candidates.push({ url: `${geminiRoot(cleanBase)}/models?pageSize=200`, headers });
+  } else {
+    const headers = { accept: 'application/json' };
+    if (key) headers.authorization = `Bearer ${key}`;
+    const primary = openAIEndpoint(cleanBase, 'models');
+    candidates.push({ url: primary, headers });
+    const rawDirect = `${cleanBase}/models`;
+    if (rawDirect !== primary) candidates.push({ url: rawDirect, headers });
+    const withV1 = `${cleanBase}/v1/models`;
+    if (!cleanBase.endsWith('/v1') && withV1 !== primary) candidates.push({ url: withV1, headers });
+  }
+
+  let lastError;
+  for (const candidate of candidates) {
+    let response;
+    let text;
+    try {
+      response = await fetchImpl(candidate.url, {
+        method: 'GET',
+        headers: candidate.headers,
+        signal: buildAbortSignal(signal, 20_000),
+      });
+      text = await response.text();
+    } catch (error) {
+      lastError = new LearningError('unavailable', `无法连接接口：${error?.message ?? error}`);
+      continue;
+    }
+    if (!response.ok) {
+      lastError = new LearningError('unavailable', errorMessageOf(text, response.status));
+      if (response.status === 404) continue;
+      throw lastError;
+    }
+    let body;
+    try { body = JSON.parse(text); } catch {
+      throw new LearningError('unavailable', '接口返回的不是有效的 JSON');
+    }
+    const models = extractModelIds(body, api);
+    return { models, endpoint: candidate.url };
+  }
+  throw lastError ?? new LearningError('unavailable', '未能读取模型列表');
+}
+
+function extractModelIds(body, api) {
+  const list = Array.isArray(body?.data) ? body.data
+    : Array.isArray(body?.models) ? body.models
+    : Array.isArray(body) ? body
+    : [];
+  const ids = [];
+  for (const item of list) {
+    if (typeof item === 'string') { ids.push(item.trim()); continue; }
+    if (!item || typeof item !== 'object') continue;
+    if (api === 'google-generative-ai') {
+      if (Array.isArray(item.supportedGenerationMethods) && !item.supportedGenerationMethods.includes('generateContent')) continue;
+      const raw = String(item.name ?? item.id ?? '').trim();
+      if (raw) ids.push(raw.replace(/^models\//, ''));
+      continue;
+    }
+    const id = String(item.id ?? item.name ?? '').trim();
+    if (id) ids.push(id);
+  }
+  return [...new Set(ids.filter(Boolean))].sort((a, b) => a.localeCompare(b)).slice(0, 500);
+}
+
+// ---------------------------------------------------------------------------
+// Direct HTTP model invocation for custom research profiles
+
+export async function callCustomModel(profile, apiKey, { system, user, maxTokens = 1_500 }, signal, fetchImpl = fetch) {
+  const cleanBase = cleanHttpUrl(profile.baseURL);
+  const model = String(profile.model ?? '').trim();
+  if (!model) throw new LearningError('invalid', '请先选择或填写研究模型名称');
+  const key = typeof apiKey === 'string' ? apiKey.trim() : '';
+
+  let url;
+  let headers;
+  let payload;
+  if (profile.api === 'anthropic-messages') {
+    url = `${anthropicRoot(cleanBase)}/messages`;
+    headers = {
+      'content-type': 'application/json',
+      accept: 'application/json',
+      'anthropic-version': '2023-06-01',
+      ...(key ? { 'x-api-key': key, authorization: `Bearer ${key}` } : {}),
+    };
+    payload = {
+      model,
+      max_tokens: maxTokens,
+      ...(system ? { system } : {}),
+      messages: [{ role: 'user', content: user }],
+    };
+  } else if (profile.api === 'google-generative-ai') {
+    url = `${geminiRoot(cleanBase)}/models/${encodeURIComponent(model)}:generateContent`;
+    headers = {
+      'content-type': 'application/json',
+      accept: 'application/json',
+      ...(key ? { 'x-goog-api-key': key } : {}),
+    };
+    payload = {
+      ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+      contents: [{ role: 'user', parts: [{ text: user }] }],
+      generationConfig: { maxOutputTokens: maxTokens },
+    };
+  } else if (profile.api === 'openai-responses') {
+    url = openAIEndpoint(cleanBase, 'responses');
+    headers = {
+      'content-type': 'application/json',
+      accept: 'application/json',
+      ...(key ? { authorization: `Bearer ${key}` } : {}),
+    };
+    payload = {
+      model,
+      ...(system ? { instructions: system } : {}),
+      input: user,
+      max_output_tokens: maxTokens,
+    };
+  } else {
+    url = openAIEndpoint(cleanBase, 'chat/completions');
+    headers = {
+      'content-type': 'application/json',
+      accept: 'application/json',
+      ...(key ? { authorization: `Bearer ${key}` } : {}),
+    };
+    const messages = [];
+    if (system) messages.push({ role: 'system', content: system });
+    messages.push({ role: 'user', content: user });
+    payload = { model, messages, max_tokens: maxTokens, stream: false };
+  }
+
+  let response;
+  let text;
+  try {
+    response = await fetchImpl(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: buildAbortSignal(signal, 90_000),
+    });
+    text = await response.text();
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw Object.assign(new Error(`model request failed: ${error?.message ?? error}`), { code: 'TRANSPORT' });
+  }
+
+  if (!response.ok) {
+    throw Object.assign(new Error(errorMessageOf(text, response.status)), { status: response.status });
+  }
+
+  let body;
+  try { body = JSON.parse(text); } catch {
+    throw Object.assign(new Error('model returned non-JSON response'), { code: 'TRANSPORT' });
+  }
+  const reply = extractModelReply(body, profile.api);
+  if (!reply.trim()) throw Object.assign(new Error('the model returned no text'), { code: 'EMPTY_RESPONSE' });
+  return reply;
+}
+
+function extractModelReply(body, api) {
+  if (api === 'anthropic-messages') {
+    const blocks = Array.isArray(body?.content) ? body.content : [];
+    return blocks.filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('');
+  }
+  if (api === 'google-generative-ai') {
+    const parts = body?.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return '';
+    return parts.filter((p) => !p?.thought && typeof p?.text === 'string').map((p) => p.text).join('');
+  }
+  if (api === 'openai-responses') {
+    if (typeof body?.output_text === 'string' && body.output_text.trim()) return body.output_text;
+    const output = Array.isArray(body?.output) ? body.output : [];
+    const chunks = [];
+    for (const item of output) {
+      if (item?.type !== 'message' || !Array.isArray(item.content)) continue;
+      for (const part of item.content) {
+        if (typeof part?.text === 'string') chunks.push(part.text);
+      }
+    }
+    return chunks.join('');
+  }
+  const content = body?.choices?.[0]?.message?.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content.filter((p) => typeof p?.text === 'string').map((p) => p.text).join('');
+  }
+  return '';
+}
+
+export async function testCustomProfile({ store, credentials, params, signal, fetchImpl = fetch }) {
+  const cfg = readResearchConfig(store);
+  const existing = params?.profileId ? cfg.profiles.find((p) => p.id === String(params.profileId).toLowerCase()) : null;
+  const api = params?.api ?? existing?.api ?? 'openai-completions';
+  const baseURL = params?.baseURL ?? existing?.baseURL;
+  const model = params?.model ?? existing?.model;
+  const apiKey = typeof params?.apiKey === 'string' && params.apiKey.trim()
+    ? params.apiKey.trim()
+    : (existing ? await resolveSecret(credentials, profileKeyRef(existing.id)) : '');
+  const started = Date.now();
+  const reply = await callCustomModel({ api, baseURL, model }, apiKey, {
+    system: 'Reply concisely with OK.',
+    user: 'Ping',
+    maxTokens: 24,
+  }, signal, fetchImpl);
+  return { ok: true, latencyMs: Date.now() - started, reply: reply.trim().slice(0, 80) };
+}
+
+export async function listProfileModels({ store, credentials, params, signal, fetchImpl = fetch }) {
+  const cfg = readResearchConfig(store);
+  const existing = params?.profileId ? cfg.profiles.find((p) => p.id === String(params.profileId).toLowerCase()) : null;
+  const api = params?.api ?? existing?.api ?? 'openai-completions';
+  const baseURL = params?.baseURL ?? existing?.baseURL;
+  const apiKey = typeof params?.apiKey === 'string' && params.apiKey.trim()
+    ? params.apiKey.trim()
+    : (existing ? await resolveSecret(credentials, profileKeyRef(existing.id)) : '');
+  const result = await fetchApiModels({ api, baseURL, apiKey, signal, fetchImpl });
+  if (existing && result.models.length) {
+    existing.models = result.models;
+    writeResearchConfig(store, cfg);
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Deep Research Web Search Pipeline
+
+function queryTokens(query) {
+  const tokens = new Set();
+  for (const run of String(query ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
+    if (CJK_RE.test(run)) {
+      const han = run.replace(/[的之与和及了在是有为关于怎么什么如何多少哪些]/gu, '');
+      for (let i = 0; i + 1 < han.length; i += 1) tokens.add(han.slice(i, i + 2));
+      if (han.length === 1) tokens.add(han);
+    } else if (run.length >= 2) {
+      tokens.add(run);
+    }
+  }
+  return [...tokens];
+}
+
+/** Reject obvious anti-bot decoy pages whose results share zero keywords with the query. */
+export function filterRelevantSources(query, sources) {
+  if (!Array.isArray(sources) || !sources.length) return [];
+  const tokens = queryTokens(query);
+  if (!tokens.length) return sources;
+  const scored = sources.map((source) => {
+    const hay = `${source.title ?? ''} ${source.snippet ?? ''} ${source.url ?? ''}`.toLowerCase();
+    const hits = tokens.filter((t) => hay.includes(t)).length;
+    return { source, hits };
+  });
+  const matched = scored.filter((item) => item.hits > 0).sort((a, b) => b.hits - a.hits).map((item) => item.source);
+  return matched;
+}
+
+async function searchDedicatedApi(provider, apiKey, query, maxResults, signal, fetchImpl) {
+  if (!apiKey) throw new Error(`尚未配置 ${provider} 搜索 API Key，请在「设置 → 学习 → 深度研究 → 研究搜索方式」中填写。`);
+  const count = Math.max(1, Math.min(10, Number(maxResults) || 5));
+  let url;
+  let init;
+  if (provider === 'bocha') {
+    url = 'https://api.bochaai.com/v1/web-search';
+    init = {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ query, count, summary: true }),
+    };
+  } else if (provider === 'tavily') {
+    url = 'https://api.tavily.com/search';
+    init = {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ api_key: apiKey, query, max_results: count, search_depth: 'basic' }),
+    };
+  } else if (provider === 'brave') {
+    url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=${count}`;
+    init = {
+      method: 'GET',
+      headers: { accept: 'application/json', 'x-subscription-token': apiKey },
+    };
+  } else if (provider === 'exa') {
+    url = 'https://api.exa.ai/search';
+    init = {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': apiKey },
+      body: JSON.stringify({ query, numResults: count, contents: { text: { maxCharacters: 500 } } }),
+    };
+  } else {
+    throw new Error(`Unsupported search provider: ${provider}`);
+  }
+  const response = await fetchImpl(url, { ...init, signal: buildAbortSignal(signal, 25_000) });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`${provider} search failed (${errorMessageOf(text, response.status)})`);
+  const body = JSON.parse(text);
+  let rows = [];
+  if (provider === 'bocha') {
+    rows = (body?.data?.webPages?.value ?? body?.webPages?.value ?? []).map((item) => ({
+      title: item.name || item.url,
+      url: item.url,
+      snippet: item.summary || item.snippet || '',
+    }));
+  } else if (provider === 'tavily') {
+    rows = (body?.results ?? []).map((item) => ({
+      title: item.title || item.url,
+      url: item.url,
+      snippet: item.content || '',
+    }));
+  } else if (provider === 'brave') {
+    rows = (body?.web?.results ?? []).map((item) => ({
+      title: item.title || item.url,
+      url: item.url,
+      snippet: item.description || '',
+    }));
+  } else if (provider === 'exa') {
+    rows = (body?.results ?? []).map((item) => ({
+      title: item.title || item.url,
+      url: item.url,
+      snippet: item.text || item.summary || '',
+    }));
+  }
+  return rows.filter((r) => typeof r.url === 'string' && /^https?:\/\//i.test(r.url)).slice(0, count);
+}
+
+async function tryNativeSearchOnProfile(profile, apiKey, query, maxResults, signal, fetchImpl, cache) {
+  if (!profile?.baseURL || !apiKey) return null;
+  const plan = planNative({
+    provider: profile.name || profile.id,
+    model: profile.model,
+    api: profile.api,
+    baseURL: profile.baseURL,
+  });
+  for (const candidate of plan.candidates) {
+    const cacheKey = `${profile.id}:${candidate.url}:${candidate.model ?? ''}`;
+    if (cache.get(cacheKey) === false) continue;
+    const call = candidate.request({ query, maxResults });
+    try {
+      const response = await fetchImpl(candidate.url, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          ...call.headers,
+          ...candidate.auth(apiKey),
+        },
+        body: JSON.stringify(call.body),
+        signal: buildAbortSignal(signal, 35_000),
+      });
+      const text = await response.text();
+      if (!response.ok) {
+        if ([400, 401, 402, 403, 404, 405, 415, 422, 501, 503].includes(response.status)) cache.set(cacheKey, false);
+        continue;
+      }
+      const body = JSON.parse(text);
+      const read = candidate.read(body);
+      if (read.sources?.length > 0) {
+        cache.set(cacheKey, true);
+        return read.sources.slice(0, maxResults).map((s) => ({
+          title: s.title ?? s.url,
+          url: s.url,
+          snippet: s.snippet ?? '',
+        }));
+      }
+      if (!read.ran && !read.cut) cache.set(cacheKey, false);
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+async function keylessFallbackSearch(query, maxResults, signal, fetchImpl) {
+  const isCjk = CJK_RE.test(query);
+  const attempts = isCjk
+    ? [
+        { name: 'cn.bing.com', url: `https://cn.bing.com/search?q=${encodeURIComponent(query)}&setlang=zh-Hans&ensearch=0`, parse: parseBing, lang: 'zh-CN,zh;q=0.9,en;q=0.8' },
+        { name: 'www.bing.com', url: `https://www.bing.com/search?q=${encodeURIComponent(query)}&mkt=zh-CN&setlang=zh-Hans`, parse: parseBing, lang: 'zh-CN,zh;q=0.9,en;q=0.8' },
+        { name: 'html.duckduckgo.com', url: `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=cn-zh`, parse: parseDuckDuckGo, lang: 'zh-CN,zh;q=0.9,en;q=0.8' },
+      ]
+    : [
+        { name: 'www.bing.com', url: `https://www.bing.com/search?q=${encodeURIComponent(query)}`, parse: parseBing, lang: 'en-US,en;q=0.9' },
+        { name: 'html.duckduckgo.com', url: `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, parse: parseDuckDuckGo, lang: 'en-US,en;q=0.9' },
+      ];
+  const reasons = [];
+  for (const engine of attempts) {
+    try {
+      const response = await fetchImpl(engine.url, {
+        method: 'GET',
+        headers: {
+          'user-agent': BROWSER_UA,
+          accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'accept-language': engine.lang,
+        },
+        signal: buildAbortSignal(signal, 12_000),
+      });
+      if (!response.ok) { reasons.push(`${engine.name}: HTTP ${response.status}`); continue; }
+      const html = await response.text();
+      const parsed = engine.parse(html);
+      if (parsed.error) { reasons.push(`${engine.name}: ${parsed.error}`); continue; }
+      const relevant = filterRelevantSources(query, parsed.sources);
+      if (relevant.length > 0) {
+        return relevant.slice(0, maxResults).map((s) => ({
+          title: s.title ?? s.url,
+          url: s.url,
+          snippet: s.snippet ?? '',
+        }));
+      }
+      reasons.push(`${engine.name}: returned unrelated or empty results`);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      reasons.push(`${engine.name}: ${error?.message ?? error}`);
+    }
+  }
+  throw new Error(
+    `Web search failed (${reasons.join('; ')}). 请在「设置 → 学习 → 深度研究 → 研究搜索方式」配置博查/Tavily/Brave/Exa，或在「设置 → 插件 → 网页搜索与获取」切换 DeepSeek 搜索 API。`,
+  );
+}
+
+/**
+ * Resolve the active LLM runner + search function for one Deep Research run.
+ * Reads the live configuration so switching API/model/search in settings applies immediately.
+ */
+export async function resolveResearchRuntime({ store, credentials, get, agent, job, defaultCall, signal, fetchImpl = fetch }) {
+  const cfg = readResearchConfig(store);
+  const customProfile = cfg.modelMode === 'custom' && cfg.activeProfileId
+    ? cfg.profiles.find((p) => p.id === cfg.activeProfileId)
+    : null;
+
+  let llmCall;
+  let target;
+  let customKey = '';
+
+  if (customProfile) {
+    customKey = (await resolveSecret(credentials, profileKeyRef(customProfile.id))) ?? '';
+    target = { provider: `custom:${customProfile.id}`, model: customProfile.model };
+    llmCall = (prompt) => callCustomModel(customProfile, customKey, prompt, signal, fetchImpl);
+  } else if (cfg.modelMode === 'app-provider' && cfg.appProvider) {
+    const llm = get('llm');
+    if (!llm) throw new LearningError('unavailable', 'deep_research: llm service is not available');
+    target = { provider: cfg.appProvider.provider, model: cfg.appProvider.model };
+    llmCall = (prompt) => defaultCall(llm, target, prompt, signal);
+  } else {
+    // Follow session model (or previously recorded job target on resume).
+    const llm = get('llm');
+    const savedCustomId = typeof job?.target?.provider === 'string' && job.target.provider.startsWith('custom:')
+      ? job.target.provider.slice('custom:'.length)
+      : null;
+    const savedProfile = savedCustomId ? cfg.profiles.find((p) => p.id === savedCustomId) : null;
+    if (!agent && savedProfile) {
+      customKey = (await resolveSecret(credentials, profileKeyRef(savedProfile.id))) ?? '';
+      target = { provider: `custom:${savedProfile.id}`, model: savedProfile.model };
+      llmCall = (prompt) => callCustomModel(savedProfile, customKey, prompt, signal, fetchImpl);
+    } else {
+      const header = agent?.session?.requestHeader?.()?.config;
+      const sessionTarget = (header?.provider && header?.model)
+        ? { provider: header.provider, model: header.model }
+        : (agent?.options?.provider && agent?.options?.model)
+          ? { provider: agent.options.provider, model: agent.options.model }
+          : undefined;
+      target = sessionTarget ?? job?.target ?? undefined;
+      if (!llm || !target) {
+        throw new LearningError('unavailable', 'deep_research: no model is available for research; configure one in Settings → 学习 → 深度研究');
+      }
+      llmCall = (prompt) => defaultCall(llm, target, prompt, signal);
+    }
+  }
+
+  const nativeCache = new Map();
+  const web = get('web');
+  const search = async (query) => {
+    if (SEARCH_API_PROVIDERS.includes(cfg.searchMode)) {
+      const key = await resolveSecret(credentials, searchKeyRef(cfg.searchMode));
+      return { results: await searchDedicatedApi(cfg.searchMode, key, query, 5, signal, fetchImpl) };
+    }
+    if (cfg.searchMode === 'app-web') {
+      if (!web) throw new Error('web search service is unavailable');
+      const result = await web.search({ query, maxResults: 5 }, signal);
+      return { results: (result?.sources ?? []).map((s) => ({ title: s.title ?? s.url, url: s.url, snippet: s.snippet ?? s.summary ?? '' })) };
+    }
+    // `auto`: 1) native search on the research custom API profile, if active
+    if (customProfile && customKey) {
+      const native = await tryNativeSearchOnProfile(customProfile, customKey, query, 5, signal, fetchImpl, nativeCache);
+      if (native?.length) return { results: native };
+    }
+    // 2) If global search provider is explicitly configured (not ds-bot's `auto`), prefer it
+    let globalId;
+    try { globalId = web?.selectSearchProvider?.()?.id; } catch { globalId = undefined; }
+    if (web && globalId && globalId !== 'auto') {
+      const result = await web.search({ query, maxResults: 5 }, signal);
+      return { results: (result?.sources ?? []).map((s) => ({ title: s.title ?? s.url, url: s.url, snippet: s.snippet ?? s.summary ?? '' })) };
+    }
+    // 3) If running with a live session (not custom profile), try global `auto` native search first,
+    //    rejecting unrelated Bing decoy pages before falling through to our improved fallback.
+    if (web && !customProfile) {
+      try {
+        const result = await web.search({ query, maxResults: 5 }, signal);
+        const raw = (result?.sources ?? []).map((s) => ({ title: s.title ?? s.url, url: s.url, snippet: s.snippet ?? s.summary ?? '' }));
+        const relevant = filterRelevantSources(query, raw);
+        if (relevant.length) return { results: relevant };
+      } catch { /* fall through to improved keyless fallback */ }
+    }
+    // 4) Improved keyless fallback with localized headers + anti-decoy relevance check
+    return { results: await keylessFallbackSearch(query, 5, signal, fetchImpl) };
+  };
+
+  return { target, llmCall, search };
+}

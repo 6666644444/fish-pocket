@@ -4,8 +4,10 @@
 // plain conversation (and everything learning did before) is never affected.
 //
 // ds-bot 0.3.8's shapes (src/host/store.js indexSessions):
-// - bots[id].sessionId: the Bot's own chat, current part; bots[id].segments[].sessionId:
-//   earlier parts; bots[id].openParts[].sessionId (+ .segments): parts opened while busy.
+// - bots[id].sessionId ?? bots[id].id: the Bot's own chat, current part (a Bot before its
+//   first handoff has no `sessionId` field — its `id` IS its first own-chat Session id);
+//   bots[id].segments[].sessionId: earlier parts;
+//   bots[id].openParts[].sessionId (+ .segments): parts opened while busy.
 // - rooms[id].sessionId: the group's own Session (relays only, no model work of note);
 //   rooms[id].parts[].sessionId: its earlier parts; rooms[id].members: Bot ids;
 //   rooms[id].admin: the admin's Bot id or absent; rooms[id].mode: 'admin' | 'everyone';
@@ -42,7 +44,8 @@ export function indexTeam(state) {
     const botId = sessionIdOf(bot.id) ?? key;
     bots.set(botId, { id: botId, name: typeof bot.name === 'string' ? bot.name : botId });
     const owner = { kind: 'bot', botId };
-    put(bot.sessionId, owner);
+    put(bot.sessionId ?? botId, owner);
+    put(botId, owner);
     for (const s of segmentsOf(bot.segments)) put(s, owner);
     for (const part of Array.isArray(bot.openParts) ? bot.openParts : []) {
       put(part?.sessionId, owner);

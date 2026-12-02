@@ -46,6 +46,46 @@ struct ResearchStarted: Codable, Sendable {
     let reason: String?
 }
 
+struct ResearchAppProvider: Codable, Hashable, Sendable {
+    let provider: String
+    let model: String
+}
+
+struct ResearchAPIProfile: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let api: String
+    let baseURL: String
+    let model: String
+    let models: [String]
+    let hasKey: Bool
+}
+
+struct ResearchConfig: Codable, Equatable, Sendable {
+    var modelMode: String
+    var appProvider: ResearchAppProvider?
+    var activeProfileId: String?
+    var profiles: [ResearchAPIProfile]
+    var searchMode: String
+    var searchKeys: [String: Bool]
+
+    var activeProfile: ResearchAPIProfile? {
+        guard let activeProfileId else { return profiles.first }
+        return profiles.first { $0.id == activeProfileId } ?? profiles.first
+    }
+}
+
+struct ResearchModelsReply: Codable, Sendable {
+    let models: [String]
+    let endpoint: String?
+}
+
+struct ResearchTestReply: Codable, Sendable {
+    let ok: Bool
+    let latencyMs: Int
+    let reply: String
+}
+
 extension LearningClient {
     func researchJobs() async throws -> [ResearchJob] { try await call("research.list", ["limit": 100]) }
     func researchJob(_ id: Int) async throws -> ResearchJob { try await call("research.get", ["id": .number(Double(id))]) }
@@ -56,6 +96,10 @@ extension LearningClient {
         _ = try await call("research.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
     }
     func setResearchWeb(_ on: Bool) async throws -> LearningSettings { try await call("settings.update", ["researchWeb": .bool(on)]) }
+    func researchConfig() async throws -> ResearchConfig { try await call("research.config.get") }
+    func updateResearchConfig(_ patch: [String: JSON]) async throws -> ResearchConfig { try await call("research.config.set", patch) }
+    func fetchResearchModels(_ params: [String: JSON]) async throws -> ResearchModelsReply { try await call("research.models", params) }
+    func testResearchAPI(_ params: [String: JSON]) async throws -> ResearchTestReply { try await call("research.test", params) }
 }
 
 enum ResearchText {
@@ -88,6 +132,46 @@ enum ResearchText {
         default: status
         }
     }
+
+    static func apiProtocol(_ api: String) -> String {
+        switch api {
+        case "openai-completions": "OpenAI 兼容"
+        case "openai-responses": "OpenAI Responses"
+        case "anthropic-messages": "Anthropic Messages"
+        case "google-generative-ai": "Google Gemini"
+        default: api
+        }
+    }
+
+    static func searchMode(_ mode: String) -> String {
+        switch mode {
+        case "auto": "自动（推荐）"
+        case "app-web": "应用全局网页搜索"
+        case "bocha": "博查 Bocha"
+        case "tavily": "Tavily"
+        case "brave": "Brave Search"
+        case "exa": "Exa"
+        default: mode
+        }
+    }
+
+    static func modelSummary(_ config: ResearchConfig?) -> String {
+        guard let config else { return "跟随当前聊天" }
+        switch config.modelMode {
+        case "custom":
+            if let profile = config.activeProfile {
+                return profile.model.isEmpty ? profile.name : "\(profile.name) · \(profile.model)"
+            }
+            return "自定义 API（未配置）"
+        case "app-provider":
+            if let chosen = config.appProvider {
+                return "\(chosen.provider) · \(chosen.model)"
+            }
+            return "已配置的提供商（未选）"
+        default:
+            return "跟随当前聊天"
+        }
+    }
 }
 
 struct ResearchListPage: View {
@@ -96,18 +180,40 @@ struct ResearchListPage: View {
     @State private var loaded = false
     @State private var loadError: String?
     @State private var settings: LearningSettings?
+    @State private var config: ResearchConfig?
 
     private var client: LearningClient { LearningClient(engine: app.client) }
 
     var body: some View {
         List {
             Section {
+                NavigationLink {
+                    ResearchAPIConfigPage(config: $config)
+                } label: {
+                    LabeledContent("研究模型与 API") {
+                        Text(verbatim: ResearchText.modelSummary(config))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
                 Toggle(isOn: Binding(get: { settings?.researchWeb ?? true }, set: { on in Task { await setWeb(on) } })) {
                     Text("研究时联网搜索")
                 }
                 .disabled(settings == nil)
+                if settings?.researchWeb ?? true {
+                    NavigationLink {
+                        ResearchSearchConfigPage(config: $config)
+                    } label: {
+                        LabeledContent("研究搜索方式") {
+                            Text(verbatim: ResearchText.searchMode(config?.searchMode ?? "auto"))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } header: {
+                Text("模型与搜索")
             } footer: {
-                Text("在任意会话里说「帮我深入研究……」即可开始。研究会拆解问题、多轮检索、交叉核对关键结论、补查遗漏，最后写出带来源的报告，通常要几分钟。关掉联网后只查你的知识库。")
+                Text("在任意会话里说「帮我深入研究……」即可开始。这里可随时切换深度研究专用的 API、模型和搜索方式，无需重启会话。关掉联网后只查你的知识库。")
             }
             Section {
                 if !loaded {
@@ -147,6 +253,7 @@ struct ResearchListPage: View {
         }
         loaded = true
         if let current = try? await client.settings() { settings = current }
+        if let currentConfig = try? await client.researchConfig() { config = currentConfig }
     }
 
     private func setWeb(_ on: Bool) async {
@@ -265,6 +372,572 @@ struct ResearchJobPage: View {
             dismiss()
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
+        }
+    }
+}
+
+// MARK: - Deep Research API & Search Configuration
+
+private struct ResearchCatalogModel: Identifiable {
+    let id: String
+    let name: String
+}
+
+private struct ResearchCatalogGroup: Identifiable {
+    let id: String
+    let name: String
+    let models: [ResearchCatalogModel]
+}
+
+struct ResearchAPIConfigPage: View {
+    @Environment(AppModel.self) private var app
+    @Binding var config: ResearchConfig?
+    @State private var busy = false
+    @State private var catalog: [ResearchCatalogGroup] = []
+    @State private var loadingCatalog = false
+    @State private var editingProfile: ResearchAPIProfile?
+    @State private var showingNewProfile = false
+
+    private var client: LearningClient { LearningClient(engine: app.client) }
+    private var modelMode: String { config?.modelMode ?? "session" }
+
+    var body: some View {
+        List {
+            Section {
+                Picker("模型来源", selection: Binding(
+                    get: { modelMode },
+                    set: { next in Task { await save(["modelMode": .string(next)]) } }
+                )) {
+                    Text("跟随当前聊天").tag("session")
+                    Text("软件已配置的提供商").tag("app-provider")
+                    Text("自定义独立 API").tag("custom")
+                }
+                .disabled(busy || config == nil)
+            } footer: {
+                Text("切换后对新开始的深度研究及「继续研究」立即生效，无需重启会话。")
+            }
+            .groupedRow()
+
+            if modelMode == "app-provider" {
+                appProviderSection
+            } else if modelMode == "custom" {
+                customProfilesSection
+            }
+        }
+        .groupedList()
+        .navigationTitle("研究模型与 API")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await reload() }
+        .task(id: modelMode) {
+            if modelMode == "app-provider" && catalog.isEmpty { await loadCatalog() }
+        }
+        .sheet(isPresented: $showingNewProfile) {
+            ResearchAPIProfileSheet(existing: nil) { updated in
+                config = updated
+            }
+        }
+        .sheet(item: $editingProfile) { profile in
+            ResearchAPIProfileSheet(existing: profile) { updated in
+                config = updated
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var appProviderSection: some View {
+        if loadingCatalog {
+            Section("可用模型") {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+            .groupedRow()
+        } else if catalog.isEmpty {
+            Section("可用模型") {
+                Text("未读取到已配置的模型提供商，请先在「设置 → 模型」添加，或切换到「自定义独立 API」。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button("重新读取") { Task { await loadCatalog() } }
+            }
+            .groupedRow()
+        } else {
+            ForEach(catalog) { group in
+                Section {
+                    ForEach(group.models) { item in
+                        let selected = config?.appProvider?.provider == group.id && config?.appProvider?.model == item.id
+                        Button {
+                            Task {
+                                await save([
+                                    "modelMode": .string("app-provider"),
+                                    "appProvider": .object(["provider": .string(group.id), "model": .string(item.id)]),
+                                ])
+                            }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(verbatim: item.name).foregroundStyle(Palette.ink)
+                                    if item.name != item.id {
+                                        Text(verbatim: item.id).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                if selected {
+                                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                                }
+                            }
+                        }
+                        .disabled(busy)
+                    }
+                } header: {
+                    Text(verbatim: group.name)
+                }
+                .groupedRow()
+            }
+        }
+    }
+
+    private var customProfilesSection: some View {
+        Section {
+            if let profiles = config?.profiles, !profiles.isEmpty {
+                ForEach(profiles) { profile in
+                    let active = config?.activeProfileId == profile.id
+                    HStack(spacing: 12) {
+                        Button {
+                            Task {
+                                await save([
+                                    "modelMode": .string("custom"),
+                                    "activeProfileId": .string(profile.id),
+                                ])
+                            }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(verbatim: profile.name).foregroundStyle(Palette.ink)
+                                        if profile.hasKey {
+                                            Text("已设密钥").font(.caption2).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Text(verbatim: "\(ResearchText.apiProtocol(profile.api)) · \(profile.model.isEmpty ? "未选模型" : profile.model)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                    Text(verbatim: profile.baseURL)
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                if active {
+                                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(busy)
+
+                        Button {
+                            editingProfile = profile
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                                .foregroundStyle(.secondary)
+                                .padding(6)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("编辑配置")
+                    }
+                    .swipeActions {
+                        Button("删除", role: .destructive) {
+                            Task { await save(["deleteProfileId": .string(profile.id)]) }
+                        }
+                        Button("编辑") {
+                            editingProfile = profile
+                        }
+                    }
+                }
+            } else {
+                Text("还没有自定义 API 配置。点击下方添加后，可直接读取该 API 提供的模型列表并随时切换。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Button {
+                showingNewProfile = true
+            } label: {
+                Label("添加自定义 API", systemImage: "plus")
+            }
+            .disabled(busy)
+        } header: {
+            Text("已保存的 API 配置")
+        } footer: {
+            Text("点一下配置即可设为当前使用，点右侧按钮或左滑可编辑、重新读取模型列表或删除。API Key 仅保存在本机凭据库中，不会随学习导出泄露。")
+        }
+        .groupedRow()
+    }
+
+    private func reload() async {
+        if let loaded = try? await client.researchConfig() { config = loaded }
+        if modelMode == "app-provider" { await loadCatalog() }
+    }
+
+    private func loadCatalog() async {
+        guard !loadingCatalog else { return }
+        loadingCatalog = true
+        defer { loadingCatalog = false }
+        guard let value = try? await app.client.call("session/modelCatalog") else { return }
+        catalog = value["groups"].array.compactMap { group in
+            let id = group["id"].string ?? ""
+            guard !id.isEmpty else { return nil }
+            let name = group["name"].string ?? id
+            let models: [ResearchCatalogModel] = group["models"].array.compactMap { m in
+                guard let mid = m["id"].string, !mid.isEmpty else { return nil }
+                return ResearchCatalogModel(id: mid, name: m["name"].string ?? mid)
+            }
+            guard !models.isEmpty else { return nil }
+            return ResearchCatalogGroup(id: id, name: name, models: models)
+        }
+    }
+
+    private func save(_ patch: [String: JSON]) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            config = try await client.updateResearchConfig(patch)
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
+        }
+    }
+}
+
+private struct ResearchAPIProfileSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    let existing: ResearchAPIProfile?
+    let onSaved: (ResearchConfig) -> Void
+
+    @State private var name: String
+    @State private var api: String
+    @State private var baseURL: String
+    @State private var apiKey = ""
+    @State private var model: String
+    @State private var models: [String]
+    @State private var fetchingModels = false
+    @State private var fetchError: String?
+    @State private var testing = false
+    @State private var testStatus: (ok: Bool, text: String)?
+    @State private var saving = false
+
+    private var client: LearningClient { LearningClient(engine: app.client) }
+
+    init(existing: ResearchAPIProfile?, onSaved: @escaping (ResearchConfig) -> Void) {
+        self.existing = existing
+        self.onSaved = onSaved
+        _name = State(initialValue: existing?.name ?? "")
+        _api = State(initialValue: existing?.api ?? "openai-completions")
+        _baseURL = State(initialValue: existing?.baseURL ?? "")
+        _model = State(initialValue: existing?.model ?? "")
+        _models = State(initialValue: existing?.models ?? [])
+    }
+
+    private var trimmedURL: String { baseURL.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedModel: String { model.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("接口信息") {
+                    TextField("配置名称（如：官方 DeepSeek / 中转站）", text: $name)
+                    Picker("接口协议", selection: $api) {
+                        Text("OpenAI 兼容").tag("openai-completions")
+                        Text("OpenAI Responses").tag("openai-responses")
+                        Text("Anthropic Messages").tag("anthropic-messages")
+                        Text("Google Gemini").tag("google-generative-ai")
+                    }
+                    TextField("API 地址（如 https://api.deepseek.com/v1）", text: $baseURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    SecureField(existing?.hasKey == true ? "API Key（已保存，留空保持不变）" : "API Key", text: $apiKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                .groupedRow()
+
+                Section {
+                    Button {
+                        Task { await fetchModels() }
+                    } label: {
+                        HStack {
+                            Label("读取 API 模型列表", systemImage: "arrow.clockwise")
+                            Spacer()
+                            if fetchingModels { ProgressView() }
+                        }
+                    }
+                    .disabled(fetchingModels || trimmedURL.isEmpty)
+
+                    if let fetchError {
+                        Text(verbatim: fetchError).font(.footnote).foregroundStyle(.red)
+                    }
+
+                    if !models.isEmpty {
+                        NavigationLink {
+                            ResearchModelPickerPage(models: models, selected: $model)
+                        } label: {
+                            LabeledContent("从列表选择模型") {
+                                Text(verbatim: trimmedModel.isEmpty ? "共 \(models.count) 个模型" : trimmedModel)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+
+                    TextField("模型 ID（可从上方选择或手动填写）", text: $model)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("研究模型")
+                } footer: {
+                    if !models.isEmpty {
+                        Text("已从接口读取 \(models.count) 个可用模型，随时可进来重新拉取并切换。")
+                    } else {
+                        Text("填好 API 地址和 Key 后点「读取 API 模型列表」，即可自动获取该中转/官方支持的全部真实模型 ID。")
+                    }
+                }
+                .groupedRow()
+
+                Section {
+                    Button {
+                        Task { await testConnection() }
+                    } label: {
+                        HStack {
+                            Label("测试连通", systemImage: "bolt.horizontal")
+                            Spacer()
+                            if testing { ProgressView() }
+                        }
+                    }
+                    .disabled(testing || trimmedURL.isEmpty || trimmedModel.isEmpty)
+
+                    if let testStatus {
+                        Text(verbatim: testStatus.text)
+                            .font(.footnote)
+                            .foregroundStyle(testStatus.ok ? Color.green : Color.red)
+                    }
+                }
+                .groupedRow()
+            }
+            .groupedList()
+            .navigationTitle(existing == nil ? "添加研究 API" : "编辑研究 API")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") { Task { await saveProfile() } }
+                        .disabled(saving || trimmedURL.isEmpty || trimmedModel.isEmpty)
+                }
+            }
+        }
+    }
+
+    private func buildRequestParams(includeModel: Bool) -> [String: JSON] {
+        var params: [String: JSON] = [
+            "api": .string(api),
+            "baseURL": .string(trimmedURL),
+        ]
+        if let existing { params["profileId"] = .string(existing.id) }
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !key.isEmpty { params["apiKey"] = .string(key) }
+        if includeModel { params["model"] = .string(trimmedModel) }
+        return params
+    }
+
+    private func fetchModels() async {
+        guard !fetchingModels else { return }
+        fetchingModels = true
+        fetchError = nil
+        defer { fetchingModels = false }
+        do {
+            let reply = try await client.fetchResearchModels(buildRequestParams(includeModel: false))
+            models = reply.models
+            if trimmedModel.isEmpty, let first = reply.models.first { model = first }
+            if reply.models.isEmpty { fetchError = "接口返回成功，但模型列表为空，可手动填写模型 ID。" }
+        } catch {
+            fetchError = error.localizedDescription
+        }
+    }
+
+    private func testConnection() async {
+        guard !testing else { return }
+        testing = true
+        testStatus = nil
+        defer { testing = false }
+        do {
+            let reply = try await client.testResearchAPI(buildRequestParams(includeModel: true))
+            testStatus = (true, "连接成功（\(reply.latencyMs) ms）：\(reply.reply)")
+        } catch {
+            testStatus = (false, error.localizedDescription)
+        }
+    }
+
+    private func saveProfile() async {
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
+        var profile: [String: JSON] = [
+            "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "api": .string(api),
+            "baseURL": .string(trimmedURL),
+            "model": .string(trimmedModel),
+            "models": .array(models.map { .string($0) }),
+        ]
+        if let existing { profile["id"] = .string(existing.id) }
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !key.isEmpty { profile["apiKey"] = .string(key) }
+        do {
+            let updated = try await client.updateResearchConfig([
+                "upsertProfile": .object(profile),
+                "modelMode": .string("custom"),
+            ])
+            onSaved(updated)
+            dismiss()
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
+        }
+    }
+}
+
+private struct ResearchModelPickerPage: View {
+    @Environment(\.dismiss) private var dismiss
+    let models: [String]
+    @Binding var selected: String
+    @State private var query = ""
+
+    private var filtered: [String] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return models }
+        return models.filter { $0.lowercased().contains(q) }
+    }
+
+    var body: some View {
+        List {
+            ForEach(filtered, id: \.self) { id in
+                Button {
+                    selected = id
+                    dismiss()
+                } label: {
+                    HStack {
+                        Text(verbatim: id).foregroundStyle(Palette.ink)
+                        Spacer()
+                        if id == selected {
+                            Image(systemName: "checkmark").foregroundStyle(.tint)
+                        }
+                    }
+                }
+            }
+        }
+        .groupedList()
+        .searchable(text: $query, prompt: "搜索模型 ID")
+        .navigationTitle("选择模型（\(models.count)）")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct ResearchSearchConfigPage: View {
+    @Environment(AppModel.self) private var app
+    @Binding var config: ResearchConfig?
+    @State private var keyInput = ""
+    @State private var busy = false
+
+    private var client: LearningClient { LearningClient(engine: app.client) }
+    private var mode: String { config?.searchMode ?? "auto" }
+    private var needsDedicatedKey: Bool { ["bocha", "tavily", "brave", "exa"].contains(mode) }
+    private var keyConfigured: Bool { config?.searchKeys[mode] == true }
+
+    var body: some View {
+        List {
+            Section {
+                Picker("搜索方式", selection: Binding(
+                    get: { mode },
+                    set: { next in
+                        keyInput = ""
+                        Task { await update(["searchMode": .string(next)]) }
+                    }
+                )) {
+                    Text("自动（推荐）").tag("auto")
+                    Text("应用全局网页搜索").tag("app-web")
+                    Text("博查 Bocha（中文推荐）").tag("bocha")
+                    Text("Tavily").tag("tavily")
+                    Text("Brave Search").tag("brave")
+                    Text("Exa").tag("exa")
+                }
+                .disabled(busy || config == nil)
+            } footer: {
+                Text("「自动」会优先尝试深度研究当前 API 自带的原生搜索，再回退到全局搜索与改进后的无 Key 兜底。如果中转不支持原生搜索，推荐选「博查 Bocha」或「Tavily」填一个独立搜索 Key，最稳。")
+            }
+            .groupedRow()
+
+            if needsDedicatedKey {
+                Section {
+                    LabeledContent("密钥状态") {
+                        Text(keyConfigured ? "已配置" : "未配置")
+                            .foregroundStyle(keyConfigured ? Color.secondary : Color.orange)
+                    }
+                    SecureField("输入 \(ResearchText.searchMode(mode)) API Key", text: $keyInput)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("保存密钥") {
+                        let key = keyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !key.isEmpty else { return }
+                        Task {
+                            let ok = await update([
+                                "searchMode": .string(mode),
+                                "searchApiKey": .object(["provider": .string(mode), "apiKey": .string(key)]),
+                            ])
+                            if ok {
+                                keyInput = ""
+                                app.showToast("搜索密钥已保存")
+                            }
+                        }
+                    }
+                    .disabled(busy || keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    if keyConfigured {
+                        Button("清除密钥", role: .destructive) {
+                            Task {
+                                let ok = await update([
+                                    "searchApiKey": .object(["provider": .string(mode), "clear": .bool(true)]),
+                                ])
+                                if ok { app.showToast("已清除搜索密钥") }
+                            }
+                        }
+                        .disabled(busy)
+                    }
+                } header: {
+                    Text("\(ResearchText.searchMode(mode)) 密钥")
+                }
+                .groupedRow()
+            }
+        }
+        .groupedList()
+        .navigationTitle("研究搜索方式")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            if config == nil, let loaded = try? await client.researchConfig() { config = loaded }
+        }
+    }
+
+    @discardableResult
+    private func update(_ patch: [String: JSON]) async -> Bool {
+        guard !busy else { return false }
+        busy = true
+        defer { busy = false }
+        do {
+            config = try await client.updateResearchConfig(patch)
+            return true
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
+            return false
         }
     }
 }

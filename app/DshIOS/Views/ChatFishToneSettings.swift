@@ -5,7 +5,7 @@ struct ChatFishToneSettings: View {
     @State private var draft = ChatPluginSettingsDraft()
     @State private var input = ""
     @State private var result: JSON?
-    @State private var originalTone = false
+    @State private var originalTone = true
     @State private var savingOriginalTone = false
 
     var body: some View {
@@ -92,7 +92,7 @@ struct ChatFishToneSettings: View {
             async let preferences = LearningClient(engine: client).call("chatPlugins.preferences.get", as: JSON.self)
             let (status, prefs) = try await (settings, preferences)
             draft.replace(with: status)
-            originalTone = prefs["toneOriginal"].bool ?? false
+            originalTone = prefs["toneOriginal"].bool ?? true
         }
     }
 
@@ -104,7 +104,7 @@ struct ChatFishToneSettings: View {
             let result = try await LearningClient(engine: app.client).call(
                 "chatPlugins.preferences.set", ["key": "toneOriginal", "enabled": .bool(enabled)], as: JSON.self
             )
-            originalTone = result["toneOriginal"].bool ?? false
+            originalTone = result["toneOriginal"].bool ?? true
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
         }

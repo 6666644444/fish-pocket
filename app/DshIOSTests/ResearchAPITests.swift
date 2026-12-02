@@ -46,4 +46,22 @@ final class ResearchAPITests: XCTestCase {
         let old = try LearningAPI.decode(LearningSettings.self, data: data(#"{"ok":true,"result":{"injectMemories":true}}"#), status: 200)
         XCTAssertNil(old.researchWeb)
     }
+
+    func testDecodesResearchConfigAndModels() throws {
+        let raw = #"{"ok":true,"result":{"modelMode":"custom","appProvider":null,"activeProfileId":"eazy","profiles":[{"id":"eazy","name":"中转站","api":"openai-completions","baseURL":"https://relay.example/v1","model":"deepseek-v4.1-flash-1017","models":["deepseek-v4-pro","deepseek-v4.1-flash-1017"],"hasKey":true}],"searchMode":"bocha","searchKeys":{"bocha":true,"tavily":false,"brave":false,"exa":false}}}"#
+        let cfg = try LearningAPI.decode(ResearchConfig.self, data: data(raw), status: 200)
+        XCTAssertEqual(cfg.modelMode, "custom")
+        XCTAssertEqual(cfg.activeProfile?.id, "eazy")
+        XCTAssertEqual(cfg.activeProfile?.hasKey, true)
+        XCTAssertEqual(cfg.searchMode, "bocha")
+        XCTAssertEqual(cfg.searchKeys["bocha"], true)
+        XCTAssertTrue(ResearchText.modelSummary(cfg).contains("deepseek-v4.1-flash-1017"))
+
+        let models = try LearningAPI.decode(ResearchModelsReply.self, data: data(#"{"ok":true,"result":{"models":["m1","m2"],"endpoint":"https://relay.example/v1/models"}}"#), status: 200)
+        XCTAssertEqual(models.models, ["m1", "m2"])
+
+        let ping = try LearningAPI.decode(ResearchTestReply.self, data: data(#"{"ok":true,"result":{"ok":true,"latencyMs":320,"reply":"OK"}}"#), status: 200)
+        XCTAssertTrue(ping.ok)
+        XCTAssertEqual(ping.latencyMs, 320)
+    }
 }

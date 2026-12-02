@@ -398,3 +398,25 @@ test('turnNote without a team (older callers) behaves as before', () => {
   assert.ok(turnNote(store, 's1', []));
   store.close();
 });
+
+test('a newly created ds-bot Bot without a stored sessionId field still owns its first session and can switch modes', async () => {
+  const state = {
+    version: 1,
+    bots: {
+      'bot-fresh': { id: 'bot-fresh', name: '大肥鱼', role: '', instructions: '' },
+    },
+    rooms: {},
+  };
+  const indexed = indexTeam(state);
+  assert.deepEqual(indexed.sessions.get('bot-fresh'), { kind: 'bot', botId: 'bot-fresh' });
+  const p = plugin(home(state));
+  const agent = { session: { id: 'bot-fresh', header: {} } };
+  assert.equal(p.modeTool.options.when({ agent }), true);
+  await p.step('bot-fresh', [user('切换成引导式学习模式')], agent);
+  const notes = [];
+  const switched = await p.modeTool.tool.execute({ mode: 'socratic' }, { agent, deferContext: (n) => notes.push(n) });
+  assert.deepEqual(switched, { mode: 'socratic', changed: true });
+  assert.match(text(notes), /learning-socratic/);
+  assert.equal((await p.post('owners.get', { kind: 'bot', id: 'bot-fresh' })).body.result.mode, 'socratic');
+  assert.equal(p.quizWhen({ agent }), true);
+});

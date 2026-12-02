@@ -69,5 +69,5 @@ export async function seedChatPlugins({ home, installAnchor, source }) {
     manifest.fireflyChatDefaults = [...seeded];
     await writeFileAtomic(file, JSON.stringify(manifest, null, 2) + '\n', { mode: 0o600 });
   }
-  return { defaultTone: dependencies['dsh-fish-tone'] === `link:./${localModules}/dsh-fish-tone` };
+  return { defaultTone: selected.includes('dsh-fish-tone') };
 }

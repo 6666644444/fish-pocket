@@ -6,7 +6,7 @@ struct ChatMemeWikiSettings: View {
     @State private var versionNotice: String?
     @State private var syncStatus: JSON?
     @State private var trackingSync = false
-    @State private var allowPrefetch = false
+    @State private var allowPrefetch = true
     @State private var savingPrefetch = false
 
     private let base = "api/memewiki"
@@ -91,7 +91,7 @@ struct ChatMemeWikiSettings: View {
             } else {
                 draft.replace(with: config)
             }
-            allowPrefetch = preferences["memePrefetch"].bool == true && config["自动思考梗"].bool == true
+            allowPrefetch = (preferences["memePrefetch"].bool ?? true) && (config["自动思考梗"].bool ?? true)
             syncStatus = progress
             trackingSync = progress["状态"].string == "running"
         }

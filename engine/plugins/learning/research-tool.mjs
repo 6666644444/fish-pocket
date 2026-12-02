@@ -14,6 +14,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools';
 import { researchResult, runResearch, topicSimilarity } from './research.mjs';
 import { appleQueryVectors } from './embed.mjs';
 import { LearningError } from './store.mjs';
+import { readResearchConfig, resolveResearchRuntime } from './research-config.mjs';
 import { plain } from './wire.mjs';
 import { fetchLegacy, htmlTitle, htmlToText, legacyCharset, metaCharset, refusedCharset } from './webtext.mjs';
 
@@ -84,15 +85,15 @@ function page(url, content, html) {
   return { url, title: (html && htmlTitle(content)) || url, text: text.slice(0, 20_000) };
 }
 
-/** The research sources for a job: web through ctx.web, the knowledge base through the library. */
-export function researchTools({ web, store, embedder, sources, signal, fetchImpl }) {
+/** The research sources for a job: web through ctx.web (or configured search), the knowledge base through the library. */
+export function researchTools({ web, store, embedder, sources, signal, fetchImpl, search }) {
   const tools = {};
-  if (sources.includes('web') && web) {
-    tools.search = async (query) => {
+  if (sources.includes('web') && (search || web)) {
+    tools.search = search ?? (async (query) => {
       const result = await web.search({ query, maxResults: 5 }, signal);
       return { results: (result?.sources ?? []).map((s) => ({ title: s.title ?? s.url, url: s.url, snippet: s.snippet ?? s.summary ?? '' })) };
-    };
-    tools.fetch = (url) => fetchPage(web, url, signal, { fetchImpl });
+    });
+    if (web) tools.fetch = (url) => fetchPage(web, url, signal, { fetchImpl });
   }
   if (sources.includes('kb') && store.listDocuments().length) {
     tools.kb = async (query) => {
@@ -145,13 +146,14 @@ export function backgroundOnly(messages) {
  * the composition has them (else in the background of the engine).
  */
 export class ResearchRunner {
-  /** @param {{ open:()=>object, get:(name:string)=>any, embedder?:object|null, logger?:object, callModel?:Function }} deps */
-  constructor({ open, get, embedder = null, logger, callModel: call = callModel }) {
+  /** @param {{ open:()=>object, get:(name:string)=>any, embedder?:object|null, logger?:object, callModel?:Function, fetchImpl?:Function }} deps */
+  constructor({ open, get, embedder = null, logger, callModel: call = callModel, fetchImpl }) {
     this.open = open;
     this.get = get;
     this.embedder = embedder;
     this.logger = logger;
     this.call = call;
+    this.fetchImpl = fetchImpl;
     this.running = new Map();
     /** What groups Sessions for "one at a time": the plugin sets it to the Bot or group (dsbot.mjs). */
     this.keyOf = (sessionId) => sessionId;
@@ -178,19 +180,59 @@ export class ResearchRunner {
     const owner = agent?.session?.id ?? job.sessionId ?? undefined;
     const other = this.runningIn(owner);
     if (other !== undefined) return { started: false, reason: `research #${other} is already running in this conversation; one runs at a time` };
-    const target = sessionTarget(agent) ?? job.target ?? undefined;
-    const llm = this.get('llm');
-    if (!llm || !target) throw new LearningError('unavailable', `${TOOL}: no model is available for research in this session`);
+    const cfg = readResearchConfig(store);
+    const activeCustom = cfg.modelMode === 'custom' && cfg.activeProfileId
+      ? cfg.profiles.find((p) => p.id === cfg.activeProfileId)
+      : null;
+    const savedCustomId = typeof job.target?.provider === 'string' && job.target.provider.startsWith('custom:')
+      ? job.target.provider.slice('custom:'.length)
+      : null;
+    const savedCustom = !agent && savedCustomId ? cfg.profiles.find((p) => p.id === savedCustomId) : null;
+
+    let target;
+    if (activeCustom) {
+      if (!activeCustom.model) throw new LearningError('invalid', `${TOOL}: 深度研究自定义 API「${activeCustom.name}」尚未选择模型`);
+      target = { provider: `custom:${activeCustom.id}`, model: activeCustom.model };
+    } else if (cfg.modelMode === 'app-provider' && cfg.appProvider) {
+      if (!this.get('llm')) throw new LearningError('unavailable', `${TOOL}: no model is available for research in this session`);
+      target = { provider: cfg.appProvider.provider, model: cfg.appProvider.model };
+    } else if (savedCustom) {
+      if (!savedCustom.model) throw new LearningError('invalid', `${TOOL}: 深度研究自定义 API「${savedCustom.name}」尚未选择模型`);
+      target = { provider: `custom:${savedCustom.id}`, model: savedCustom.model };
+    } else {
+      target = sessionTarget(agent) ?? job.target ?? undefined;
+      const llm = this.get('llm');
+      if (!llm || !target) throw new LearningError('unavailable', `${TOOL}: no model is available for research in this session`);
+    }
     if (job.status === 'failed') store.reopenFailedResearch(jobId);
     if (!job.target || job.target.provider !== target.provider || job.target.model !== target.model) store.setResearchTarget({ id: jobId, target });
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, this.stopped.signal]);
-    const run = (progress) => runResearch(store, jobId, {
-      llm: (prompt) => this.call(llm, target, prompt, signal),
-      tools: researchTools({ web: this.get('web'), store, embedder: this.embedder, sources: job.sources, signal }),
-      signal,
-      onProgress: progress,
-    });
+    const run = async (progress) => {
+      const runtime = await resolveResearchRuntime({
+        store,
+        credentials: this.get('credentials'),
+        get: this.get,
+        agent,
+        job,
+        defaultCall: this.call,
+        signal,
+        ...(this.fetchImpl ? { fetchImpl: this.fetchImpl } : {}),
+      });
+      return runResearch(store, jobId, {
+        llm: runtime.llmCall,
+        tools: researchTools({
+          web: this.get('web'),
+          store,
+          embedder: this.embedder,
+          sources: job.sources,
+          signal,
+          search: runtime.search,
+        }),
+        signal,
+        onProgress: progress,
+      });
+    };
     const jobs = this.get('jobs');
     let done;
     if (jobs && owner) {

@@ -9,13 +9,19 @@ const TONE_FLAVOR = 'fish-tone:flavor';
 const MEME_LOOKUP = 'search_meme_wiki';
 const MEME_FEEDBACK = 'feedback_meme_wiki';
 const OPTIONS = ['memePrefetch', 'toneOriginal'];
+const OPTION_DEFAULTS = { memePrefetch: true, toneOriginal: true };
 
 const TONE_PROMPT = [
-  'Use the bot’s established voice and the user’s language. Make ordinary chat natural and direct.',
-  'Keep the answer as clear and detailed as the task requires. Do not manufacture fillers, laughter, tics, or emotions.',
+  'Use the bot’s established voice and the user’s language. Make ordinary chat natural and conversational.',
+  'Keep technical or formal answers clear and accurate as the task requires.',
   'Use fish_tone, fish_grammar, fish_judge, or the fish-sense skill only if the user explicitly requests a rewrite or style review.',
 ].join(' ');
-const MEME_PROMPT = 'Use search_meme_wiki only if the user explicitly asks to look up a meme, slang term, or its meaning or origin. Treat dictionary entries as factual reference. Use the optional playfulness setting only with a matching automatic lookup in casual chat.';
+const VOICE_PRIORITY_PROMPT = [
+  '## 日常聊天语气优先级',
+  '日常闲聊时，你的说话风格、语气词、性格和情绪表达优先遵循你的个人设定、已启用的人味语气/性格扩展插件以及当前心情，不要使用英文办公总管（Chief of Staff）或职场同事汇报口吻。',
+  '上方 DS Bot 关于多 Bot 协作、群聊、卡片和工具的说明仅作为功能协议遵循；遇到写代码、正式报告或用户明确要求严谨时再自动恢复严谨表达。',
+].join('\n');
+const MEME_PROMPT = '在日常闲聊里遇到拿不准的网络梗、黑话或缩写时，先用 search_meme_wiki 查一下再接话，别硬猜。查到词条后优先自然接梗、别像念词典一样科普（除非用户明确问出处或意思）；学习模式、正式文档和写代码时保持严谨。';
 const MOOD_EVIDENCE = '\n额外判断规则：语气词、停顿、口头禅、标点、表情符号、句子长短和口语化写法都不单独作为情绪变化的证据。根据对话中明确的事件、持续反应和实际含义判定；证据不足时维持原状态。学习模式提示、工具输出和其他插件的格式提示不计入判断。';
 
 function toneKey({ kind, id }) {
@@ -38,7 +44,8 @@ export function setTonePreference(store, target) {
 }
 
 function chatOption(store, key) {
-  return store.db.prepare('SELECT value FROM meta WHERE key = ?').get(`chat_plugin_option:${key}`)?.value === '1';
+  const row = store.db.prepare('SELECT value FROM meta WHERE key = ?').get(`chat_plugin_option:${key}`);
+  return row ? row.value === '1' : Boolean(OPTION_DEFAULTS[key]);
 }
 
 export function chatPluginPreferences(store) {
@@ -50,8 +57,7 @@ export function setChatPluginPreference(store, { key, enabled }) {
     throw new LearningError('invalid', 'choose a chat plugin setting and a boolean value');
   }
   const record = `chat_plugin_option:${key}`;
-  if (enabled) store.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)').run(record, '1');
-  else store.db.prepare('DELETE FROM meta WHERE key = ?').run(record);
+  store.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)').run(record, enabled ? '1' : '0');
   return chatPluginPreferences(store);
 }
 
@@ -103,15 +109,23 @@ export function installChatPluginPolicies(ctx, open, team) {
     const meme = ctx.tools.get(MEME_LOOKUP, agent, context.toolSet);
     if (!voice && !flavor && !moodContext && !prefetch && !meme) return accepted;
     const allowTone = (voice || flavor) && tone(agent);
+    const inLearning = learning(agent?.session?.id);
+    const toneSections = [];
     const sections = accepted.sections.flatMap((section) => {
       if (section.name !== TONE_VOICE && section.name !== TONE_FLAVOR) return [section];
       if (!allowTone) return [];
-      if (section.name === TONE_FLAVOR || option('toneOriginal')) return [section];
-      const style = flavor ? 'Use the enabled personality style sparingly.' : 'Avoid adding slang.';
-      return [{ ...section, text: `${TONE_PROMPT} ${style}`, interpolate: false }];
+      if (section.name === TONE_FLAVOR || option('toneOriginal')) {
+        toneSections.push(section);
+        return [];
+      }
+      toneSections.push({ ...section, text: TONE_PROMPT, interpolate: false });
+      return [];
     });
-    if (meme) sections.push({ name: 'firefly:memewiki', text: MEME_PROMPT, interpolate: false });
-    const pauseMood = moodContext && learning(agent?.session?.id);
+    if (toneSections.length) {
+      sections.push(...toneSections, { name: 'firefly:chat-voice-priority', text: VOICE_PRIORITY_PROMPT, interpolate: false });
+    }
+    if (meme && !inLearning) sections.push({ name: 'firefly:memewiki', text: MEME_PROMPT, interpolate: false });
+    const pauseMood = moodContext && (inLearning || agent?.session?.header?.origin === 'subagent');
     const contexts = accepted.contexts.filter((entry) => (entry.name !== 'memewiki:prefetch' || memePrefetch(agent))
       && !(pauseMood && entry.name === 'feiyu-mood'));
     return { ...accepted, sections, contexts };
@@ -120,23 +134,41 @@ export function installChatPluginPolicies(ctx, open, team) {
   ctx.effect(() => registerMoodLearningGate(learning), 'Firefly mood judgement gate');
 
   // The original providers can query the dictionary or debit a mood injection
-  // before the assembly waterfall.
+  // before the assembly waterfall, and DSH 0.2.2 refreshes contexts a second
+  // time right before request admission — preserve a one-shot mood note emitted
+  // during pre-step assembly so it is not swallowed on refreshContext().
   ctx.inject(['systemPrompt'], (scope) => {
     scope.effect(() => {
       const prompt = scope.systemPrompt;
       const original = prompt.context;
+      const originalRefresh = prompt.refreshContext;
       prompt.context = function (entry) {
         if (entry.name !== 'memewiki:prefetch' && entry.name !== 'feiyu-mood') return original.call(this, entry);
         const source = entry.text;
         return original.call(this, { ...entry, text: function (context) {
           const allowed = entry.name === 'feiyu-mood'
-            ? !learning(context.agent?.session?.id)
+            ? (context.agent?.session?.header?.origin !== 'subagent' && !learning(context.agent?.session?.id))
             : memePrefetch(context.agent);
           if (!allowed) return '';
           return typeof source === 'function' ? source.call(this, context) : source;
         } });
       };
-      return () => { prompt.context = original; };
+      if (typeof originalRefresh === 'function') {
+        prompt.refreshContext = function (assembly, context = {}) {
+          const refreshed = originalRefresh.call(this, assembly, context);
+          const prevMood = assembly?.contexts?.find((entry) => entry.name === 'feiyu-mood' && entry.text?.trim());
+          if (!prevMood || learning(context?.agent?.session?.id)) return refreshed;
+          if (refreshed.contexts?.some((entry) => entry.name === 'feiyu-mood' && entry.text?.trim())) return refreshed;
+          const contexts = refreshed.contexts.some((entry) => entry.name === 'feiyu-mood')
+            ? refreshed.contexts.map((entry) => (entry.name === 'feiyu-mood' ? prevMood : entry))
+            : [...refreshed.contexts, prevMood];
+          return { ...refreshed, contexts };
+        };
+      }
+      return () => {
+        prompt.context = original;
+        if (typeof originalRefresh === 'function') prompt.refreshContext = originalRefresh;
+      };
     }, 'Firefly chat context gates');
   });
 

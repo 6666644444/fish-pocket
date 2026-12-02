@@ -31,6 +31,7 @@ import { appleEmbedder, appleQueryVectors, embedPending } from './embed.mjs';
 import { quizTool } from './quiz-tool.mjs';
 import { learnerCanSwitch, learningModeTool, switchOwner } from './mode-tool.mjs';
 import { ResearchRunner, backgroundOnly, researchTool } from './research-tool.mjs';
+import { describeResearchConfig, listProfileModels, testCustomProfile, updateResearchConfig } from './research-config.mjs';
 import {
   BEFORE_RESTORE, backupLibrary, deleteBackup, deleteLearningData, exportLibrary, importExport, importLibrary, listBackups, restoreLibrary,
 } from './portable.mjs';
@@ -164,6 +165,10 @@ export const METHODS = {
     if (runner.running.has(p.id)) throw new LearningError('conflict', 'cancel the research before deleting it');
     return store.deleteResearchJob(p);
   },
+  'research.config.get': ({ store, credentials }) => describeResearchConfig(store, credentials?.()),
+  'research.config.set': ({ store, credentials }, p) => updateResearchConfig(store, credentials?.(), p),
+  'research.models': ({ store, credentials, fetchImpl }, p) => listProfileModels({ store, credentials: credentials?.(), params: p, ...(fetchImpl ? { fetchImpl } : {}) }),
+  'research.test': ({ store, credentials, fetchImpl }, p) => testCustomProfile({ store, credentials: credentials?.(), params: p, ...(fetchImpl ? { fetchImpl } : {}) }),
   // M6: export, import, backup, restore and deleting all learning data. Only `$DSH_HOME/learning`
   // is touched (portable.mjs).
   'data.summary': ({ store }) => summary(store),
@@ -224,7 +229,16 @@ export function call(open, method, params, skills = () => new SkillFiles(skillsD
   };
   const done = (value) => json({ ok: true, result: value ?? null });
   try {
-    const where = { skills, embedder: kb.embedder ?? null, index: kb.index ?? (() => null), runner: kb.runner, portable: kb.portable, team: kb.team };
+    const where = {
+      skills,
+      embedder: kb.embedder ?? null,
+      index: kb.index ?? (() => null),
+      runner: kb.runner,
+      portable: kb.portable,
+      team: kb.team,
+      credentials: kb.credentials,
+      fetchImpl: kb.fetchImpl,
+    };
     Object.defineProperty(where, 'store', { get: open });
     const value = run(where, params);
     return value && typeof value.then === 'function' ? value.then(done, fail) : done(value);
@@ -387,7 +401,14 @@ export default class Learning {
       if (config.services && name in config.services) return config.services[name];
       try { return ctx.get?.(name); } catch { return undefined; }
     };
-    const runner = new ResearchRunner({ open, get: service, embedder, logger: ctx.logger, ...(config.callModel ? { callModel: config.callModel } : {}) });
+    const runner = new ResearchRunner({
+      open,
+      get: service,
+      embedder,
+      logger: ctx.logger,
+      ...(config.callModel ? { callModel: config.callModel } : {}),
+      ...(config.fetchImpl ? { fetchImpl: config.fetchImpl } : {}),
+    });
     this.research = runner;
     // ds-bot's saved team, read only (dsbot.mjs): which Bot or group a Session belongs to.
     const team = new TeamIndex(() => config.teamFile ?? teamFile(path.dirname(path.dirname(config.file ?? libraryFile()))));
@@ -442,7 +463,7 @@ export default class Learning {
         return deleteLearningData(learningDir());
       },
     };
-    const kb = { embedder, index, runner, portable, team };
+    const kb = { embedder, index, runner, portable, team, credentials: () => service('credentials'), fetchImpl: config.fetchImpl };
     for (const method of Object.keys(METHODS)) {
       ctx.effect(() => ctx.connection.fetch.register({
         path: `${ROUTE}/${method}`,

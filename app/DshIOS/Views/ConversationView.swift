@@ -252,11 +252,6 @@ struct ConversationView: View {
                         }
                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
                     }
-                    if moodOrnamentVisible, ChatPlugin.mood.enabled(in: app.plugins),
-                       let botID = ornamentBotID {
-                        ChatMoodOrnament(sessionID: sessionId, botID: botID, available: timelineSize)
-                            .id(sessionId)
-                    }
                 }
                 .padding(.trailing, 16)
                 .padding(.bottom, 12)
@@ -288,6 +283,15 @@ struct ConversationView: View {
             }
         }
         .background(Palette.background)
+        .overlay(alignment: .bottomTrailing) {
+            if moodOrnamentVisible, ChatPlugin.mood.enabled(in: app.plugins),
+               let botID = ornamentBotID {
+                ChatMoodOrnament(sessionID: sessionId, botID: botID, available: timelineSize)
+                    .id(sessionId)
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
+            }
+        }
         // Above the composer: the transcript and the ✕ while the bar is held to talk.
         .overlay { VoiceHoldOverlay(voice: model.composer.voice) }
         .conversationDock {

@@ -58,4 +58,9 @@ test('offline startup activates the four packages, repairs missing links and res
   const upgraded = JSON.parse(await fs.readFile(oldFile));
   assert.equal(upgraded.dependencies['dsh-fish-tone'], 'file:my-modified-copy');
   assert.ok(!upgraded.dsh.profile.bundles.includes('dsh-fish-tone'));
+
+  // An already-installed and enabled Fish Tone (e.g. upgraded from GitHub install) enables defaultTone.
+  upgraded.dsh.profile.bundles.push('dsh-fish-tone');
+  await fs.writeFile(oldFile, JSON.stringify(upgraded));
+  assert.equal((await seedChatPlugins({ home: existing, source, installAnchor })).defaultTone, true);
 });
