@@ -75,6 +75,10 @@ struct MainView: View {
     /// The launch has gone back to the page the app was last on (`place`); from then on the page
     /// in front is kept for the next launch. A window opened on a session stays on it.
     @State private var placeRestored: Bool
+    /// The launch's blank conversation (`launched`) is not made yet: the engine restarting as it was
+    /// asked for (the first launch of an update installs its plugins and restarts twice) cut the
+    /// request, and it is asked for again once the engine is back.
+    @State private var launchConversationOwed = false
     /// The launch went back to a Bot page: the blank conversation made under it does not take its place.
     @State private var launchedUnderBot = false
 
@@ -366,6 +370,7 @@ struct MainView: View {
         .onChange(of: shownBotChat, initial: true) { _, chat in app.botTeam.visibleChat = chat }
         .onChange(of: selection) { _, id in
             app.currentSession = shownSession
+            if id != nil { launchConversationOwed = false }
             if usesTabs {
                 showInTabs(id)
                 return
@@ -440,9 +445,16 @@ struct MainView: View {
             restorePlace()
             // On the tab bar someone with no conversation yet has nothing to see in the list: the
             // new conversation page is where they start. Back from it is the (empty) list.
-            if usesTabs, selection == nil, tab == .sessions, !hasConversations { newConversation(in: workspace) }
+            launchConversationOwed = usesTabs && selection == nil && tab == .sessions && !hasConversations
         }
-        if selection == nil, !usesTabs { newConversation(in: workspace) }
+        // Asked for again with each engine that comes up (a new `AppModel`, so new workspaces here)
+        // until it is made, while the list is still where they are; quietly: the failure is the
+        // restart's, not theirs.
+        if launchConversationOwed {
+            if selection == nil, tab == .sessions, !hasConversations { newConversation(in: workspace, quietly: true) }
+            else { launchConversationOwed = false }
+        }
+        if selection == nil, !usesTabs { newConversation(in: workspace, quietly: true) }
     }
 
     /// Any conversation of the user's, archived ones and those on a computer included; the Bots' are not.
@@ -1333,7 +1345,8 @@ struct MainView: View {
     }
 
     /// Open a blank conversation in `workspace` (the engine reuses a blank one there).
-    private func newConversation(in workspace: Workspace?, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false) {
+    /// `quietly`: one the app makes by itself (at launch), which a failure leaves unsaid.
+    private func newConversation(in workspace: Workspace?, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false, quietly: Bool = false) {
         guard let workspace, !creating else { return }
         creating = true
         Task {
@@ -1354,7 +1367,7 @@ struct MainView: View {
             }
             catch {
                 if let files { try? FileManager.default.removeItem(at: files.folder) }
-                app.showToast(String(localized: "新建会话失败：\(error.localizedDescription)"), tone: .warning, duration: 6)
+                if !quietly { app.showToast(String(localized: "新建会话失败：\(error.localizedDescription)"), tone: .warning, duration: 6) }
             }
         }
     }
