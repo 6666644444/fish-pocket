@@ -43,9 +43,10 @@ enum ChatPlugin: String, CaseIterable, Identifiable {
 
 struct ChatPluginPresets: View {
     @Environment(AppModel.self) private var app
+    var title: LocalizedStringKey = "聊天插件"
 
     var body: some View {
-        Section("聊天插件") {
+        Section(title) {
             ForEach(ChatPlugin.allCases) { item in
                 if let package = app.plugins.package(item.rawValue), package.installed {
                     LabeledContent {
@@ -62,6 +63,7 @@ struct ChatPluginPresets: View {
                                 item.settings
                                     .navigationTitle(item.title)
                                     .navigationBarTitleDisplayMode(.inline)
+                                    .environment(\.systemLists, true)
                             } label: {
                                 Label(item.title, systemImage: item.symbol)
                             }

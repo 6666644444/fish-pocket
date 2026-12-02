@@ -167,7 +167,7 @@ struct ChatMoodSettings: View {
             Toggle("在 Bot 私聊显示挂饰", isOn: $ornamentVisible)
             Toggle("使用小挂饰", isOn: $ornamentCompact)
             LabeledContent("挂饰大小", value: ornamentScale.formatted(.percent))
-            Slider(value: $ornamentScale, in: 0.6...1.6, step: 0.1)
+            Slider(value: $ornamentScale, in: 0.4...1.6, step: 0.05)
                 .accessibilityLabel("挂饰大小")
             Button("恢复默认挂饰") {
                 ornamentScale = 1

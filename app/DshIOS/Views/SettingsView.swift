@@ -1,6 +1,5 @@
 import SafariServices
 import SwiftUI
-import WatchConnectivity
 
 /// Settings: only what people come here for (插件, 自动化, 后台运行: 静音音频, 任务续跑, 小组件), then
 /// the rarely touched 外观, App 图标 and 语言. The accounts, models, voice, 生图 and the default
@@ -51,7 +50,6 @@ private struct SettingsList: View {
     @Environment(AppModel.self) private var app
     @EnvironmentObject private var engine: NodeEngine
     @Environment(\.openSession) private var openSession
-    @State private var pluginCount: Int?
     @State private var engineVersion: String?
     @AppStorage(BackgroundKeeper.enabledKey) private var keepAlive = true
     @State private var confirmingKeepAliveOff = false
@@ -75,29 +73,17 @@ private struct SettingsList: View {
                 Section { EngineCard() }
             }
 
-            // Pushed from the 探索 tab, these two are on that page.
-            if !pushed {
-                Section {
-                    // This branch does not show 「分享 Fish Pocket」 here (DECISIONS.md D29).
-                    // iPad pairs with no watch.
-                    if WCSession.isSupported() {
-                        NavigationLink { WatchSetupPage() } label: { WatchSetupRow() }
-                    }
-                }
-            }
-
             Section {
-                NavigationLink { PluginsView() } label: {
-                    row("插件", "puzzlepiece.extension", pluginCount.map { String(localized: "\($0) 个") } ?? "")
-                }
                 NavigationLink { SchedulesView(openSession: openSession.map { open in { open($0) } }) } label: {
                     row("自动化", "clock.arrow.2.circlepath", app.scheduleCount.map { String(localized: "\($0) 个") } ?? "")
                 }
             }
 
-            // Learning (engine/plugins/learning): notebooks and the learner's memory, apart from Bot memory.
-            Section {
-                NavigationLink { LearningHomePage() } label: { row("学习", "graduationcap") }
+            // On an iPad before iOS 18 (no 探索 tab), keep Learning reachable from the settings sheet.
+            if !pushed {
+                Section {
+                    NavigationLink { LearningHomePage() } label: { row("学习", "graduationcap") }
+                }
             }
 
             Section {
@@ -229,7 +215,6 @@ private struct SettingsList: View {
     private func load() async {
         if let value = try? await app.client.call("pluginManager/listBundles") {
             let bundles = value.array
-            pluginCount = bundles.filter { $0["enabled"].bool == true && !PluginManagerModel.builtInProfileBundles.contains($0["name"].string ?? "") }.count
             engineVersion = bundles.first { $0["name"].string == "@deepseek-ai/dsh-base" }?["version"].string
         }
     }

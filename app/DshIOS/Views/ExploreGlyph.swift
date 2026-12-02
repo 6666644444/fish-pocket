@@ -9,7 +9,7 @@ import SwiftUI
 /// Every icon is drawn on a 38-point grid and scaled to `size`.
 struct ExploreGlyph: View {
     enum Kind {
-        case models, miniApps, plugins, connectors, phoneControl, remote, watch, shortcuts, web, share, settings, shop
+        case models, miniApps, plugins, connectors, phoneControl, remote, watch, learning, shortcuts, web, share, settings, shop
         case rate, site, feedback, wechat, discord, follow
         /// What Fish Pocket credits are spent on.
         case chat, imageGen, voice
@@ -30,6 +30,7 @@ struct ExploreGlyph: View {
             case .phoneControl: pen.phoneControl()
             case .remote: pen.remote()
             case .watch: pen.watch()
+            case .learning: pen.learning()
             case .shortcuts: pen.shortcuts()
             case .web: pen.web()
             case .share: pen.share()
@@ -128,6 +129,22 @@ private struct Pen {
         stroke(box(11, 11, 16, 16, 5))
         stroke(lines([(14.5, 11), (15.5, 5.5), (22.5, 5.5), (23.5, 11)], [(14.5, 27), (15.5, 32.5), (22.5, 32.5), (23.5, 27)]))
         fill(dot(19, 19, 3.5))
+    }
+
+    /// A mortarboard cap with a lit tassel: learning.
+    mutating func learning() {
+        var cap = lines([(19, 7.5), (33, 14.5), (19, 21.5), (5, 14.5)])
+        cap.closeSubpath()
+        stroke(cap)
+        stroke(Path { path in
+            path.move(to: CGPoint(x: 10, y: 18))
+            path.addLine(to: CGPoint(x: 10, y: 25.5))
+            path.addQuadCurve(to: CGPoint(x: 19, y: 29), control: CGPoint(x: 14, y: 29))
+            path.addQuadCurve(to: CGPoint(x: 28, y: 25.5), control: CGPoint(x: 24, y: 29))
+            path.addLine(to: CGPoint(x: 28, y: 18))
+        })
+        context.stroke(lines([(30.5, 16), (30.5, 24.5)]), with: spot, style: line)
+        fill(dot(30.5, 26.2, 2.2))
     }
 
     /// A tile of the Shortcuts app, and the spark that runs it.

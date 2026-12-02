@@ -190,7 +190,7 @@ struct ChatMoodOrnament: View {
                         ContentUnavailableView {
                             Label("未绑定心情", systemImage: "link")
                         } description: {
-                            Text("在「设置 → 插件 → 鱼的心情」中绑定当前 Bot 或会话。")
+                            Text("在「探索 → 插件 → 插件设置 → 鱼的心情」中绑定当前 Bot 或会话。")
                         } actions: {
                             NavigationLink("鱼的心情") { ChatMoodSettings().navigationTitle("鱼的心情") }
                         }
@@ -265,6 +265,7 @@ struct ChatMoodOrnament: View {
                     Text(verbatim: reason).foregroundStyle(.secondary)
                 }
             }
+            ornamentSizeSection
             if !snapshot.dims.isEmpty {
                 Section("情绪") {
                     ForEach(snapshot.dims) { dimension in
@@ -295,5 +296,21 @@ struct ChatMoodOrnament: View {
             }
         }
         .groupedList()
+    }
+
+    private var ornamentSizeSection: some View {
+        Section("挂饰") {
+            LabeledContent("挂饰大小", value: scale.formatted(.percent))
+            Slider(value: $scale, in: 0.4...1.6, step: 0.05)
+                .accessibilityLabel("挂饰大小")
+            if compact {
+                Text("当前已开启「使用小挂饰」，在插件设置里关闭后大小滑块才会生效。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Button("恢复默认大小") {
+                scale = 1.0
+            }
+        }
     }
 }

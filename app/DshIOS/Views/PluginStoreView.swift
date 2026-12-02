@@ -594,11 +594,7 @@ private struct StoreInstalledPage: View {
             } else if manager.packages.isEmpty, manager.status != .ready {
                 HStack { Spacer(); ProgressView(); Spacer() }.groupedRow()
             } else {
-                Section {
-                    StoreWebUINote(compact: true)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                }
+                ChatPluginPresets(title: "插件设置")
                 installed
                 builtIn
                 experimental

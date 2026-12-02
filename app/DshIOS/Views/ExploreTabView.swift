@@ -1,20 +1,18 @@
 import SwiftUI
-import WatchConnectivity
 
 /// The 探索 tab: 模型设置 first (设置 is the button at the top right), then Mini Apps, then what the agent can be given beyond a
 /// conversation of its own — plugins, connectors (with this device's capabilities), phone control,
-/// the computers of remote control — then Apple Watch, Shortcuts, the web version, sharing the
+/// the computers of remote control — then Learning, Shortcuts, the web version, sharing the
 /// app and (in Chinese, when the service turns it on) the shop, and last the rating, website, feedback and community links. On an iPad before iOS 18
-/// these are rows of the sidebar, Apple Watch, sharing and those links stay in 设置, and Mini
+/// these are rows of the sidebar, sharing and those links stay in 设置, and Mini
 /// Apps, 模型设置 and 设置 are sheets.
 struct ExploreTabView: View {
-    enum Route: Hashable { case modelSettings, miniApps, plugins, connectors, phoneControl, remote, watch, shortcuts, share, settings }
+    enum Route: Hashable { case modelSettings, miniApps, plugins, connectors, phoneControl, remote, learning, shortcuts, share, settings }
 
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @Binding var path: [Route]
     @State private var phoneControl = PhoneControlService()
-    @State private var watch = WatchPairing.current
     @State private var miniApps = MiniAppStore.shared
     /// 设置, 模型设置 and the pages pushed from them wear the settings look, which a page takes from the stack
     /// it is in: put on just before 设置 is pushed, taken off once the stack is back at this page,
@@ -54,10 +52,7 @@ struct ExploreTabView: View {
                     Text("扩展智能体")
                 }
                 Section {
-                    if WCSession.isSupported() {
-                        row(.watch, Text("Apple Watch"), .watch, "在手腕上看会话、做确认",
-                            status: watch == .installed ? String(localized: "已安装") : nil)
-                    }
+                    row(.learning, Text("学习"), .learning, "笔记、测验、错题和深度研究")
                     row(.shortcuts, Text("快捷指令"), .shortcuts, "用 Siri 和自动化打开 Bot、Mini App")
                     // Opens over everything: the mark of the links that leave the page.
                     Button { Haptics.tap(); app.webRequest = UUID() } label: {
@@ -92,20 +87,18 @@ struct ExploreTabView: View {
                 case .connectors: BotConnectorsPage().settingsStyle()
                 case .phoneControl: PhoneControlView().environment(\.systemLists, true)
                 case .remote: RemoteControlPage().environment(\.systemLists, true)
-                case .watch: WatchSetupPage()
+                case .learning: LearningHomePage().environment(\.systemLists, true)
                 case .shortcuts: ShortcutsGuidePage()
                 case .share: ShareAppPage()
                 case .settings: SettingsView(pushed: true)
                 }
             }
-            // The rows say whether iCTRL runs and whether the watch has the app; both change while
-            // the user is in another app.
+            // The rows say whether iCTRL runs; that changes while the user is in another app.
             .task { await phoneControl.refresh() }
             .task { await app.fishPocket.loadAppOptions() }
-            .onAppear { watch = WatchPairing.current; miniApps.refresh() }
+            .onAppear { miniApps.refresh() }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
-                watch = WatchPairing.current
                 Task { await phoneControl.refresh() }
                 Task { await app.fishPocket.loadAppOptions() }
             }
