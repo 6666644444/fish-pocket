@@ -20,7 +20,7 @@ private struct ImagePasteModifier: ViewModifier {
     let focused: Bool
     let composer: ComposerModel
     @Environment(AppModel.self) private var app
-    @AppStorage(PetDefaults.enabled) private var deskPetEnabled = false
+    @AppStorage(PetDefaults.enabled) private var deskPetEnabled = PetDefaults.initiallyEnabled
     @State private var petInput: UITextView?
 
     func body(content: Content) -> some View {

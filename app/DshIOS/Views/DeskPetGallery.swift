@@ -66,7 +66,7 @@ struct DeskPetGallery: View {
                             .accessibilityHidden(true)
                         if selected {
                             Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(Palette.link)
+                                .foregroundStyle(Palette.ink)
                                 .accessibilityHidden(true)
                         }
                     }
@@ -77,7 +77,7 @@ struct DeskPetGallery: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .foregroundStyle(Palette.ink)
                 .background(selected ? Palette.bubble : Palette.field, in: RoundedRectangle(cornerRadius: 14))
-                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Palette.link : Palette.stroke) }
+                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Palette.ink : Palette.stroke, lineWidth: selected ? 1.5 : 1) }
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -148,7 +148,7 @@ struct DeskPetPreview: View {
     var onRevise: ((StoredDeskPet.CreationOrigin) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @AppStorage(PetDefaults.style) private var style = PetDefaults.initialStyle
-    @AppStorage(PetDefaults.enabled) private var enabled = false
+    @AppStorage(PetDefaults.enabled) private var enabled = PetDefaults.initiallyEnabled
 
     var body: some View {
         ScrollView {
@@ -163,10 +163,10 @@ struct DeskPetPreview: View {
                     enabled = true
                     dismiss()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.capsule())
                 if let origin = pet.creation, let onRevise {
                     Button("继续修改") { onRevise(origin) }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.capsule(.secondary))
                 }
             }
             .frame(maxWidth: .infinity)
@@ -195,11 +195,6 @@ struct DeskPetImportPreview: View {
                     .accessibilityHidden(true)
                 Text(verbatim: preview.asset.credit.title).font(.headline)
                 if !preview.asset.isGenerated { WorkshopAuthor(credit: preview.asset.credit) }
-                Button("播放动作") {
-                    activity = .celebrating
-                    animation += 1
-                }
-                .buttonStyle(.bordered)
                 Button("安装并使用") {
                     do {
                         try DeskPetLibrary.shared.install(preview)
@@ -209,7 +204,12 @@ struct DeskPetImportPreview: View {
                         app.showToast(error.localizedDescription, tone: .warning)
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.capsule())
+                Button("播放动作") {
+                    activity = .celebrating
+                    animation += 1
+                }
+                .buttonStyle(.capsule(.secondary))
             }
             .frame(maxWidth: .infinity)
             .padding(20)
@@ -217,9 +217,6 @@ struct DeskPetImportPreview: View {
         .background(Palette.background)
         .navigationTitle("预览")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-        }
     }
 
     private var skin: String? {

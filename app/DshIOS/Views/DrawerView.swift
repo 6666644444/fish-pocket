@@ -111,7 +111,9 @@ struct DrawerView: View {
                     showDeskPet = false
                     onReviseDeskPet?(origin)
                 })
-            }.sheetNotices()
+            }
+            .settingsStyle()
+            .sheetNotices()
         }
     }
 

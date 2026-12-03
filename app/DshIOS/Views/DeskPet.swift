@@ -144,7 +144,9 @@ enum PetDefaults {
     static let enabled = "dsh.deskPet.enabled"
     static let standby = "dsh.deskPet.standby"
     static let initialStyle = "kuroCat"
-    static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabled) }
+    /// On until the person turns it off in 探索 → 桌宠.
+    static let initiallyEnabled = true
+    static var isEnabled: Bool { UserDefaults.standard.object(forKey: enabled) as? Bool ?? initiallyEnabled }
     @MainActor
     static var kuroCatSelected: Bool {
         let selected = UserDefaults.standard.string(forKey: style) ?? initialStyle
@@ -159,7 +161,7 @@ enum PetDefaults {
     static let x = "dsh.deskPet.x"
     static let y = "dsh.deskPet.y"
     static let sizes = 44.0...176.0
-    static let initialSize = 56.0
+    static let initialSize = 112.0
 }
 
 struct DeskPetObstacles: PreferenceKey {
@@ -245,7 +247,7 @@ struct DeskPetLayer: View {
     let obstacles: [Anchor<CGRect>]
     let covered: Bool
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage(PetDefaults.enabled) private var enabled = false
+    @AppStorage(PetDefaults.enabled) private var enabled = PetDefaults.initiallyEnabled
     @AppStorage(PetDefaults.style) private var style = PetDefaults.initialStyle
 
     var body: some View {
@@ -416,162 +418,6 @@ private struct ActiveDeskPet: View {
     }
 }
 
-struct DeskPetSettingsPage: View {
-    var onCreate: (() -> Void)?
-    var onRevise: ((StoredDeskPet.CreationOrigin) -> Void)?
-    @Environment(AppModel.self) private var app
-    @State private var choosingFile = false
-    @State private var importing = false
-    @State private var importPreview: DeskPetLibrary.ImportPreview?
-    @State private var pastingLink = false
-    @State private var workLink = ""
-    @AppStorage(PetDefaults.standby) private var standbyEnabled = true
-    @AppStorage(PetDefaults.enabled) private var enabled = false
-    @AppStorage(PetDefaults.style) private var style = PetDefaults.initialStyle
-    @AppStorage(PetDefaults.size) private var size = PetDefaults.initialSize
-    @AppStorage(PetDefaults.x) private var x = 0.0
-    @AppStorage(PetDefaults.y) private var y = 1.0
-
-    var body: some View {
-        let selected = DeskPetStyle(id: style, library: .shared)
-        List {
-            Section {
-                Toggle("显示桌宠", isOn: Binding(get: { enabled && selected != nil }, set: { enabled = $0 }))
-                    .disabled(selected == nil)
-                Toggle("待机动作", isOn: $standbyEnabled)
-            }
-            .groupedRow()
-            Section("桌宠外观") {
-                DeskPetGallery(style: $style, enabled: $enabled, onRevise: onRevise)
-            }
-            .groupedRow()
-            Section {
-                Button {
-                    workLink = ""
-                    pastingLink = true
-                } label: {
-                    actionLabel("从作品链接安装", icon: "link", enabled: !importing)
-                }
-                .disabled(importing)
-                Button { choosingFile = true } label: {
-                    actionLabel("导入宠物或键盘", icon: "square.and.arrow.down", enabled: !importing)
-                }
-                .disabled(importing)
-                if importing {
-                    ProgressView("正在处理")
-                }
-                Button {
-                    onCreate?()
-                    app.newSessionRequest = NewSessionRequest(draft: DeskPetCreation.draft, createsDeskPet: true)
-                } label: {
-                    actionLabel("用 AI 创建宠物", icon: "sparkles", enabled: !app.workspaces.isEmpty)
-                }
-                .disabled(app.workspaces.isEmpty)
-            }
-            .groupedRow()
-            Section {
-                Link("KuroCat 官网", destination: AppLinks.fromApp(KuroWorkshop.homepage))
-                Link("KuroCat 工坊", destination: AppLinks.fromApp(WorkshopCredit.site))
-                Link("KuroCat GitHub", destination: KuroWorkshop.repository)
-            }
-            .groupedRow()
-            if let keyboard = DeskPetLibrary.shared.keyboard {
-                Section("键盘主题") {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: keyboard.credit.title)
-                        WorkshopAuthor(credit: keyboard.credit)
-                    }
-                    Button("恢复默认键盘") {
-                        do { try DeskPetLibrary.shared.selectKeyboard(nil) }
-                        catch { app.showToast(error.localizedDescription, tone: .warning) }
-                    }
-                }
-                .groupedRow()
-            }
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("大小")
-                    Slider(value: $size, in: PetDefaults.sizes, step: 4) { Text("大小") }
-                        .tint(Palette.link)
-                }
-                Button("重置位置") { x = 0; y = 1 }
-            } footer: {
-                Text("桌宠显示在本机会话和 Bot 聊天中。拖动它可改变位置。")
-            }
-            .groupedRow()
-            if enabled, let selected {
-                Section {
-                    HStack {
-                        Spacer(minLength: 0)
-                        selected.sprite(activity: .resting)
-                            .frame(width: CGFloat(size), height: CGFloat(size))
-                            .accessibilityHidden(true)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.vertical, 8)
-                }
-                .groupedRow()
-            }
-        }
-        .groupedList()
-        .inkTint()
-        .navigationTitle("桌宠")
-        .navigationBarTitleDisplayMode(.inline)
-        .alert("从作品链接安装", isPresented: $pastingLink) {
-            TextField("工坊作品链接", text: $workLink)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-            Button("取消", role: .cancel) {}
-            Button("预览") {
-                let link = workLink
-                runImport {
-                    let asset = try await KuroWorkshop.asset(from: link)
-                    let library = DeskPetLibrary.shared
-                    importPreview = try await library.prepareImport(asset)
-                }
-            }
-            .disabled(workLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        // Files providers can report the same workshop download as JSON or generic data.
-        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.item]) { result in
-            runImport {
-                let file = try result.get()
-                if KuroWorkshop.Kind(rawValue: file.pathExtension.lowercased()) != nil {
-                    let asset = try await KuroWorkshop.asset(at: file)
-                    importPreview = try await DeskPetLibrary.shared.prepareImport(asset)
-                } else {
-                    try await DeskPetLibrary.shared.importFile(file)
-                    app.showToast(String(localized: "宠物已加入桌宠外观"))
-                }
-            }
-        }
-        .sheet(item: $importPreview) { preview in
-            SheetStack { DeskPetImportPreview(preview: preview) }.sheetNotices()
-        }
-    }
-
-    private func runImport(_ operation: @escaping @MainActor () async throws -> Void) {
-        guard !importing else { return }
-        importing = true
-        Task {
-            defer { importing = false }
-            do { try await operation() }
-            catch is CancellationError { }
-            catch {
-                if (error as NSError).code != NSUserCancelledError {
-                    app.showToast(error.localizedDescription, tone: .warning)
-                }
-            }
-        }
-    }
-
-    private func actionLabel(_ title: LocalizedStringKey, icon: String, enabled: Bool = true) -> some View {
-        Label(title, systemImage: icon)
-            .foregroundStyle(enabled ? Palette.ink : Palette.secondary)
-    }
-}
-
 private struct CustomDeskPet: View {
     let pet: StoredDeskPet
     var thumbnail = false
@@ -677,7 +523,7 @@ private struct LiveDeskPet: View {
 
 struct DraftDeskPet: View {
     let composer: ComposerModel
-    @AppStorage(PetDefaults.enabled) private var enabled = false
+    @AppStorage(PetDefaults.enabled) private var enabled = PetDefaults.initiallyEnabled
     @AppStorage(PetDefaults.style) private var style = PetDefaults.initialStyle
     @AppStorage(PetDefaults.size) private var size = PetDefaults.initialSize
 

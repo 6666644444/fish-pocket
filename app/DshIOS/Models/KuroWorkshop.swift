@@ -14,6 +14,14 @@ enum KuroWorkshop {
     static let homepage = URL(string: "https://kurocat.cc/")!
     static let repository = URL(string: "https://github.com/chanke17/KuroCat")!
 
+    /// The workshop's plaza of cats (`#plaza`) or of keyboards (`#keyboards`), from the app.
+    static func plaza(_ kind: Kind) -> URL {
+        let site = AppLinks.fromApp(WorkshopCredit.site)
+        guard var parts = URLComponents(url: site, resolvingAgainstBaseURL: false) else { return site }
+        parts.fragment = kind == .cat ? "plaza" : "keyboards"
+        return parts.url ?? site
+    }
+
     enum Kind: String, Sendable {
         case cat = "kurocat", keyboard = "kurokb"
 
@@ -29,7 +37,7 @@ enum KuroWorkshop {
             case .invalid: String(localized: "无法读取工坊素材。")
             case .artwork: String(localized: "这款外观依赖独立插画，暂不支持安装。")
             case .unsupportedVersion: String(localized: "暂不支持此工坊文件的格式版本。")
-            case .invalidLink: String(localized: "请粘贴 KuroCat 工坊的作品链接。")
+            case .invalidLink: String(localized: "这不是 KuroCat 工坊的作品链接。在作品详情页点「复制链接」后再粘贴。")
             case .workMetadataUnavailable: String(localized: "暂时读不到工坊的作品名称和署名，请稍后重试。")
             }
         }

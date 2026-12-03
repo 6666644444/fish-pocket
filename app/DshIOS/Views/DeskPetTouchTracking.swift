@@ -21,7 +21,7 @@ extension EnvironmentValues {
 
 /// Watch touches without changing the response of buttons, scrolling, or pet dragging.
 struct DeskPetTouchTracking: ViewModifier {
-    @AppStorage(PetDefaults.enabled) private var enabled = false
+    @AppStorage(PetDefaults.enabled) private var enabled = PetDefaults.initiallyEnabled
     @AppStorage(PetDefaults.standby) private var standbyEnabled = true
     @State private var touches = DeskPetTouches()
 

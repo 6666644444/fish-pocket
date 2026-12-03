@@ -104,7 +104,8 @@ struct ExploreTabView: View {
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .modelSettings: ModelSettingsPage()
-                case .deskPet: DeskPetSettingsPage(onRevise: onReviseDeskPet)
+                // The settings look, as 模型设置 wears it (the page sets it again on what it pushes).
+                case .deskPet: DeskPetSettingsPage(onRevise: onReviseDeskPet).settingsStyle()
                 case .miniApps: MiniAppsPage()
                 case .plugins: PluginStoreView()
                 case .connectors: BotConnectorsPage().settingsStyle()
