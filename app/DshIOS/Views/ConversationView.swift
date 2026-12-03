@@ -266,6 +266,8 @@ struct ConversationView: View {
                         openBrowser: openBrowser,
                         openJobs: { headerSheet = .jobs }
                     )
+                    // The pet starts at the bottom left too: it keeps off the chips it would cover.
+                    .deskPetObstacle()
                     .padding(.leading, 16)
                     .padding(.bottom, 12)
                 }
