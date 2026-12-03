@@ -29,6 +29,14 @@ struct KeepAliveSection: View {
             })) {
                 label("静音音频", "speaker.slash")
             }
+            // On the row, not the section: from there iOS 18 sets the alert in the header's capitals.
+            .alert("关闭静音音频？", isPresented: $confirmingOff) {
+                Button("取消", role: .cancel) {}
+                Button("关闭", role: .destructive) { silentAudio = false }
+            } message: {
+                Text([String(localized: "离开 App 时\(turnsOffScreen)，之后引擎可能被系统暂停，自动化和开发服务器会中断。"),
+                      app.chatAppsOffWarning].compactMap { $0 }.joined(separator: "\n"))
+            }
             // The system's continued-processing task exists from iOS 26 only.
             if #available(iOS 26.0, *) {
                 Toggle(isOn: $continuedProcessing) { label("任务续跑", "hourglass") }
@@ -41,13 +49,6 @@ struct KeepAliveSection: View {
         .onChange(of: onDemand) { BackgroundKeeper.shared.settingsChanged() }
         .onChange(of: silentAudio) { BackgroundKeeper.shared.settingsChanged() }
         .onChange(of: continuedProcessing) { BackgroundKeeper.shared.settingsChanged() }
-        .alert("关闭静音音频？", isPresented: $confirmingOff) {
-            Button("取消", role: .cancel) {}
-            Button("关闭", role: .destructive) { silentAudio = false }
-        } message: {
-            Text([String(localized: "离开 App 时\(turnsOffScreen)，之后引擎可能被系统暂停，自动化和开发服务器会中断。"),
-                  app.chatAppsOffWarning].compactMap { $0 }.joined(separator: "\n"))
-        }
     }
 
     @ViewBuilder
