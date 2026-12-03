@@ -190,7 +190,7 @@ private struct PetBounds {
 
     var fits: Bool { area.width >= 2 * left && area.height >= 2 * top }
 
-    private func clamp(_ point: CGPoint) -> CGPoint {
+    func clamp(_ point: CGPoint) -> CGPoint {
         CGPoint(x: min(left + dx, max(left, point.x)), y: min(top + dy, max(top, point.y)))
     }
 
@@ -266,9 +266,19 @@ private struct ActiveDeskPet: View {
     @AppStorage(PetDefaults.x) private var x = 0.0
     @AppStorage(PetDefaults.y) private var y = 1.0
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var canvas
-    @GestureState private var drag: DragGesture.Value? = nil
+    @GestureState private var drag: Drag? = nil
     @State private var celebrating: Int?
+
+    private struct Drag {
+        let origin: CGPoint
+        let translation: CGSize
+
+        var target: CGPoint {
+            CGPoint(x: origin.x + translation.width, y: origin.y + translation.height)
+        }
+    }
 
     private var waitingForUser: Bool {
         app.isWaiting(model.sessionId)
@@ -346,31 +356,34 @@ private struct ActiveDeskPet: View {
         return nil
     }
 
-    private func dragTarget(_ value: DragGesture.Value, origin: CGPoint) -> CGPoint {
-        CGPoint(x: origin.x + value.translation.width, y: origin.y + value.translation.height)
-    }
-
     var body: some View {
         GeometryReader { geometry in
             let physicalX = layoutDirection == .rightToLeft ? 1 - x : x
             if let (bounds, origin) = placement(in: geometry, x: physicalX) {
                 let current = activity
-                let center = drag.flatMap { bounds.nearest(dragTarget($0, origin: origin)) } ?? origin
-                let dragPosition = drag.map { value in
-                    CGPoint(x: value.translation.width / bounds.dimensions.width,
-                            y: value.translation.height / bounds.dimensions.height)
+                let center = drag.map { bounds.clamp($0.target) } ?? origin
+                let dragPosition = drag.map { gesture in
+                    CGPoint(x: (center.x - gesture.origin.x) / bounds.dimensions.width,
+                            y: (center.y - gesture.origin.y) / bounds.dimensions.height)
                 }
                 LiveDeskPet(style: style, activity: current, composer: model.composer,
                             dragPosition: dragPosition)
                     .frame(width: bounds.dimensions.width, height: bounds.dimensions.height)
                     .contentShape(PetHitArea(footprint: bounds.footprint))
                     .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named(canvas))
-                        .updating($drag) { value, state, _ in state = value }
+                        .updating($drag) { value, state, transaction in
+                            transaction.animation = nil
+                            state = Drag(origin: state?.origin ?? origin, translation: value.translation)
+                        }
                         .onEnded { value in
-                            guard let end = bounds.nearest(dragTarget(value, origin: origin)) else { return }
+                            let released = Drag(origin: drag?.origin ?? origin, translation: value.translation)
+                            let fingerCenter = bounds.clamp(released.target)
+                            guard let end = bounds.nearest(fingerCenter) else { return }
                             let (nextX, nextY) = bounds.fractions(at: end, x: physicalX, y: y)
-                            x = layoutDirection == .rightToLeft ? 1 - nextX : nextX
-                            y = nextY
+                            withAnimation(reduceMotion || end == fingerCenter ? nil : .easeOut(duration: 0.18)) {
+                                x = layoutDirection == .rightToLeft ? 1 - nextX : nextX
+                                y = nextY
+                            }
                         })
                     .accessibilityLabel(Text("桌宠"))
                     .accessibilityValue(Text(current.title))
@@ -380,15 +393,20 @@ private struct ActiveDeskPet: View {
         .coordinateSpace(name: canvas)
         .task(id: celebrationCandidate) {
             guard let seq = celebrationCandidate else { return }
-            // Allow a queued prompt or approval arriving with the turn end to take precedence.
+            let inputRevision = model.composer.deskPetInputRevision
+            // Allow queued work, approvals and typing to take precedence over the celebration.
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
-            guard !Task.isCancelled, celebrationCandidate == seq, model.consumeDeskPetCompletion(seq) else { return }
+            guard !Task.isCancelled, celebrationCandidate == seq, model.consumeDeskPetCompletion(seq),
+                  inputRevision == model.composer.deskPetInputRevision else { return }
             celebrating = seq
-            do { try await Task.sleep(for: .seconds(2 * Double(KuroMotion.hop.frameCount) / PetAtlas.framesPerSecond)) } catch { return }
+            do { try await Task.sleep(for: .seconds(Double(KuroMotion.hop.frameCount) / PetAtlas.framesPerSecond)) } catch { return }
             if celebrating == seq { celebrating = nil }
         }
         .onChange(of: celebrationCandidate) { _, candidate in
             if candidate != celebrating { celebrating = nil }
+        }
+        .onChange(of: model.composer.deskPetInputRevision) {
+            celebrating = nil
         }
     }
 
@@ -436,9 +454,12 @@ struct DeskPetSettingsPage: View {
                 }
                 .disabled(importing)
                 Button { choosingFile = true } label: {
-                    actionLabel("导入宠物", icon: "square.and.arrow.down", enabled: !importing)
+                    actionLabel("导入宠物或键盘", icon: "square.and.arrow.down", enabled: !importing)
                 }
                 .disabled(importing)
+                if importing {
+                    ProgressView("正在处理")
+                }
                 Button {
                     onCreate?()
                     app.newSessionRequest = NewSessionRequest(draft: DeskPetCreation.draft, createsDeskPet: true)
@@ -512,7 +533,8 @@ struct DeskPetSettingsPage: View {
             }
             .disabled(workLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .fileImporter(isPresented: $choosingFile, allowedContentTypes: DeskPetLibrary.importTypes + KuroWorkshop.importTypes) { result in
+        // Files providers can report the same workshop download as JSON or generic data.
+        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.item]) { result in
             runImport {
                 let file = try result.get()
                 if KuroWorkshop.Kind(rawValue: file.pathExtension.lowercased()) != nil {
@@ -689,13 +711,13 @@ private struct KuroCatSprite: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var tap: KuroCatKey?
-    @State private var keyLabel: String?
     @State private var tapStart = Date()
-    @State private var pendingKeys: [KuroCatKey] = []
+
+    private var canAnimate: Bool { !reduceMotion && scenePhase == .active }
 
     var body: some View {
         Group {
-            if reduceMotion || scenePhase != .active {
+            if !canAnimate {
                 Image("DeskKuroCat-rest").resizable().interpolation(.high).scaledToFit()
             } else if let tap {
                 PetAtlas(asset: "DeskKuroCat-keys-\(tap.row)", frameCount: KuroCatKey.frames,
@@ -708,9 +730,9 @@ private struct KuroCatSprite: View {
         }
         .overlay {
             GeometryReader { geometry in
-                if scenePhase == .active, let keyLabel {
+                if canAnimate, let tap {
                     let side = min(geometry.size.width, geometry.size.height)
-                    Text(verbatim: keyLabel)
+                    Text(verbatim: tap.label)
                         .font(.system(size: min(10, side * 0.22), weight: .bold, design: .monospaced))
                         .lineLimit(1)
                         .minimumScaleFactor(0.5)
@@ -724,37 +746,20 @@ private struct KuroCatSprite: View {
             .accessibilityHidden(true)
             .allowsHitTesting(false)
         }
-        .onChange(of: stroke.revision) { previous, revision in
-            guard scenePhase == .active else { return }
-            pendingKeys.append(contentsOf: stroke.keys.suffix(revision &- previous))
-            if pendingKeys.count > 64 { pendingKeys.removeFirst(pendingKeys.count - 64) }
-            if tap == nil || Date().timeIntervalSince(tapStart) >= 0.085 { playNextKey() }
+        .onChange(of: stroke.revision) {
+            guard canAnimate, let key = stroke.recentKey else { return }
+            tap = key
+            tapStart = Date()
+        }
+        .onChange(of: canAnimate) {
+            if !canAnimate { tap = nil }
         }
         .task(id: tapStart) {
-            guard keyLabel != nil else { return }
-            do {
-                try await Task.sleep(for: .milliseconds(85))
-                try Task.checkCancellation()
-                if !pendingKeys.isEmpty {
-                    playNextKey()
-                    return
-                }
-                try await Task.sleep(for: .milliseconds(165))
-                try Task.checkCancellation()
-                tap = nil
-                try await Task.sleep(for: .milliseconds(350))
-                try Task.checkCancellation()
-                keyLabel = nil
-            } catch { }
+            guard tap != nil else { return }
+            do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
+            guard !Task.isCancelled else { return }
+            tap = nil
         }
-    }
-
-    private func playNextKey() {
-        guard !pendingKeys.isEmpty else { return }
-        let key = pendingKeys.removeFirst()
-        tapStart = Date()
-        tap = key
-        keyLabel = key.label
     }
 }
 
@@ -774,6 +779,7 @@ private struct KuroCatActivity: View {
 
     var body: some View {
         PetAtlas(asset: "DeskKuroCat-\(motion.rawValue)", frameCount: motion.frameCount,
-                 start: start, repeats: true, refreshRate: activity == .standby ? 8 : PetAtlas.framesPerSecond)
+                 start: start, repeats: activity != .celebrating,
+                 refreshRate: activity == .standby ? 8 : PetAtlas.framesPerSecond)
     }
 }

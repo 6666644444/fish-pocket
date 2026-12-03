@@ -98,7 +98,7 @@ struct KuroWorkshopScene: UIViewRepresentable {
         private var onReady: ((Bool) -> Void)?
         private var reportedReady = false
         private var revision: Int?
-        private var keys: [String] = []
+        private var pendingStroke: KuroCatStroke?
         private var needsUpdate = false
         var task: Task<Void, Never>?
 
@@ -112,10 +112,9 @@ struct KuroWorkshopScene: UIViewRepresentable {
             self.dragPosition = dragPosition
             self.onReady = onReady
             if dragPosition != nil || !animate {
-                keys.removeAll()
-            } else if let revision {
-                let count = min(64, max(0, stroke.revision &- revision))
-                keys = Array((keys + stroke.keys.suffix(count).map(\.label)).suffix(64))
+                pendingStroke = nil
+            } else if let revision, revision != stroke.revision {
+                pendingStroke = stroke
             }
             revision = stroke.revision
             needsUpdate = true
@@ -134,9 +133,10 @@ struct KuroWorkshopScene: UIViewRepresentable {
                         configured = skin == requestedSkin && keyboard == requestedKeyboard
                         if !configured { continue }
                     }
-                    let pending = keys
-                    keys.removeAll()
-                    try await page.update(activity: activity, keys: pending, animate: animate, dragPosition: dragPosition)
+                    let key = pendingStroke?.recentKey
+                    pendingStroke = nil
+                    try await page.update(activity: activity, keys: key.map { [$0.label] } ?? [],
+                                          animate: animate, dragPosition: dragPosition)
                     if !Task.isCancelled && !reportedReady {
                         reportedReady = true
                         onReady?(true)

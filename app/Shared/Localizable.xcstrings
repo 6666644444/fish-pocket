@@ -953,36 +953,36 @@
         }
       }
     },
-    "导入宠物" : {
+    "导入宠物或键盘" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Import Pet"
+            "value" : "Import Pet or Keyboard"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Importar mascota"
+            "value" : "Importar mascota o teclado"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ペットを読み込む"
+            "value" : "ペットまたはキーボードを読み込む"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "펫 가져오기"
+            "value" : "펫 또는 키보드 가져오기"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "匯入寵物"
+            "value" : "匯入寵物或鍵盤"
           }
         }
       }

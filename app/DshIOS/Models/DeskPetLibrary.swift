@@ -25,7 +25,6 @@ struct StoredDeskPet: Codable, Identifiable, Equatable, Sendable {
 @Observable
 final class DeskPetLibrary {
     static let shared = DeskPetLibrary()
-    static let importTypes: [UTType] = [.png, .jpeg, .gif, .webP]
     private nonisolated static let maxBytes = 16 << 20
     private(set) var pets: [StoredDeskPet] = []
     private(set) var keyboard: WorkshopKeyboard?
@@ -175,14 +174,28 @@ final class DeskPetLibrary {
     }
 
     func importFile(_ url: URL) async throws {
-        let data = try await Task.detached(priority: .userInitiated) {
+        let data = try await Self.readImportFile(url, limit: Self.maxBytes)
+        try add(data, name: url.deletingPathExtension().lastPathComponent)
+    }
+
+    nonisolated static func readImportFile(_ url: URL, limit: Int) async throws -> Data {
+        try await Task.detached(priority: .userInitiated) {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let file = try FileHandle(forReadingFrom: url)
-            defer { try? file.close() }
-            return try file.read(upToCount: Self.maxBytes + 1) ?? Data()
+            // Let Files providers make cloud-backed documents available before reading them.
+            var coordinationError: NSError?
+            var result: Result<Data, Error>?
+            NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinationError) { source in
+                result = Result {
+                    let file = try FileHandle(forReadingFrom: source)
+                    defer { try? file.close() }
+                    return try file.read(upToCount: limit + 1) ?? Data()
+                }
+            }
+            if let coordinationError { throw coordinationError }
+            guard let result else { throw CocoaError(.fileReadUnknown) }
+            return try result.get()
         }.value
-        try add(data, name: url.deletingPathExtension().lastPathComponent)
     }
 
     @discardableResult

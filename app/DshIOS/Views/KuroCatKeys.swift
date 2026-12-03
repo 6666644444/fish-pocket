@@ -87,11 +87,17 @@ struct KuroCatComposition {
 
 struct KuroCatStroke: Equatable {
     private(set) var revision = 0
-    private(set) var keys: [KuroCatKey] = []
+    private var key: KuroCatKey?
+    private var time: ContinuousClock.Instant?
+
+    var recentKey: KuroCatKey? {
+        guard let time, time.duration(to: ContinuousClock().now) <= .milliseconds(120) else { return nil }
+        return key
+    }
 
     mutating func append(_ key: KuroCatKey) {
         revision &+= 1
-        if keys.count == 64 { keys.removeFirst() }
-        keys.append(key)
+        self.key = key
+        time = ContinuousClock().now
     }
 }

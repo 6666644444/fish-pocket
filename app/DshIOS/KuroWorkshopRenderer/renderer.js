@@ -3194,23 +3194,19 @@
 
   function drawDouniV1DragInCanvas(ctx, state, skin, lift) {
     const liftS = smoothstep(0, 1, lift);
-    let startleTarget;
-    if (state.isScruffDragging) {
-      const hold = state.scruffHoldTime || 0;
-      startleTarget = hold < 0.14 ? 1.0 : Math.max(0, 1.0 - (hold - 0.14) / 0.07);
-    } else {
-      const drop = state.scruffDropTimer || 0;
-      startleTarget = drop > 0.01 ? Math.min(1.0, drop / 0.12) : 1.0;
-    }
-    const swing = (state.scruffSwing || 0) * 1.15 + Math.sin(state.time * 4.6) * 0.055 * (1 - startleTarget);
+    const startle = 1 - smoothstep(0.14, 0.21, state.scruffHoldTime || 0);
+    const swing = ((state.scruffSwing || 0) * 1.15 + Math.sin(state.time * 4.6) * 0.055 * (1 - startle)) * liftS;
+    // Move the hanging rig to the seated head anchor before handing off the pose.
+    const landing = 1 - liftS;
+    const tx = lerpNum(24.0 + (state.scruffSwing || 0) * 18.0,
+      14 + 582 * 0.405 - lerpNum(400, 380, startle) * 0.330, landing) + state.bodyShiftX;
+    const ty = lerpNum(68.0 - liftS * 22.0 + Math.sin(state.time * 3.8) * 2.5 * (1 - startle),
+      22 + 272 * 0.405 - lerpNum(236, 333, startle) * 0.330, landing);
 
     ctx.save();
-    ctx.globalAlpha *= smoothstep(0, 0.22, lift);
-    const tx = 24.0 + state.bodyShiftX + (state.scruffSwing || 0) * 18.0;
-    const ty = 68.0 - liftS * 22.0 + Math.sin(state.time * 3.8) * 2.5 * (1 - startleTarget);
     ctx.translate(tx, ty);
     ctx.scale(0.330, 0.330);
-    const meta = drawDouniV1DragInSpace(ctx, skin, startleTarget, swing);
+    const meta = drawDouniV1DragInSpace(ctx, skin, startle, swing);
     ctx.restore();
 
     const decoAnchors = {};
@@ -4183,7 +4179,7 @@
     }
   }
 
-  function drawDouniV2InSpace(ctx, state, skin, kbThemeName, eyeThemeName, loafMorph) {
+  function drawDouniV2InSpace(ctx, state, skin, kbThemeName, eyeThemeName, loafMorph, gearOnly = false) {
     const ink = skin.palette.outline || DOUNI_INK;
     const cream = skin.palette.body || DOUNI_CREAM;
     const taupe = skin.palette.points || skin.palette.paws || DOUNI_TAUPE;
@@ -4241,7 +4237,7 @@
     // Choreographed Disney Pop-Squish Morph (zero muddy double ghosting)
     const gearAlpha = 1.0 - smoothstep(0.0, 0.42, morph);
     const gearDropY = smoothstep(0.0, 0.46, morph) * 86.0;
-    const catAlpha = 1.0 - smoothstep(0.36, 0.56, morph);
+    const catAlpha = gearOnly ? 0 : 1.0 - smoothstep(0.36, 0.56, morph);
     const catGlide = smoothstep(0.0, 0.54, morph);
     const catMorphX = -catGlide * 185.0;
     const catMorphY = catGlide * 145.0;
@@ -4671,31 +4667,21 @@
 
   function drawDouniScene(ctx, skin, state, kbThemeName, eyeThemeName) {
     const scruff = clamp(state.scruffDrag || 0, 0, 1);
-    const scruffS = smoothstep(0, 1, scruff);
     const wantsLoafFallback = (state.petHead > 0.15 || state.petBody > 0.25 || state.sleepiness > 0.42) ? 1 : 0;
     const loafRaw = clamp(state.douniLoafAnimated ? (state.douniLoafBlend || 0) : wantsLoafFallback, 0, 1);
     const loafS = smoothstep(0, 1, loafRaw);
 
-    if (scruff > 0.02) {
-      const deskFade = 1.0 - smoothstep(0.0, 0.48, scruffS);
-      if (deskFade > 0.01 && loafS < 0.85) {
+    if (scruff > 0.005) {
+      const deskFade = 1 - smoothstep(0, 0.45, scruff);
+      if (deskFade > 0.01) {
         ctx.save();
-        ctx.globalAlpha *= deskFade * (1 - loafS);
-        ctx.translate(0, scruffS * 28.0);
-        drawDouniV2InCanvas(ctx, state, skin, kbThemeName, eyeThemeName, 0);
+        ctx.globalAlpha *= deskFade;
+        ctx.translate(14.0, 22.0);
+        ctx.scale(0.405, 0.405);
+        drawDouniV2InSpace(ctx, state, skin, kbThemeName, eyeThemeName, 0, true);
         ctx.restore();
       }
-      if (deskFade > 0.01 && loafS > 0.02) {
-        ctx.save();
-        ctx.globalAlpha *= deskFade * loafS;
-        ctx.translate(0, scruffS * 20.0);
-        drawDouniV1LoafInCanvas(ctx, state, skin, 1.0);
-        ctx.restore();
-      }
-      ctx.save();
-      ctx.translate((1.0 - scruffS) * 40.0 * (1.0 - loafS), (1.0 - scruffS) * 30.0);
       const dragMeta = drawDouniV1DragInCanvas(ctx, state, skin, scruff);
-      ctx.restore();
       return {
         seatX: 184 + state.bodyShiftX,
         seatY: 226,
@@ -4728,18 +4714,11 @@
   // --- Universal Front-Facing Long-Cat Scruff-Lifted Drag Pose (1:1 front body/arm mapping, zero color-block scramble) ---
   function drawNativeScruffDragCat(ctx, state, skin, eyeThemeName, lift) {
     const liftS = smoothstep(0, 1, lift);
-    let startle;
-    if (state.isScruffDragging) {
-      const hold = state.scruffHoldTime || 0;
-      startle = hold < 0.14 ? 1.0 : Math.max(0, 1.0 - (hold - 0.14) / 0.08);
-    } else {
-      const drop = state.scruffDropTimer || 0;
-      startle = drop > 0.01 ? Math.min(1.0, drop / 0.12) : 1.0;
-    }
-    const swingH = clamp(state.scruffSwing || 0, -1.0, 1.0);
-    const swingY = clamp(state.scruffSwingY || 0, -0.92, 0.92);
-    const tailSwing = clamp(state.scruffTailSwing || 0, -1.25, 1.25);
-    const idleSway = Math.sin(state.time * 4.2) * 0.045 * (1 - startle);
+    const startle = 1 - smoothstep(0.14, 0.22, state.scruffHoldTime || 0);
+    const swingH = clamp(state.scruffSwing || 0, -1.0, 1.0) * liftS;
+    const swingY = clamp(state.scruffSwingY || 0, -0.92, 0.92) * liftS;
+    const tailSwing = clamp(state.scruffTailSwing || 0, -1.25, 1.25) * liftS;
+    const idleSway = Math.sin(state.time * 4.2) * 0.045 * (1 - startle) * liftS;
     const limbSwing = clamp(swingH * 0.85, -0.82, 0.82) * (1 - startle * 0.45) + idleSway;
     const upBillow = Math.max(0, -swingY);
 
@@ -4761,11 +4740,12 @@
     const limbWScale = clamp((bd.limbStartW / 19.0) * (1.0 + plump * 0.62), 0.72, 1.30);
     const limbLenScale = clamp(1.0 - plump * 0.28 + (isSleek ? 0.07 : 0.0), 0.84, 1.18);
 
-    const baseShiftX = state.bodyShiftX + swingH * 10.0;
-    const liftY = -liftS * 12.0 + Math.sin(state.time * 3.8) * 2.0 * (1 - startle) + swingY * 5.0;
+    const seatedX = SEAT_ANCHOR.x + state.bodyShiftX + state.bodyTilt * 36 + state.headYaw * RIG.headShiftPerYaw;
+    const seatedY = 126 + bd.headLift + state.headOffsetY + state.headPitch * 4.8 + Math.sin(state.time * 2.1) * 1.76;
+    const liftY = -12.0 + Math.sin(state.time * 3.8) * 2.0 * (1 - startle);
     const headCenter = {
-      x: 180.0 + baseShiftX,
-      y: lerpNum(94.0, 108.0, startle) + liftY + (hs - 1.0) * 6.0
+      x: lerpNum(seatedX, 180.0 + state.bodyShiftX, liftS) + swingH * 10.0,
+      y: lerpNum(seatedY, lerpNum(94.0, 108.0, startle) + liftY + (hs - 1.0) * 6.0, liftS) + swingY * 5.0
     };
 
     const cheekHalfW = bd.cheekHalfW * skin.shape.cheekFullness * hs;
@@ -4778,7 +4758,8 @@
     const scruffPinch = { x: headCenter.x, y: headCenter.y + crownY - scruffTuftH };
 
     // Stretched hanging torso dimensions & soft spinal lag curve
-    const torsoLen = lerpNum(124.0 - plump * 18.0 + (isSleek ? 10.0 : 0.0), 104.0 - plump * 12.0, startle) * (1.0 + swingY * 0.08);
+    const hangingTorso = lerpNum(124.0 - plump * 18.0 + (isSleek ? 10.0 : 0.0), 104.0 - plump * 12.0, startle);
+    const torsoLen = lerpNum(Math.max(36, SEAT_ANCHOR.y - headCenter.y - 15), hangingTorso, liftS) * (1.0 + swingY * 0.08);
     const torsoBottomY = headCenter.y + torsoLen;
     const hipLagX = (swingH * 22.0 + idleSway * 16.0) * (1.0 - startle * 0.35);
 
@@ -4869,14 +4850,18 @@
     };
 
     // Dangling limp tail emerging from lower-right behind the hip with graceful outward separation from right hind paw
-    const tailPivot = { x: rumpCenterX + hipHalfW * 0.60, y: torsoBottomY - 16.0 };
+    const hangingRoot = { x: rumpCenterX + hipHalfW * 0.60, y: torsoBottomY - 16.0 };
     const tailLen = 76.0 * skin.shape.tailLength * (1.0 + swingY * 0.14);
-    const tailW = Math.max(8.0, (isDazed ? 13.0 : bd.tailWidth * skin.shape.tailThickness) * 1.08);
+    const seatedTailWidth = isDazed ? 13.0 : bd.tailWidth * skin.shape.tailThickness;
+    const tailW = lerpNum(seatedTailWidth, Math.max(8.0, seatedTailWidth * 1.08), liftS);
     const rawTailAng = (tailSwing * (1.0 - startle * 0.25) + idleSway * 1.5) * 0.85;
     const tailAng = clamp(rawTailAng, -1.05, 0.75);
-    const tailC1 = v1RotatePoint({ x: tailPivot.x + 26 + upBillow * 10, y: tailPivot.y + tailLen * 0.22 - upBillow * 10 }, tailPivot, tailAng * 0.45);
-    const tailC2 = v1RotatePoint({ x: tailPivot.x + 36 + upBillow * 18, y: tailPivot.y + tailLen * 0.64 - upBillow * 26 }, tailPivot, tailAng * 0.92);
-    const tailTip = v1RotatePoint({ x: tailPivot.x + 24 + upBillow * 24, y: tailPivot.y + tailLen - upBillow * 40 }, tailPivot, tailAng * 1.26);
+    const seatedTail = tailCurve(SEAT_ANCHOR.x + state.bodyShiftX, SEAT_ANCHOR.y, state, skin);
+    const hangingTailPoint = (dx, dy, angle) => v1RotatePoint({ x: hangingRoot.x + dx, y: hangingRoot.y + dy }, hangingRoot, tailAng * angle);
+    const tailPivot = lerpPt(seatedTail.root, hangingRoot, liftS);
+    const tailC1 = lerpPt(seatedTail.c1, hangingTailPoint(26 + upBillow * 10, tailLen * 0.22 - upBillow * 10, 0.45), liftS);
+    const tailC2 = lerpPt(seatedTail.c2, hangingTailPoint(36 + upBillow * 18, tailLen * 0.64 - upBillow * 26, 0.92), liftS);
+    const tailTip = lerpPt(seatedTail.tip, hangingTailPoint(24 + upBillow * 24, tailLen - upBillow * 40, 1.26), liftS);
     const traceTailCurve = () => {
       ctx.beginPath();
       ctx.moveTo(tailPivot.x, tailPivot.y);
@@ -4922,7 +4907,7 @@
 
     const hindRootX = Math.max(13.0, hipHalfW * 0.42);
     const hindRootY = torsoBottomY + bottomDip * 0.20 - 12.0;
-    const hindLen = 46.0;
+    const hindLen = lerpNum(12.0, 46.0, liftS);
     const backLeftLimb = makeLimb(
       { x: rumpCenterX - hindRootX, y: hindRootY },
       { x: rumpCenterX - hindRootX - 2.5, y: hindRootY + hindLen },
@@ -5106,7 +5091,6 @@
     };
 
     ctx.save();
-    ctx.globalAlpha *= smoothstep(0, 0.22, lift);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
@@ -5464,6 +5448,7 @@
       state._recentKeyTimes.push(nowT);
     }
     const badgeLabel = chosen.isSpace ? 'SPACE' : chosen.legend;
+    const badgeLifetime = 0.24;
 
     if (skin && (skin.typingStyle === 'douni' || skin.renderStyle === 'douni')) {
       const info = v2KeyCellInfo(chosen);
@@ -5510,7 +5495,7 @@
       state.kbSparkTimer = 0.14;
       state.kbSparkKey = chosen.id;
       state.earTwitch = (useLeft ? -1.8 : 1.8);
-      if (showInputFeedback) spawnBadge(state, badgeLabel, 14.0 + info.center.x * 0.405, 22.0 + info.center.y * 0.405 - 12);
+      if (showInputFeedback) spawnBadge(state, badgeLabel, 14.0 + info.center.x * 0.405, 22.0 + info.center.y * 0.405 - 12, badgeLifetime);
       return chosen;
     }
 
@@ -5530,7 +5515,7 @@
       state.earTwitch = (useLeft ? -1.1 : 1.1);
       if (showInputFeedback) {
         const stg = alfieStageRect(skin.renderStyle);
-        spawnBadge(state, badgeLabel, stg.x + kp.x * stg.w, stg.y + kp.y * stg.h - 10);
+        spawnBadge(state, badgeLabel, stg.x + kp.x * stg.w, stg.y + kp.y * stg.h - 10, badgeLifetime);
       }
       return chosen;
     }
@@ -5544,7 +5529,7 @@
       state.rightPawActive = true;
     }
     state.earTwitch = (pt.x < 188 ? -0.9 : 0.9);
-    if (showInputFeedback) spawnBadge(state, badgeLabel, pt.x, pt.y - 10);
+    if (showInputFeedback) spawnBadge(state, badgeLabel, pt.x, pt.y - 10, badgeLifetime);
     return chosen;
   }
 
@@ -5570,7 +5555,7 @@
     }
   }
 
-  function spawnBadge(state, label, x, y) {
+  function spawnBadge(state, label, x, y, lifetime = 0.72) {
     if (!state.floatingBadges) state.floatingBadges = [];
     state.floatingBadges.push({
       label: String(label || ''),
@@ -5580,7 +5565,7 @@
       vy: -36 - Math.random() * 10,
       rot: (Math.random() - 0.5) * 0.12,
       age: 0,
-      lifetime: 0.72
+      lifetime
     });
     if (state.floatingBadges.length > 14) {
       state.floatingBadges.splice(0, state.floatingBadges.length - 14);
@@ -5788,24 +5773,18 @@
 
     // 1. Scruff-drag state (2D inertia + lagging tail whip for ALL skins!)
     const wantDrag = pose === 'drag';
+    const landingDuration = 0.18;
     if (wantDrag) {
-      if (!state.isScruffDragging) {
-        state.scruffHoldTime = 0;
-        state.scruffDropTimer = 0;
-      }
-      state.isScruffDragging = true;
-      state.scruffHoldTime = (state.scruffHoldTime || 0) + dt;
+      if (!state.isScruffDragging) state.scruffHoldTime = 0;
+      state.scruffDropTimer = 0;
+      state.scruffHoldTime += dt;
+      state.scruffDrag = 1;
     } else {
-      if (state.isScruffDragging) {
-        state.scruffDropTimer = 0.16;
-      }
-      state.isScruffDragging = false;
-      state.scruffDropTimer = Math.max(0, (state.scruffDropTimer || 0) - dt);
-      if ((state.scruffDrag || 0) < 0.02) state.scruffHoldTime = 0;
+      if (state.isScruffDragging) state.scruffDropTimer = landingDuration;
+      state.scruffDropTimer = Math.max(0, state.scruffDropTimer - dt);
+      state.scruffDrag = state.scruffDropTimer / landingDuration;
     }
-    const [sd, sdv] = stepSpring(state.scruffDrag || 0, state.scruffDragVel || 0, wantDrag ? 1.0 : 0.0, dt, 190, 17);
-    state.scruffDrag = clamp(sd, 0, 1.05);
-    state.scruffDragVel = sdv;
+    state.isScruffDragging = wantDrag;
     const targetSwingX = wantDrag
       ? clamp((state.dragSwingTarget || 0) + Math.sin(nowT * 2.6) * 0.08, -0.92, 0.92)
       : 0;
@@ -7583,7 +7562,6 @@
       hindFootActive: 0,
       keyGlow: {},
       scruffDrag: 0,
-      scruffDragVel: 0,
       isScruffDragging: false,
       scruffHoldTime: 0,
       scruffDropTimer: 0,

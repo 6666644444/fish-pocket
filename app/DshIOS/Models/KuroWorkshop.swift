@@ -21,8 +21,6 @@ enum KuroWorkshop {
         var limit: Int { self == .cat ? 8 << 20 : 64 << 10 }
     }
 
-    static var importTypes: [UTType] { [Kind.cat.type, Kind.keyboard.type] }
-
     enum AssetError: LocalizedError {
         case invalid, artwork, unsupportedVersion, invalidLink, workMetadataUnavailable
 
@@ -109,15 +107,9 @@ enum KuroWorkshop {
 
     static func asset(at file: URL) async throws -> Asset {
         guard file.isFileURL, let kind = Kind(rawValue: file.pathExtension.lowercased()) else { throw AssetError.invalid }
-        return try await Task.detached(priority: .userInitiated) {
-            let scoped = file.startAccessingSecurityScopedResource()
-            defer { if scoped { file.stopAccessingSecurityScopedResource() } }
-            let handle = try FileHandle(forReadingFrom: file)
-            defer { try? handle.close() }
-            let data = try handle.read(upToCount: kind.limit + 1) ?? Data()
-            return try Asset(kind: kind, data: data, name: file.deletingPathExtension().lastPathComponent,
-                             slug: UUID().uuidString, source: .file)
-        }.value
+        let data = try await DeskPetLibrary.readImportFile(file, limit: kind.limit)
+        return try Asset(kind: kind, data: data, name: file.deletingPathExtension().lastPathComponent,
+                         slug: UUID().uuidString, source: .file)
     }
 
     static func destination(for link: String) throws -> (kind: Kind, slug: String, url: URL) {

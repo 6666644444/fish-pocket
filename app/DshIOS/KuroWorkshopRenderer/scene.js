@@ -6,13 +6,13 @@
   const keys = new Map(renderer.KEYCAPS.map(cap => [cap.legend === 'space' ? 'SPACE' : cap.legend, cap]));
   const workKeys = ['F', 'J', 'D', 'K'].map(label => keys.get(label));
   let skin, state, theme, lastTime = 0, motionStart = 0, activity = 'resting';
-  let running = false, frame = 0, idleTimer = null, queue = [], nextKey = 0, loadRevision = 0;
-  let drag = null, hopStart = null, hopEnd = 0;
+  let running = false, frame = 0, idleTimer = null, pendingKey = null, loadRevision = 0;
+  let drag = null, hopStart = null;
   let leftTapUntil = 0, rightTapUntil = 0;
   let nextWorkTap = 0, workKeyIndex = 0;
   let lastKey = null, velocity = {};
-  const hopTakeoff = 0.16, hopLanding = 0.58, hopDuration = 0.83;
-  const typingLookDuration = 650, typingLeanDuration = 140;
+  const hopTakeoff = 0.14, hopLanding = 0.56, hopDuration = 0.82;
+  const typingLookDuration = 650, typingLeanDuration = 140, keyFreshness = 120;
 
   function spring(field, target, dt, stiffness, damping) {
     // Substep after a slow frame so the desktop spring remains stable at high stiffness.
@@ -61,29 +61,24 @@
   }
 
   function updateHop(now, dt) {
-    const elapsed = hopStart === null ? Infinity : (now - hopStart) / 1000;
-    const second = elapsed >= hopDuration;
-    const time = elapsed - (second ? hopDuration : 0);
-    const jumping = !drag && elapsed < hopEnd;
-    const flight = (time - hopTakeoff) / (hopLanding - hopTakeoff);
-    state.celebrationLift = jumping && flight > 0 && flight < 1
-      ? (second ? 21 : 30) * 4 * flight * (1 - flight) : 0;
+    const time = hopStart === null ? hopDuration : (now - hopStart) / 1000;
+    const flight = Math.max(0, Math.min(1, (time - hopTakeoff) / (hopLanding - hopTakeoff)));
+    state.celebrationLift = 30 * 4 * flight * (1 - flight);
 
-    const crouch = jumping ? pulse(time, 0, 0.10, hopTakeoff) : 0;
-    const landing = jumping ? pulse(time, hopLanding, 0.66, hopDuration) : 0;
-    const stretch = jumping ? pulse(time, 0.11, 0.22, 0.39) : 0;
-    const firstPaw = jumping ? pulse(time, 0.12, 0.33, hopLanding) : 0;
-    const secondPaw = jumping ? pulse(time, 0.16, 0.39, 0.63) : 0;
-    const tail = jumping ? pulse(time, 0.18, 0.45, 0.64) : 0;
+    const crouch = pulse(time, 0, 0.10, hopTakeoff);
+    const landing = pulse(time, hopLanding, 0.63, 0.75);
+    const stretch = pulse(time, 0.11, 0.22, 0.39);
+    const firstPaw = pulse(time, 0.12, 0.33, hopLanding);
+    const secondPaw = pulse(time, 0.16, 0.39, 0.61);
+    const tail = pulse(time, 0.19, 0.47, 0.75);
     const settle = 1 - Math.exp(-dt * 24);
-    const squash = 1 - (0.13 * crouch + 0.16 * landing - 0.09 * stretch) * (second ? 0.75 : 1);
-    state.bodySquash += (squash - state.bodySquash) * settle;
-    state.hopLeftPaw += ((second ? secondPaw : firstPaw) - state.hopLeftPaw) * settle;
-    state.hopRightPaw += ((second ? firstPaw : secondPaw) - state.hopRightPaw) * settle;
+    state.bodySquash += (1 - 0.12 * crouch - 0.13 * landing + 0.08 * stretch - state.bodySquash) * settle;
+    state.hopLeftPaw += (firstPaw - state.hopLeftPaw) * settle;
+    state.hopRightPaw += (secondPaw - state.hopRightPaw) * settle;
     state.hopTail += (tail - state.hopTail) * settle;
-    const headDip = jumping ? 4 * crouch - 3 * stretch + 5 * pulse(time, 0.55, 0.70, hopDuration) : 0;
+    const headDip = 4 * crouch - 3 * stretch + 4 * landing;
     state.hopHead += (headDip - state.hopHead) * settle;
-    if (!jumping) hopStart = null;
+    if (time >= hopDuration) hopStart = null;
   }
 
   function releasePaw(paw, rest, dt) {
@@ -126,11 +121,13 @@
     const dt = Math.min(0.033, clockDelta);
     lastTime = now;
     state.time += clockDelta;
-    const standby = activity === 'standby' && !drag;
-    if (!drag && now >= nextKey && queue.length) {
-      tapKey(queue.shift(), now, true);
-      nextKey = now + 85;
-    } else if (!drag && activity === 'coding' && !queue.length && now >= nextWorkTap &&
+    const landing = !drag && state.scruffDrag > 0;
+    const standby = activity === 'standby' && !drag && !landing;
+    if (pendingKey && now - pendingKey.time > keyFreshness) pendingKey = null;
+    if (!drag && !landing && pendingKey) {
+      tapKey(pendingKey.cap, now, true);
+      pendingKey = null;
+    } else if (!drag && !landing && hopStart === null && activity === 'coding' && now >= nextWorkTap &&
                (!lastKey || now - lastKey.time >= typingLookDuration)) {
       tapKey(workKeys[workKeyIndex], now, false);
       workKeyIndex = (workKeyIndex + 1) % workKeys.length;
@@ -166,9 +163,9 @@
     state.dragSwingYTarget *= damping;
     renderer.stepPhysicsExtras(state, skin, drag ? 'drag' : sleeping ? 'sleep' : yawn ? 'yawn' : 'idle', dt, false);
     draw();
-    const quietPose = activity === 'resting' || (sleeping && elapsed > 2.5);
+    const quietPose = activity === 'resting' || activity === 'celebrating' || (sleeping && elapsed > 2.5);
     const recentKey = lastKey && now - lastKey.time < 1000;
-    if (quietPose && !drag && !queue.length && !recentKey && hopStart === null && elapsed > 0.8) {
+    if (quietPose && !drag && state.scruffDrag === 0 && !pendingKey && !recentKey && hopStart === null && elapsed > 0.8) {
       idleTimer = setTimeout(requestDraw, 100);
     } else {
       requestDraw();
@@ -197,8 +194,8 @@
     drag = null;
     activity = 'resting';
     hopStart = null;
-    queue = [];
-    nextKey = leftTapUntil = rightTapUntil = 0;
+    pendingKey = null;
+    leftTapUntil = rightTapUntil = 0;
     nextWorkTap = workKeyIndex = 0;
     lastTime = 0;
     motionStart = performance.now();
@@ -218,7 +215,7 @@
           state.dragSwingYTarget = Math.max(-0.78, Math.min(0.78, (drag.y - dragPosition.y) * 4));
         }
       } else {
-        queue = [];
+        pendingKey = null;
         state.dragSwingTarget = 0;
         state.dragSwingYTarget = 0;
         state.scruffDrag = 1;
@@ -226,18 +223,17 @@
     }
     drag = dragPosition;
     const now = performance.now();
+    const label = animatePet && !drag ? keyLabels.findLast(label => keys.has(label)) : undefined;
+    if (hopStart !== null && (newActivity !== 'celebrating' || label !== undefined) &&
+        lastTime < hopStart + hopTakeoff * 1000) {
+      // Cancel before the cat has visibly taken off. An airborne cat still lands.
+      hopStart = null;
+    }
     if (newActivity !== activity) {
       if (activity === 'standby') state.sleepiness = 0;
-      if (newActivity === 'celebrating' && animatePet && !drag) {
-        if (hopStart === null || (now - hopStart) / 1000 >= hopEnd) {
-          hopStart = now;
-          hopEnd = 2 * hopDuration;
-        }
-      } else if (hopStart !== null) {
-        const elapsed = (now - hopStart) / 1000;
-        // Finish the airborne part and absorb the landing. Skip any unstarted jump.
-        const start = elapsed >= hopDuration ? hopDuration : 0;
-        hopEnd = elapsed < start + hopTakeoff ? elapsed : Math.min(hopEnd, start + hopDuration);
+      if (newActivity === 'celebrating' && animatePet && !drag && state.scruffDrag === 0 &&
+          label === undefined && hopStart === null) {
+        hopStart = now;
       }
       activity = newActivity;
       motionStart = now;
@@ -245,14 +241,11 @@
       workKeyIndex = 0;
     }
     if (drag) lastKey = null;
-    if (animatePet && !drag) {
-      const typed = keyLabels.map(label => keys.get(label)).filter(Boolean);
-      if (typed.length) {
-        const cap = typed[typed.length - 1];
-        // Gaze follows the newest key immediately, independent of the paw animation queue.
-        lastKey = { point: renderer.keycapPoint(cap), time: now };
-        queue = queue.concat(typed).slice(-64);
-      }
+    if (label !== undefined) {
+      const cap = keys.get(label);
+      // Treat input as a live pose. Replace any key we have not drawn yet.
+      lastKey = { point: renderer.keycapPoint(cap), time: now };
+      pendingKey = { cap, time: now };
     }
     if (animatePet) {
       if (!running) {
@@ -268,7 +261,7 @@
       }
     } else {
       cancelDraw();
-      queue = [];
+      pendingKey = null;
       hopStart = null;
       state = renderer.createDefaultState();
       lastKey = null;
