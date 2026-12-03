@@ -59,6 +59,8 @@ struct DeskPetSettingsPage: View {
                 .disabled(imports.busy)
             } header: {
                 Text("添加宠物")
+            } footer: {
+                Text(DeskPetWorkshopPage.thirdParty)
             }
 
             if shown, let selected {
@@ -159,8 +161,16 @@ struct DeskPetWorkshopPage: View {
     @State private var imports = DeskPetImports()
     @State private var choosingFile = false
 
+    /// The workshop is someone else's site with community uploads: said where the ways in are.
+    static let thirdParty: LocalizedStringKey = "工坊是第三方网站，作品由社区作者发布。Fish Pocket 不审核也不对其内容负责，安装前请自行判断是否安全、合规。"
+
     var body: some View {
         List {
+            Section {
+                Label { Text(Self.thirdParty) } icon: { Image(systemName: "exclamationmark.shield") }
+                    .font(.footnote)
+                    .foregroundStyle(Palette.secondary)
+            }
             Section {
                 Link(destination: KuroWorkshop.plaza(.cat)) {
                     step(1) { Text("打开皮肤广场，挑一只喜欢的猫") } trailing: { leaves }

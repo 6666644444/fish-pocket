@@ -2211,6 +2211,74 @@
         }
       }
     },
+    "作者主页" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Author’s Page"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Página del autor"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作者のページ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "작가 페이지"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作者首頁"
+          }
+        }
+      }
+    },
+    "工坊是第三方网站，作品由社区作者发布。Fish Pocket 不审核也不对其内容负责，安装前请自行判断是否安全、合规。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Workshop is a third-party site where community creators post their work. Fish Pocket doesn’t review it and isn’t responsible for its content. Before installing, judge for yourself whether it’s safe and appropriate."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El taller es un sitio de terceros donde autores de la comunidad publican sus creaciones. Fish Pocket no las revisa ni se hace responsable de su contenido. Antes de instalar, valora tú mismo si son seguras y apropiadas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ワークショップはサードパーティのサイトで、作品はコミュニティの作者が公開しています。Fish Pocket は内容を審査しておらず、責任も負いません。インストールする前に、安全で問題のない内容かご自身で判断してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "워크숍은 타사 사이트이며, 작품은 커뮤니티 작가가 올린 거예요. Fish Pocket은 내용을 검토하지 않으며 책임지지 않아요. 설치하기 전에 안전하고 문제가 없는지 직접 판단하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工坊是第三方網站，作品由社群作者發布。Fish Pocket 不審查也不對其內容負責，安裝前請自行判斷是否安全、合規。"
+          }
+        }
+      }
+    },
     "" : {
       "shouldTranslate" : false
     },

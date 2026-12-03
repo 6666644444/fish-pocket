@@ -51,59 +51,69 @@ struct DeskPetGallery: View {
         }
     }
 
+    /// Every tile is the same shape — picture, name, one line for the workshop author (blank when
+    /// there is none) — so the rows line up however many pets there are. The menu sits on the card.
     private func tile(_ option: DeskPetStyle) -> some View {
         let selected = option.id == style
-        return VStack(alignment: .leading, spacing: 6) {
-            Button {
-                style = option.id
-                enabled = true
-            } label: {
-                VStack(alignment: .leading, spacing: 8) {
-                    ZStack(alignment: .topTrailing) {
-                        option.thumbnail
-                            .frame(height: 66)
-                            .frame(maxWidth: .infinity)
+        let pet: StoredDeskPet? = if case .custom(let pet) = option { pet } else { nil }
+        return Button {
+            style = option.id
+            enabled = true
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                ZStack(alignment: .topTrailing) {
+                    option.thumbnail
+                        .frame(height: 66)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityHidden(true)
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Palette.ink)
                             .accessibilityHidden(true)
-                        if selected {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(Palette.ink)
-                                .accessibilityHidden(true)
-                        }
                     }
-                    option.title.font(.subheadline.weight(selected ? .semibold : .regular))
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .foregroundStyle(Palette.ink)
-                .background(selected ? Palette.bubble : Palette.field, in: RoundedRectangle(cornerRadius: 14))
-                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Palette.ink : Palette.stroke, lineWidth: selected ? 1.5 : 1) }
+                .padding(.bottom, 4)
+                option.title.font(.subheadline.weight(selected ? .semibold : .regular)).lineLimit(1)
+                Text(verbatim: pet?.workshop?.author ?? " ")
+                    .font(.caption)
+                    .foregroundStyle(Palette.secondary)
+                    .lineLimit(1)
+                    .accessibilityHidden(pet?.workshop == nil)
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityActions {
-                if case .custom(let pet) = option {
-                    Button("重命名") { beginRename(pet) }
-                    Button("删除") { deleteTarget = pet }
-                }
+            // Room for the menu in the bottom corner.
+            .padding(.trailing, pet == nil ? 0 : 26)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(Palette.ink)
+            .background(selected ? Palette.bubble : Palette.field, in: RoundedRectangle(cornerRadius: 14))
+            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Palette.ink : Palette.stroke, lineWidth: selected ? 1.5 : 1) }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityActions {
+            if let pet {
+                Button("重命名") { beginRename(pet) }
+                Button("删除") { deleteTarget = pet }
             }
-            HStack(spacing: 4) {
-                if case .custom(let pet) = option, let credit = pet.workshop {
-                    WorkshopAuthor(credit: credit)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if let pet {
+                Menu { actions(pet) } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .foregroundStyle(Palette.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-                Spacer(minLength: 0)
-                if case .custom(let pet) = option {
-                    Menu { actions(pet) } label: {
-                        Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44)
-                    }
-                    .accessibilityLabel(Text("管理宠物"))
-                }
+                .accessibilityLabel(Text("管理宠物"))
             }
         }
     }
 
     @ViewBuilder private func actions(_ pet: StoredDeskPet) -> some View {
         Button { previewTarget = pet } label: { Label("预览宠物", systemImage: "eye") }
+        if let url = pet.workshop?.authorURL {
+            Link(destination: url) { Label("作者主页", systemImage: "person.crop.circle") }
+        }
         Button { beginRename(pet) } label: { Label("重命名", systemImage: "pencil") }
         if pet.workshop == nil {
             Button {
