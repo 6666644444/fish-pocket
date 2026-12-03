@@ -257,6 +257,12 @@ struct LearningHomePage: View {
             NavigationLink { QuizBankPage() } label: {
                 Label("题库与错题本", systemImage: "list.bullet.clipboard")
             }
+            NavigationLink { MasteryPathsPage() } label: {
+                Label("掌握度路径", systemImage: "point.3.connected.trianglepath.dotted")
+            }
+            NavigationLink { LearningVisualsPage() } label: {
+                Label("交互可视化", systemImage: "sparkles.rectangle.stack")
+            }
             NavigationLink { ResearchListPage() } label: {
                 Label("深度研究", systemImage: "doc.text.magnifyingglass")
             }
@@ -492,6 +498,7 @@ struct NotebookPage: View {
     @Environment(AppModel.self) private var app
     let notebook: LearningNotebook
     @State private var notes: [LearningNote] = []
+    @State private var flashcardCount = 0
     @State private var loaded = false
     @State private var loadError: String?
     @State private var query = ""
@@ -524,6 +531,15 @@ struct NotebookPage: View {
                     Text("搜索结果")
                 }
             } else {
+                Section {
+                    NavigationLink { NotebookFlashcardsPage(notebook: notebook) } label: {
+                        LabeledContent {
+                            Text("\(flashcardCount) 张").foregroundStyle(.secondary)
+                        } label: {
+                            Label("闪卡与 Anki 导出", systemImage: "rectangle.on.rectangle.angled")
+                        }
+                    }
+                }
                 Section {
                     if !loaded {
                         ProgressView().frame(maxWidth: .infinity)
@@ -581,6 +597,7 @@ struct NotebookPage: View {
             loadError = error.localizedDescription
         }
         loaded = true
+        if let cards = try? await client.flashcards(in: notebook.id) { flashcardCount = cards.count }
     }
 
     private func search(_ text: String) async {
@@ -685,10 +702,12 @@ struct LearningNoteEditor: View {
     }
 }
 
-/// The learner's long-term memory: what the learning features remember about the user.
+/// The learner's long-term memory: L3 synthesis, L2 evidence-backed facts, and L1 recent traces.
 struct LearningMemoryPage: View {
     @Environment(AppModel.self) private var app
     @State private var memories: [LearningMemory] = []
+    @State private var synthesis: LearningMemorySynthesis?
+    @State private var traces: [LearningMemoryTrace] = []
     @State private var loaded = false
     @State private var loadError: String?
     @State private var adding = false
@@ -701,32 +720,12 @@ struct LearningMemoryPage: View {
 
     var body: some View {
         List {
-            Section {
-                if !loaded {
-                    ProgressView().frame(maxWidth: .infinity)
-                } else if let loadError {
-                    Text(loadError).font(.footnote).foregroundStyle(.red)
-                } else if memories.isEmpty {
-                    Text("还没有学习记忆。点右上角的 + 添加，比如你的学习目标或偏好。").font(.footnote).foregroundStyle(.secondary)
-                } else {
-                    ForEach(memories) { memory in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(memory.content)
-                            Text(memory.source == "user" ? String(localized: "你添加的") : String(localized: "学习时记下的"))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        .swipeActions {
-                            Button("删除", role: .destructive) { Task { await delete(memory) } }
-                            Button("编辑") { editContent = memory.content; editing = memory }
-                        }
-                        .contextMenu {
-                            Button("编辑", systemImage: "pencil") { editContent = memory.content; editing = memory }
-                            Button("删除", systemImage: "trash", role: .destructive) { Task { await delete(memory) } }
-                        }
-                    }
-                }
-            } footer: {
-                Text("只保存在这台设备上。这里的内容和 Bot 的记忆互不影响。")
+            if let synthesis {
+                synthesisSection(synthesis)
+            }
+            memoriesSection
+            if !traces.isEmpty {
+                tracesSection
             }
             if !memories.isEmpty {
                 Section {
@@ -762,6 +761,102 @@ struct LearningMemoryPage: View {
         .refreshable { await load() }
     }
 
+    private func synthesisSection(_ synthesis: LearningMemorySynthesis) -> some View {
+        Section {
+            Text(synthesis.summary).font(.callout)
+            if !synthesis.strengths.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("优势项").font(.caption.weight(.semibold)).foregroundStyle(.green)
+                    ForEach(synthesis.strengths, id: \.self) { item in
+                        Text("· \(item)").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if !synthesis.gaps.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("薄弱点").font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                    ForEach(synthesis.gaps, id: \.self) { item in
+                        Text("· \(item)").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if !synthesis.plan.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("下一步建议").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+                    ForEach(synthesis.plan, id: \.self) { item in
+                        Text("· \(item)").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        } header: {
+            Text("L3 学习画像综合分析")
+        }
+    }
+
+    private var memoriesSection: some View {
+        Section {
+            if !loaded {
+                ProgressView().frame(maxWidth: .infinity)
+            } else if let loadError {
+                Text(loadError).font(.footnote).foregroundStyle(.red)
+            } else if memories.isEmpty {
+                Text("还没有学习记忆。点右上角的 + 添加，比如你的学习目标或偏好。").font(.footnote).foregroundStyle(.secondary)
+            } else {
+                ForEach(memories) { memory in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(memory.content)
+                        HStack(spacing: 6) {
+                            if let tier = memory.tier, !tier.isEmpty {
+                                Text(tier)
+                                    .font(.caption2.monospaced())
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                            if let category = memory.category, !category.isEmpty, category != "general" {
+                                Text(category).font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Text(memory.source == "user" ? String(localized: "你添加的") : String(localized: "学习时记下的"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .swipeActions {
+                        Button("删除", role: .destructive) { Task { await delete(memory) } }
+                        Button("编辑") { editContent = memory.content; editing = memory }
+                    }
+                    .contextMenu {
+                        Button("编辑", systemImage: "pencil") { editContent = memory.content; editing = memory }
+                        Button("删除", systemImage: "trash", role: .destructive) { Task { await delete(memory) } }
+                    }
+                }
+            }
+        } header: {
+            Text("L2 长期学习事实")
+        } footer: {
+            Text("只保存在这台设备上。这里的内容和 Bot 的记忆互不影响。")
+        }
+    }
+
+    private var tracesSection: some View {
+        Section {
+            ForEach(traces.prefix(15)) { trace in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(trace.label).font(.subheadline).lineLimit(2)
+                        Text("\(trace.surface) · \(trace.kind)").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(trace.daysAgo == 0 ? "今天" : "\(trace.daysAgo) 天前")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+        } header: {
+            Text("L1 近期学习轨迹（14 天）")
+        }
+    }
+
     private func load() async {
         do {
             memories = try await client.memories()
@@ -770,6 +865,8 @@ struct LearningMemoryPage: View {
             loadError = error.localizedDescription
         }
         loaded = true
+        synthesis = (try? await client.memorySynthesis()) ?? nil
+        if let recent = try? await client.memoryTraces(days: 14, limit: 20) { traces = recent }
     }
 
     private func add() async {

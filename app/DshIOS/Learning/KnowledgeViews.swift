@@ -9,48 +9,39 @@ import UniformTypeIdentifiers
 struct KnowledgeBasePage: View {
     @Environment(AppModel.self) private var app
     @State private var documents: [KnowledgeDocument] = []
+    @State private var collections: [KnowledgeCollection] = []
+    @State private var selectedCollectionId: Int? = nil
     @State private var status: KnowledgeStatus?
     @State private var loaded = false
     @State private var loadError: String?
     @State private var picking = false
     @State private var importing = false
     @State private var deleting: KnowledgeDocument?
+    @State private var creatingCollection = false
+    @State private var newCollectionName = ""
 
     private var client: LearningClient { LearningClient(engine: app.client) }
-    private static let types: [UTType] = [.plainText, .pdf] + [UTType(filenameExtension: "md"), UTType(filenameExtension: "markdown")].compactMap { $0 }
+    private static let types: [UTType] = [.plainText, .pdf] + [
+        UTType(filenameExtension: "md"),
+        UTType(filenameExtension: "markdown"),
+        UTType(filenameExtension: "docx"),
+    ].compactMap { $0 }
+
+    private var visibleDocuments: [KnowledgeDocument] {
+        guard let selectedCollectionId else { return documents }
+        return documents.filter { $0.collectionId == selectedCollectionId }
+    }
 
     var body: some View {
         List {
             Section {
-                NavigationLink { KnowledgeSearchPage() } label: { Label("搜索知识库", systemImage: "magnifyingglass") }
+                NavigationLink { KnowledgeSearchPage(collectionId: selectedCollectionId) } label: { Label("搜索知识库", systemImage: "magnifyingglass") }
                 NavigationLink { KnowledgeSettingsPage() } label: { Label("向量与检索设置", systemImage: "slider.horizontal.3") }
             } footer: {
                 if let status { Text(summary(status)) }
             }
-            Section {
-                if !loaded {
-                    ProgressView().frame(maxWidth: .infinity)
-                } else if let loadError {
-                    Text(loadError).font(.footnote).foregroundStyle(.red)
-                } else if documents.isEmpty {
-                    Text("还没有资料。点右上角的 + 导入 txt、Markdown 或 PDF。").font(.footnote).foregroundStyle(.secondary)
-                } else {
-                    ForEach(documents) { document in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Label(document.title, systemImage: icon(document.kind))
-                            Text("\(document.chunkCount) 段 · \(document.chars) 字").font(.caption).foregroundStyle(.secondary)
-                            if document.embeddingStatus == "unavailable" {
-                                Text("这台设备没有这种语言的句向量，只能按关键词检索").font(.caption2).foregroundStyle(.secondary)
-                            }
-                        }
-                        .swipeActions { Button("删除", role: .destructive) { deleting = document } }
-                    }
-                }
-            } header: {
-                Text("资料")
-            } footer: {
-                Text("扫描件 PDF（没有文字层）暂不支持。资料只保存在这台设备的学习库里。")
-            }
+            collectionsSection
+            documentsSection
         }
         .groupedList()
         .navigationTitle("知识库")
@@ -58,9 +49,18 @@ struct KnowledgeBasePage: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 if importing { ProgressView() } else {
-                    Button { picking = true } label: { Image(systemName: "plus") }.accessibilityLabel("导入资料")
+                    Menu {
+                        Button { picking = true } label: { Label("导入资料（txt / md / docx / PDF）", systemImage: "doc.badge.plus") }
+                        Button { newCollectionName = ""; creatingCollection = true } label: { Label("新建资料分组", systemImage: "folder.badge.plus") }
+                    } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("导入资料或新建分组")
                 }
             }
+        }
+        .alert("新建资料分组", isPresented: $creatingCollection) {
+            TextField("分组名称，如：线性代数 / 考研政治", text: $newCollectionName)
+            Button("取消", role: .cancel) {}
+            Button("创建") { Task { await createCollection() } }
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: Self.types, allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { Task { await importFiles(urls) } }
@@ -79,8 +79,84 @@ struct KnowledgeBasePage: View {
         .refreshable { await load() }
     }
 
+    @ViewBuilder
+    private var collectionsSection: some View {
+        if !collections.isEmpty {
+            Section("资料分组") {
+                Button {
+                    selectedCollectionId = nil
+                } label: {
+                    HStack {
+                        Label("全部资料", systemImage: "tray.full").foregroundStyle(.primary)
+                        Spacer()
+                        Text("\(documents.count)").font(.caption).foregroundStyle(.secondary)
+                        if selectedCollectionId == nil { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                    }
+                }
+                ForEach(collections) { col in
+                    Button {
+                        selectedCollectionId = col.id
+                    } label: {
+                        HStack {
+                            Label(col.name, systemImage: "folder").foregroundStyle(.primary)
+                            Spacer()
+                            Text("\(col.documentCount)").font(.caption).foregroundStyle(.secondary)
+                            if selectedCollectionId == col.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                        }
+                    }
+                    .swipeActions {
+                        Button("删除", role: .destructive) { Task { await deleteCollection(col) } }
+                    }
+                }
+            }
+        }
+    }
+
+    private var documentsSection: some View {
+        Section {
+            if !loaded {
+                ProgressView().frame(maxWidth: .infinity)
+            } else if let loadError {
+                Text(loadError).font(.footnote).foregroundStyle(.red)
+            } else if visibleDocuments.isEmpty {
+                Text("还没有资料。点右上角的 + 导入 txt、Markdown、DOCX 或 PDF（扫描件自动离线 OCR）。").font(.footnote).foregroundStyle(.secondary)
+            } else {
+                ForEach(visibleDocuments) { document in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Label(document.title, systemImage: icon(document.kind))
+                            if document.kind == "ocr" {
+                                Text("离线 OCR")
+                                    .font(.caption2)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        Text("\(document.chunkCount) 段 · \(document.chars) 字").font(.caption).foregroundStyle(.secondary)
+                        if document.embeddingStatus == "unavailable" {
+                            Text("这台设备没有这种语言的句向量，只能按关键词检索").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                    .swipeActions { Button("删除", role: .destructive) { deleting = document } }
+                }
+            }
+        } header: {
+            Text(selectedCollectionId.flatMap { id in collections.first { $0.id == id }?.name } ?? "资料")
+        } footer: {
+            Text("支持 txt、Markdown、Word（.docx）与 PDF；无文字层的扫描件 PDF 会自动使用本机 Apple Vision 离线识别文字。资料只保存在这台设备的学习库里。")
+        }
+    }
+
     private func icon(_ kind: String) -> String {
-        switch kind { case "pdf": "doc.richtext"; case "md": "number"; default: "doc.plaintext" }
+        switch kind {
+        case "pdf": "doc.richtext"
+        case "ocr": "text.viewfinder"
+        case "docx": "doc.text"
+        case "md": "number"
+        default: "doc.plaintext"
+        }
     }
 
     private func summary(_ status: KnowledgeStatus) -> String {
@@ -98,17 +174,44 @@ struct KnowledgeBasePage: View {
             loadError = error.localizedDescription
         }
         loaded = true
+        if let cols = try? await client.knowledgeCollections() { collections = cols }
         status = try? await client.knowledgeStatus()
+    }
+
+    private func createCollection() async {
+        let name = newCollectionName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        do {
+            let created = try await client.createKnowledgeCollection(name: name)
+            collections.insert(created, at: 0)
+            selectedCollectionId = created.id
+            Haptics.select()
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
+        }
+    }
+
+    private func deleteCollection(_ col: KnowledgeCollection) async {
+        do {
+            try await client.deleteKnowledgeCollection(col.id)
+            collections.removeAll { $0.id == col.id }
+            if selectedCollectionId == col.id { selectedCollectionId = nil }
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
+        }
     }
 
     private func importFiles(_ urls: [URL]) async {
         importing = true
         defer { importing = false }
         var added = 0
+        let targetCol = selectedCollectionId
         for url in urls {
             do {
-                let file = try KnowledgeFiles.read(url)
-                _ = try await client.importDocument(title: file.title, kind: file.kind, text: file.text, sourceName: url.lastPathComponent)
+                let file = try await Task.detached(priority: .userInitiated) {
+                    try KnowledgeFiles.read(url)
+                }.value
+                _ = try await client.importDocument(title: file.title, kind: file.kind, text: file.text, sourceName: url.lastPathComponent, collectionId: targetCol)
                 added += 1
             } catch {
                 app.showToast("\(url.lastPathComponent)：\(error.localizedDescription)", tone: .warning)
@@ -130,6 +233,7 @@ struct KnowledgeBasePage: View {
         do {
             try await client.deleteDocument(document.id)
             documents.removeAll { $0.id == document.id }
+            if let cols = try? await client.knowledgeCollections() { collections = cols }
             status = try? await client.knowledgeStatus()
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
@@ -139,6 +243,7 @@ struct KnowledgeBasePage: View {
 
 struct KnowledgeSearchPage: View {
     @Environment(AppModel.self) private var app
+    var collectionId: Int? = nil
     @State private var query = ""
     @State private var result: KnowledgeSearchResult?
     @State private var searching = false
@@ -195,7 +300,7 @@ struct KnowledgeSearchPage: View {
             vectors.append((provider.engineModel, vector))
         }
         do {
-            result = try await client.searchKnowledge(trimmed, queryVectors: vectors)
+            result = try await client.searchKnowledge(trimmed, queryVectors: vectors, collectionId: collectionId)
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
         }

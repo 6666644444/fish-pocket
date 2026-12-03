@@ -16,6 +16,7 @@ struct DshIOSApp: App {
         // The phrases that name a Bot or a Mini App, from the lists the app last wrote.
         DshShortcuts.updateAppShortcutParameters()
         WatchLink.shared.activate()
+        CompanionNotificationDelegate.shared.install()
         // 我的应用: the compiler is ready before the first app opens.
         MiniAppCompiler.shared.warmUp()
         // Remove notifications scheduled by an older version of Firefly.
@@ -45,6 +46,7 @@ struct DshIOSApp: App {
             LiveActivityController.shared.scenePhaseChanged(to: phase)
             WatchLink.shared.scenePhaseChanged(to: phase)
             PhoneRecorder.shared.scenePhaseChanged(to: phase)
+            CompanionLifecycleSync.shared.scenePhaseChanged(to: phase)
         }
     }
 }

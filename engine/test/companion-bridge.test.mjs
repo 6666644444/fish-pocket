@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { Context } from '@deepseek-ai/cordis';
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
+import Tools from '@deepseek-ai/dsh-tools';
+import * as Native from '@deepseek-ai/dsh-tool-executor-native';
+import { createCompanionBridge } from '../plugins/learning/companion-bridge.mjs';
+import { installChatPluginPolicies, setTonePreference } from '../plugins/learning/chat-plugin-policy.mjs';
+import { indexTeam } from '../plugins/learning/dsbot.mjs';
+import { LearningStore } from '../plugins/learning/store.mjs';
+import { moodPaused } from '../runtime/chat-plugin-support.mjs';
+
+test('companion bridge isolates heartbeat engine rooms, protects fish voice, arbitrates dual wakes, and notifies in background', async (t) => {
+  const fishHome = await fs.mkdtemp(path.join(os.tmpdir(), 'firefly-fish-home-'));
+  const hbHome = await fs.mkdtemp(path.join(os.tmpdir(), 'firefly-hb-home-'));
+  const prevFish = process.env.DSH_FISH_HOME;
+  const prevHb = process.env.HEARTBEAT_DATA_DIR;
+  process.env.DSH_FISH_HOME = fishHome;
+  process.env.HEARTBEAT_DATA_DIR = hbHome;
+  t.after(async () => {
+    if (prevFish === undefined) delete process.env.DSH_FISH_HOME; else process.env.DSH_FISH_HOME = prevFish;
+    if (prevHb === undefined) delete process.env.HEARTBEAT_DATA_DIR; else process.env.HEARTBEAT_DATA_DIR = prevHb;
+    await fs.rm(fishHome, { recursive: true, force: true });
+    await fs.rm(hbHome, { recursive: true, force: true });
+  });
+
+  await fs.writeFile(path.join(fishHome, 'home.json'), JSON.stringify({ sessionId: 'session-fish-home' }));
+  await fs.writeFile(path.join(hbHome, 'ledger.md'), '# 账本\n- 记得买牛奶\n');
+
+  const store = new LearningStore(':memory:');
+  const indexed = indexTeam({
+    bots: { main: { id: 'main', name: '大肥鱼', sessionId: 'session-bot-main' } },
+    rooms: {},
+  });
+  const team = {
+    ownerOf: (sessionId) => indexed.sessions.get(sessionId),
+    bot: (id) => indexed.bots.get(id),
+    room: (id) => indexed.rooms.get(id),
+  };
+
+  const notifications = [];
+  const ctx = new Context();
+  ctx.provide('iosNative');
+  ctx.set('iosNative', {
+    invoke: async (cap, op, args) => {
+      notifications.push({ cap, op, args });
+      return { id: 'n1' };
+    },
+  });
+  const fibers = [ctx.plugin(SystemPrompt), ctx.plugin(Tools), ctx.plugin(Native)];
+  await new Promise(setImmediate);
+  const bridge = createCompanionBridge(ctx, { team });
+  const policy = ctx.plugin({
+    name: 'test-policy',
+    inject: ['tools'],
+    apply: (scope) => installChatPluginPolicies(scope, () => store, team, bridge),
+  });
+  t.after(async () => {
+    bridge.dispose();
+    await policy.dispose();
+    for (const f of fibers.reverse()) await f.dispose();
+    store.close();
+  });
+  await new Promise(setImmediate);
+
+  // Mark heartbeat engine room via agent-preset/selected event.
+  ctx.emit('session/event', { id: 'session-hb-engine' }, { type: 'agent-preset/selected', data: { presetId: 'heartbeat' } });
+  assert.equal(bridge.isHeartbeatEngineSession('session-hb-engine'), true);
+  assert.equal(bridge.isFishSession('session-fish-home'), true);
+  assert.equal(moodPaused('session-hb-engine'), true);
+  assert.equal(moodPaused('session-fish-home'), true);
+  assert.equal(moodPaused('session-bot-main'), false);
+
+  // Policy blocks mood/tone on heartbeat engine room & fish room, keeps memewiki prefetch on fish room.
+  setTonePreference(store, { kind: 'bot', id: 'main', enabled: true });
+  ctx.systemPrompt.section({ name: 'fish-tone:voice', order: 920, text: 'stock voice' });
+  ctx.systemPrompt.context({ name: 'feiyu-mood', order: 900, text: () => 'mood note' });
+  ctx.systemPrompt.context({ name: 'memewiki:prefetch', order: 950, text: () => 'meme entry' });
+
+  const inspect = async (id) => {
+    const agent = { session: { id, header: {} } };
+    const toolSet = await ctx.tools.resolve({ agent, signal: new AbortController().signal });
+    try {
+      return await ctx.systemPrompt.assemble({ agent, scope: agent, toolSet });
+    } finally { toolSet.dispose(); }
+  };
+
+  const hbPrompt = await inspect('session-hb-engine');
+  assert.deepEqual(hbPrompt.contexts, []);
+  assert.equal(hbPrompt.sections.find((s) => s.name === 'fish-tone:voice'), undefined);
+
+  const fishPrompt = await inspect('session-fish-home');
+  assert.deepEqual(fishPrompt.contexts.map((c) => c.name), ['memewiki:prefetch']);
+  assert.equal(fishPrompt.sections.find((s) => s.name === 'fish-tone:voice'), undefined);
+
+  // Dual-wake arbitration & background notification.
+  bridge.setLifecycle({ state: 'background' });
+  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'user/message', data: { source: { kind: 'heartbeat' } } });
+  assert.equal(ctx.bail('dsh-fish/busy', 'session-bot-main'), true);
+  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'assistant/message', data: { content: [{ type: 'text', text: '本轮沉默' }] } });
+  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } });
+  assert.equal(notifications.length, 0);
+
+  // Real spoken heartbeat reply in background schedules native notification with sessionId + botId.
+  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'user/message', data: { source: { kind: 'heartbeat' } } });
+  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'assistant/message', data: { content: [{ type: 'text', text: '刚看到你追的那部番更新了！' }] } });
+  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } });
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].args.title, '大肥鱼');
+  assert.equal(notifications[0].args.sessionId, 'session-bot-main');
+  assert.equal(notifications[0].args.botId, 'main');
+  assert.match(notifications[0].args.body, /更新了/);
+
+  // Foreground suppresses notification.
+  bridge.setLifecycle({ state: 'foreground' });
+  ctx.emit('session/event', { id: 'session-fish-home' }, { type: 'user/message', data: { source: { kind: 'fish-wake' } } });
+  ctx.emit('session/event', { id: 'session-fish-home' }, { type: 'assistant/message', data: { content: [{ type: 'text', text: '醒来看看你。' }] } });
+  ctx.emit('session/event', { id: 'session-fish-home' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } });
+  assert.equal(notifications.length, 1);
+
+  // Heartbeat book reader works safely.
+  const book = bridge.readHeartbeatBook({ name: 'ledger' });
+  assert.equal(book.exists, true);
+  assert.match(book.content, /买牛奶/);
+  assert.equal(bridge.readHeartbeatBook({ name: '../secret' }).exists, false);
+});

@@ -4,27 +4,25 @@
 // to grade each answer with it, so questions are kept, graded in Node, and answers the
 // learner gets wrong land in the mistake book the app shows.
 import { defineTool } from '@deepseek-ai/dsh-tools';
-import { DAY_MS, KINDS, MASTERY, QUIZ_LIMITS, REVIEW_DAYS, letter } from './quiz.mjs';
+import { DAY_MS, KINDS, MASTERY, QUIZ_LIMITS, REVIEW_DAYS, SM2_RATINGS, letter } from './quiz.mjs';
 import { plain } from './wire.mjs';
 
 export const TOOL = 'learning_quiz';
 
-const DESCRIPTION = 'The learner\'s question bank. In a quiz: `save` each question before you ask it (you get its id), '
-  + 'and when the learner answers, `grade` that id with their answer exactly as they gave it. Grading is done here: a '
-  + 'multiple-choice answer is checked against the saved option; a short answer is compared with the saved reference, '
-  + 'and you may pass your own `judged` verdict when you can tell from the meaning. Use the result to tell the learner '
-  + `whether they were right, then explain. Wrong answers go into their mistake book and come up for review after `
-  + `${REVIEW_DAYS.join(', ')} days; they leave it after ${MASTERY} correct answers in a row, each on or after its review day `
-  + '(a correct answer before then does not count). `list` shows saved questions (with `mistakes: true`, the mistake book; '
-  + 'with `due: true`, the questions up for review today) for a review round. '
-  + 'Never show the saved answer before the learner has answered.';
+const DESCRIPTION = 'DeepTutor question bank & SM-2 spaced repetition engine. '
+  + 'Supports 5 question kinds: choice (single), multi (multiple select), boolean (true/false), blank (fill-in-the-blank, `|` separates acceptable answers), and short (free response). '
+  + 'Before generating a quiz set, call `explore` to inspect prior questions (avoid duplicates), weak mistakes, and KB topics. '
+  + '`save` each question before asking it; `grade` the learner\'s answer; `rate` records SM-2 recall difficulty (again/hard/good/easy); '
+  + '`list` shows saved questions (`mistakes: true` or `due: true`). Wrong answers enter the mistake book '
+  + `(default review ${REVIEW_DAYS.join(', ')} days, ${MASTERY} right in a row to graduate, or adaptive SM-2 intervals up to 365 days). `
+  + 'Never reveal the saved answer before the learner answers.';
 
 export function quizTool(open) {
   return defineTool({
     name: TOOL,
     description: DESCRIPTION,
     parameters: {
-      action: { type: 'string', enum: ['save', 'grade', 'list'], description: 'save questions, grade an answer, or list questions', required: true },
+      action: { type: 'string', enum: ['save', 'grade', 'list', 'explore', 'rate'], description: 'save, grade, list, explore prior bank/mistakes, or rate SM-2 recall', required: true },
       questions: {
         type: 'array',
         description: `save: 1 to ${QUIZ_LIMITS.batch} questions`,
@@ -32,19 +30,23 @@ export function quizTool(open) {
           type: 'object',
           additionalProperties: false,
           properties: {
-            kind: { type: 'string', enum: KINDS, description: 'choice (multiple choice) or short (short answer)', required: true },
-            prompt: { type: 'string', description: 'the question as the learner sees it, without the options', required: true },
-            options: { type: 'array', items: { type: 'string' }, description: 'choice: 2 to 6 options, without letters' },
-            answer: { type: 'string', description: 'choice: the correct option letter (A, B, …); short: the reference answer', required: true },
-            explanation: { type: 'string', description: 'why the answer is right, shown after grading' },
-            topic: { type: 'string', description: 'a short topic name, the same for questions on the same subject' },
+            kind: { type: 'string', enum: KINDS, description: 'choice | multi | boolean | blank | short', required: true },
+            prompt: { type: 'string', description: 'the question as the learner sees it, without option letters', required: true },
+            options: { type: 'array', items: { type: 'string' }, description: 'choice/multi: 2 to 6 options, without letters' },
+            answer: { type: 'string', description: 'choice: A–F; multi: e.g. A,C; boolean: true/false; blank: reference (| for synonyms); short: reference answer', required: true },
+            explanation: { type: 'string', description: 'step-by-step explanation shown after grading' },
+            topic: { type: 'string', description: 'short topic name' },
+            difficulty: { type: 'string', enum: ['easy', 'medium', 'hard'], description: 'optional difficulty calibration' },
+            knowledgePoint: { type: 'string', description: 'optional specific concept/knowledge point tested' },
+            sourceRef: { type: 'string', description: 'optional source citation or mimic reference' },
           },
         },
       },
-      questionId: { type: 'number', description: 'grade: the id `save` returned' },
+      questionId: { type: 'number', description: 'grade/rate: the id `save` returned' },
       answer: { type: 'string', description: 'grade: the learner\'s answer, as given' },
-      judged: { type: 'string', enum: ['correct', 'partial', 'incorrect'], description: 'grade, short answers only: your verdict from the meaning' },
-      topic: { type: 'string', description: 'list: only this topic' },
+      judged: { type: 'string', enum: ['correct', 'partial', 'incorrect'], description: 'grade, short/blank answers: semantic verdict' },
+      rating: { type: 'string', enum: SM2_RATINGS, description: 'rate: SM-2 recall rating (again | hard | good | easy)' },
+      topic: { type: 'string', description: 'list/explore: optional topic filter' },
       mistakes: { type: 'boolean', description: 'list: only questions in the mistake book' },
       due: { type: 'boolean', description: 'list: only mistake-book questions up for review today' },
     },
@@ -58,6 +60,18 @@ export function quizTool(open) {
 
   async function run(args, exec) {
     const store = open();
+    if (args.action === 'explore') {
+      return {
+        topics: store.quizTopics(),
+        dueMistakes: store.listQuestions({ due: true, topic: args.topic, limit: 10 }).map((q) => ({ id: q.id, topic: q.topic, prompt: q.prompt })),
+        recentPrompts: store.listQuestions({ topic: args.topic, limit: 15 }).map((q) => ({ id: q.id, kind: q.kind, topic: q.topic, prompt: q.prompt.slice(0, 120) })),
+        kbDocuments: store.listDocuments().slice(0, 15).map((d) => ({ id: d.id, title: d.title })),
+      };
+    }
+    if (args.action === 'rate') {
+      if (!Number.isInteger(args.questionId)) throw new Error(`${TOOL}: rate needs questionId`);
+      return store.rateQuestion({ id: args.questionId, rating: args.rating });
+    }
     if (args.action === 'save') {
       const sessionId = exec?.agent?.session?.id;
       const saved = store.saveQuestions({ questions: args.questions ?? [], sessionId: typeof sessionId === 'string' ? sessionId : undefined });
@@ -79,6 +93,17 @@ function render(action, value) {
     const n = Math.max(0, Math.round((dueAt - Date.now()) / DAY_MS));
     return n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
   };
+  if (action === 'explore') {
+    const parts = [];
+    if (value.topics.length) parts.push('Topics: ' + value.topics.map((t) => `${t.topic || '(none)'}(${t.questions}q/${t.mistakes}m)`).join(', '));
+    if (value.dueMistakes.length) parts.push('Due mistakes:\n' + value.dueMistakes.map((q) => `- #${q.id} [${q.topic}] ${q.prompt}`).join('\n'));
+    if (value.recentPrompts.length) parts.push('Recent prompts (avoid repeating):\n' + value.recentPrompts.map((q) => `- #${q.id} (${q.kind}) ${q.prompt}`).join('\n'));
+    if (value.kbDocuments.length) parts.push('KB docs: ' + value.kbDocuments.map((d) => `#${d.id}《${d.title}》`).join(', '));
+    return parts.join('\n\n') || 'Question bank is empty.';
+  }
+  if (action === 'rate') {
+    return `#${value.questionId} rated ${value.rating}: next review ${days(value.dueAt)} (interval ${value.intervalDays}d, ease ${value.ease}).`;
+  }
   if (action === 'save') return `Saved: ${value.saved.map((q) => `#${q.id} (${q.kind})`).join(', ')}. Ask the learner now; do not reveal the answer.`;
   if (action === 'grade') {
     const book = value.mistakeBook === 'added' ? `It is now in the mistake book, up for review ${days(value.dueAt)}.`
@@ -90,6 +115,6 @@ function render(action, value) {
       + `Correct answer: ${value.correctAnswer}.${value.explanation ? ` Explanation: ${value.explanation}` : ''} ${book}`.trim();
   }
   if (!value.questions.length) return 'No questions saved yet.';
-  return value.questions.map((q) => `#${q.id} [${q.topic || '—'}] ${q.prompt}`
+  return value.questions.map((q) => `#${q.id} [${q.topic || '—'}] (${q.kind}) ${q.prompt}`
     + (q.options.length ? `\n${q.options.map((o, i) => `  ${letter(i)}. ${o}`).join('\n')}` : '')).join('\n');
 }

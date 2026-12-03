@@ -5,6 +5,8 @@ enum ChatPlugin: String, CaseIterable, Identifiable {
     case mood = "dsh-feiyu-mood"
     case memeWiki = "dsh-memewiki"
     case fishTone = "dsh-fish-tone"
+    case heartbeat = "@kanadego/dsh-heartbeat"
+    case fish = "@ssamurias/dsh-fish"
 
     var id: String { rawValue }
 
@@ -13,6 +15,8 @@ enum ChatPlugin: String, CaseIterable, Identifiable {
         case .mood: "鱼的心情"
         case .memeWiki: "梗百科"
         case .fishTone: "人味语气"
+        case .heartbeat: "心跳陪伴"
+        case .fish: "大肥鱼（自主生长）"
         }
     }
 
@@ -21,6 +25,8 @@ enum ChatPlugin: String, CaseIterable, Identifiable {
         case .mood: "face.smiling"
         case .memeWiki: "book"
         case .fishTone: "text.bubble"
+        case .heartbeat: "heart.text.square"
+        case .fish: "fish"
         }
     }
 
@@ -29,6 +35,8 @@ enum ChatPlugin: String, CaseIterable, Identifiable {
         case .mood: "dsh-feiyu-mood@0.9.6"
         case .memeWiki: "github:thawline/dsh-memewiki#588ec315a3c231e38e59ee00a79316d8eea2b3cb"
         case .fishTone: "github:MX3a48c5/dsh-fish-tone#b22b071644379ae8abb2640c412eef9ea2de49ee&path:/packages/dsh-fish-tone"
+        case .heartbeat: "@kanadego/dsh-heartbeat@2.3.0"
+        case .fish: "@ssamurias/dsh-fish@1.1.7"
         }
     }
 
@@ -90,6 +98,8 @@ private extension ChatPlugin {
         case .mood: ChatMoodSettings()
         case .memeWiki: ChatMemeWikiSettings()
         case .fishTone: ChatFishToneSettings()
+        case .heartbeat: ChatHeartbeatSettings()
+        case .fish: ChatFishSettings()
         }
     }
 }

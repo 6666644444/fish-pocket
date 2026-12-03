@@ -7,7 +7,14 @@ import { fileURLToPath } from 'node:url';
 import { loadProfile, resolveBundleDir } from '@deepseek-ai/dsh-app-boot';
 import { seedChatPlugins } from '../runtime/chat-plugin-install.mjs';
 
-const names = ['dsh-feiyu-mood', 'dsh-memewiki', 'dsh-fish-tone', 'dsh-fish-tone-flavor'];
+const names = [
+  'dsh-feiyu-mood',
+  'dsh-memewiki',
+  'dsh-fish-tone',
+  'dsh-fish-tone-flavor',
+  '@ssamurias/dsh-fish',
+  '@kanadego/dsh-heartbeat',
+];
 const installAnchor = fileURLToPath(new URL('../node_modules/@deepseek-ai/dsh/package.json', import.meta.url));
 
 test('offline startup activates the four packages, repairs missing links and respects disabled or removed packages', async (t) => {
@@ -21,7 +28,7 @@ test('offline startup activates the four packages, repairs missing links and res
       name, version: '1.0.0', main: 'index.js', dsh: { bundle: { patch: './cordis.patch.yml' } },
     }));
     await fs.writeFile(path.join(dir, 'index.js'), '');
-    await fs.writeFile(path.join(dir, 'cordis.patch.yml'), `- insert:\n    - id: ${name}\n      name: ${name}\n`);
+    await fs.writeFile(path.join(dir, 'cordis.patch.yml'), `- insert:\n    - id: ${name.replace(/^@[^/]+\//, '')}\n      name: ${JSON.stringify(name)}\n`);
   }
   const seed = () => seedChatPlugins({ home, source, installAnchor });
   assert.equal((await seed()).defaultTone, true);
@@ -29,6 +36,8 @@ test('offline startup activates the four packages, repairs missing links and res
   const file = path.join(profile.dir, 'package.json');
   const read = async () => JSON.parse(await fs.readFile(file, 'utf8'));
   const manifest = await read();
+  const hbUi = JSON.parse(await fs.readFile(path.join(home, 'heartbeat-data', 'settings', 'ui.json'), 'utf8'));
+  assert.equal(hbUi.concludeSilentTurn, true);
   for (const name of names) {
     assert.ok(manifest.dsh.profile.bundles.includes(name));
     assert.ok(manifest.dependencies[name].startsWith('link:'));

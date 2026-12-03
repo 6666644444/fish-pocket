@@ -7,7 +7,7 @@ import SwiftUI
 
 struct QuizQuestion: Codable, Identifiable, Hashable, Sendable {
     let id: Int
-    /// "choice" or "short".
+    /// "choice", "multi", "boolean", "blank" or "short".
     let kind: String
     let prompt: String
     let options: [String]
@@ -16,6 +16,8 @@ struct QuizQuestion: Codable, Identifiable, Hashable, Sendable {
     let explanation: String?
     let topic: String
     let source: String
+    var difficulty: String? = nil
+    var knowledgePoint: String? = nil
     let attempts: Int
     /// "correct", "partial", "incorrect" or nil.
     let lastVerdict: String?
@@ -24,6 +26,10 @@ struct QuizQuestion: Codable, Identifiable, Hashable, Sendable {
     let mistakeStreak: Int?
     /// When a question in the mistake book is next up for review (ms since 1970); nil out of it.
     var reviewAt: Double?
+    var ease: Double? = nil
+    var intervalDays: Double? = nil
+    var lapses: Int? = nil
+    var lastRating: String? = nil
     let createdAt: Double
     /// The conversation it was asked in; a Bot's or a group's names it in the list (batch 2).
     var sessionId: String?
@@ -76,6 +82,34 @@ extension LearningClient {
 }
 
 enum QuizText {
+    static func kind(_ kind: String) -> String {
+        switch kind {
+        case "choice": String(localized: "单选")
+        case "multi": String(localized: "多选")
+        case "boolean": String(localized: "判断")
+        case "blank": String(localized: "填空")
+        default: String(localized: "简答")
+        }
+    }
+
+    static func kindTitle(_ kind: String?) -> String {
+        switch kind {
+        case "choice": String(localized: "单选题")
+        case "multi": String(localized: "多选题")
+        case "boolean": String(localized: "判断题")
+        case "blank": String(localized: "填空题")
+        default: String(localized: "简答题")
+        }
+    }
+
+    static func difficulty(_ difficulty: String?) -> String? {
+        switch difficulty {
+        case "easy": String(localized: "简单")
+        case "hard": String(localized: "较难")
+        default: nil
+        }
+    }
+
     static func verdict(_ verdict: String?) -> String {
         switch verdict {
         case "correct": String(localized: "答对")
@@ -168,8 +202,10 @@ struct QuizBankPage: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(question.prompt).foregroundStyle(.primary).lineLimit(3)
                                 HStack(spacing: 8) {
-                                    Text(question.kind == "choice" ? "单选" : "简答")
+                                    Text(QuizText.kind(question.kind))
+                                    if let diff = QuizText.difficulty(question.difficulty) { Text(diff) }
                                     if !question.topic.isEmpty { Text(question.topic) }
+                                    if let kp = question.knowledgePoint, !kp.isEmpty, kp != question.topic { Text(kp) }
                                     if let from = askedIn(question) { Text(verbatim: from) }
                                     Text(QuizText.verdict(question.lastVerdict))
                                     if let streak = question.mistakeStreak { Text("连对 \(streak)") }
@@ -235,8 +271,12 @@ struct QuizPracticePage: View {
     var onNext: (() -> Void)?
     @State private var question: QuizQuestion?
     @State private var choice: Int?
+    @State private var multiChoice: Set<Int> = []
+    @State private var boolChoice: Bool?
     @State private var text = ""
     @State private var result: QuizResult?
+    @State private var sm2Result: SM2RatingResult?
+    @State private var ratingBusy = false
     @State private var submitted = ""
     @State private var working = false
 
@@ -247,36 +287,15 @@ struct QuizPracticePage: View {
             if let question {
                 Section {
                     Text(question.prompt)
-                }
-                Section {
-                    if question.kind == "choice" {
-                        ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
-                            Button { choice = index } label: {
-                                HStack {
-                                    Text("\(QuizQuestion.letter(index)). \(option)").foregroundStyle(.primary)
-                                    Spacer()
-                                    if choice == index { Image(systemName: "checkmark") }
-                                }
-                            }
-                            .disabled(result != nil)
-                        }
-                    } else {
-                        TextField("你的答案", text: $text, axis: .vertical).lineLimit(2...6).disabled(result != nil)
+                    if let kp = question.knowledgePoint, !kp.isEmpty {
+                        Text("知识点：\(kp)").font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                answerInputSection(question)
                 if let result {
-                    Section {
-                        Text(QuizText.verdict(result.verdict)).font(.headline)
-                        LabeledContent("参考答案") { Text(result.correctAnswer) }
-                        if !result.explanation.isEmpty { Text(result.explanation).font(.callout) }
-                        let book = QuizText.book(result)
-                        if !book.isEmpty { Text(book).font(.footnote).foregroundStyle(.secondary) }
-                    } footer: {
-                        if question.kind == "short" && result.gradedBy == "rule" {
-                            Text("简答题按关键词粗略判分。判得不对的话，可以在下面改判。")
-                        }
-                    }
-                    if question.kind == "short" {
+                    gradeResultSection(question: question, result: result)
+                    sm2RatingSection(question: question)
+                    if question.kind == "short" || question.kind == "blank" {
                         Section {
                             if result.verdict != "correct" { Button("其实我答对了") { Task { await overrule("correct") } } }
                             if result.verdict != "incorrect" { Button("其实我答错了") { Task { await overrule("incorrect") } } }
@@ -297,7 +316,9 @@ struct QuizPracticePage: View {
                 } else if let onNext {
                     Button("下一题") { onNext() }
                 } else {
-                    Button("再做一次") { result = nil; choice = nil; text = "" }
+                    Button("再做一次") {
+                        result = nil; sm2Result = nil; choice = nil; multiChoice = []; boolChoice = nil; text = ""
+                    }
                 }
             }
         }
@@ -306,18 +327,137 @@ struct QuizPracticePage: View {
         }
     }
 
+    @ViewBuilder
+    private func answerInputSection(_ question: QuizQuestion) -> some View {
+        Section {
+            switch question.kind {
+            case "choice":
+                ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
+                    Button { choice = index } label: {
+                        HStack {
+                            Text("\(QuizQuestion.letter(index)). \(option)").foregroundStyle(.primary)
+                            Spacer()
+                            if choice == index { Image(systemName: "checkmark") }
+                        }
+                    }
+                    .disabled(result != nil)
+                }
+            case "multi":
+                ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
+                    let selected = multiChoice.contains(index)
+                    Button {
+                        if selected { multiChoice.remove(index) } else { multiChoice.insert(index) }
+                    } label: {
+                        HStack {
+                            Image(systemName: selected ? "checkmark.square.fill" : "square")
+                                .foregroundStyle(selected ? Color.accentColor : .secondary)
+                            Text("\(QuizQuestion.letter(index)). \(option)").foregroundStyle(.primary)
+                            Spacer()
+                        }
+                    }
+                    .disabled(result != nil)
+                }
+            case "boolean":
+                ForEach([(true, "正确"), (false, "错误")], id: \.0) { value, label in
+                    Button { boolChoice = value } label: {
+                        HStack {
+                            Text(label).foregroundStyle(.primary)
+                            Spacer()
+                            if boolChoice == value { Image(systemName: "checkmark") }
+                        }
+                    }
+                    .disabled(result != nil)
+                }
+            case "blank":
+                TextField("填写答案", text: $text)
+                    .disabled(result != nil)
+            default:
+                TextField("你的答案", text: $text, axis: .vertical).lineLimit(2...6).disabled(result != nil)
+            }
+        } footer: {
+            if question.kind == "multi" && result == nil {
+                Text("多选题：可选择多个选项。")
+            }
+        }
+    }
+
+    private func gradeResultSection(question: QuizQuestion, result: QuizResult) -> some View {
+        Section {
+            Text(QuizText.verdict(result.verdict)).font(.headline)
+            LabeledContent("参考答案") {
+                Text(question.kind == "boolean" ? (result.correctAnswer == "true" ? "正确" : "错误") : result.correctAnswer)
+            }
+            if !result.explanation.isEmpty { Text(result.explanation).font(.callout) }
+            let book = QuizText.book(result)
+            if !book.isEmpty { Text(book).font(.footnote).foregroundStyle(.secondary) }
+        } footer: {
+            if (question.kind == "short" || question.kind == "blank") && result.gradedBy == "rule" {
+                Text("按关键词规则判分；若意思正确但措辞不同，可在下面改判。")
+            }
+        }
+    }
+
+    private func sm2RatingSection(question: QuizQuestion) -> some View {
+        let options: [(id: String, title: String, color: Color)] = [
+            ("again", "重来", .red),
+            ("hard", "困难", .orange),
+            ("good", "良好", .blue),
+            ("easy", "简单", .green),
+        ]
+        return Section {
+            HStack(spacing: 8) {
+                ForEach(options, id: \.id) { opt in
+                    let active = sm2Result?.rating == opt.id
+                    Button {
+                        Task { await rateSM2(question.id, rating: opt.id) }
+                    } label: {
+                        Text(opt.title)
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(active ? opt.color.opacity(0.22) : Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                            .foregroundStyle(active ? opt.color : .primary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(ratingBusy)
+                }
+            }
+            if let sm2 = sm2Result {
+                let daysText = sm2.intervalDays < 1 ? "约 \(Int((sm2.intervalDays * 24).rounded())) 小时后" : "\(Int(sm2.intervalDays.rounded())) 天后"
+                Text("SM-2 已排期：\(daysText)复习 · 记忆系数 \(String(format: "%.2f", sm2.ease)) · 连对 \(sm2.streak)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("SM-2 间隔记忆反馈")
+        } footer: {
+            Text("按回忆难度点选后，系统会用 SM-2 算法精确安排下一次复习间隔。")
+        }
+    }
+
     private var title: String {
-        let kind = question?.kind == "choice" ? String(localized: "单选题") : String(localized: "简答题")
+        let kind = QuizText.kindTitle(question?.kind)
         return position.map { "\(kind) \($0)" } ?? kind
     }
 
     private var canSubmit: Bool {
-        question?.kind == "choice" ? choice != nil : !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        switch question?.kind {
+        case "choice": choice != nil
+        case "multi": !multiChoice.isEmpty
+        case "boolean": boolChoice != nil
+        default: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
     }
 
     private func submit() async {
         guard let question else { return }
-        let answer = question.kind == "choice" ? QuizQuestion.letter(choice ?? 0) : text
+        let answer: String
+        switch question.kind {
+        case "choice": answer = QuizQuestion.letter(choice ?? 0)
+        case "multi": answer = multiChoice.sorted().map(QuizQuestion.letter).joined(separator: ",")
+        case "boolean": answer = (boolChoice == true) ? "true" : "false"
+        default: answer = text
+        }
         working = true
         defer { working = false }
         do {
@@ -325,6 +465,17 @@ struct QuizPracticePage: View {
             submitted = answer
             if let result { onResult?(result) }
             if result?.verdict == "correct" { Haptics.select() } else { Haptics.firm() }
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
+        }
+    }
+
+    private func rateSM2(_ id: Int, rating: String) async {
+        ratingBusy = true
+        defer { ratingBusy = false }
+        do {
+            sm2Result = try await client.rateQuestion(id, rating: rating)
+            Haptics.select()
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
         }

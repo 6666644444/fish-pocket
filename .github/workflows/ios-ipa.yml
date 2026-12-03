@@ -130,11 +130,8 @@ jobs:
       - name: Pack IPA
         working-directory: app
         env:
-          # Repository variables (Settings > Secrets and variables > Actions > Variables). Empty: that
-          # IPA is not made. IPA_BUNDLE_ID / IPA_APP_GROUP match the maintainer's provisioning profile;
-          # IPA_FREE_BUNDLE_ID / IPA_FREE_APP_GROUP are IDs of his own for signing with a free Apple ID.
-          IPA_BUNDLE_ID: ${{ vars.IPA_BUNDLE_ID }}
-          IPA_APP_GROUP: ${{ vars.IPA_APP_GROUP }}
+          # Repository variables (Settings > Secrets and variables > Actions > Variables).
+          # IPA_FREE_BUNDLE_ID / IPA_FREE_APP_GROUP are IDs for signing with a free Apple ID.
           IPA_FREE_BUNDLE_ID: ${{ vars.IPA_FREE_BUNDLE_ID }}
           IPA_FREE_APP_GROUP: ${{ vars.IPA_FREE_APP_GROUP }}
         run: |
@@ -171,53 +168,37 @@ jobs:
             $pb -c "Add :BGTaskSchedulerPermittedIdentifiers: string $new_id.task.*" "$dir/Info.plist" 2>/dev/null || true
           }
 
-          # 1. Everything as built (upstream's IDs).
-          pack "$app" "$base.ipa"
-          notes="$notes\n$base.ipa: as built ($built_id), extensions and watch app included"
-
-          # 2. One provisioning profile, one explicit App ID: no extensions or watch app.
-          if [ -n "${IPA_BUNDLE_ID:-}" ]; then
-            one="$(copy single-profile)"
-            rm -rf "$one/PlugIns" "$one/Watch"
-            notes="$notes\n$base-single-profile.ipa: no extensions or watch app"
-            retarget "$one" "$IPA_BUNDLE_ID" "${IPA_APP_GROUP:-}"
-            pack "$one" "$base-single-profile.ipa"
-
-            # 3. Everything, for one provisioning profile per bundle.
-            all="$(copy full-profile)"
-            notes="$notes\n$base-full-profile.ipa: extensions and watch app, one profile per bundle"
-            retarget "$all" "$IPA_BUNDLE_ID" "${IPA_APP_GROUP:-}"
-            pack "$all" "$base-full-profile.ipa"
+          # Only build the free Apple ID IPA (Sideloadly and the like): IDs of our own, which a free
+          # account can register; no watch app, as a free account installs at most 3 apps and each
+          # extension counts. Signed ad hoc with the App Group entitlement, so the signer sees what
+          # to request; it re-signs everything with the account's certificate.
+          if [ -z "${IPA_FREE_BUNDLE_ID:-}" ]; then
+            echo "IPA_FREE_BUNDLE_ID repository variable is required to build the free-apple-id IPA" >&2
+            exit 1
           fi
 
-          # 4. A free Apple ID (Sideloadly and the like): IDs of our own, which a free account can
-          #    register; no watch app, as a free account installs at most 3 apps and each extension
-          #    counts. Signed ad hoc with the App Group entitlement, so the signer sees what to
-          #    request; it re-signs everything with the account's certificate.
-          if [ -n "${IPA_FREE_BUNDLE_ID:-}" ]; then
-            free="$(copy free-apple-id)"
-            rm -rf "$free/Watch"
-            notes="$notes\n$base-free-apple-id.ipa: share and widget extensions, no watch app"
-            retarget "$free" "$IPA_FREE_BUNDLE_ID" "${IPA_FREE_APP_GROUP:-}"
-            if [ -n "${IPA_FREE_APP_GROUP:-}" ]; then
-              ents="$RUNNER_TEMP/app-group.entitlements"
-              printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>com.apple.security.application-groups</key><array><string>%s</string></array></dict></plist>\n' "$IPA_FREE_APP_GROUP" > "$ents"
-              if codesign --force --deep --sign - "$free" >/dev/null 2>&1; then
-                for ext in "$free"/PlugIns/*.appex; do
-                  if [ -d "$ext" ]; then codesign --force --sign - --entitlements "$ents" "$ext"; fi
-                done
-                codesign --force --sign - --entitlements "$ents" "$free"
-                if codesign -d --entitlements - "$free" 2>/dev/null | grep -q "$IPA_FREE_APP_GROUP"; then
-                  notes="$notes\n    (ad hoc signed with $IPA_FREE_APP_GROUP)"
-                fi
-              else
-                echo "::warning::ad hoc signing failed; the free-apple-id IPA is unsigned"
+          free="$(copy free-apple-id)"
+          rm -rf "$free/Watch"
+          notes="$notes\n$base-free-apple-id.ipa: share and widget extensions, no watch app"
+          retarget "$free" "$IPA_FREE_BUNDLE_ID" "${IPA_FREE_APP_GROUP:-}"
+          if [ -n "${IPA_FREE_APP_GROUP:-}" ]; then
+            ents="$RUNNER_TEMP/app-group.entitlements"
+            printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>com.apple.security.application-groups</key><array><string>%s</string></array></dict></plist>\n' "$IPA_FREE_APP_GROUP" > "$ents"
+            if codesign --force --deep --sign - "$free" >/dev/null 2>&1; then
+              for ext in "$free"/PlugIns/*.appex; do
+                if [ -d "$ext" ]; then codesign --force --sign - --entitlements "$ents" "$ext"; fi
+              done
+              codesign --force --sign - --entitlements "$ents" "$free"
+              if codesign -d --entitlements - "$free" 2>/dev/null | grep -q "$IPA_FREE_APP_GROUP"; then
+                notes="$notes\n    (ad hoc signed with $IPA_FREE_APP_GROUP)"
               fi
+            else
+              echo "::warning::ad hoc signing failed; the free-apple-id IPA is unsigned"
             fi
-            pack "$free" "$base-free-apple-id.ipa"
           fi
+          pack "$free" "$base-free-apple-id.ipa"
 
-          ls -lh Firefly-*.ipa
+          ls -lh Firefly-*-free-apple-id.ipa
           printf "%b\n" "$notes"
           {
             echo "## Unsigned IPA"
@@ -233,7 +214,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Firefly-unsigned-ipa
-          path: app/Firefly-*.ipa
+          path: app/Firefly-*-free-apple-id.ipa
           retention-days: 10
           compression-level: 0
           if-no-files-found: error

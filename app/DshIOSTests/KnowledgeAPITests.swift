@@ -34,7 +34,8 @@ final class KnowledgeAPITests: XCTestCase {
         XCTAssertEqual(KnowledgeFiles.kind(of: "notes.markdown"), "md")
         XCTAssertEqual(KnowledgeFiles.kind(of: "b.md"), "md")
         XCTAssertEqual(KnowledgeFiles.kind(of: "c.pdf"), "pdf")
-        XCTAssertNil(KnowledgeFiles.kind(of: "d.docx"))
+        XCTAssertEqual(KnowledgeFiles.kind(of: "d.docx"), "docx")
+        XCTAssertNil(KnowledgeFiles.kind(of: "e.exe"))
     }
 
     func testDecodesUTF8WithBOMUTF16AndGB18030() throws {
@@ -73,16 +74,75 @@ final class KnowledgeAPITests: XCTestCase {
     }
 
     func testRefusesOtherTypesAndOverlongFiles() throws {
-        let docx = FileManager.default.temporaryDirectory.appendingPathComponent("x.docx")
-        try Data("x".utf8).write(to: docx)
-        XCTAssertThrowsError(try KnowledgeFiles.read(docx)) { error in
-            XCTAssertEqual(error as? KnowledgeImportError, .unsupportedType("docx"))
+        let exe = FileManager.default.temporaryDirectory.appendingPathComponent("x.exe")
+        try Data("x".utf8).write(to: exe)
+        XCTAssertThrowsError(try KnowledgeFiles.read(exe)) { error in
+            XCTAssertEqual(error as? KnowledgeImportError, .unsupportedType("exe"))
         }
         let long = FileManager.default.temporaryDirectory.appendingPathComponent("long.txt")
         try Data(String(repeating: "长", count: KnowledgeFiles.maxCharacters + 1).utf8).write(to: long)
         XCTAssertThrowsError(try KnowledgeFiles.read(long)) { error in
             XCTAssertEqual(error as? KnowledgeImportError, .tooLong(KnowledgeFiles.maxCharacters + 1))
         }
+    }
+
+    func testExtractsDocxStoredZipText() throws {
+        let xml = Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:body>
+            <w:p><w:r><w:t>线性代数第一章</w:t></w:r></w:p>
+            <w:p><w:r><w:t>特征值与特征向量</w:t></w:r></w:p>
+          </w:body>
+        </w:document>
+        """.utf8)
+        let zip = makeStoredZip(name: "word/document.xml", content: xml)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("sample-\(UUID().uuidString).docx")
+        try zip.write(to: url)
+        let read = try KnowledgeFiles.read(url)
+        XCTAssertEqual(read.kind, "docx")
+        XCTAssertTrue(read.text.contains("线性代数第一章"), read.text)
+        XCTAssertTrue(read.text.contains("特征值与特征向量"), read.text)
+    }
+
+    private func makeStoredZip(name: String, content: Data) -> Data {
+        func u16(_ v: UInt16) -> [UInt8] { [UInt8(v & 0xFF), UInt8(v >> 8)] }
+        func u32(_ v: UInt32) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)] }
+        let nameBytes = [UInt8](name.utf8)
+        let size = UInt32(content.count)
+        var out = Data()
+        // Local file header
+        out.append(contentsOf: [0x50, 0x4B, 0x03, 0x04])
+        out.append(contentsOf: u16(20)) // version
+        out.append(contentsOf: u16(0))  // flags
+        out.append(contentsOf: u16(0))  // store
+        out.append(contentsOf: u16(0) + u16(0)) // time/date
+        out.append(contentsOf: u32(0))  // crc (unchecked by reader)
+        out.append(contentsOf: u32(size))
+        out.append(contentsOf: u32(size))
+        out.append(contentsOf: u16(UInt16(nameBytes.count)))
+        out.append(contentsOf: u16(0))
+        out.append(contentsOf: nameBytes)
+        out.append(content)
+        let cdOffset = UInt32(out.count)
+        // Central directory header
+        out.append(contentsOf: [0x50, 0x4B, 0x01, 0x02])
+        out.append(contentsOf: u16(20) + u16(20))
+        out.append(contentsOf: u16(0) + u16(0))
+        out.append(contentsOf: u16(0) + u16(0))
+        out.append(contentsOf: u32(0))
+        out.append(contentsOf: u32(size) + u32(size))
+        out.append(contentsOf: u16(UInt16(nameBytes.count)) + u16(0) + u16(0))
+        out.append(contentsOf: u16(0) + u16(0) + u32(0) + u32(0))
+        out.append(contentsOf: nameBytes)
+        let cdSize = UInt32(out.count) - cdOffset
+        // End of central directory
+        out.append(contentsOf: [0x50, 0x4B, 0x05, 0x06])
+        out.append(contentsOf: u16(0) + u16(0))
+        out.append(contentsOf: u16(1) + u16(1))
+        out.append(contentsOf: u32(cdSize) + u32(cdOffset))
+        out.append(contentsOf: u16(0))
+        return out
     }
 
     func testProviderModelNameEndpointAndWireFormat() throws {

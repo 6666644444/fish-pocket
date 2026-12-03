@@ -167,7 +167,7 @@ test('import stores the chunks; get, list and delete (which removes chunks and v
 test('import refuses bad input; a PDF without text is unsupported (scans), CRLF is normalised', () => {
   const store = new LearningStore(':memory:');
   assert.throws(() => store.importDocument({ title: '', kind: 'txt', text: 'x' }), { kind: 'invalid' });
-  assert.throws(() => store.importDocument({ title: 'a', kind: 'docx', text: 'x' }), { kind: 'invalid' });
+  assert.throws(() => store.importDocument({ title: 'a', kind: 'exe', text: 'x' }), { kind: 'invalid' });
   assert.throws(() => store.importDocument({ title: 'a', kind: 'txt', text: '  ' }), { kind: 'invalid' });
   assert.throws(() => store.importDocument({ title: 'scan', kind: 'pdf', text: '\n\n' }), { kind: 'unsupported' });
   assert.throws(() => store.importDocument({ title: 'a', kind: 'txt', text: 'x'.repeat(5_000_001) }), { kind: 'invalid' });

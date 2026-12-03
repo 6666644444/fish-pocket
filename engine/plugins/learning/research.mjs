@@ -142,6 +142,8 @@ const PROMPTS = {
       + '{"action":"search","query":"…"}  web search\n'
       + (tools.includes('fetch') ? '{"action":"fetch","url":"https://…"}  read one page found by a search\n' : '')
       + (tools.includes('kb') ? '{"action":"kb","query":"…"}  search the learner\'s own documents\n' : '')
+      + (tools.includes('paper_search') ? '{"action":"paper_search","query":"…"}  search academic papers on arXiv (English keywords)\n' : '')
+      + (tools.includes('python') ? '{"action":"python","code":"…"}  run Python code to compute or verify numbers/formulas\n' : '')
       + '{"action":"append","title":"…","overview":"…"}  a NEW distinct sub-topic that deserves its own research (not a detail of this one)\n'
       + '{"action":"finish","summary":"…"}  concrete facts with [CIT-…] markers copied from the evidence below\n'
       + `Rules: you have ${max} turns (this is turn ${iteration}). Collect evidence with a tool before you finish. `
@@ -199,7 +201,7 @@ export async function runResearch(store, jobId, deps) {
   if (TERMINAL.includes(job.status)) return job;
   const depth = DEPTHS[job.depth] ?? DEPTHS.standard;
   const language = deps.language ?? job.language ?? 'the language of the topic';
-  const tools = ['search', 'fetch', 'kb'].filter((name) => typeof deps.tools?.[name] === 'function');
+  const tools = ['search', 'fetch', 'kb', 'paper_search', 'python'].filter((name) => typeof deps.tools?.[name] === 'function');
   if (!tools.length) {
     store.finishResearch({ id: jobId, status: 'failed', error: 'no research source is available: web search is off and the knowledge base is empty' });
     return store.getResearchJob({ id: jobId });
@@ -253,13 +255,38 @@ export async function runResearch(store, jobId, deps) {
   };
 
   const researchPending = async () => {
-    for (;;) {
-      const block = store.listResearchBlocks({ jobId }).find((b) => b.status !== 'done');
-      if (!block) return;
-      const all = store.listResearchBlocks({ jobId });
-      progress('researching', `researching ${all.filter((b) => b.status === 'done').length + 1}/${all.length}: ${block.title}`);
-      await researchBlock(block);
+    const workers = Math.max(1, Math.min(Number(deps.concurrency) || 1, 3));
+    if (workers === 1) {
+      for (;;) {
+        const block = store.listResearchBlocks({ jobId }).find((b) => b.status !== 'done');
+        if (!block) return;
+        const all = store.listResearchBlocks({ jobId });
+        progress('researching', `researching ${all.filter((b) => b.status === 'done').length + 1}/${all.length}: ${block.title}`);
+        await researchBlock(block);
+      }
     }
+    const active = new Set();
+    let firstError = null;
+    const worker = async () => {
+      while (!firstError) {
+        const nextBlock = store.listResearchBlocks({ jobId }).find((b) => b.status !== 'done' && !active.has(b.id));
+        if (!nextBlock) return;
+        active.add(nextBlock.id);
+        const all = store.listResearchBlocks({ jobId });
+        progress('researching', `researching ${all.filter((b) => b.status === 'done').length + 1}/${all.length}: ${nextBlock.title}`);
+        try {
+          await researchBlock(nextBlock);
+        } catch (err) {
+          firstError ??= err;
+          throw err;
+        } finally {
+          active.delete(nextBlock.id);
+        }
+      }
+    };
+    const results = await Promise.allSettled(Array.from({ length: workers }, () => worker()));
+    const rejected = results.find((r) => r.status === 'rejected');
+    if (rejected) throw rejected.reason;
   };
 
   const researchBlock = async (block) => {
@@ -272,7 +299,7 @@ export async function runResearch(store, jobId, deps) {
       const raw = await llm(`block:${block.ordinal}:turn:${i}`, PROMPTS.block({ topic: job.topic, block, siblings, knowledge, tools, iteration: i, max: depth.iterations }), 1_200);
       const move = parseJson(raw) ?? {};
       const action = move.action;
-      if (action === 'finish' || (i === depth.iterations && action !== 'search' && action !== 'kb' && action !== 'fetch')) {
+      if (action === 'finish' || (i === depth.iterations && !['search', 'kb', 'fetch', 'paper_search', 'python'].includes(action))) {
         if (action === 'finish' && !toolsUsed && i < depth.iterations) {
           knowledge += '\n(Note: you must use a tool before finishing.)';
           continue;
@@ -288,8 +315,12 @@ export async function runResearch(store, jobId, deps) {
         }
         continue;
       }
-      const name = action === 'fetch' && tools.includes('fetch') ? 'fetch' : action === 'kb' && tools.includes('kb') ? 'kb' : tools.includes('search') ? 'search' : 'kb';
-      const query = String(name === 'fetch' ? move.url ?? '' : move.query ?? '').trim();
+      const name = action === 'fetch' && tools.includes('fetch') ? 'fetch'
+        : action === 'kb' && tools.includes('kb') ? 'kb'
+          : action === 'paper_search' && tools.includes('paper_search') ? 'paper_search'
+            : action === 'python' && tools.includes('python') ? 'python'
+              : tools.includes('search') ? 'search' : tools[0];
+      const query = String(name === 'fetch' ? move.url ?? '' : name === 'python' ? move.code ?? move.query ?? '' : move.query ?? '').trim();
       if (!query) continue;
       const key = `block:${block.ordinal}:turn:${i}:${name}`;
       const value = await tool(key, () => deps.tools[name](query));
@@ -323,7 +354,7 @@ export async function runResearch(store, jobId, deps) {
     store.setResearchBlock({ id: block.id, status: 'done', summary: checkCitations(summary, known).text });
   };
 
-  // Search and kb results become one citation per result; a fetched page, one citation.
+  // Search, kb, paper_search, python, or fetched page results become tracked citations.
   const recordEvidence = (stepKey, block, name, query, value) => {
     if (!value || value.error) return [];
     if (name === 'fetch' && String(value.text ?? '').trim().length < MIN_PAGE_TEXT) return [];
@@ -331,7 +362,11 @@ export async function runResearch(store, jobId, deps) {
       ? [{ title: value.title || value.url || query, url: value.url || query, raw: String(value.text ?? '') }]
       : name === 'kb'
         ? (value.results ?? []).slice(0, 5).map((r) => ({ title: r.documentTitle, label: r.label, raw: r.excerpt ?? '', chunkId: r.chunkId }))
-        : (value.results ?? []).slice(0, 5).map((r) => ({ title: r.title || r.url, url: r.url, raw: `${r.title ?? ''}\n${r.snippet ?? ''}` }));
+        : name === 'paper_search'
+          ? (value.papers ?? []).slice(0, 5).map((p) => ({ title: `${p.title} (${p.published})`, url: p.url || p.pdfUrl, raw: `${p.title} — ${p.authors?.join(', ') ?? ''}\n${p.summary ?? ''}` }))
+          : name === 'python'
+            ? [{ title: 'Python verification', label: 'python3', raw: String(value.output ?? value.stdout ?? '').slice(0, 2_000) }]
+            : (value.results ?? []).slice(0, 5).map((r) => ({ title: r.title || r.url, url: r.url, raw: `${r.title ?? ''}\n${r.snippet ?? ''}` }));
     return store.addCitations({ jobId, blockId: block.id, tool: name, query, stepKey, items: items.filter((it) => it.raw.trim()) });
   };
 
@@ -344,7 +379,14 @@ export async function runResearch(store, jobId, deps) {
       const subtopics = Array.isArray(reply?.subtopics) ? reply.subtopics : [];
       const planned = subtopics.filter((s) => typeof s?.title === 'string' && s.title.trim()).slice(0, depth.subtopics);
       if (!planned.length) planned.push({ title: job.topic, overview: '' });
-      store.addResearchBlocks({ jobId, origin: 'plan', blocks: planned.map((s) => ({ title: s.title.trim(), overview: String(s.overview ?? '').trim() })) });
+      const normalizedPlan = planned.map((s) => ({ title: s.title.trim(), overview: String(s.overview ?? '').trim() }));
+      if (deps.confirmOutline && !job.outline) {
+        store.setResearchOutline({ id: jobId, outline: normalizedPlan, awaiting: true });
+        store.setResearchStatus({ id: jobId, status: 'paused', phase: 'outline-review', progress: 'waiting for outline confirmation' });
+        deps.onProgress?.('outline-review');
+        return store.getResearchJob({ id: jobId });
+      }
+      store.addResearchBlocks({ jobId, origin: 'plan', blocks: normalizedPlan });
     }
 
     let budgetHit = false;
@@ -382,6 +424,7 @@ export async function runResearch(store, jobId, deps) {
     progress('writing', 'writing the report');
     const report = await writeReport(budgetHit);
     store.finishResearch({ id: jobId, status: 'done', report });
+    try { store.recordTrace?.({ surface: 'research', kind: 'done', label: job.topic, payload: { jobId } }); } catch { /* ignore */ }
     deps.onProgress?.('done');
   } catch (error) {
     if (store.getResearchJob({ id: jobId, withReport: false }).cancelRequested) {

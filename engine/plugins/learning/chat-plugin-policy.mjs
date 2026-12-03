@@ -101,17 +101,25 @@ async function* pausedMoodStream() {
   } } };
 }
 
-export function installChatPluginPolicies(ctx, open, team) {
+export function installChatPluginPolicies(ctx, open, team, companion = null) {
   const option = (key) => {
     try { return chatOption(open(), key); } catch { return false; }
+  };
+  const isHeartbeatEngine = (agentOrId) => {
+    try { return Boolean(companion?.isHeartbeatEngineSession?.(agentOrId)); } catch { return false; }
+  };
+  const isFish = (sessionId) => {
+    try { return Boolean(companion?.isFishSession?.(sessionId)); } catch { return false; }
   };
   const learning = (sessionId) => {
     if (!sessionId) return false;
     try { return pausedForLearning(open(), team, learningOwner(team, sessionId)); } catch { return false; }
   };
+  const moodBlocked = (sessionId, agent) => learning(sessionId) || isHeartbeatEngine(agent ?? sessionId) || isFish(sessionId);
   const tone = (agent) => {
     const sessionId = agent?.session?.id;
     if (!sessionId || agent.session.header?.origin === 'subagent') return false;
+    if (isHeartbeatEngine(agent) || isFish(sessionId)) return false;
     try {
       const owner = learningOwner(team, sessionId);
       if (owner.kind !== 'bot' && owner.kind !== 'room') return false;
@@ -124,6 +132,7 @@ export function installChatPluginPolicies(ctx, open, team) {
   const memePrefetch = (agent) => {
     const session = agent?.session;
     return Boolean(session?.id && session.header?.origin !== 'subagent'
+      && !isHeartbeatEngine(agent)
       && option('memePrefetch') && !learning(session.id));
   };
 
@@ -169,14 +178,14 @@ export function installChatPluginPolicies(ctx, open, team) {
     if (toneSections.length) {
       sections.push(...toneSections, { name: 'firefly:chat-voice-priority', text: VOICE_PRIORITY_PROMPT, interpolate: false });
     }
-    if (meme && !inLearning) sections.push({ name: 'firefly:memewiki', text: MEME_PROMPT, interpolate: false });
-    const pauseMood = moodContext && (inLearning || agent?.session?.header?.origin === 'subagent');
+    if (meme && !inLearning && !isHeartbeatEngine(agent)) sections.push({ name: 'firefly:memewiki', text: MEME_PROMPT, interpolate: false });
+    const pauseMood = moodContext && (moodBlocked(agent?.session?.id, agent) || agent?.session?.header?.origin === 'subagent');
     const contexts = accepted.contexts.filter((entry) => (entry.name !== 'memewiki:prefetch' || memePrefetch(agent))
       && !(pauseMood && entry.name === 'feiyu-mood'));
     return { ...accepted, sections, contexts };
   });
 
-  ctx.effect(() => registerMoodLearningGate(learning), 'Firefly mood judgement gate');
+  ctx.effect(() => registerMoodLearningGate((sessionId) => moodBlocked(sessionId)), 'Firefly mood judgement gate');
 
   // The original providers can query the dictionary or debit a mood injection
   // before the assembly waterfall, and DSH 0.2.2 refreshes contexts a second
@@ -192,7 +201,7 @@ export function installChatPluginPolicies(ctx, open, team) {
         const source = entry.text;
         return original.call(this, { ...entry, text: function (context) {
           const allowed = entry.name === 'feiyu-mood'
-            ? (context.agent?.session?.header?.origin !== 'subagent' && !learning(context.agent?.session?.id))
+            ? (context.agent?.session?.header?.origin !== 'subagent' && !moodBlocked(context.agent?.session?.id, context.agent))
             : memePrefetch(context.agent);
           if (!allowed) return '';
           return typeof source === 'function' ? source.call(this, context) : source;
@@ -202,7 +211,7 @@ export function installChatPluginPolicies(ctx, open, team) {
         prompt.refreshContext = function (assembly, context = {}) {
           const refreshed = originalRefresh.call(this, assembly, context);
           const prevMood = assembly?.contexts?.find((entry) => entry.name === 'feiyu-mood' && entry.text?.trim());
-          if (!prevMood || learning(context?.agent?.session?.id)) return refreshed;
+          if (!prevMood || moodBlocked(context?.agent?.session?.id, context?.agent)) return refreshed;
           if (refreshed.contexts?.some((entry) => entry.name === 'feiyu-mood' && entry.text?.trim())) return refreshed;
           const contexts = refreshed.contexts.some((entry) => entry.name === 'feiyu-mood')
             ? refreshed.contexts.map((entry) => (entry.name === 'feiyu-mood' ? prevMood : entry))
@@ -220,7 +229,7 @@ export function installChatPluginPolicies(ctx, open, team) {
   ctx.on('llm/stream', (options, next) => {
     const source = options.messages?.length === 1 && options.messages[0]?.source;
     if (source?.kind !== 'plugin' || source.plugin !== 'dsh-feiyu-mood') return next();
-    if (learning(options.sessionId)) return pausedMoodStream();
+    if (moodBlocked(options.sessionId)) return pausedMoodStream();
     // Feiyu Mood sends its own mutable request; normal chat inputs are immutable.
     if (typeof options.system === 'string') Reflect.set(options, 'system', options.system + MOOD_EVIDENCE);
     return next();

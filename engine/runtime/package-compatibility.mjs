@@ -45,7 +45,7 @@ function patchMood(source) {
   source = replace(source, 'if (Math.abs(s.mood - s.lastNotedMood) >= 3) noteDecay(s, base)',
     'if (record && Math.abs(s.mood - s.lastNotedMood) >= 3) noteDecay(s, base)');
   source = replace(source, "'system', 'time-sampled'])", [
-    "'system', 'time-sampled', 'learning-context',",
+    "'system', 'time-sampled', 'learning-context', 'heartbeat', 'fish-wake',",
     "  'skill-catalog', 'model-selection', 'tool-registry', 'working-directory', 'repeat-tool-reminder', 'user-approval',",
     "  'ds-bot-time-context', 'ds-bot-memory-recall', 'ds-bot-memory-update', 'ds-bot-group-memory',",
     '])',
@@ -239,28 +239,86 @@ function patchAnthropicCompat(source) {
   ].join('\n'));
 }
 
+function patchFishTurns(source) {
+  return replace(source, "  'fish-wake',", [
+    "  'fish-wake',",
+    "  'heartbeat',",
+    "  'learning-context',",
+    "  'ds-bot-time-context',",
+    "  'ds-bot-memory-recall',",
+    "  'ds-bot-memory-update',",
+    "  'ds-bot-group-memory',",
+  ].join('\n'));
+}
+
+function patchHeartbeatObserve(source) {
+  const before = 'if (d?.source && (d.source.kind === "heartbeat" || d.source.kind === "plugin" || d.source.plugin === "heartbeat")) continue;';
+  const after = 'if (d?.source && (d.source.kind === "heartbeat" || d.source.kind === "plugin" || d.source.kind === "fish-wake" || d.source.kind === "learning-context" || String(d.source.kind || "").startsWith("ds-bot-") || d.source.plugin === "heartbeat")) continue;';
+  const parts = source.split(before);
+  if (parts.length !== 3) throw new Error(`expected two matches for heartbeat observe filter, got ${parts.length - 1}`);
+  return parts.join(after);
+}
+
+function patchHeartbeatTimeInject(source) {
+  source = replace(
+    source,
+    [
+      '      let text = renderTimeText({',
+      '        now,',
+      '        timeZone: opts.timeZone,',
+      '        lastMessageTime: lastMessageTime(payload.agent.session)',
+      '      });',
+    ].join('\n'),
+    [
+      '      const hasHostTime = Array.isArray(decision.messages) && decision.messages.some((m) => {',
+      '        const k = m?.source?.kind;',
+      '        return k === "ds-bot-time-context" || k === "time-context" || k === "time-sampled";',
+      '      });',
+      '      let text = hasHostTime ? "" : renderTimeText({',
+      '        now,',
+      '        timeZone: opts.timeZone,',
+      '        lastMessageTime: lastMessageTime(payload.agent.session)',
+      '      });',
+    ].join('\n'),
+  );
+  source = replace(
+    source,
+    '          if (statusLine) text += `\n${statusLine}`;',
+    '          if (statusLine) text = text ? `${text}\n${statusLine}` : statusLine;',
+  );
+  return replace(
+    source,
+    '      const message = createUserMessage({\n        content: [{ type: "text", text }],',
+    '      if (!text.trim()) return decision;\n      const message = createUserMessage({\n        content: [{ type: "text", text }],',
+  );
+}
+
 // Match the exact upstream files, leaving newer or independently modified
 // packages in control of their own behavior. The source files on disk stay intact.
 const patches = {
-  'dsh-feiyu-mood': ['45324807c2df31da3c8d68144c2123b594ddaf3b4b37bb222b0ac486f9b6d42e', patchMood],
-  'dsh-fish-tone': ['e5c991c8a7543fec1ffd6f30497ed72a337057f2b0271ec9eb250e59863e6b90', patchTone],
-  'dsh-fish-tone-flavor': ['abd856fbef15d84ac61debb392d3d994365667129768bc90c4b9fbfc8489fd30', patchFlavor],
-  'dsh-memewiki': ['4d5aa8e8326a0e1833c9492a0c66f1d44af2e9c16897a2f86a8f7d756a83466a', patchMemeWiki],
-  '@deepseek-ai/dsh-llm-pi-ai': ['e956da3d7300e1426e13e14f47e6f981dd1ca345633a406568ee5058ad93e9d8', patchAnthropicCompat],
+  'dsh-feiyu-mood/lib/index.js': ['45324807c2df31da3c8d68144c2123b594ddaf3b4b37bb222b0ac486f9b6d42e', patchMood],
+  'dsh-fish-tone/lib/index.js': ['e5c991c8a7543fec1ffd6f30497ed72a337057f2b0271ec9eb250e59863e6b90', patchTone],
+  'dsh-fish-tone-flavor/lib/index.js': ['abd856fbef15d84ac61debb392d3d994365667129768bc90c4b9fbfc8489fd30', patchFlavor],
+  'dsh-memewiki/lib/index.js': ['4d5aa8e8326a0e1833c9492a0c66f1d44af2e9c16897a2f86a8f7d756a83466a', patchMemeWiki],
+  '@deepseek-ai/dsh-llm-pi-ai/lib/index.js': ['e956da3d7300e1426e13e14f47e6f981dd1ca345633a406568ee5058ad93e9d8', patchAnthropicCompat],
+  '@ssamurias/dsh-fish/lib/turns.js': ['af3f05080c33186cb9515246b20d9c8c6c0427f32c3b907b0d8e15632974b644', patchFishTurns],
+  '@kanadego/dsh-heartbeat/dist/chunk-ABFO4QII.js': ['bf6a12c226ed51c5de0cf086d89f37ab59833f9f03f7faecc24d77442ce0b715', patchHeartbeatObserve],
+  '@kanadego/dsh-heartbeat/dist/index.js': ['e42f4201e2cdecf6adc28ca43481c88665aceb6bf270261e1ac9efa256531ca7', patchHeartbeatTimeInject],
 };
 
 export function patchInstalledModule(url, result) {
   if (result.format !== 'module' || !url.startsWith('file:')) return result;
-  const name = new URL(url).pathname.match(/\/node_modules\/((?:@[^/]+\/)?[^/]+)\/lib\/index\.js$/)?.[1];
-  if (!Object.hasOwn(patches, name) || result.source == null) return result;
-  const [expected, apply] = patches[name];
+  const match = new URL(url).pathname.match(/\/node_modules\/((?:@[^/]+\/)?[^/]+)\/((?:lib|dist)\/[^/]+\.js)$/);
+  const key = match ? `${match[1]}/${match[2]}` : undefined;
+  if (!key || !Object.hasOwn(patches, key) || result.source == null) return result;
+  const [expected, apply] = patches[key];
   const bytes = typeof result.source === 'string' ? result.source : Buffer.from(result.source);
   const source = bytes.toString().replace(/\r\n/g, '\n');
   if (createHash('sha256').update(source).digest('hex') !== expected) return result;
   try {
     return { ...result, source: apply(source) };
   } catch (error) {
-    console.warn('[firefly] Unable to apply compatibility fix for ' + name + ': ' + error.message);
+    console.warn('[firefly] Unable to apply compatibility fix for ' + key + ': ' + error.message);
     return result;
   }
 }

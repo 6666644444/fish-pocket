@@ -26,6 +26,8 @@ import { researchResult } from './research.mjs';
 import { MODES, MODE_IDS, botSections, learnerTextOf, leftSections, memberSections, modeInstructions, noteMessage, noteSections, pickMemories, teacherSections, userTextOf } from './modes.mjs';
 import { TeamIndex, learningOwner, learningTurn, ownerKey, teamFile } from './dsbot.mjs';
 import { chatPluginPreferences, installChatPluginPolicies, setChatPluginPreference, setTonePreference, tonePreference } from './chat-plugin-policy.mjs';
+import { createCompanionBridge } from './companion-bridge.mjs';
+import { kbTool, masteryTool, memoryTool, notebookTool, paperSearchTool, smartSearchKnowledge, visualizeTool } from './deeptutor-tools.mjs';
 import { SkillFiles, skillsDir } from './skills.mjs';
 import { appleEmbedder, appleQueryVectors, embedPending } from './embed.mjs';
 import { quizTool } from './quiz-tool.mjs';
@@ -71,6 +73,22 @@ export const METHODS = {
   'memories.update': ({ store }, p) => store.updateMemory(p),
   'memories.delete': ({ store }, p) => store.deleteMemory(p),
   'memories.clear': ({ store }) => store.clearMemories(),
+  'memories.traces': ({ store }, p) => store.recentTraces(p),
+  'memories.synthesis': ({ store }) => store.latestSynthesis(),
+  'memories.synthesize': ({ store }, p) => store.saveSynthesis(p),
+  'flashcards.list': ({ store }, p) => store.listFlashcards(p),
+  'flashcards.create': ({ store }, p) => store.createFlashcard(p),
+  'flashcards.delete': ({ store }, p) => store.deleteFlashcard(p),
+  'flashcards.exportAnki': ({ store }, p) => store.exportAnki(p),
+  'mastery.list': ({ store }) => store.listMasteryPaths(),
+  'mastery.get': ({ store }, p) => store.getMasteryPath(p),
+  'mastery.create': ({ store }, p) => store.createMasteryPath(p),
+  'mastery.updateNode': ({ store }, p) => store.updateMasteryNode(p),
+  'mastery.delete': ({ store }, p) => store.deleteMasteryPath(p),
+  'visuals.list': ({ store }, p) => store.listVisuals(p),
+  'visuals.get': ({ store }, p) => store.getVisual(p),
+  'visuals.create': ({ store }, p) => store.saveVisual(p),
+  'visuals.delete': ({ store }, p) => store.deleteVisual(p),
   'settings.get': ({ store }) => store.getSettings(),
   'settings.update': ({ store, index }, p) => {
     const settings = store.updateSettings(p);
@@ -100,6 +118,9 @@ export const METHODS = {
   'chatPlugins.tone.set': ({ store }, p) => setTonePreference(store, p),
   'chatPlugins.preferences.get': ({ store }) => chatPluginPreferences(store),
   'chatPlugins.preferences.set': ({ store }, p) => setChatPluginPreference(store, p),
+  'companion.lifecycle': ({ companion }, p) => (companion ? companion.setLifecycle(p) : { state: 'foreground' }),
+  'companion.meta': ({ companion }) => (companion ? companion.meta() : { fishHomeSessionId: null, fishSessionIds: [], heartbeatEngineIds: [], appState: 'foreground' }),
+  'companion.heartbeatBook': ({ companion }, p) => (companion ? companion.readHeartbeatBook(p) : { exists: false, name: '', content: '' }),
   'skills.list': ({ skills }) => skills().list(),
   'skills.get': ({ skills }, p) => skills().get(p),
   'skills.create': ({ skills }, p) => skills().create(p),
@@ -112,6 +133,9 @@ export const METHODS = {
     vectors: store.vectorStatus(),
     appleEmbedding: { available: Boolean(embedder), enabled: store.getSettings().appleEmbedding },
   }),
+  'kb.collections.list': ({ store }) => store.listCollections(),
+  'kb.collections.create': ({ store }, p) => store.createCollection(p),
+  'kb.collections.delete': ({ store }, p) => store.deleteCollection(p),
   'kb.documents.list': ({ store }) => store.listDocuments(),
   'kb.documents.get': ({ store }, p) => store.getDocument(p),
   'kb.documents.import': ({ store, index }, p) => {
@@ -126,6 +150,7 @@ export const METHODS = {
   'kb.vectors.clear': ({ store }, p) => store.clearVectors(p),
   // Embeds any chunk still lacking an Apple vector; answers at once, the work runs on.
   'kb.vectors.index': ({ embedder, index }) => ({ started: Boolean(embedder && index()) }),
+  'kb.smartSearch': ({ store, embedder }, p) => smartSearchKnowledge(store, { ...p, embedder }),
   // With Apple's embedding on, the query is embedded for each Apple model that has vectors
   // and searched beside the keyword ranking; vectors the app sends (`queryVectors`, from an
   // OpenAI-compatible provider) join in. Without it, keyword search only.
@@ -150,6 +175,7 @@ export const METHODS = {
   'quiz.questions.delete': ({ store }, p) => store.deleteQuestion(p),
   'quiz.topics': ({ store }) => store.quizTopics(),
   'quiz.answer': ({ store }, p) => store.answerQuestion(p),
+  'quiz.rate': ({ store }, p) => store.rateQuestion(p),
   'quiz.attempts': ({ store }, p) => store.listAttempts(p),
   // D53: today's review of the mistake book, and 学习统计. `tzOffset`: the phone's clock.
   'quiz.review': ({ store }, p) => store.reviewPlan(p),
@@ -160,6 +186,20 @@ export const METHODS = {
   'research.get': ({ store }, p) => researchResult(store, p.id),
   'research.claims': ({ store }, p) => store.listClaims({ jobId: store.getResearchJob({ id: p.id, withReport: false }).id }),
   'research.resume': ({ store, runner }, p) => ({ ...runner.start(store.getResearchJob({ id: p.id, withReport: false }).id), job: store.getResearchJob({ id: p.id, withReport: false }) }),
+  'research.confirmOutline': ({ store, runner }, p) => {
+    const job = store.confirmResearchOutline(p);
+    return { ...runner.start(job.id), job };
+  },
+  'research.saveToNotebook': ({ store }, p) => {
+    const job = store.getResearchJob({ id: p.id, withReport: true });
+    if (!job.report) throw new LearningError('conflict', 'research report is not ready yet');
+    let notebookId = p.notebookId;
+    if (!Number.isInteger(notebookId)) {
+      const existing = store.listNotebooks().find((b) => b.title === '深度研究报告');
+      notebookId = existing ? existing.id : store.createNotebook({ title: '深度研究报告' }).id;
+    }
+    return store.createNote({ notebookId, title: job.topic.slice(0, 180), body: job.report });
+  },
   'research.cancel': ({ runner }, p) => runner.cancel(p.id),
   'research.delete': ({ store, runner }, p) => {
     if (runner.running.has(p.id)) throw new LearningError('conflict', 'cancel the research before deleting it');
@@ -236,6 +276,7 @@ export function call(open, method, params, skills = () => new SkillFiles(skillsD
       runner: kb.runner,
       portable: kb.portable,
       team: kb.team,
+      companion: kb.companion,
       credentials: kb.credentials,
       fetchImpl: kb.fetchImpl,
     };
@@ -413,7 +454,9 @@ export default class Learning {
     // ds-bot's saved team, read only (dsbot.mjs): which Bot or group a Session belongs to.
     const team = new TeamIndex(() => config.teamFile ?? teamFile(path.dirname(path.dirname(config.file ?? libraryFile()))));
     this.team = team;
-    if (typeof ctx.tools?.resolve === 'function') installChatPluginPolicies(ctx, open, team);
+    const companion = createCompanionBridge(ctx, { team, logger: ctx.logger });
+    this.companion = companion;
+    if (typeof ctx.tools?.resolve === 'function') installChatPluginPolicies(ctx, open, team, companion);
     // One research at a time per Bot or group, not per Session (a group runs one per member).
     runner.keyOf = (sessionId) => ownerKey(team, sessionId);
     // M6: the library's own folder, and the operations that close and replace or remove it.
@@ -463,7 +506,7 @@ export default class Learning {
         return deleteLearningData(learningDir());
       },
     };
-    const kb = { embedder, index, runner, portable, team, credentials: () => service('credentials'), fetchImpl: config.fetchImpl };
+    const kb = { embedder, index, runner, portable, team, companion, credentials: () => service('credentials'), fetchImpl: config.fetchImpl };
     for (const method of Object.keys(METHODS)) {
       ctx.effect(() => ctx.connection.fetch.register({
         path: `${ROUTE}/${method}`,
@@ -516,9 +559,16 @@ export default class Learning {
         try { return quizAllowed(open(), team, sessionId); } catch { return false; }
       };
       ctx.effect(() => ctx.tools.register(quizTool(open), { when: inLearning }), 'learning: quiz tool');
+      const mainSession = ({ agent }) => agent?.session?.header?.origin !== 'subagent' && !companion.isHeartbeatEngineSession(agent);
+      ctx.effect(() => ctx.tools.register(kbTool(open, { embedder }), { when: mainSession }), 'learning: kb tool');
+      ctx.effect(() => ctx.tools.register(notebookTool(open), { when: mainSession }), 'learning: notebook tool');
+      ctx.effect(() => ctx.tools.register(memoryTool(open), { when: mainSession }), 'learning: memory tool');
+      ctx.effect(() => ctx.tools.register(paperSearchTool({ fetchImpl: config.fetchImpl }), { when: mainSession }), 'learning: paper search tool');
+      ctx.effect(() => ctx.tools.register(masteryTool(open), { when: mainSession }), 'learning: mastery tool');
+      ctx.effect(() => ctx.tools.register(visualizeTool(open), { when: mainSession }), 'learning: visualize tool');
       // M5: deep research, offered in every main session (not to subagents). A turn opened by a
       // background job's notice alone may not start or resume research (research-tool.mjs).
-      ctx.effect(() => ctx.tools.register(researchTool(open, runner, { backgroundTurn: (id) => backgroundTurns.has(id) }), { when: ({ agent }) => agent?.session?.header?.origin !== 'subagent' }), 'learning: research tool');
+      ctx.effect(() => ctx.tools.register(researchTool(open, runner, { backgroundTurn: (id) => backgroundTurns.has(id) }), { when: mainSession }), 'learning: research tool');
     }
 
     // Track which turns can switch modes. Only add the usual learning note at the start
@@ -534,6 +584,7 @@ export default class Learning {
       if (decision.kind === 'reject' || signal?.aborted || step !== 1 || !decision.messages?.length) return decision;
       const sessionId = agent?.session?.id;
       if (typeof sessionId !== 'string' || !sessionId) return decision;
+      if (companion.isHeartbeatEngineSession(agent)) return decision;
       if (backgroundOnly(decision.messages)) backgroundTurns.add(sessionId); else backgroundTurns.delete(sessionId);
       const notes = [];
       try {
@@ -560,6 +611,7 @@ export default class Learning {
 
     ctx.effect(() => () => {
       stop.abort();
+      companion.dispose();
       void runner.dispose();
       store?.close();
       store = undefined;

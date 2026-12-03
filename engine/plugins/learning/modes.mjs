@@ -22,6 +22,8 @@ export const MODES = {
   qa: { skill: 'learning-qa', title: 'Ask' },
   socratic: { skill: 'learning-socratic', title: 'Guide' },
   quiz: { skill: 'learning-quiz', title: 'Quiz' },
+  solve: { skill: 'learning-solve', title: 'Solve' },
+  mastery: { skill: 'learning-mastery', title: 'Mastery' },
 };
 export const MODE_IDS = Object.keys(MODES);
 
@@ -226,6 +228,14 @@ const MEMBER_ROLE = {
     full: (t) => `${t} sets the questions and grades the answers. Do not set questions, and never reveal an answer before the `
       + `learner has answered. After ${t} has graded one, you may add to the explanation.`,
     line: 'no questions, no answers before grading; add to the explanation after',
+  },
+  solve: {
+    full: (t) => `${t} leads step-by-step problem solving and verification. You may point out an alternative method, edge case, or check a calculation briefly.`,
+    line: 'offer an alternative method or check a step briefly',
+  },
+  mastery: {
+    full: (t) => `${t} guides the learner along the Mastery Path one concept at a time. You may add a concrete example or analogy for the current node only.`,
+    line: 'add one example for the current mastery node only',
   },
 };
 

@@ -1,0 +1,418 @@
+import CoreImage
+import SwiftUI
+import WebKit
+
+/// Native SwiftUI Observatory for upstream `@ssamurias/dsh-fish` (`/dsh-fish/*`).
+/// Strictly preserves upstream's philosophy: observe growth and configure environment only —
+/// zero persona sliders, zero favorability gauges, zero direct personality edits.
+struct ChatFishSettings: View {
+    @Environment(AppModel.self) private var app
+    @State private var status: JSON?
+    @State private var config: JSON?
+    @State private var bili: JSON?
+    @State private var homeSessionId: String?
+    @State private var loading = true
+    @State private var busy = false
+    @State private var error: String?
+    @State private var webSheet: WebTarget?
+    @State private var showingBiliQR = false
+
+    // Editable environment settings (`/dsh-fish/config`)
+    @State private var wakesPerDay = 1
+    @State private var windowStart = "20:00"
+    @State private var windowEnd = "23:00"
+    @State private var proactiveEnabled = false
+    @State private var proactiveMaxPerDay = 2
+    @State private var proactiveAllowDoing = false
+    @State private var diaryVisible = false
+    @State private var browseEnabled = true
+    @State private var videoEnabled = true
+    @State private var allowMemeTool = true
+
+    struct WebTarget: Identifiable {
+        let id = UUID()
+        let title: String
+        let url: URL
+    }
+
+    var body: some View {
+        List {
+            if let error {
+                Section {
+                    Text(verbatim: error).foregroundStyle(Palette.removed)
+                    Button("重试") { Task { await load() } }
+                }
+                .groupedRow()
+            } else if loading {
+                Section { ProgressView().frame(maxWidth: .infinity) }.groupedRow()
+            } else {
+                homeAndObservatorySection
+                growthSection
+                bilibiliSection
+                environmentSection
+            }
+        }
+        .groupedList()
+        .task { await load() }
+        .refreshable { await load() }
+        .sheet(item: $webSheet) { target in
+            NavigationStack {
+                FishWebView(url: target.url)
+                    .navigationTitle(target.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("完成") { webSheet = nil } }
+                    }
+            }
+        }
+        .sheet(isPresented: $showingBiliQR, onDismiss: { Task { await load() } }) {
+            NavigationStack { FishBiliQRSheet() }
+        }
+    }
+
+    private var homeAndObservatorySection: some View {
+        Section {
+            Button {
+                if let sid = homeSessionId, !sid.isEmpty {
+                    LinkInbox.shared.request = LinkRequest(link: .session(sid))
+                } else {
+                    app.showToast("大肥鱼的房间正在准备中，请稍候刷新", tone: .warning)
+                }
+            } label: {
+                Label("进入「跟大肥鱼说话」", systemImage: "bubble.left.and.bubble.right.fill")
+                    .fontWeight(.medium)
+            }
+            Button { Task { await openMemoryMap() } } label: {
+                Label("打开交互式记忆星图", systemImage: "sparkles")
+            }
+            Button { Task { await openWiki() } } label: {
+                Label("查看内置说明百科", systemImage: "book.pages")
+            }
+        } header: {
+            Text("大肥鱼的家")
+        } footer: {
+            Text("她拥有独立房间与只增不改的事件流，没有好感度或性格滑条，完全按真实相处自然长出自己的性格与规则。")
+        }
+        .groupedRow()
+    }
+
+    private var growthSection: some View {
+        let day = status?["day"].int ?? status?["growthDay"].int ?? 1
+        let stage = status?["stageName"].string ?? status?["stage"].string ?? "成长中"
+        let turns = status?["home"]["turns"].int ?? status?["turns"].int ?? 0
+        return Section("成长观测") {
+            LabeledContent("相处天数", value: "第 \(day) 天")
+            LabeledContent("当前阶段", value: stage)
+            LabeledContent("当前房间轮数", value: "\(turns) 轮")
+            NavigationLink { FishDetailListPage(kind: .beliefs) } label: {
+                Label("她的信念与立场", systemImage: "lightbulb")
+            }
+            NavigationLink { FishDetailListPage(kind: .rules) } label: {
+                Label("她自己立下的规则", systemImage: "list.bullet.rectangle")
+            }
+            NavigationLink { FishDetailListPage(kind: .diary) } label: {
+                Label("她的日记", systemImage: "book.closed")
+            }
+            NavigationLink { FishDetailListPage(kind: .works) } label: {
+                Label("作品集与梦境", systemImage: "paintpalette")
+            }
+        }
+        .groupedRow()
+    }
+
+    private var bilibiliSection: some View {
+        let loggedIn = bili?["loggedIn"].bool == true || bili?["ok"].bool == true && (bili?["nick"].string?.isEmpty == false)
+        let nick = bili?["nick"].string ?? bili?["uname"].string ?? ""
+        return Section {
+            Button { showingBiliQR = true } label: {
+                LabeledContent {
+                    Text(loggedIn ? (nick.isEmpty ? "已登录" : nick) : "未登录")
+                        .foregroundStyle(loggedIn ? Color.green : .secondary)
+                } label: {
+                    Label("B 站扫码登录（她自己刷 B 站）", systemImage: "play.rectangle")
+                        .foregroundStyle(.primary)
+                }
+            }
+            Toggle("允许她日常逛 B 站", isOn: $browseEnabled)
+            Toggle("允许抽帧看 B 站视频画面（内置 FFmpeg）", isOn: $videoEnabled)
+        } header: {
+            Text("上网与 B 站")
+        } footer: {
+            Text("Firefly 内置了 FFmpeg，支持她用原版 9 帧拼图看 B 站视频画面和字幕。")
+        }
+        .groupedRow()
+    }
+
+    private var environmentSection: some View {
+        Section {
+            Stepper(value: $wakesPerDay, in: 0...12) {
+                LabeledContent("每日定时醒来次数", value: "\(wakesPerDay) 次")
+            }
+            LabeledContent("醒来窗口开始") {
+                TextField("20:00", text: $windowStart).multilineTextAlignment(.trailing).frame(width: 80)
+            }
+            LabeledContent("醒来窗口结束") {
+                TextField("23:00", text: $windowEnd).multilineTextAlignment(.trailing).frame(width: 80)
+            }
+            Toggle("开启「劲儿」主动找你说话", isOn: $proactiveEnabled)
+            if proactiveEnabled {
+                Stepper(value: $proactiveMaxPerDay, in: 1...12) {
+                    LabeledContent("每日主动说话上限", value: "\(proactiveMaxPerDay) 次")
+                }
+                Toggle("允许主动「动手回合」", isOn: $proactiveAllowDoing)
+            }
+            Toggle("允许查看她的日记", isOn: $diaryVisible)
+            Toggle("放行梗百科查询工具（听懂热梗）", isOn: $allowMemeTool)
+            Button("保存环境设置") { Task { await saveConfig() } }.disabled(busy)
+        } header: {
+            Text("生长环境配置")
+        } footer: {
+            Text("只调节时间窗口与活动环境，不干涉她的性格。")
+        }
+        .groupedRow()
+    }
+
+    private func load() async {
+        busy = true
+        defer { busy = false; loading = false }
+        error = nil
+        do {
+            async let st = app.client.fishRequest("status")
+            async let cfg = app.client.fishRequest("config")
+            async let hm = app.client.fishRequest("home")
+            async let bl = app.client.fishRequest("bili/state")
+            let (stv, cfgv, hmv, blv) = try await (st, cfg, hm, bl)
+            status = stv
+            config = cfgv["config"].isNull ? cfgv : cfgv["config"]
+            bili = blv
+            homeSessionId = hmv["sessionId"].string ?? hmv["home"]["sessionId"].string ?? stv["home"]["sessionId"].string
+            if let c = config { applyConfig(c) }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func applyConfig(_ c: JSON) {
+        wakesPerDay = c["wakesPerDay"].int ?? 1
+        let firstWindow = c["windows"].array.first?.array ?? c["window"].array
+        if firstWindow.count >= 2 {
+            windowStart = firstWindow[0].string ?? "20:00"
+            windowEnd = firstWindow[1].string ?? "23:00"
+        }
+        proactiveEnabled = c["proactive"]["enabled"].bool ?? false
+        proactiveMaxPerDay = c["proactive"]["maxPerDay"].int ?? 2
+        proactiveAllowDoing = c["proactive"]["allowDoing"].bool ?? false
+        diaryVisible = c["diary"]["visible"].bool ?? false
+        browseEnabled = c["browse"]["enabled"].bool ?? true
+        videoEnabled = c["video"]["enabled"].bool ?? true
+        let allow = c["tools"]["allow"].array.compactMap(\.string)
+        allowMemeTool = allow.contains("search_meme_wiki")
+    }
+
+    private func saveConfig() async {
+        busy = true
+        defer { busy = false }
+        do {
+            var allow = config?["tools"]["allow"].array.compactMap(\.string) ?? []
+            if allowMemeTool && !allow.contains("search_meme_wiki") {
+                allow.append("search_meme_wiki")
+            } else if !allowMemeTool {
+                allow.removeAll { $0 == "search_meme_wiki" }
+            }
+            var patch: [String: JSON] = [
+                "wakesPerDay": .number(Double(wakesPerDay)),
+                "windows": .array([.array([.string(windowStart), .string(windowEnd)])]),
+                "proactive": [
+                    "enabled": .bool(proactiveEnabled),
+                    "maxPerDay": .number(Double(proactiveMaxPerDay)),
+                    "allowDoing": .bool(proactiveAllowDoing),
+                ],
+                "diary": ["visible": .bool(diaryVisible)],
+                "browse": ["enabled": .bool(browseEnabled)],
+                "video": ["enabled": .bool(videoEnabled)],
+                "tools": ["allow": .array(allow.map(JSON.string))],
+            ]
+            if !allowMemeTool { patch["allowShrink"] = .string("confirm") }
+            _ = try await app.client.fishRequest("config", method: "POST", body: .object(patch))
+            app.showToast("大肥鱼环境设置已保存")
+            await load()
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
+        }
+    }
+
+    private func openMemoryMap() async {
+        do {
+            let res = try await app.client.fishRequest("memory-map")
+            if let raw = res["url"].string, let url = URL(string: raw) {
+                webSheet = WebTarget(title: "记忆星图", url: url)
+            } else {
+                app.showToast("记忆星图服务尚未就绪", tone: .warning)
+            }
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
+        }
+    }
+
+    private func openWiki() async {
+        let fallback = app.client.origin.appendingPathComponent("dsh-fish/wiki")
+        webSheet = WebTarget(title: "大肥鱼内置百科", url: fallback)
+    }
+}
+
+private struct FishDetailListPage: View {
+    enum Kind { case beliefs, rules, diary, works }
+    @Environment(AppModel.self) private var app
+    let kind: Kind
+    @State private var items: [String] = []
+    @State private var loading = true
+
+    private var title: String {
+        switch kind {
+        case .beliefs: "信念与立场"
+        case .rules: "自定规则"
+        case .diary: "她的日记"
+        case .works: "作品与梦境"
+        }
+    }
+
+    var body: some View {
+        List {
+            if loading {
+                ProgressView().frame(maxWidth: .infinity)
+            } else if items.isEmpty {
+                Text("还没有记录，继续和她自然相处就会慢慢长出来。").font(.footnote).foregroundStyle(.secondary)
+            } else {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, line in
+                    Text(verbatim: line).font(.subheadline).textSelection(.enabled)
+                }
+            }
+        }
+        .groupedList()
+        .navigationTitle(title)
+        .task { await load() }
+    }
+
+    private func load() async {
+        defer { loading = false }
+        do {
+            switch kind {
+            case .beliefs:
+                let res = try await app.client.fishRequest("beliefs")
+                items = res["beliefs"].array.compactMap { $0["text"].string ?? $0["content"].string ?? $0.string }
+                    + res["stances"].array.compactMap { "[立场] " + ($0["text"].string ?? $0["statement"].string ?? "") }
+            case .rules:
+                let res = try await app.client.fishRequest("rules")
+                items = res["selfRules"].array.compactMap { $0["text"].string ?? $0.string }
+                    + res["rules"].array.compactMap { $0["text"].string ?? $0["rule"].string }
+            case .diary:
+                let res = try await app.client.fishRequest("diary")
+                items = res["entries"].array.compactMap {
+                    let day = $0["date"].string ?? ""
+                    let body = $0["text"].string ?? $0["content"].string ?? ""
+                    return body.isEmpty ? nil : "\(day)\n\(body)"
+                }
+            case .works:
+                let works = try? await app.client.fishRequest("works")
+                let dreams = try? await app.client.fishRequest("dream")
+                let w = (works?["works"].array ?? []).compactMap { "[作品] " + ($0["title"].string ?? $0["name"].string ?? "") }
+                let d = (dreams?["dreams"].array ?? []).compactMap { "[梦境] " + ($0["text"].string ?? $0["summary"].string ?? "") }
+                items = w + d
+            }
+        } catch {
+            items = []
+        }
+    }
+}
+
+private struct FishBiliQRSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var qrImage: UIImage?
+    @State private var statusText = "正在生成 B 站登录二维码…"
+
+    var body: some View {
+        VStack(spacing: 18) {
+            if let qrImage {
+                Image(uiImage: qrImage)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 220, height: 220)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            } else {
+                ProgressView().frame(width: 220, height: 220)
+            }
+            Text(statusText).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text("用手机 B 站扫码后，她就可以自己刷首页、看字幕和看视频画面。").font(.footnote).foregroundStyle(.tertiary)
+        }
+        .padding()
+        .navigationTitle("大肥鱼 B 站登录")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+        .task { await startAndPoll() }
+    }
+
+    private func startAndPoll() async {
+        do {
+            let res = try await app.client.fishRequest("bili/qr", method: "POST", body: [:])
+            if let svgOrData = res["qr"].string ?? res["dataUrl"].string ?? res["png"].string,
+               let comma = svgOrData.firstIndex(of: ","),
+               let bytes = Data(base64Encoded: String(svgOrData[svgOrData.index(after: comma)...])),
+               let img = UIImage(data: bytes) {
+                qrImage = img
+            } else if let urlStr = res["url"].string, let generated = generateQRImage(from: urlStr) {
+                qrImage = generated
+            }
+            statusText = "等待 B 站扫码确认…"
+            while !Task.isCancelled {
+                try await Task.sleep(for: .seconds(2.5))
+                let poll = try await app.client.fishRequest("bili/qr")
+                let st = poll["state"].string ?? poll["status"].string ?? ""
+                if st == "done" || st == "ok" || poll["loggedIn"].bool == true {
+                    statusText = "登录成功！"
+                    app.showToast("大肥鱼 B 站已登录")
+                    try? await Task.sleep(for: .milliseconds(600))
+                    dismiss()
+                    return
+                } else if st == "expired" || st == "error" {
+                    statusText = poll["error"].string ?? "二维码已过期，请重新打开"
+                    return
+                } else if st == "scanned" {
+                    statusText = "已扫码，请在 B 站 App 点击确认"
+                }
+            }
+        } catch is CancellationError {
+        } catch {
+            statusText = error.localizedDescription
+        }
+    }
+
+    private func generateQRImage(from text: String) -> UIImage? {
+        guard let data = text.data(using: .utf8),
+              let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(data, forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        let ctx = CIContext()
+        guard let cg = ctx.createCGImage(scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
+
+private struct FishWebView: UIViewRepresentable {
+    let url: URL
+
+    func makeUIView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.allowsInlineMediaPlayback = true
+        let view = WKWebView(frame: .zero, configuration: cfg)
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.load(URLRequest(url: url))
+        return view
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+}

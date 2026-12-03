@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { blobToVector, chunkText, citationOf, cosine, fuseRanks, vectorToBlob } from './kb.mjs';
-import { DAY_MS, MASTERY, QuizError, dayStart, grade, letter, nextMistake, normalizeQuestion, QUIZ_LIMITS } from './quiz.mjs';
+import { DAY_MS, MASTERY, QuizError, SM2_RATINGS, dayStart, grade, letter, nextMistake, normalizeQuestion, QUIZ_LIMITS, scheduleSM2 } from './quiz.mjs';
 
 /** `PRAGMA application_id`: 'LRN1'. DSH's session search uses 1146308689; this must differ. */
 export const APPLICATION_ID = 0x4c524e31;
@@ -399,6 +399,176 @@ export const MIGRATIONS = [
       ALTER TABLE companion_reaches ADD COLUMN room_id TEXT;
     `);
   },
+  // 12 (DeepTutor full-strength upgrade): expanded modes (solve/mastery), 5 quiz kinds + SM-2
+  // review fields & audit log, multi-KB collections + docx/ocr kinds, L1/L2/L3 memory tables,
+  // Mastery Path DAG, Notebook flashcards (Anki), interactive visual artifacts, research outline confirm.
+  (db) => {
+    // Rebuild tables whose CHECK constraints expand (foreign_keys toggled off outside transaction).
+    db.exec(`
+      CREATE TABLE session_modes_v12 (
+        session_id TEXT PRIMARY KEY,
+        mode TEXT NOT NULL CHECK (mode IN ('qa', 'socratic', 'quiz', 'solve', 'mastery')),
+        announced TEXT,
+        updated_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        hidden INTEGER NOT NULL DEFAULT 0,
+        left_mode TEXT
+      ) STRICT;
+      INSERT INTO session_modes_v12(session_id, mode, announced, updated_at, ended_at, hidden, left_mode)
+        SELECT session_id, mode, announced, updated_at, ended_at, hidden, left_mode FROM session_modes;
+      DROP TABLE session_modes;
+      ALTER TABLE session_modes_v12 RENAME TO session_modes;
+
+      CREATE TABLE learning_owners_v12 (
+        kind TEXT NOT NULL CHECK (kind IN ('bot', 'room')),
+        id TEXT NOT NULL,
+        mode TEXT NOT NULL CHECK (mode IN ('qa', 'socratic', 'quiz', 'solve', 'mastery')),
+        updated_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        hidden INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (kind, id)
+      ) STRICT;
+      INSERT INTO learning_owners_v12(kind, id, mode, updated_at, ended_at, hidden)
+        SELECT kind, id, mode, updated_at, ended_at, hidden FROM learning_owners;
+      DROP TABLE learning_owners;
+      ALTER TABLE learning_owners_v12 RENAME TO learning_owners;
+
+      CREATE TABLE kb_collections (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        description TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+
+      CREATE TABLE kb_documents_v12 (
+        id INTEGER PRIMARY KEY,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('txt', 'md', 'pdf', 'docx', 'ocr')),
+        source_name TEXT NOT NULL DEFAULT '',
+        chars INTEGER NOT NULL,
+        chunk_count INTEGER NOT NULL,
+        language TEXT NOT NULL DEFAULT '',
+        embedding_status TEXT NOT NULL DEFAULT '',
+        collection_id INTEGER REFERENCES kb_collections(id) ON DELETE SET NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+      INSERT INTO kb_documents_v12(id, title, kind, source_name, chars, chunk_count, language, embedding_status, created_at, updated_at)
+        SELECT id, title, kind, source_name, chars, chunk_count, language, embedding_status, created_at, updated_at FROM kb_documents;
+      DROP TABLE kb_documents;
+      ALTER TABLE kb_documents_v12 RENAME TO kb_documents;
+
+      CREATE TABLE quiz_questions_v12 (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('choice', 'multi', 'boolean', 'blank', 'short')),
+        prompt TEXT NOT NULL,
+        options TEXT NOT NULL DEFAULT '[]',
+        answer TEXT NOT NULL,
+        explanation TEXT NOT NULL DEFAULT '',
+        topic TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT 'model' CHECK (source IN ('model', 'user')),
+        session_id TEXT,
+        difficulty TEXT NOT NULL DEFAULT 'medium',
+        knowledge_point TEXT NOT NULL DEFAULT '',
+        source_ref TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      INSERT INTO quiz_questions_v12(id, kind, prompt, options, answer, explanation, topic, source, session_id, created_at)
+        SELECT id, kind, prompt, options, answer, explanation, topic, source, session_id, created_at FROM quiz_questions;
+      DROP TABLE quiz_questions;
+      ALTER TABLE quiz_questions_v12 RENAME TO quiz_questions;
+      CREATE INDEX quiz_questions_by_topic ON quiz_questions(topic, created_at DESC);
+
+      ALTER TABLE quiz_mistakes ADD COLUMN ease REAL NOT NULL DEFAULT 2.5;
+      ALTER TABLE quiz_mistakes ADD COLUMN interval_days REAL NOT NULL DEFAULT 1.0;
+      ALTER TABLE quiz_mistakes ADD COLUMN lapses INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE quiz_mistakes ADD COLUMN review_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE quiz_mistakes ADD COLUMN last_rating TEXT NOT NULL DEFAULT '';
+
+      CREATE TABLE quiz_review_events (
+        id INTEGER PRIMARY KEY,
+        question_id INTEGER NOT NULL REFERENCES quiz_questions(id) ON DELETE CASCADE,
+        rating TEXT NOT NULL CHECK (rating IN ('again', 'hard', 'good', 'easy')),
+        ease REAL NOT NULL,
+        interval_days REAL NOT NULL,
+        due_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX quiz_review_events_by_question ON quiz_review_events(question_id, created_at DESC);
+
+      ALTER TABLE memories ADD COLUMN tier TEXT NOT NULL DEFAULT 'L2';
+      ALTER TABLE memories ADD COLUMN category TEXT NOT NULL DEFAULT 'general';
+      ALTER TABLE memories ADD COLUMN confidence REAL NOT NULL DEFAULT 0.8;
+      ALTER TABLE memories ADD COLUMN evidence_json TEXT NOT NULL DEFAULT '[]';
+
+      CREATE TABLE memory_traces (
+        id INTEGER PRIMARY KEY,
+        surface TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        label TEXT NOT NULL,
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX memory_traces_by_time ON memory_traces(created_at DESC);
+
+      CREATE TABLE memory_syntheses (
+        id INTEGER PRIMARY KEY,
+        summary TEXT NOT NULL,
+        strengths_json TEXT NOT NULL DEFAULT '[]',
+        gaps_json TEXT NOT NULL DEFAULT '[]',
+        plan_json TEXT NOT NULL DEFAULT '[]',
+        trace_count INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      ) STRICT;
+
+      CREATE TABLE mastery_paths (
+        id INTEGER PRIMARY KEY,
+        title TEXT NOT NULL,
+        goal TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'archived')),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE mastery_nodes (
+        id INTEGER PRIMARY KEY,
+        path_id INTEGER NOT NULL REFERENCES mastery_paths(id) ON DELETE CASCADE,
+        ordinal INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        prerequisites_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'available' CHECK (status IN ('locked', 'available', 'learning', 'mastered')),
+        mastery_score REAL NOT NULL DEFAULT 0,
+        evidence_json TEXT NOT NULL DEFAULT '[]',
+        updated_at INTEGER NOT NULL,
+        UNIQUE (path_id, ordinal)
+      ) STRICT;
+
+      CREATE TABLE note_flashcards (
+        id INTEGER PRIMARY KEY,
+        notebook_id INTEGER NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,
+        note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL,
+        front TEXT NOT NULL,
+        back TEXT NOT NULL,
+        tags TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX note_flashcards_by_notebook ON note_flashcards(notebook_id, created_at DESC);
+
+      CREATE TABLE learning_visuals (
+        id INTEGER PRIMARY KEY,
+        session_id TEXT,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('html', 'svg', 'mermaid', 'chart')),
+        code TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      ) STRICT;
+
+      ALTER TABLE research_jobs ADD COLUMN outline_json TEXT;
+      ALTER TABLE research_jobs ADD COLUMN awaiting_outline INTEGER NOT NULL DEFAULT 0;
+    `);
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -424,6 +594,10 @@ const noteRow = (row) => row && ({
 });
 const memoryRow = (row) => row && ({
   id: row.id, content: row.content, source: row.source, createdAt: row.created_at, updatedAt: row.updated_at,
+  ...(row.tier ? { tier: row.tier } : {}),
+  ...(row.category ? { category: row.category } : {}),
+  ...(typeof row.confidence === 'number' ? { confidence: row.confidence } : {}),
+  ...(row.evidence_json ? { evidence: JSON.parse(row.evidence_json) } : {}),
 });
 
 /** Up to `size` characters of `body` around the first place one of `terms` occurs. */
@@ -482,10 +656,22 @@ export class LearningStore {
       throw new LearningError('conflict', `${this.file} is schema ${version}, newer than this app's ${SCHEMA_VERSION}`);
     }
     for (let step = version; step < SCHEMA_VERSION; step += 1) {
-      this.transaction(() => {
-        MIGRATIONS[step](this.db, options);
-        this.db.exec(`PRAGMA application_id = ${APPLICATION_ID}; PRAGMA user_version = ${step + 1}`);
-      });
+      // Migration step 11 (v12) rebuilds tables referenced by foreign keys; SQLite requires
+      // disabling foreign_keys outside the transaction and verifying integrity afterward.
+      const rebuildsTables = step === 11;
+      if (rebuildsTables) this.db.exec('PRAGMA foreign_keys = OFF');
+      try {
+        this.transaction(() => {
+          MIGRATIONS[step](this.db, options);
+          this.db.exec(`PRAGMA application_id = ${APPLICATION_ID}; PRAGMA user_version = ${step + 1}`);
+        });
+      } finally {
+        if (rebuildsTables) this.db.exec('PRAGMA foreign_keys = ON');
+      }
+      if (rebuildsTables) {
+        const bad = this.db.prepare('PRAGMA foreign_key_check').all();
+        if (bad.length) throw new LearningError('conflict', `foreign key check failed after migration ${step + 1}`);
+      }
     }
   }
 
@@ -656,15 +842,112 @@ export class LearningStore {
     return memoryRow(row);
   }
 
-  createMemory({ content, source = 'user' }) {
+  createMemory({ content, source = 'user', tier = 'L2', category = 'general', confidence = 0.8, evidence = [] }) {
     const value = text(content, 'content', LIMITS.memory).trim();
     if (!value) throw new LearningError('invalid', 'content is empty');
     if (!['user', 'agent'].includes(source)) throw new LearningError('invalid', "source must be 'user' or 'agent'");
+    const tierVal = ['L1', 'L2', 'L3'].includes(tier) ? tier : 'L2';
+    const catVal = text(String(category || 'general'), 'category', 60).trim() || 'general';
+    const confVal = Math.max(0, Math.min(1, Number(confidence) || 0.8));
+    const evList = Array.isArray(evidence) ? evidence.slice(0, 12).map((e) => String(e).slice(0, 300)) : [];
     const now = this.now();
     const { lastInsertRowid } = this.db.prepare(
-      'INSERT INTO memories(content, source, created_at, updated_at) VALUES (?, ?, ?, ?)',
-    ).run(value, source, now, now);
+      'INSERT INTO memories(content, source, tier, category, confidence, evidence_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(value, source, tierVal, catVal, confVal, JSON.stringify(evList), now, now);
     return this.getMemory({ id: Number(lastInsertRowid) });
+  }
+
+  // L1 traces & L3 syntheses (DeepTutor multi-resolution memory)
+
+  recordTrace({ surface, kind, label, payload = {} }) {
+    const s = text(String(surface ?? ''), 'surface', 40).trim();
+    const k = text(String(kind ?? ''), 'kind', 40).trim();
+    const l = text(String(label ?? ''), 'label', 200).trim();
+    if (!s || !k || !l) return null;
+    const now = this.now();
+    const rawPayload = JSON.stringify(payload ?? {}).slice(0, 2_000);
+    const { lastInsertRowid } = this.db.prepare(
+      'INSERT INTO memory_traces(surface, kind, label, payload_json, created_at) VALUES (?, ?, ?, ?, ?)',
+    ).run(s, k, l, rawPayload, now);
+    return { id: Number(lastInsertRowid), surface: s, kind: k, label: l, createdAt: now };
+  }
+
+  recentTraces({ days = 14, limit = 30, surface } = {}) {
+    const span = Math.max(1, Math.min(Number(days) || 14, 90));
+    const cap = Math.max(1, Math.min(Number(limit) || 30, 100));
+    const now = this.now();
+    const cutoff = now - span * DAY_MS;
+    const rows = surface
+      ? this.db.prepare('SELECT * FROM memory_traces WHERE created_at >= ? AND surface = ? ORDER BY created_at DESC, id DESC LIMIT ?').all(cutoff, String(surface), cap)
+      : this.db.prepare('SELECT * FROM memory_traces WHERE created_at >= ? ORDER BY created_at DESC, id DESC LIMIT ?').all(cutoff, cap);
+    return rows.map((row) => ({
+      id: row.id,
+      surface: row.surface,
+      kind: row.kind,
+      label: row.label,
+      payload: JSON.parse(row.payload_json || '{}'),
+      createdAt: row.created_at,
+      daysAgo: Math.max(0, Math.floor((now - row.created_at) / DAY_MS)),
+    }));
+  }
+
+  saveSynthesis({ summary, strengths = [], gaps = [], plan = [], traceCount = 0 }) {
+    const body = text(String(summary ?? ''), 'summary', 4_000).trim();
+    if (!body) throw new LearningError('invalid', 'summary is empty');
+    const clean = (arr) => (Array.isArray(arr) ? arr.slice(0, 12).map((x) => String(x).slice(0, 240)) : []);
+    const now = this.now();
+    const { lastInsertRowid } = this.db.prepare(
+      'INSERT INTO memory_syntheses(summary, strengths_json, gaps_json, plan_json, trace_count, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(body, JSON.stringify(clean(strengths)), JSON.stringify(clean(gaps)), JSON.stringify(clean(plan)), Math.max(0, Number(traceCount) || 0), now);
+    return this.latestSynthesis();
+  }
+
+  latestSynthesis() {
+    const row = this.db.prepare('SELECT * FROM memory_syntheses ORDER BY created_at DESC, id DESC LIMIT 1').get();
+    if (!row) return null;
+    return {
+      id: row.id,
+      summary: row.summary,
+      strengths: JSON.parse(row.strengths_json || '[]'),
+      gaps: JSON.parse(row.gaps_json || '[]'),
+      plan: JSON.parse(row.plan_json || '[]'),
+      traceCount: row.trace_count,
+      createdAt: row.created_at,
+    };
+  }
+
+  // Knowledge collections (multi-KB grouping)
+
+  listCollections() {
+    return this.db.prepare(`
+      SELECT c.*, (SELECT count(*) FROM kb_documents d WHERE d.collection_id = c.id) AS document_count
+      FROM kb_collections c ORDER BY c.updated_at DESC, c.id DESC
+    `).all().map((row) => ({
+      id: row.id, name: row.name, description: row.description, documentCount: row.document_count ?? 0,
+      createdAt: row.created_at, updatedAt: row.updated_at,
+    }));
+  }
+
+  createCollection({ name, description = '' }) {
+    const title = text(name, 'name', 100).trim();
+    if (!title) throw new LearningError('invalid', 'name is empty');
+    const desc = text(String(description ?? ''), 'description', 400).trim();
+    const now = this.now();
+    try {
+      const { lastInsertRowid } = this.db.prepare(
+        'INSERT INTO kb_collections(name, description, created_at, updated_at) VALUES (?, ?, ?, ?)',
+      ).run(title, desc, now, now);
+      return this.listCollections().find((c) => c.id === Number(lastInsertRowid));
+    } catch (error) {
+      if (/UNIQUE/i.test(String(error?.message))) throw new LearningError('conflict', `collection "${title}" already exists`);
+      throw error;
+    }
+  }
+
+  deleteCollection({ id: collectionId }) {
+    const { changes } = this.db.prepare('DELETE FROM kb_collections WHERE id = ?').run(id(collectionId));
+    if (!changes) throw new LearningError('not-found', `no collection ${collectionId}`);
+    return { deleted: true };
   }
 
   updateMemory({ id: memoryId, content }) {
@@ -898,11 +1181,12 @@ export class LearningStore {
    * txt and md, what the app extracted with PDFKit for a pdf. A pdf with no text (a scan)
    * is refused as `unsupported`: reading scans needs a cloud parser, which is not built.
    */
-  importDocument({ title, kind, text: body, sourceName = '' }) {
+  importDocument({ title, kind, text: body, sourceName = '', collectionId = null }) {
     const name = text(title, 'title', LIMITS.title).trim();
     if (!name) throw new LearningError('invalid', 'title is empty');
     if (!DOCUMENT_KINDS.includes(kind)) throw new LearningError('invalid', `kind must be one of ${DOCUMENT_KINDS.join(', ')}`);
     text(sourceName, 'sourceName', LIMITS.title);
+    const colId = collectionId === null || collectionId === undefined ? null : id(collectionId, 'collectionId');
     const content = text(body, 'text', LIMITS.document).replace(/\r\n?/g, '\n');
     if (!content.trim()) {
       if (kind === 'pdf') throw new LearningError('unsupported', 'this PDF has no text layer (a scan?); reading scanned PDFs is not supported yet');
@@ -912,9 +1196,9 @@ export class LearningStore {
     return this.transaction(() => {
       const now = this.now();
       const { lastInsertRowid } = this.db.prepare(`
-        INSERT INTO kb_documents(title, kind, source_name, chars, chunk_count, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(name, kind, sourceName, codepoints(content), chunks.length, now, now);
+        INSERT INTO kb_documents(title, kind, source_name, chars, chunk_count, collection_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(name, kind, sourceName, codepoints(content), chunks.length, colId, now, now);
       const documentId = Number(lastInsertRowid);
       const insert = this.db.prepare(
         'INSERT INTO kb_chunks(document_id, ordinal, start, end, heading, text) VALUES (?, ?, ?, ?, ?, ?)',
@@ -1144,11 +1428,14 @@ export class LearningStore {
     return this.transaction(() => {
       const now = this.now();
       const insert = this.db.prepare(`
-        INSERT INTO quiz_questions(kind, prompt, options, answer, explanation, topic, source, session_id, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO quiz_questions(kind, prompt, options, answer, explanation, topic, source, session_id, difficulty, knowledge_point, source_ref, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       return normalized.map((q) => {
-        const { lastInsertRowid } = insert.run(q.kind, q.prompt, JSON.stringify(q.options), q.answer, q.explanation, q.topic, source, session, now);
+        const { lastInsertRowid } = insert.run(
+          q.kind, q.prompt, JSON.stringify(q.options), q.answer, q.explanation, q.topic, source, session,
+          q.difficulty ?? 'medium', q.knowledgePoint ?? '', q.sourceRef ?? '', now,
+        );
         return this.getQuestion({ id: Number(lastInsertRowid) });
       });
     });
@@ -1156,7 +1443,9 @@ export class LearningStore {
 
   getQuestion({ id: questionId, withAnswer = true }) {
     const row = this.db.prepare(`
-      SELECT q.*, m.streak AS mistake_streak, m.due_at AS mistake_due, m.question_id IS NOT NULL AS in_mistakes,
+      SELECT q.*, m.streak AS mistake_streak, m.due_at AS mistake_due, m.ease AS mistake_ease,
+        m.interval_days AS mistake_interval, m.lapses AS mistake_lapses, m.last_rating AS mistake_rating,
+        m.question_id IS NOT NULL AS in_mistakes,
         (SELECT count(*) FROM quiz_attempts a WHERE a.question_id = q.id) AS attempts,
         (SELECT a.verdict FROM quiz_attempts a WHERE a.question_id = q.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS last_verdict
       FROM quiz_questions q LEFT JOIN quiz_mistakes m ON m.question_id = q.id WHERE q.id = ?
@@ -1178,7 +1467,9 @@ export class LearningStore {
     if (due) { where.push('coalesce(m.due_at, 0) <= ?'); args.push(this.now()); }
     const order = due ? 'coalesce(m.due_at, 0), m.added_at, q.id,' : mistakes ? 'm.added_at DESC,' : '';
     return this.db.prepare(`
-      SELECT q.*, m.streak AS mistake_streak, m.due_at AS mistake_due, m.question_id IS NOT NULL AS in_mistakes,
+      SELECT q.*, m.streak AS mistake_streak, m.due_at AS mistake_due, m.ease AS mistake_ease,
+        m.interval_days AS mistake_interval, m.lapses AS mistake_lapses, m.last_rating AS mistake_rating,
+        m.question_id IS NOT NULL AS in_mistakes,
         (SELECT count(*) FROM quiz_attempts a WHERE a.question_id = q.id) AS attempts,
         (SELECT a.verdict FROM quiz_attempts a WHERE a.question_id = q.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS last_verdict
       FROM quiz_questions q LEFT JOIN quiz_mistakes m ON m.question_id = q.id
@@ -1292,7 +1583,7 @@ export class LearningStore {
           if (!['correct', 'partial', 'incorrect'].includes(judged)) throw new QuizError('judged must be correct, partial or incorrect');
           return { verdict: judged, score: judged === 'correct' ? 1 : judged === 'partial' ? 0.5 : 0, gradedBy: 'user' };
         }
-        return grade(question, answer, { judged: question.kind === 'short' ? judged : undefined });
+        return grade(question, answer, { judged: question.kind === 'short' || question.kind === 'blank' ? judged : undefined });
       });
       const given = typeof answer === 'string' ? answer.trim().slice(0, QUIZ_LIMITS.answer) : String(answer ?? '');
       const now = this.now();
@@ -1325,6 +1616,31 @@ export class LearningStore {
         ...(next.action === 'early' ? { early: true } : {}),
         mastery: this.mastery,
       };
+    });
+  }
+
+  /** Upstream DeepTutor SM-2 recall rating (`again` | `hard` | `good` | `easy`). */
+  rateQuestion({ id: questionId, rating }) {
+    if (!SM2_RATINGS.includes(rating)) throw new LearningError('invalid', `rating must be one of ${SM2_RATINGS.join(', ')}`);
+    return this.transaction(() => {
+      const question = this.getQuestion({ id: questionId });
+      const now = this.now();
+      const row = this.db.prepare('SELECT streak, ease, interval_days, lapses, review_count FROM quiz_mistakes WHERE question_id = ?').get(question.id);
+      const next = this.#quiz(() => scheduleSM2(row ?? {}, rating, now));
+      if (!row) {
+        this.db.prepare(
+          'INSERT INTO quiz_mistakes(question_id, streak, added_at, updated_at, due_at, ease, interval_days, lapses, review_count, last_rating) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ).run(question.id, next.streak, now, now, next.dueAt, next.ease, next.intervalDays, next.lapses, next.reviewCount, rating);
+      } else {
+        this.db.prepare(
+          'UPDATE quiz_mistakes SET streak = ?, updated_at = ?, due_at = ?, ease = ?, interval_days = ?, lapses = ?, review_count = ?, last_rating = ? WHERE question_id = ?',
+        ).run(next.streak, now, next.dueAt, next.ease, next.intervalDays, next.lapses, next.reviewCount, rating, question.id);
+      }
+      this.db.prepare(
+        'INSERT INTO quiz_review_events(question_id, rating, ease, interval_days, due_at, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      ).run(question.id, rating, next.ease, next.intervalDays, next.dueAt, now);
+      this.recordTrace({ surface: 'quiz', kind: 'rate', label: `${question.topic || '练习'}: ${rating}`, payload: { questionId: question.id, rating } });
+      return { questionId: question.id, ...next };
     });
   }
 
@@ -1516,6 +1832,205 @@ export class LearningStore {
     return this.db.prepare('SELECT * FROM research_claims WHERE job_id = ? ORDER BY rowid').all(jobId)
       .map((row) => ({ key: row.key, claim: row.claim, status: row.status, note: row.note, citations: JSON.parse(row.citations) }));
   }
+
+  setResearchOutline({ id: jobId, outline, awaiting = true }) {
+    this.db.prepare('UPDATE research_jobs SET outline_json = ?, awaiting_outline = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify(outline ?? []), awaiting ? 1 : 0, this.now(), id(jobId));
+    return this.getResearchJob({ id: jobId, withReport: false });
+  }
+
+  confirmResearchOutline({ id: jobId, subtopics }) {
+    const job = this.getResearchJob({ id: jobId, withReport: false });
+    const list = Array.isArray(subtopics) && subtopics.length ? subtopics : (job.outline ?? []);
+    if (!list.length) throw new LearningError('invalid', 'outline has no subtopics');
+    return this.transaction(() => {
+      this.db.prepare('UPDATE research_jobs SET outline_json = ?, awaiting_outline = 0, status = \'paused\', phase = \'outline-confirmed\', updated_at = ? WHERE id = ?')
+        .run(JSON.stringify(list), this.now(), job.id);
+      this.db.prepare('DELETE FROM research_blocks WHERE job_id = ?').run(job.id);
+      this.addResearchBlocks({
+        jobId: job.id,
+        origin: 'plan',
+        blocks: list.map((b) => ({ title: String(b.title ?? '').trim() || job.topic, overview: String(b.overview ?? '') })),
+        stepKey: 'plan-blocks',
+      });
+      return this.getResearchJob({ id: job.id, withReport: false });
+    });
+  }
+
+  // Mastery Paths (DeepTutor mastery_path DAG)
+
+  createMasteryPath({ title, goal = '', nodes = [] }) {
+    const name = text(title, 'title', 200).trim();
+    if (!name) throw new LearningError('invalid', 'title is empty');
+    if (!Array.isArray(nodes) || !nodes.length || nodes.length > 40) {
+      throw new LearningError('invalid', 'nodes must have 1 to 40 items');
+    }
+    return this.transaction(() => {
+      const now = this.now();
+      const { lastInsertRowid } = this.db.prepare(
+        'INSERT INTO mastery_paths(title, goal, status, created_at, updated_at) VALUES (?, ?, \'active\', ?, ?)',
+      ).run(name, text(String(goal ?? ''), 'goal', 1_000).trim(), now, now);
+      const pathId = Number(lastInsertRowid);
+      const ins = this.db.prepare(`
+        INSERT INTO mastery_nodes(path_id, ordinal, title, description, prerequisites_json, status, mastery_score, evidence_json, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 0, '[]', ?)
+      `);
+      nodes.forEach((n, idx) => {
+        const prereqs = Array.isArray(n.prerequisites) ? n.prerequisites.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x >= 1 && x <= nodes.length && x !== idx + 1) : [];
+        const status = prereqs.length === 0 ? 'available' : 'locked';
+        ins.run(pathId, idx + 1, text(String(n.title ?? `节点 ${idx + 1}`), 'node.title', 200).trim(), text(String(n.description ?? ''), 'node.description', 1_000).trim(), JSON.stringify(prereqs), status, now);
+      });
+      this.recordTrace({ surface: 'mastery', kind: 'create', label: name, payload: { pathId, count: nodes.length } });
+      return this.getMasteryPath({ id: pathId });
+    });
+  }
+
+  listMasteryPaths() {
+    const rows = this.db.prepare(`
+      SELECT p.*,
+        (SELECT count(*) FROM mastery_nodes n WHERE n.path_id = p.id) AS total_nodes,
+        (SELECT count(*) FROM mastery_nodes n WHERE n.path_id = p.id AND n.status = 'mastered') AS mastered_nodes
+      FROM mastery_paths p ORDER BY p.updated_at DESC, p.id DESC
+    `).all();
+    return rows.map((r) => ({
+      id: r.id, title: r.title, goal: r.goal, status: r.status,
+      totalNodes: r.total_nodes ?? 0, masteredNodes: r.mastered_nodes ?? 0,
+      createdAt: r.created_at, updatedAt: r.updated_at,
+    }));
+  }
+
+  getMasteryPath({ id: pathId }) {
+    const row = this.db.prepare('SELECT * FROM mastery_paths WHERE id = ?').get(id(pathId));
+    if (!row) throw new LearningError('not-found', `no mastery path ${pathId}`);
+    const nodes = this.db.prepare('SELECT * FROM mastery_nodes WHERE path_id = ? ORDER BY ordinal').all(row.id).map((n) => ({
+      id: n.id, pathId: n.path_id, ordinal: n.ordinal, title: n.title, description: n.description,
+      prerequisites: JSON.parse(n.prerequisites_json || '[]'),
+      status: n.status, masteryScore: n.mastery_score, evidence: JSON.parse(n.evidence_json || '[]'),
+      updatedAt: n.updated_at,
+    }));
+    return {
+      id: row.id, title: row.title, goal: row.goal, status: row.status,
+      totalNodes: nodes.length, masteredNodes: nodes.filter((n) => n.status === 'mastered').length,
+      nodes, createdAt: row.created_at, updatedAt: row.updated_at,
+    };
+  }
+
+  updateMasteryNode({ pathId, nodeId, ordinal, status, masteryScore, evidence }) {
+    return this.transaction(() => {
+      const pathObj = this.getMasteryPath({ id: pathId });
+      const node = nodeId !== undefined
+        ? pathObj.nodes.find((n) => n.id === id(nodeId, 'nodeId'))
+        : pathObj.nodes.find((n) => n.ordinal === Number(ordinal));
+      if (!node) throw new LearningError('not-found', 'mastery node not found');
+      const nextStatus = status ?? node.status;
+      if (!['locked', 'available', 'learning', 'mastered'].includes(nextStatus)) {
+        throw new LearningError('invalid', 'invalid mastery status');
+      }
+      const nextScore = masteryScore !== undefined ? Math.max(0, Math.min(1, Number(masteryScore) || 0)) : node.masteryScore;
+      const nextEv = evidence !== undefined
+        ? [...node.evidence, ...(Array.isArray(evidence) ? evidence : [evidence]).map((e) => String(e).slice(0, 300))].slice(-20)
+        : node.evidence;
+      const now = this.now();
+      this.db.prepare('UPDATE mastery_nodes SET status = ?, mastery_score = ?, evidence_json = ?, updated_at = ? WHERE id = ?')
+        .run(nextStatus, nextScore, JSON.stringify(nextEv), now, node.id);
+
+      // Recompute locked/available for downstream nodes whose prerequisites are now all mastered.
+      const updated = this.getMasteryPath({ id: pathId });
+      const masteredOrdinals = new Set(updated.nodes.filter((n) => n.status === 'mastered').map((n) => n.ordinal));
+      for (const n of updated.nodes) {
+        if (n.status === 'locked' && n.prerequisites.every((p) => masteredOrdinals.has(p))) {
+          this.db.prepare("UPDATE mastery_nodes SET status = 'available', updated_at = ? WHERE id = ?").run(now, n.id);
+        }
+      }
+      const allMastered = updated.nodes.every((n) => n.status === 'mastered');
+      this.db.prepare('UPDATE mastery_paths SET status = ?, updated_at = ? WHERE id = ?')
+        .run(allMastered ? 'completed' : 'active', now, pathId);
+      this.recordTrace({ surface: 'mastery', kind: nextStatus, label: `${pathObj.title} · ${node.title}`, payload: { pathId, ordinal: node.ordinal, score: nextScore } });
+      return this.getMasteryPath({ id: pathId });
+    });
+  }
+
+  deleteMasteryPath({ id: pathId }) {
+    const { changes } = this.db.prepare('DELETE FROM mastery_paths WHERE id = ?').run(id(pathId));
+    if (!changes) throw new LearningError('not-found', `no mastery path ${pathId}`);
+    return { deleted: true };
+  }
+
+  // Notebook Flashcards & Anki Export (DeepTutor notebook spec)
+
+  createFlashcard({ notebookId, noteId = null, front, back, tags = '' }) {
+    this.getNotebook(notebookId);
+    const f = text(front, 'front', 2_000).trim();
+    const b = text(back, 'back', 4_000).trim();
+    if (!f || !b) throw new LearningError('invalid', 'front and back are required');
+    const t = text(String(tags ?? ''), 'tags', 200).trim();
+    const now = this.now();
+    const { lastInsertRowid } = this.db.prepare(
+      'INSERT INTO note_flashcards(notebook_id, note_id, front, back, tags, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(id(notebookId, 'notebookId'), noteId === null ? null : id(noteId, 'noteId'), f, b, t, now);
+    const r = this.db.prepare('SELECT * FROM note_flashcards WHERE id = ?').get(Number(lastInsertRowid));
+    return { id: r.id, notebookId: r.notebook_id, noteId: r.note_id ?? null, front: r.front, back: r.back, tags: r.tags, createdAt: r.created_at };
+  }
+
+  listFlashcards({ notebookId }) {
+    this.getNotebook(notebookId);
+    return this.db.prepare('SELECT * FROM note_flashcards WHERE notebook_id = ? ORDER BY created_at DESC, id DESC')
+      .all(id(notebookId, 'notebookId'))
+      .map((r) => ({ id: r.id, notebookId: r.notebook_id, noteId: r.note_id ?? null, front: r.front, back: r.back, tags: r.tags, createdAt: r.created_at }));
+  }
+
+  deleteFlashcard({ id: cardId }) {
+    const { changes } = this.db.prepare('DELETE FROM note_flashcards WHERE id = ?').run(id(cardId));
+    if (!changes) throw new LearningError('not-found', `no flashcard ${cardId}`);
+    return { deleted: true };
+  }
+
+  exportAnki({ notebookId }) {
+    const book = this.getNotebook(notebookId);
+    const cards = this.listFlashcards({ notebookId });
+    const cleanField = (s) => String(s ?? '').replace(/\t/g, ' ').replace(/\r?\n/g, '<br>');
+    const lines = [
+      '#separator:tab',
+      '#html:true',
+      `#deck:DeepTutor::${book.title.replace(/[\r\n\t]/g, ' ')}`,
+      ...cards.map((c) => `${cleanField(c.front)}\t${cleanField(c.back)}\t${String(c.tags || '').replace(/[\r\n\t]/g, ' ')}`),
+    ];
+    return { deck: `DeepTutor::${book.title}`, count: cards.length, text: `${lines.join('\n')}\n` };
+  }
+
+  // Interactive Visual Teaching Artifacts (DeepTutor visualize)
+
+  saveVisual({ sessionId = null, title, kind, code, summary = '' }) {
+    const name = text(title, 'title', 200).trim();
+    if (!name) throw new LearningError('invalid', 'title is empty');
+    if (!['html', 'svg', 'mermaid', 'chart'].includes(kind)) throw new LearningError('invalid', 'kind must be html, svg, mermaid or chart');
+    const body = text(code, 'code', 200_000).trim();
+    if (!body) throw new LearningError('invalid', 'code is empty');
+    const now = this.now();
+    const { lastInsertRowid } = this.db.prepare(
+      'INSERT INTO learning_visuals(session_id, title, kind, code, summary, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(sessionId ? sessionKey(sessionId) : null, name, kind, body, text(String(summary ?? ''), 'summary', 600).trim(), now);
+    this.recordTrace({ surface: 'visualize', kind, label: name, payload: { visualId: Number(lastInsertRowid) } });
+    return this.getVisual({ id: Number(lastInsertRowid) });
+  }
+
+  listVisuals({ limit = 50 } = {}) {
+    return this.db.prepare('SELECT id, session_id, title, kind, summary, created_at FROM learning_visuals ORDER BY created_at DESC, id DESC LIMIT ?')
+      .all(Math.min(Math.max(1, Number(limit) || 50), 200))
+      .map((r) => ({ id: r.id, sessionId: r.session_id ?? null, title: r.title, kind: r.kind, summary: r.summary, createdAt: r.created_at }));
+  }
+
+  getVisual({ id: visualId }) {
+    const r = this.db.prepare('SELECT * FROM learning_visuals WHERE id = ?').get(id(visualId));
+    if (!r) throw new LearningError('not-found', `no visual ${visualId}`);
+    return { id: r.id, sessionId: r.session_id ?? null, title: r.title, kind: r.kind, code: r.code, summary: r.summary, createdAt: r.created_at };
+  }
+
+  deleteVisual({ id: visualId }) {
+    const { changes } = this.db.prepare('DELETE FROM learning_visuals WHERE id = ?').run(id(visualId));
+    if (!changes) throw new LearningError('not-found', `no visual ${visualId}`);
+    return { deleted: true };
+  }
 }
 
 /** Research depths; the table's CHECK holds the same list. */
@@ -1526,6 +2041,8 @@ const researchRow = (row, withReport) => row && ({
   language: row.language ?? null, target: row.model_target ? JSON.parse(row.model_target) : null, status: row.status, phase: row.phase, progress: row.progress,
   cancelRequested: Boolean(row.cancel_requested), callsUsed: row.calls_used, blocks: row.blocks ?? 0,
   blocksDone: row.blocks_done ?? 0, citations: row.citations ?? 0, error: row.error ?? null,
+  ...(row.outline_json ? { outline: JSON.parse(row.outline_json) } : {}),
+  ...(row.awaiting_outline ? { awaitingOutline: true } : {}),
   ...(withReport ? { report: row.report ?? null } : {}), createdAt: row.created_at, updatedAt: row.updated_at,
 });
 
@@ -1533,17 +2050,21 @@ const questionRow = (row, withAnswer) => row && ({
   id: row.id, kind: row.kind, prompt: row.prompt, options: JSON.parse(row.options),
   ...(withAnswer ? { answer: row.answer, explanation: row.explanation } : {}),
   topic: row.topic, source: row.source, sessionId: row.session_id ?? null, createdAt: row.created_at,
+  ...(row.difficulty && row.difficulty !== 'medium' ? { difficulty: row.difficulty } : {}),
+  ...(row.knowledge_point ? { knowledgePoint: row.knowledge_point } : {}),
   attempts: row.attempts ?? 0, lastVerdict: row.last_verdict ?? null,
   inMistakes: Boolean(row.in_mistakes), mistakeStreak: row.in_mistakes ? row.mistake_streak : null,
   reviewAt: row.in_mistakes ? (row.mistake_due ?? 0) : null,
+  ...(row.in_mistakes && typeof row.mistake_ease === 'number' ? { ease: row.mistake_ease, intervalDays: row.mistake_interval, lapses: row.mistake_lapses, lastRating: row.mistake_rating || undefined } : {}),
 });
 
 /** The document kinds the knowledge base takes; the table's CHECK holds the same list. */
-export const DOCUMENT_KINDS = ['txt', 'md', 'pdf'];
+export const DOCUMENT_KINDS = ['txt', 'md', 'pdf', 'docx', 'ocr'];
 
 const documentRow = (row) => row && ({
   id: row.id, title: row.title, kind: row.kind, sourceName: row.source_name, chars: row.chars,
   chunkCount: row.chunk_count, language: row.language, embeddingStatus: row.embedding_status,
+  ...(row.collection_id != null ? { collectionId: row.collection_id } : {}),
   createdAt: row.created_at, updatedAt: row.updated_at,
 });
 
@@ -1560,7 +2081,7 @@ function modelName(value) {
 }
 
 /** The modes a session can be in; the table's CHECK holds the same list. */
-export const SESSION_MODES = ['qa', 'socratic', 'quiz'];
+export const SESSION_MODES = ['qa', 'socratic', 'quiz', 'solve', 'mastery'];
 
 /** The kinds of learning owner other than a single Session (dsbot.mjs). */
 export const OWNER_KINDS = ['bot', 'room'];

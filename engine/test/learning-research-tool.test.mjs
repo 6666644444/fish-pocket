@@ -101,13 +101,13 @@ test('researchTools: web through ctx.web (HTML stripped), kb only when there are
   const none = researchTools({ web: undefined, store, sources: ['web', 'kb'] });
   assert.deepEqual(Object.keys(none), []);
   const withWeb = researchTools({ web, store, sources: ['web', 'kb'] });
-  assert.deepEqual(Object.keys(withWeb).sort(), ['fetch', 'search']);
+  assert.deepEqual(Object.keys(withWeb).sort(), ['fetch', 'paper_search', 'python', 'search']);
   assert.equal((await withWeb.search('x')).results[0].url, 'https://example.com/x');
   assert.equal((await withWeb.fetch('https://a.example')).text, 'Hello world');
   await assert.rejects(withWeb.fetch('file:///etc/passwd'), /http/);
   store.importDocument({ title: 'Notes', kind: 'txt', text: '算盘是一种古老的计算工具。'.repeat(20) });
   const withKb = researchTools({ web, store, sources: ['kb'] });
-  assert.deepEqual(Object.keys(withKb), ['kb']);
+  assert.deepEqual(Object.keys(withKb).sort(), ['kb', 'python']);
   assert.equal((await withKb.kb('算盘')).results[0].documentTitle, 'Notes');
   store.close();
 });

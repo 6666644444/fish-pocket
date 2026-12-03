@@ -1,0 +1,277 @@
+import Foundation
+import Observation
+import SwiftUI
+import UserNotifications
+
+extension EngineClient {
+    /// Invoke an endpoint on `@kanadego/dsh-heartbeat`'s `POST /api/heartbeat` RPC route.
+    func heartbeatRPC(_ endpoint: String, args: [String: JSON] = [:]) async throws -> JSON {
+        let url = origin.appendingPathComponent("api/heartbeat")
+        var request = self.request(url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 30
+        var payload = args
+        payload["endpoint"] = .string(endpoint)
+        let envelope: JSON = [
+            "type": .string("client-request"),
+            "rpcId": .string("ios-\(UUID().uuidString.lowercased())"),
+            "payload": .object(payload),
+        ]
+        request.httpBody = try JSONEncoder().encode(envelope)
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            throw EngineError(code: "HTTP_\(status)", message: String(localized: "心跳请求失败（HTTP \(status)）"), detail: .null)
+        }
+        let parsed = try JSON.parse(data)
+        let result = parsed["result"]
+        if result["ok"].bool == true {
+            return result["value"]
+        }
+        let err = result["error"]
+        let message = err["message"].string ?? err["code"].string ?? String(localized: "心跳接口返回错误")
+        throw EngineError(code: err["code"].string, message: message, detail: err)
+    }
+
+    /// Call an HTTP endpoint on `@ssamurias/dsh-fish`'s `/dsh-fish/*` webServer routes.
+    func fishRequest(
+        _ path: String, query: [URLQueryItem] = [], method: String? = nil, body: JSON? = nil
+    ) async throws -> JSON {
+        let trimmed = path.hasPrefix("/") ? String(path.dropFirst()) : path
+        let endpoint = origin.appendingPathComponent("dsh-fish/\(trimmed)")
+        var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
+        if !query.isEmpty { components?.queryItems = query }
+        guard let url = components?.url else { throw URLError(.badURL) }
+        var request = self.request(url)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 25
+        if let body {
+            request.httpMethod = method ?? "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(body)
+        } else if let method {
+            request.httpMethod = method
+        }
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let parsed = (try? JSON.parse(data)) ?? .null
+        guard (200..<300).contains(status), parsed["ok"].bool != false else {
+            let msg = parsed["error"].string ?? parsed["why"].string ?? String(localized: "大肥鱼插件请求失败（HTTP \(status)）")
+            throw EngineError(code: "HTTP_\(status)", message: msg, detail: parsed)
+        }
+        return parsed
+    }
+}
+
+/// Keeps `@kanadego/dsh-heartbeat`'s session-based `bindings.json` synchronized with Firefly Bots
+/// across ds-bot segment rotations, auto-binds the main Bot on first run, and tracks hidden
+/// heartbeat engine-room sessions so they stay out of normal chat lists.
+@MainActor
+@Observable
+final class HeartbeatBotBindings {
+    struct BotRule: Codable, Equatable, Hashable {
+        var deliver: Bool
+        var observe: Bool
+    }
+
+    private static let storageKey = "dsh.chat.heartbeat.botBindings.v1"
+    private static let seededKey = "dsh.chat.heartbeat.autoBoundMain.v1"
+
+    private(set) var rules: [String: BotRule] = {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode([String: BotRule].self, from: data)
+        else { return [:] }
+        return decoded
+    }()
+
+    /// Engine-room sessions belonging to Heartbeat (excluded from normal chat lists).
+    private(set) var hiddenEngineSessionIds: Set<String> = []
+    /// Primary session ID of `@ssamurias/dsh-fish` if active.
+    private(set) var fishHomeSessionId: String?
+
+    @ObservationIgnored private var lastSyncedTargets: [String: String] = [:]
+    @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var metaTask: Task<Void, Never>?
+
+    func setRule(_ rule: BotRule?, for botId: String, bots: [BotInfo], engine: EngineClient) async throws {
+        var next = rules
+        if let rule, rule.deliver || rule.observe {
+            next[botId] = rule
+        } else {
+            next.removeValue(forKey: botId)
+        }
+        try await pushSync(rules: next, bots: bots, engine: engine, removedBotId: rule == nil ? botId : nil)
+        rules = next
+        persist()
+    }
+
+    func synchronize(_ team: [BotInfo], engine: EngineClient) {
+        refreshCompanionMeta(engine: engine)
+        guard syncTask == nil, !team.isEmpty else { return }
+        syncTask = Task {
+            defer { syncTask = nil }
+            await autoBindMainIfNeeded(team, engine: engine)
+            guard !rules.isEmpty else { return }
+            let desired = Dictionary(uniqueKeysWithValues: rules.keys.compactMap { botId -> (String, String)? in
+                guard let bot = team.first(where: { $0.id == botId }), !bot.sessionId.isEmpty else { return nil }
+                return (botId, bot.sessionId)
+            })
+            guard !desired.isEmpty, desired != lastSyncedTargets else { return }
+            do {
+                try await pushSync(rules: rules, bots: team, engine: engine, removedBotId: nil)
+                lastSyncedTargets = desired
+            } catch {
+                // Plugin may still be booting; next team refresh retries.
+            }
+        }
+    }
+
+    func refreshCompanionMeta(engine: EngineClient) {
+        guard metaTask == nil else { return }
+        metaTask = Task {
+            defer { metaTask = nil }
+            do {
+                let meta: JSON = try await LearningClient(engine: engine).call("companion.meta")
+                var hidden = Set(meta["heartbeatEngineIds"].array.compactMap(\.string))
+                if let status = try? await engine.heartbeatRPC("status"),
+                   let homeId = status["homeSessionId"].string, !homeId.isEmpty {
+                    hidden.insert(homeId)
+                }
+                if hidden != hiddenEngineSessionIds { hiddenEngineSessionIds = hidden }
+                let fishId = meta["fishHomeSessionId"].string
+                if fishId != fishHomeSessionId { fishHomeSessionId = fishId }
+            } catch {
+                // Optional on first boot.
+            }
+        }
+    }
+
+    private func autoBindMainIfNeeded(_ team: [BotInfo], engine: EngineClient) async {
+        guard !UserDefaults.standard.bool(forKey: Self.seededKey), rules.isEmpty else { return }
+        guard let mainBot = team.first(where: { !$0.hidden && !$0.sessionId.isEmpty }) else { return }
+        do {
+            let current = try await engine.heartbeatRPC("bindings.get")
+            let existing = current["bindings"].array
+            if existing.isEmpty {
+                let rule = BotRule(deliver: true, observe: true)
+                _ = try await engine.heartbeatRPC("bindings.add", args: [
+                    "sessionId": .string(mainBot.sessionId),
+                    "deliver": .bool(true),
+                    "observe": .bool(true),
+                ])
+                rules = [mainBot.id: rule]
+                lastSyncedTargets = [mainBot.id: mainBot.sessionId]
+                persist()
+            }
+            UserDefaults.standard.set(true, forKey: Self.seededKey)
+        } catch {
+            // Heartbeat plugin may not be ready yet; retry on next sync.
+        }
+    }
+
+    private func pushSync(
+        rules targetRules: [String: BotRule], bots: [BotInfo], engine: EngineClient, removedBotId: String?
+    ) async throws {
+        let current = try await engine.heartbeatRPC("bindings.get")
+        let bound = current["bindings"].array
+        let bySession = Dictionary(uniqueKeysWithValues: bound.compactMap { row -> (String, JSON)? in
+            guard let id = row["sessionId"].string else { return nil }
+            return (id, row)
+        })
+
+        // Remove stale parts or explicitly unbound bot sessions.
+        if let removedBotId, let removedBot = bots.first(where: { $0.id == removedBotId }) {
+            for sid in removedBot.chatSessions where bySession[sid] != nil {
+                _ = try? await engine.heartbeatRPC("bindings.remove", args: ["sessionId": .string(sid)])
+            }
+        }
+
+        for (botId, rule) in targetRules {
+            guard let bot = bots.first(where: { $0.id == botId }), !bot.sessionId.isEmpty else { continue }
+            let active = bot.sessionId
+            let existing = bySession[active]
+            let matches = existing != nil
+                && existing?["deliver"].bool == rule.deliver
+                && existing?["observe"].bool == rule.observe
+            if !matches {
+                _ = try await engine.heartbeatRPC("bindings.add", args: [
+                    "sessionId": .string(active),
+                    "deliver": .bool(rule.deliver),
+                    "observe": .bool(rule.observe),
+                ])
+            }
+            // Clean up older segments of this bot so Heartbeat follows the live part only.
+            for oldPart in bot.parts where oldPart != active && bySession[oldPart] != nil {
+                _ = try? await engine.heartbeatRPC("bindings.remove", args: ["sessionId": .string(oldPart)])
+            }
+        }
+    }
+
+    private func persist() {
+        if let encoded = try? JSONEncoder().encode(rules) {
+            UserDefaults.standard.set(encoded, forKey: Self.storageKey)
+        }
+    }
+}
+
+/// Reports foreground/background state to the engine companion bridge so proactive
+/// notifications fire only while the user is away from the app.
+@MainActor
+final class CompanionLifecycleSync {
+    static let shared = CompanionLifecycleSync()
+    private var lastState: String?
+
+    func scenePhaseChanged(to phase: ScenePhase) {
+        let state = phase == .active ? "foreground" : "background"
+        guard state != lastState else { return }
+        lastState = state
+        guard let app = EngineConnection.shared.app else { return }
+        Task {
+            _ = try? await LearningClient(engine: app.client).call(
+                "companion.lifecycle", ["state": .string(state)], as: JSON.self
+            )
+            if phase == .active {
+                app.heartbeatBindings.refreshCompanionMeta(engine: app.client)
+            }
+        }
+    }
+}
+
+/// Routes taps on agent/companion local notifications directly to the matching Bot or session.
+final class CompanionNotificationDelegate: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    static let shared = CompanionNotificationDelegate()
+
+    func install() {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound])
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let info = response.notification.request.content.userInfo
+        let botId = info["botId"] as? String
+        let sessionId = info["sessionId"] as? String
+        Task { @MainActor in
+            if let botId, !botId.isEmpty {
+                LinkInbox.shared.request = LinkRequest(link: .bot(botId))
+            } else if let sessionId, !sessionId.isEmpty {
+                LinkInbox.shared.request = LinkRequest(link: .session(sessionId))
+            }
+        }
+        completionHandler()
+    }
+}

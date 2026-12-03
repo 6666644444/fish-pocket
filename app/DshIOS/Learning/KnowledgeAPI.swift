@@ -1,16 +1,29 @@
+import Compression
 import Foundation
 import PDFKit
+import UIKit
+import Vision
 
-// The knowledge base (milestone 3): engine/plugins/learning (kb.*). The engine chunks, stores
-// and searches; Apple's sentence vectors are made inside the engine (native/ios-native
-// `nlp.vectors`). This file adds what only the app can do: read a PDF's text layer with
-// PDFKit, decode text files, and call an OpenAI-compatible embedding provider whose key
-// stays in the Keychain and never reaches the engine.
+// The knowledge base (milestone 3 + DeepTutor parity): engine/plugins/learning (kb.*).
+// The engine chunks, stores and searches; Apple's sentence vectors are made inside the engine
+// (native/ios-native `nlp.vectors`). This file adds what only the app can do: read a PDF's
+// text layer with PDFKit, fall back to offline VisionKit OCR for scanned PDFs, extract
+// Word `.docx` text natively via ZIP/XML, decode text files, and call an OpenAI-compatible
+// embedding provider whose key stays in the Keychain and never reaches the engine.
+
+struct KnowledgeCollection: Codable, Identifiable, Hashable, Sendable {
+    let id: Int
+    var name: String
+    var description: String
+    var documentCount: Int
+    let createdAt: Double
+    var updatedAt: Double
+}
 
 struct KnowledgeDocument: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let title: String
-    /// "txt", "md" or "pdf".
+    /// "txt", "md", "pdf", "docx" or "ocr".
     let kind: String
     let sourceName: String
     let chars: Int
@@ -19,6 +32,7 @@ struct KnowledgeDocument: Codable, Identifiable, Hashable, Sendable {
     let language: String
     /// "", "ok", "unavailable" (no Apple sentence embedding for the language), "failed".
     let embeddingStatus: String
+    var collectionId: Int? = nil
     let createdAt: Double
     let updatedAt: Double
 }
@@ -66,18 +80,28 @@ struct KnowledgeStored: Codable, Sendable { let stored: Int; let dims: Int? }
 
 extension LearningClient {
     func knowledgeStatus() async throws -> KnowledgeStatus { try await call("kb.status") }
+    func knowledgeCollections() async throws -> [KnowledgeCollection] { try await call("kb.collections.list") }
+    func createKnowledgeCollection(name: String, description: String = "") async throws -> KnowledgeCollection {
+        try await call("kb.collections.create", ["name": .string(name), "description": .string(description)])
+    }
+    func deleteKnowledgeCollection(_ id: Int) async throws {
+        _ = try await call("kb.collections.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
+    }
     func documents() async throws -> [KnowledgeDocument] { try await call("kb.documents.list") }
-    func importDocument(title: String, kind: String, text: String, sourceName: String) async throws -> KnowledgeDocument {
-        try await call("kb.documents.import", [
+    func importDocument(title: String, kind: String, text: String, sourceName: String, collectionId: Int? = nil) async throws -> KnowledgeDocument {
+        var params: [String: JSON] = [
             "title": .string(title), "kind": .string(kind), "text": .string(text), "sourceName": .string(sourceName),
-        ])
+        ]
+        if let collectionId { params["collectionId"] = .number(Double(collectionId)) }
+        return try await call("kb.documents.import", params)
     }
     func deleteDocument(_ id: Int) async throws {
         _ = try await call("kb.documents.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
     }
     /// `queryVectors`: vectors the app made itself (an OpenAI-compatible provider), by model.
-    func searchKnowledge(_ query: String, queryVectors: [(model: String, vector: [Float])] = [], limit: Int = 10) async throws -> KnowledgeSearchResult {
+    func searchKnowledge(_ query: String, queryVectors: [(model: String, vector: [Float])] = [], collectionId: Int? = nil, limit: Int = 10) async throws -> KnowledgeSearchResult {
         var params: [String: JSON] = ["query": .string(query), "limit": .number(Double(limit))]
+        if let collectionId { params["collectionId"] = .number(Double(collectionId)) }
         if !queryVectors.isEmpty {
             params["queryVectors"] = .array(queryVectors.map { entry in
                 .object(["model": .string(entry.model), "vector": .array(entry.vector.map { .number(Double($0)) })])
@@ -109,14 +133,16 @@ enum KnowledgeImportError: LocalizedError, Equatable {
     case tooLong(Int)
     case scannedPDF
     case unreadablePDF
+    case unreadableDocx
 
     var errorDescription: String? {
         switch self {
-        case .unsupportedType(let ext): String(localized: "暂不支持导入 .\(ext) 文件，请选择 txt、Markdown 或 PDF")
+        case .unsupportedType(let ext): String(localized: "暂不支持导入 .\(ext) 文件，请选择 txt、Markdown、DOCX 或 PDF")
         case .unreadableText: String(localized: "无法识别这个文件的文字编码")
         case .tooLong(let count): String(localized: "文件太长（\(count) 字），一次最多导入 200 万字")
-        case .scannedPDF: String(localized: "这个 PDF 没有文字层（可能是扫描件），暂不支持")
+        case .scannedPDF: String(localized: "这个 PDF 没有文字层，且离线 OCR 未识别出文字")
         case .unreadablePDF: String(localized: "无法打开这个 PDF")
+        case .unreadableDocx: String(localized: "无法解析这个 Word（.docx）文档")
         }
     }
 }
@@ -126,11 +152,12 @@ enum KnowledgeFiles {
     /// a single JSON body and this keeps it modest.
     static let maxCharacters = 2_000_000
 
-    /// "txt", "md" or "pdf" for a file name, or nil.
+    /// "txt", "md", "docx" or "pdf" for a file name, or nil.
     static func kind(of fileName: String) -> String? {
         switch (fileName as NSString).pathExtension.lowercased() {
         case "txt", "text": "txt"
         case "md", "markdown": "md"
+        case "docx": "docx"
         case "pdf": "pdf"
         default: nil
         }
@@ -155,17 +182,157 @@ enum KnowledgeFiles {
             .joined(separator: "\n\n")
     }
 
+    /// Offline VisionKit OCR fallback for scanned PDFs (up to `maxPages` pages).
+    static func ocrPDF(_ document: PDFDocument, maxPages: Int = 40) -> String {
+        let count = min(document.pageCount, maxPages)
+        var pages: [String] = []
+        for idx in 0..<count {
+            guard let page = document.page(at: idx) else { continue }
+            let box = page.bounds(for: .mediaBox)
+            guard box.width > 0, box.height > 0 else { continue }
+            let scale = min(2.0, 2048.0 / max(box.width, box.height))
+            let size = CGSize(width: max(1, (box.width * scale).rounded()), height: max(1, (box.height * scale).rounded()))
+            let renderer = UIGraphicsImageRenderer(size: size)
+            let image = renderer.image { ctx in
+                UIColor.white.setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+                ctx.cgContext.translateBy(x: 0, y: size.height)
+                ctx.cgContext.scaleBy(x: scale, y: -scale)
+                ctx.cgContext.translateBy(x: -box.origin.x, y: -box.origin.y)
+                page.draw(with: .mediaBox, to: ctx.cgContext)
+            }
+            guard let cgImage = image.cgImage else { continue }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = true
+            request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
+            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+            do {
+                try handler.perform([request])
+                let lines = (request.results ?? [])
+                    .compactMap { $0.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                if !lines.isEmpty { pages.append(lines.joined(separator: "\n")) }
+            } catch {
+                continue
+            }
+        }
+        return pages.joined(separator: "\n\n")
+    }
+
+    /// Pure-Swift `.docx` text extractor: reads `word/document.xml` from the ZIP archive and
+    /// collects paragraphs (`<w:p>`), text runs (`<w:t>`), tabs and line breaks.
+    static func extractDocxText(_ data: Data) -> String? {
+        guard let xmlData = extractZipEntry(data, named: "word/document.xml") else { return nil }
+        let parser = DocxXMLCollector()
+        let xml = XMLParser(data: xmlData)
+        xml.delegate = parser
+        guard xml.parse() else { return nil }
+        let text = parser.result.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    /// Extracts one entry from a ZIP file (supports Store method 0 and Deflate method 8).
+    static func extractZipEntry(_ data: Data, named targetName: String) -> Data? {
+        let bytes = [UInt8](data)
+        let n = bytes.count
+        guard n >= 22 else { return nil }
+
+        func u16(_ offset: Int) -> Int {
+            Int(bytes[offset]) | (Int(bytes[offset + 1]) << 8)
+        }
+        func u32(_ offset: Int) -> Int {
+            Int(bytes[offset]) | (Int(bytes[offset + 1]) << 8) | (Int(bytes[offset + 2]) << 16) | (Int(bytes[offset + 3]) << 24)
+        }
+
+        // Locate End of Central Directory record (signature 0x06054b50) from the tail.
+        let minEocd = max(0, n - 65_557)
+        var eocdOffset: Int?
+        var pos = n - 22
+        while pos >= minEocd {
+            if bytes[pos] == 0x50, bytes[pos + 1] == 0x4B, bytes[pos + 2] == 0x05, bytes[pos + 3] == 0x06 {
+                eocdOffset = pos
+                break
+            }
+            pos -= 1
+        }
+        guard let eocd = eocdOffset else { return nil }
+        let cdCount = u16(eocd + 10)
+        let cdOffset = u32(eocd + 16)
+        guard cdOffset >= 0, cdOffset < n else { return nil }
+
+        var cursor = cdOffset
+        for _ in 0..<cdCount {
+            guard cursor + 46 <= n,
+                  bytes[cursor] == 0x50, bytes[cursor + 1] == 0x4B,
+                  bytes[cursor + 2] == 0x01, bytes[cursor + 3] == 0x02 else { break }
+            let method = u16(cursor + 10)
+            let compSize = u32(cursor + 20)
+            let uncompSize = u32(cursor + 24)
+            let nameLen = u16(cursor + 28)
+            let extraLen = u16(cursor + 30)
+            let commentLen = u16(cursor + 32)
+            let localOffset = u32(cursor + 42)
+            guard cursor + 46 + nameLen <= n else { break }
+            let entryName = String(bytes: bytes[(cursor + 46)..<(cursor + 46 + nameLen)], encoding: .utf8) ?? ""
+            cursor += 46 + nameLen + extraLen + commentLen
+            guard entryName == targetName else { continue }
+            guard localOffset + 30 <= n,
+                  bytes[localOffset] == 0x50, bytes[localOffset + 1] == 0x4B,
+                  bytes[localOffset + 2] == 0x03, bytes[localOffset + 3] == 0x04 else { return nil }
+            let lhNameLen = u16(localOffset + 26)
+            let lhExtraLen = u16(localOffset + 28)
+            let dataStart = localOffset + 30 + lhNameLen + lhExtraLen
+            let dataEnd = dataStart + compSize
+            guard dataStart >= 0, dataEnd <= n, compSize >= 0 else { return nil }
+            let slice = Data(bytes[dataStart..<dataEnd])
+            if method == 0 { return slice }
+            if method == 8 { return inflateRawDeflate(slice, expectedSize: uncompSize) }
+            return nil
+        }
+        return nil
+    }
+
+    private static func inflateRawDeflate(_ compressed: Data, expectedSize: Int) -> Data? {
+        guard !compressed.isEmpty else { return Data() }
+        // Guard against zip bombs (cap at 32 MB for a single document.xml).
+        let cap = min(max(expectedSize, compressed.count * 8, 65_536), 32 * 1024 * 1024)
+        var dst = Data(count: cap)
+        let decoded = compressed.withUnsafeBytes { srcPtr -> Int in
+            guard let srcBase = srcPtr.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+            return dst.withUnsafeMutableBytes { dstPtr -> Int in
+                guard let dstBase = dstPtr.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+                return compression_decode_buffer(dstBase, cap, srcBase, compressed.count, nil, COMPRESSION_ZLIB)
+            }
+        }
+        guard decoded > 0 else { return nil }
+        dst.count = decoded
+        return dst
+    }
+
     /// Title, kind and text of a file the user picked. Throws a message the screen can show.
     static func read(_ url: URL) throws -> (title: String, kind: String, text: String) {
         let name = url.lastPathComponent
-        guard let kind = kind(of: name) else { throw KnowledgeImportError.unsupportedType(url.pathExtension) }
+        guard var kind = kind(of: name) else { throw KnowledgeImportError.unsupportedType(url.pathExtension) }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let text: String
         if kind == "pdf" {
             guard let document = PDFDocument(url: url) else { throw KnowledgeImportError.unreadablePDF }
-            text = pdfText(document)
-            if text.isEmpty { throw KnowledgeImportError.scannedPDF }
+            let layer = pdfText(document)
+            if !layer.isEmpty {
+                text = layer
+            } else {
+                let ocr = ocrPDF(document)
+                if ocr.isEmpty { throw KnowledgeImportError.scannedPDF }
+                kind = "ocr"
+                text = ocr
+            }
+        } else if kind == "docx" {
+            guard let data = try? Data(contentsOf: url), let extracted = extractDocxText(data) else {
+                throw KnowledgeImportError.unreadableDocx
+            }
+            text = extracted
         } else {
             guard let data = try? Data(contentsOf: url), let decoded = decodeText(data) else { throw KnowledgeImportError.unreadableText }
             text = decoded
@@ -173,6 +340,42 @@ enum KnowledgeFiles {
         let count = text.unicodeScalars.count
         if count > maxCharacters { throw KnowledgeImportError.tooLong(count) }
         return ((name as NSString).deletingPathExtension, kind, text)
+    }
+}
+
+private final class DocxXMLCollector: NSObject, XMLParserDelegate {
+    private var paragraphs: [String] = []
+    private var current = ""
+    private var inText = false
+
+    var result: String { paragraphs.joined(separator: "\n") }
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
+        let local = elementName.split(separator: ":").last.map(String.init) ?? elementName
+        if local == "p" {
+            current = ""
+        } else if local == "t" {
+            inText = true
+        } else if local == "tab" {
+            current.append("\t")
+        } else if local == "br" || local == "cr" {
+            current.append("\n")
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        if inText { current.append(string) }
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        let local = elementName.split(separator: ":").last.map(String.init) ?? elementName
+        if local == "t" {
+            inText = false
+        } else if local == "p" {
+            let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { paragraphs.append(trimmed) }
+            current = ""
+        }
     }
 }
 

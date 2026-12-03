@@ -109,6 +109,7 @@ final class AppModel {
     let fishPocket: FishPocketAccount
     let cordis = CordisModel()
     let moodBindings = MoodBotBindings()
+    let heartbeatBindings = HeartbeatBotBindings()
     /// Agent sessions on the user's computers, through Agents Anywhere; idle until signed in.
     let remote = RemoteStore.shared
     /// This engine's conversations opened in this run (DSH's own, a Bot's chat, a group's), kept
@@ -270,9 +271,10 @@ final class AppModel {
         // The Bot team's sessions (its Bots' chats, the groups and their members' hidden
         // sessions) live on the Bot pages.
         let team = botTeam.teamSessionIds
+        let hiddenEngines = heartbeatBindings.hiddenEngineSessionIds
         return members
             .filter { includeArchived || !archived.contains($0.id) }
-            .filter { !$0.isSubagent && !$0.blank && !team.contains($0.id) }
+            .filter { !$0.isSubagent && !$0.blank && !team.contains($0.id) && !hiddenEngines.contains($0.id) }
             .sorted { lhs, rhs in
                 let lp = pinned.firstIndex(of: lhs.id), rp = pinned.firstIndex(of: rhs.id)
                 if (lp != nil) != (rp != nil) { return lp != nil }

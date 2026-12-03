@@ -536,6 +536,9 @@ final class BotModel {
             if ChatPlugin.mood.enabled(in: app.plugins) {
                 app.moodBindings.synchronize(bots, engine: app.client)
             }
+            if ChatPlugin.heartbeat.enabled(in: app.plugins) {
+                app.heartbeatBindings.synchronize(bots, engine: app.client)
+            }
         } catch is Unreachable {
             if reachable { reachable = false }
             revision = nil

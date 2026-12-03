@@ -37,7 +37,7 @@ export function learningModeTool(change) {
     parameters: {
       mode: {
         type: 'string', enum: [...MODE_IDS, 'normal'], required: true,
-        description: 'qa: teach or answer directly. socratic: guide with questions. quiz: test and grade. normal: end learning.',
+        description: 'qa: teach or answer directly. socratic: guide with questions. quiz: test and grade. solve: rigorous step-by-step solving with Python verification. mastery: structured DAG mastery path. normal: end learning.',
       },
     },
     output: {

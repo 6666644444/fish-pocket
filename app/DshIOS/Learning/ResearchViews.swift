@@ -5,6 +5,11 @@ import SwiftUI
 // follows jobs, reads reports, resumes a paused job, cancels or deletes one, and chooses
 // whether research may search the web. Engine: engine/plugins/learning research*.mjs.
 
+struct ResearchOutlineItem: Codable, Hashable, Sendable {
+    var title: String
+    var overview: String
+}
+
 struct ResearchJob: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let sessionId: String?
@@ -22,6 +27,8 @@ struct ResearchJob: Codable, Identifiable, Hashable, Sendable {
     let blocksDone: Int
     let citations: Int
     let error: String?
+    var outline: [ResearchOutlineItem]? = nil
+    var awaitingOutline: Bool? = nil
     /// Only in `research.get`.
     let report: String?
     var partialReport: String?
@@ -29,7 +36,7 @@ struct ResearchJob: Codable, Identifiable, Hashable, Sendable {
     let updatedAt: Double
 
     var isActive: Bool { status == "running" || status == "planned" }
-    var canResume: Bool { status == "paused" || status == "planned" || status == "failed" }
+    var canResume: Bool { (status == "paused" || status == "planned" || status == "failed") && awaitingOutline != true }
 }
 
 struct ResearchClaim: Codable, Hashable, Sendable {
@@ -91,6 +98,17 @@ extension LearningClient {
     func researchJob(_ id: Int) async throws -> ResearchJob { try await call("research.get", ["id": .number(Double(id))]) }
     func researchClaims(_ id: Int) async throws -> [ResearchClaim] { try await call("research.claims", ["id": .number(Double(id))]) }
     func resumeResearch(_ id: Int) async throws -> ResearchStarted { try await call("research.resume", ["id": .number(Double(id))]) }
+    func confirmResearchOutline(_ id: Int, subtopics: [ResearchOutlineItem]) async throws -> ResearchStarted {
+        try await call("research.confirmOutline", [
+            "id": .number(Double(id)),
+            "subtopics": .array(subtopics.map { .object(["title": .string($0.title), "overview": .string($0.overview)]) }),
+        ])
+    }
+    func saveResearchToNotebook(_ id: Int, notebookId: Int? = nil) async throws -> LearningNote {
+        var params: [String: JSON] = ["id": .number(Double(id))]
+        if let notebookId { params["notebookId"] = .number(Double(notebookId)) }
+        return try await call("research.saveToNotebook", params)
+    }
     func cancelResearch(_ id: Int) async throws -> ResearchJob { try await call("research.cancel", ["id": .number(Double(id))]) }
     func deleteResearch(_ id: Int) async throws {
         _ = try await call("research.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
@@ -104,6 +122,7 @@ extension LearningClient {
 
 enum ResearchText {
     static func status(_ job: ResearchJob) -> String {
+        if job.awaitingOutline == true { return String(localized: "等待确认大纲") }
         switch job.status {
         case "planned": String(localized: "等待开始")
         case "running": job.cancelRequested ? String(localized: "正在停止") : String(localized: "进行中")
@@ -267,6 +286,9 @@ struct ResearchJobPage: View {
     let jobId: Int
     @State private var job: ResearchJob?
     @State private var claims: [ResearchClaim] = []
+    @State private var outlineDraft: [ResearchOutlineItem] = []
+    @State private var confirmingOutline = false
+    @State private var savingNote = false
     @State private var confirmingDelete = false
 
     private var client: LearningClient { LearningClient(engine: app.client) }
@@ -290,6 +312,9 @@ struct ResearchJobPage: View {
                 } header: {
                     Text(job.topic)
                 }
+                if job.awaitingOutline == true {
+                    outlineConfirmSection
+                }
                 Section {
                     if job.canResume { Button("继续研究") { Task { await resume() } } }
                     if job.isActive && !job.cancelRequested { Button("停止研究", role: .destructive) { Task { await cancel() } } }
@@ -312,6 +337,14 @@ struct ResearchJobPage: View {
                 if let report = job.status == "done" ? job.report : job.partialReport {
                     Section {
                         Text(Self.markdown(report)).textSelection(.enabled)
+                        if job.status == "done" {
+                            Button {
+                                Task { await saveToNotebook() }
+                            } label: {
+                                Label(savingNote ? "正在保存到笔记本…" : "保存到笔记本", systemImage: "book.closed")
+                            }
+                            .disabled(savingNote)
+                        }
                         ShareLink(item: report) { Label("分享报告", systemImage: "square.and.arrow.up") }
                     } header: {
                         if job.status == "done" { Text("报告") }
@@ -338,6 +371,44 @@ struct ResearchJobPage: View {
         .refreshable { await load() }
     }
 
+    private var outlineConfirmSection: some View {
+        Section {
+            ForEach(outlineDraft.indices, id: \.self) { idx in
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField("子主题 \(idx + 1)", text: $outlineDraft[idx].title)
+                        .font(.subheadline.weight(.medium))
+                    TextField("研究重点与问题（可选）", text: $outlineDraft[idx].overview, axis: .vertical)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1...3)
+                }
+                .padding(.vertical, 2)
+            }
+            .onDelete { offsets in outlineDraft.remove(atOffsets: offsets) }
+
+            Button {
+                outlineDraft.append(ResearchOutlineItem(title: "新子主题", overview: ""))
+            } label: {
+                Label("增加一个子主题", systemImage: "plus")
+            }
+
+            Button {
+                Task { await confirmOutline() }
+            } label: {
+                HStack {
+                    Label("确认大纲并开始研究", systemImage: "checkmark.circle.fill")
+                    Spacer()
+                    if confirmingOutline { ProgressView() }
+                }
+            }
+            .disabled(confirmingOutline || outlineDraft.allSatisfy { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        } header: {
+            Text("Phase 2 · 研究大纲确认")
+        } footer: {
+            Text("可直接修改、左滑删除或新增子主题，确认后引擎将并发检索网页、学术论文（arXiv）与知识库并生成报告。")
+        }
+    }
+
     /// The report's Markdown: inline styles and links rendered, line breaks kept.
     static func markdown(_ text: String) -> AttributedString {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
@@ -345,8 +416,43 @@ struct ResearchJobPage: View {
 
     private func load() async {
         do {
-            job = try await client.researchJob(jobId)
+            let loadedJob = try await client.researchJob(jobId)
+            job = loadedJob
+            if loadedJob.awaitingOutline == true && outlineDraft.isEmpty {
+                outlineDraft = loadedJob.outline ?? []
+            }
             claims = (try? await client.researchClaims(jobId)) ?? []
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
+        }
+    }
+
+    private func confirmOutline() async {
+        let cleaned = outlineDraft.compactMap { item -> ResearchOutlineItem? in
+            let t = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty else { return nil }
+            return ResearchOutlineItem(title: t, overview: item.overview.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        guard !cleaned.isEmpty else { return }
+        confirmingOutline = true
+        defer { confirmingOutline = false }
+        do {
+            let started = try await client.confirmResearchOutline(jobId, subtopics: cleaned)
+            if !started.started, let reason = started.reason { app.showToast(reason, tone: .warning) }
+            Haptics.select()
+            await load()
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
+        }
+    }
+
+    private func saveToNotebook() async {
+        savingNote = true
+        defer { savingNote = false }
+        do {
+            let note = try await client.saveResearchToNotebook(jobId)
+            Haptics.select()
+            app.showToast(String(localized: "已保存到「深度研究报告」笔记本：\(note.title)"), tone: .success)
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
         }

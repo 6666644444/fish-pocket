@@ -5,7 +5,56 @@
 // Pure logic, no I/O: validation, grading and the mistake-book rule. The tables are in
 // store.mjs (schema 5; review dates schema 9).
 
-export const KINDS = ['choice', 'short'];
+export const KINDS = ['choice', 'multi', 'boolean', 'blank', 'short'];
+
+export const SM2_RATINGS = ['again', 'hard', 'good', 'easy'];
+
+/**
+ * Upstream HKUDS/DeepTutor SM-2 spaced repetition scheduler
+ * (`deeptutor/services/practice/scheduler.py`).
+ * Adaptive ease factor [1.3, 3.0], max interval 365 days, tracks lapses & reviewCount.
+ */
+export function scheduleSM2(state = {}, rating, now = Date.now()) {
+  if (!SM2_RATINGS.includes(rating)) throw new QuizError(`rating must be one of ${SM2_RATINGS.join(', ')}`);
+  let interval = Number(state?.intervalDays ?? state?.interval_days ?? 1);
+  if (!Number.isFinite(interval) || interval <= 0) interval = 1;
+  let ease = Number(state?.ease ?? 2.5);
+  if (!Number.isFinite(ease)) ease = 2.5;
+  let streak = Number(state?.streak ?? 0);
+  if (!Number.isFinite(streak) || streak < 0) streak = 0;
+  let lapses = Number(state?.lapses ?? 0);
+  if (!Number.isFinite(lapses) || lapses < 0) lapses = 0;
+  const reviewCount = Number(state?.reviewCount ?? state?.review_count ?? 0);
+
+  if (rating === 'again') {
+    interval = 10 / 1440;
+    streak = 0;
+    lapses += 1;
+    ease = Math.max(1.3, Number((ease - 0.2).toFixed(4)));
+  } else if (rating === 'hard') {
+    interval = Math.max(1.0, interval * 1.2);
+    ease = Math.max(1.3, Number((ease - 0.15).toFixed(4)));
+    streak = 0;
+  } else {
+    interval = interval <= 1 || !reviewCount ? 3.0 : interval * ease;
+    if (rating === 'easy') {
+      interval *= 1.3;
+      ease = Math.min(3.0, Number((ease + 0.15).toFixed(4)));
+    }
+    streak += 1;
+  }
+  interval = Math.min(365.0, Math.round(interval * 1000) / 1000);
+  return {
+    intervalDays: interval,
+    ease: Number(ease.toFixed(4)),
+    streak,
+    lapses,
+    dueAt: Math.round(now + interval * DAY_MS),
+    lastReviewAt: now,
+    reviewCount: reviewCount + 1,
+    rating,
+  };
+}
 
 /**
  * Days from a mistake-book answer to the question's next review, by the run of correct
@@ -69,22 +118,55 @@ export function normalizeQuestion(input) {
   const prompt = str(input.prompt, 'prompt', QUIZ_LIMITS.prompt);
   const explanation = str(input.explanation, 'explanation', QUIZ_LIMITS.explanation, { required: false });
   const topic = str(input.topic, 'topic', QUIZ_LIMITS.topic, { required: false });
-  if (kind === 'choice') {
+  const difficulty = ['easy', 'medium', 'hard'].includes(input.difficulty) ? input.difficulty : 'medium';
+  const knowledgePoint = str(input.knowledgePoint, 'knowledgePoint', QUIZ_LIMITS.topic, { required: false });
+  const sourceRef = str(input.sourceRef, 'sourceRef', 300, { required: false });
+  if (kind === 'choice' || kind === 'multi') {
     if (!Array.isArray(input.options) || input.options.length < 2 || input.options.length > QUIZ_LIMITS.options) {
-      throw new QuizError(`a choice question needs 2 to ${QUIZ_LIMITS.options} options`);
+      throw new QuizError(`a ${kind} question needs 2 to ${QUIZ_LIMITS.options} options`);
     }
     const options = input.options.map((option, i) => str(option, `options[${i}]`, QUIZ_LIMITS.option)
       // "A. foo" / "A) foo" / "A、foo": the letter is ours to add.
       .replace(/^[A-Fa-f][.)、．:：]\s*/u, ''));
     if (new Set(options.map((o) => o.toLowerCase())).size !== options.length) throw new QuizError('options must be different from each other');
-    const index = choiceIndex(input.answer, options.length);
-    if (index === null) throw new QuizError(`answer must be the correct option's letter (A–${letter(options.length - 1)})`);
-    return { kind, prompt, options, answer: letter(index), explanation, topic };
+    if (kind === 'choice') {
+      const index = choiceIndex(input.answer, options.length);
+      if (index === null) throw new QuizError(`answer must be the correct option's letter (A–${letter(options.length - 1)})`);
+      return { kind, prompt, options, answer: letter(index), explanation, topic, difficulty, knowledgePoint, sourceRef };
+    }
+    const letters = multiChoiceLetters(input.answer, options.length);
+    if (!letters.length) throw new QuizError(`multi answer must list option letters (A–${letter(options.length - 1)})`);
+    return { kind, prompt, options, answer: letters.join(','), explanation, topic, difficulty, knowledgePoint, sourceRef };
+  }
+  if (kind === 'boolean') {
+    const parsed = parseBooleanAnswer(input.answer);
+    if (parsed === null) throw new QuizError('boolean answer must be true/false or 对/错');
+    return { kind, prompt, options: ['正确', '错误'], answer: parsed ? 'true' : 'false', explanation, topic, difficulty, knowledgePoint, sourceRef };
   }
   if (input.options !== undefined && (!Array.isArray(input.options) || input.options.length)) {
-    throw new QuizError('a short-answer question has no options');
+    throw new QuizError(`a ${kind}-answer question has no options`);
   }
-  return { kind, prompt, options: [], answer: str(input.answer, 'answer', QUIZ_LIMITS.answer), explanation, topic };
+  return { kind, prompt, options: [], answer: str(input.answer, 'answer', QUIZ_LIMITS.answer), explanation, topic, difficulty, knowledgePoint, sourceRef };
+}
+
+/** Parse one or more option letters (e.g. "AC", "A, C", ["A","C"]) into sorted unique letters. */
+export function multiChoiceLetters(value, count) {
+  const raw = (Array.isArray(value) ? value.join(' ') : String(value ?? '')).trim().toUpperCase();
+  if (!raw) return [];
+  const compact = raw.replace(/^(?:选|选择|答案[:：\s]*)/u, '').replace(/[\s,，、.;；/|+()（）[\]【】]/g, '');
+  const found = /^[A-F]+$/.test(compact)
+    ? [...compact]
+    : (raw.match(/(?<![A-Z])[A-F](?![A-Z])/g) ?? []);
+  return [...new Set(found)].filter((ch) => ch.charCodeAt(0) - 65 < count).sort();
+}
+
+/** Normalize boolean truth values ("true"/"T"/"对"/"正确" vs "false"/"F"/"错"/"错误"). */
+export function parseBooleanAnswer(value) {
+  if (typeof value === 'boolean') return value;
+  const s = String(value ?? '').trim().toLowerCase();
+  if (['true', 't', 'yes', 'y', '1', '对', '正确', '√', '是', 'a'].includes(s)) return true;
+  if (['false', 'f', 'no', 'n', '0', '错', '错误', '×', '否', 'b'].includes(s)) return false;
+  return null;
 }
 
 /** "B", "b", "B.", "(B)", " 选 B ", 1 → index; null when it names no option. */
@@ -146,11 +228,38 @@ export function grade(question, answer, { judged } = {}) {
     const correct = letter(index) === question.answer;
     return { verdict: correct ? 'correct' : 'incorrect', score: correct ? 1 : 0, gradedBy: 'rule', chosen: letter(index) };
   }
+  if (question.kind === 'multi') {
+    const picked = multiChoiceLetters(answer, question.options.length);
+    if (!picked.length) throw new QuizError(`answer with option letters, A–${letter(question.options.length - 1)}`);
+    const expected = new Set(multiChoiceLetters(question.answer, question.options.length));
+    const chosen = picked.join(',');
+    const hasWrong = picked.some((ch) => !expected.has(ch));
+    if (!hasWrong && picked.length === expected.size) return { verdict: 'correct', score: 1, gradedBy: 'rule', chosen };
+    if (!hasWrong && picked.length > 0) {
+      return { verdict: 'partial', score: Number((picked.length / Math.max(1, expected.size)).toFixed(3)), gradedBy: 'rule', chosen };
+    }
+    return { verdict: 'incorrect', score: 0, gradedBy: 'rule', chosen };
+  }
+  if (question.kind === 'boolean') {
+    const parsed = parseBooleanAnswer(answer);
+    if (parsed === null) throw new QuizError('answer with true/false or 对/错');
+    const expected = parseBooleanAnswer(question.answer);
+    const chosen = parsed ? 'true' : 'false';
+    const correct = parsed === expected;
+    return { verdict: correct ? 'correct' : 'incorrect', score: correct ? 1 : 0, gradedBy: 'rule', chosen };
+  }
   const text = String(answer).trim();
   if (!text) throw new QuizError('answer is empty');
   if (judged !== undefined) {
     if (!['correct', 'partial', 'incorrect'].includes(judged)) throw new QuizError('judged must be correct, partial or incorrect');
     return { verdict: judged, score: judged === 'correct' ? 1 : judged === 'partial' ? 0.5 : 0, gradedBy: 'model' };
+  }
+  if (question.kind === 'blank') {
+    const accepted = String(question.answer).split('|').map((s) => s.trim()).filter(Boolean);
+    const normGiven = normalizeAnswer(text);
+    if (accepted.some((a) => normalizeAnswer(a) === normGiven)) {
+      return { verdict: 'correct', score: 1, gradedBy: 'rule' };
+    }
   }
   if (normalizeAnswer(text) === normalizeAnswer(question.answer)) return { verdict: 'correct', score: 1, gradedBy: 'rule' };
   const reference = keyTerms(question.answer);

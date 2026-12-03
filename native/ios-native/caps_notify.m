@@ -77,6 +77,12 @@ static void schedule(NSDictionary *args, DshNativeReply reply) {
   content.title = [title isKindOfClass:NSString.class] && title.length > 0 ? title : @"Fish Pocket";
   content.body = body;
   content.sound = UNNotificationSound.defaultSound;
+  NSMutableDictionary *userInfo = [NSMutableDictionary dictionary];
+  NSString *sessionId = args[@"sessionId"];
+  if ([sessionId isKindOfClass:NSString.class] && sessionId.length > 0) userInfo[@"sessionId"] = sessionId;
+  NSString *botId = args[@"botId"];
+  if ([botId isKindOfClass:NSString.class] && botId.length > 0) userInfo[@"botId"] = botId;
+  if (userInfo.count > 0) content.userInfo = userInfo;
 
   NSString *identifier = [kIdentifierPrefix stringByAppendingString:NSUUID.UUID.UUIDString];
   UNNotificationRequest *request =

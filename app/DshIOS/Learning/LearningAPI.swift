@@ -42,8 +42,107 @@ struct LearningMemory: Codable, Identifiable, Hashable, Sendable {
     var content: String
     /// "user" or "agent".
     let source: String
+    var tier: String? = nil
+    var category: String? = nil
+    var confidence: Double? = nil
+    var evidence: [String]? = nil
     let createdAt: Double
     var updatedAt: Double
+}
+
+struct LearningMemoryTrace: Codable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let surface: String
+    let kind: String
+    let label: String
+    let createdAt: Double
+    let daysAgo: Int
+}
+
+struct LearningMemorySynthesis: Codable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let summary: String
+    let strengths: [String]
+    let gaps: [String]
+    let plan: [String]
+    let traceCount: Int
+    let createdAt: Double
+}
+
+struct LearningFlashcard: Codable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let notebookId: Int
+    let noteId: Int?
+    let front: String
+    let back: String
+    let tags: String
+    let createdAt: Double
+}
+
+struct AnkiExport: Codable, Hashable, Sendable {
+    let deck: String
+    let count: Int
+    let text: String
+}
+
+struct MasteryPathSummary: Codable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let title: String
+    let goal: String
+    let status: String
+    let totalNodes: Int
+    let masteredNodes: Int
+    let createdAt: Double
+    let updatedAt: Double
+}
+
+struct MasteryNode: Codable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let pathId: Int
+    let ordinal: Int
+    let title: String
+    let description: String
+    let prerequisites: [Int]
+    let status: String
+    let masteryScore: Double
+    let evidence: [String]
+    let updatedAt: Double
+}
+
+struct MasteryPathDetail: Codable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let title: String
+    let goal: String
+    let status: String
+    let totalNodes: Int
+    let masteredNodes: Int
+    let nodes: [MasteryNode]
+    let createdAt: Double
+    let updatedAt: Double
+}
+
+struct LearningVisual: Codable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let sessionId: String?
+    let title: String
+    /// "html", "svg", "mermaid" or "chart".
+    let kind: String
+    /// Only present in `visuals.get`.
+    let code: String?
+    let summary: String
+    let createdAt: Double
+}
+
+struct SM2RatingResult: Codable, Hashable, Sendable {
+    let questionId: Int
+    let intervalDays: Double
+    let ease: Double
+    let streak: Int
+    let lapses: Int
+    let dueAt: Double
+    let lastReviewAt: Double
+    let reviewCount: Int
+    let rating: String
 }
 
 struct LearningStatus: Codable, Sendable {
@@ -56,12 +155,12 @@ struct LearningStatus: Codable, Sendable {
 struct LearningDeleted: Codable, Sendable { let deleted: Bool }
 struct LearningCleared: Codable, Sendable { let deleted: Int }
 
-// Milestone 2: learning modes, the memory-injection setting, the user's own skills.
+// Milestone 2 + DeepTutor modes: learning modes, the memory-injection setting, the user's own skills.
 
-/// The three learning modes. Each is a skill that ships with the engine
+/// The five learning modes. Each is a skill that ships with the engine
 /// (engine/skills/learning-<mode>/SKILL.md); a session started in one is told its instructions.
 enum LearningMode: String, Codable, CaseIterable, Identifiable, Sendable {
-    case qa, socratic, quiz
+    case qa, socratic, quiz, solve, mastery
 
     var id: String { rawValue }
     var skill: String { "learning-\(rawValue)" }
@@ -71,14 +170,18 @@ enum LearningMode: String, Codable, CaseIterable, Identifiable, Sendable {
         case .qa: String(localized: "普通问答")
         case .socratic: String(localized: "引导式学习")
         case .quiz: String(localized: "出题测验")
+        case .solve: String(localized: "深度解题")
+        case .mastery: String(localized: "掌握路径")
         }
     }
 
     var summary: String {
         switch self {
-        case .qa: String(localized: "直接回答你的问题，讲清楚原因，再问一句确认你听懂了。")
+        case .qa: String(localized: "直接回答你的问题，结合知识库与可视化讲清楚原因，再确认你听懂了。")
         case .socratic: String(localized: "一次只问一个问题，一步步带你自己想出答案，不直接给答案。")
-        case .quiz: String(localized: "一次出一道题（单选或简答），批改并讲解，最后给出小结。")
+        case .quiz: String(localized: "五类题型自适应出题、即时批改并支持 SM-2 间隔复习与错题分析。")
+        case .solve: String(localized: "拆解复杂题目、检索知识库并调用 Python 验算，输出严谨步骤与易错提示。")
+        case .mastery: String(localized: "按知识图谱前置依赖拆分学习目标，逐个节点掌握并自动解锁下一关。")
         }
     }
 
@@ -87,6 +190,8 @@ enum LearningMode: String, Codable, CaseIterable, Identifiable, Sendable {
         case .qa: "questionmark.bubble"
         case .socratic: "figure.walk"
         case .quiz: "checklist"
+        case .solve: "function"
+        case .mastery: "point.3.connected.trianglepath.dotted"
         }
     }
 }
@@ -278,5 +383,63 @@ struct LearningClient: Sendable {
     }
     func deleteSkill(_ name: String) async throws {
         _ = try await call("skills.delete", ["name": .string(name)], as: LearningDeleted.self)
+    }
+
+    // DeepTutor L1-L3 Memory, Flashcards/Anki, Mastery DAG, Interactive Visuals & SM-2 Rating
+
+    func memoryTraces(days: Int = 14, limit: Int = 30) async throws -> [LearningMemoryTrace] {
+        try await call("memories.traces", ["days": .number(Double(days)), "limit": .number(Double(limit))])
+    }
+    func memorySynthesis() async throws -> LearningMemorySynthesis? {
+        try await call("memories.synthesis", as: LearningMemorySynthesis?.self)
+    }
+
+    func flashcards(in notebookId: Int) async throws -> [LearningFlashcard] {
+        try await call("flashcards.list", ["notebookId": .number(Double(notebookId))])
+    }
+    func createFlashcard(in notebookId: Int, front: String, back: String, tags: String = "") async throws -> LearningFlashcard {
+        try await call("flashcards.create", [
+            "notebookId": .number(Double(notebookId)),
+            "front": .string(front),
+            "back": .string(back),
+            "tags": .string(tags),
+        ])
+    }
+    func deleteFlashcard(_ id: Int) async throws {
+        _ = try await call("flashcards.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
+    }
+    func exportAnki(notebookId: Int) async throws -> AnkiExport {
+        try await call("flashcards.exportAnki", ["notebookId": .number(Double(notebookId))])
+    }
+
+    func masteryPaths() async throws -> [MasteryPathSummary] { try await call("mastery.list") }
+    func masteryPath(_ id: Int) async throws -> MasteryPathDetail {
+        try await call("mastery.get", ["id": .number(Double(id))])
+    }
+    func updateMasteryNode(pathId: Int, ordinal: Int, status: String, masteryScore: Double? = nil) async throws -> MasteryPathDetail {
+        var params: [String: JSON] = [
+            "pathId": .number(Double(pathId)),
+            "ordinal": .number(Double(ordinal)),
+            "status": .string(status),
+        ]
+        if let masteryScore { params["masteryScore"] = .number(masteryScore) }
+        return try await call("mastery.updateNode", params)
+    }
+    func deleteMasteryPath(_ id: Int) async throws {
+        _ = try await call("mastery.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
+    }
+
+    func visuals(limit: Int = 50) async throws -> [LearningVisual] {
+        try await call("visuals.list", ["limit": .number(Double(limit))])
+    }
+    func visual(_ id: Int) async throws -> LearningVisual {
+        try await call("visuals.get", ["id": .number(Double(id))])
+    }
+    func deleteVisual(_ id: Int) async throws {
+        _ = try await call("visuals.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
+    }
+
+    func rateQuestion(_ id: Int, rating: String) async throws -> SM2RatingResult {
+        try await call("quiz.rate", ["id": .number(Double(id)), "rating": .string(rating)])
     }
 }

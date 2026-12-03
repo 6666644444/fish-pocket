@@ -47,7 +47,7 @@ const step = (preStep, sessionId, { number = 1, messages = [userMessage('hello')
 // The bundled mode skills
 
 test('each mode ships as a bundled skill DSH can load: valid frontmatter, a name matching its folder', () => {
-  assert.deepEqual(MODE_IDS, ['qa', 'socratic', 'quiz']);
+  assert.deepEqual(MODE_IDS, ['qa', 'socratic', 'quiz', 'solve', 'mastery']);
   for (const mode of MODE_IDS) {
     const text = fs.readFileSync(path.join(BUNDLED_SKILLS, MODES[mode].skill, 'SKILL.md'), 'utf8');
     const [, head] = text.split(/^---\r?$/m);
@@ -364,7 +364,11 @@ test('turnNote marks the announcement only after building the note', () => {
 test('modes.list names each mode and its skill', async () => {
   const plugin = fakeContext({ file: library() });
   assert.deepEqual((await post(plugin.routes, 'modes.list')).body.result, [
-    { id: 'qa', skill: 'learning-qa' }, { id: 'socratic', skill: 'learning-socratic' }, { id: 'quiz', skill: 'learning-quiz' },
+    { id: 'qa', skill: 'learning-qa' },
+    { id: 'socratic', skill: 'learning-socratic' },
+    { id: 'quiz', skill: 'learning-quiz' },
+    { id: 'solve', skill: 'learning-solve' },
+    { id: 'mastery', skill: 'learning-mastery' },
   ]);
   plugin.dispose();
 });

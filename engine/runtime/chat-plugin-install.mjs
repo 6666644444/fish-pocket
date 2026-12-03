@@ -3,7 +3,14 @@ import path from 'node:path';
 import { loadProfile } from '@deepseek-ai/dsh-app-boot';
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
 
-const packages = ['dsh-feiyu-mood', 'dsh-memewiki', 'dsh-fish-tone', 'dsh-fish-tone-flavor'];
+const packages = [
+  'dsh-feiyu-mood',
+  'dsh-memewiki',
+  'dsh-fish-tone',
+  'dsh-fish-tone-flavor',
+  '@ssamurias/dsh-fish',
+  '@kanadego/dsh-heartbeat',
+];
 const localModules = '.firefly-chat/node_modules';
 
 async function exists(file) {
@@ -27,6 +34,8 @@ export async function seedChatPlugins({ home, installAnchor, source }) {
   const selected = profile.bundles ??= [];
   let changed = false;
   for (const name of packages) {
+    const srcDir = path.join(source, name);
+    if (!await exists(srcDir)) continue;
     const spec = `link:./${localModules}/${name}`;
     const ours = dependencies[name] === spec;
     if (!ours && seeded.has(name)) continue;
@@ -44,7 +53,7 @@ export async function seedChatPlugins({ home, installAnchor, source }) {
         await mkdir(path.dirname(target), { recursive: true });
         const stage = await mkdtemp(path.join(path.dirname(target), '.stage-'));
         try {
-          await cp(path.join(source, name), stage, { recursive: true });
+          await cp(srcDir, stage, { recursive: true });
           if (name === 'dsh-fish-tone-flavor') {
             await writeFile(path.join(stage, 'config.json'), '{"enabled":true}\n', { flag: 'wx' });
           }
@@ -52,6 +61,15 @@ export async function seedChatPlugins({ home, installAnchor, source }) {
         } finally {
           await rm(stage, { recursive: true, force: true });
         }
+      }
+      if (name === '@kanadego/dsh-heartbeat') {
+        const hbSettings = path.join(home, 'heartbeat-data', 'settings');
+        await mkdir(hbSettings, { recursive: true });
+        await writeFile(
+          path.join(hbSettings, 'ui.json'),
+          JSON.stringify({ concludeSilentTurn: true }, null, 2) + '\n',
+          { flag: 'wx' },
+        ).catch((error) => { if (error?.code !== 'EEXIST') throw error; });
       }
       if (!linked) {
         await mkdir(path.dirname(link), { recursive: true });

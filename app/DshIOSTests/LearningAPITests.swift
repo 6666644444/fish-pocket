@@ -78,12 +78,28 @@ final class LearningAPITests: XCTestCase {
     // Milestone 2
 
     func testModesMatchTheEngineSkills() {
-        XCTAssertEqual(LearningMode.allCases.map(\.rawValue), ["qa", "socratic", "quiz"])
-        XCTAssertEqual(LearningMode.allCases.map(\.skill), ["learning-qa", "learning-socratic", "learning-quiz"])
+        XCTAssertEqual(LearningMode.allCases.map(\.rawValue), ["qa", "socratic", "quiz", "solve", "mastery"])
+        XCTAssertEqual(LearningMode.allCases.map(\.skill), ["learning-qa", "learning-socratic", "learning-quiz", "learning-solve", "learning-mastery"])
         for mode in LearningMode.allCases {
             XCTAssertFalse(mode.title.isEmpty)
             XCTAssertFalse(mode.summary.isEmpty)
         }
+    }
+
+    func testDecodesDeepTutorModels() throws {
+        let pathReply = #"{"ok":true,"result":{"id":1,"title":"微积分","goal":"掌握导数与积分","status":"active","totalNodes":2,"masteredNodes":1,"nodes":[{"id":10,"pathId":1,"ordinal":1,"title":"极限","description":"ε-δ 定义","prerequisites":[],"status":"mastered","masteryScore":1.0,"evidence":["答对3题"],"updatedAt":1},{"id":11,"pathId":1,"ordinal":2,"title":"导数","description":"瞬时变化率","prerequisites":[1],"status":"available","masteryScore":0.0,"evidence":[],"updatedAt":2}],"createdAt":1,"updatedAt":2}}"#
+        let path = try LearningAPI.decode(MasteryPathDetail.self, data: data(pathReply), status: 200)
+        XCTAssertEqual(path.nodes.count, 2)
+        XCTAssertEqual(path.nodes[1].prerequisites, [1])
+
+        let sm2Reply = #"{"ok":true,"result":{"questionId":3,"intervalDays":3,"ease":2.5,"streak":1,"lapses":0,"dueAt":1700000000,"lastReviewAt":1699000000,"reviewCount":1,"rating":"good"}}"#
+        let sm2 = try LearningAPI.decode(SM2RatingResult.self, data: data(sm2Reply), status: 200)
+        XCTAssertEqual(sm2.intervalDays, 3)
+        XCTAssertEqual(sm2.rating, "good")
+
+        let ankiReply = #"{"ok":true,"result":{"deck":"DeepTutor::数学","count":1,"text":"#separator:tab\nQ\tA\ttag\n"}}"#
+        let anki = try LearningAPI.decode(AnkiExport.self, data: data(ankiReply), status: 200)
+        XCTAssertEqual(anki.count, 1)
     }
 
     func testDecodesSettings() throws {

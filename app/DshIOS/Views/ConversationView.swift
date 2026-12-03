@@ -755,8 +755,6 @@ private struct ChatMoodOrnamentOverlay: View {
         if moodOrnamentVisible, ChatPlugin.mood.enabled(in: app.plugins), let botID {
             ChatMoodOrnament(sessionID: sessionId, botID: botID, available: available)
                 .id(sessionId)
-                .padding(.trailing, 16)
-                .padding(.bottom, 12)
         }
     }
 }

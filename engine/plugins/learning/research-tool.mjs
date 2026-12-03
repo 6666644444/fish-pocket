@@ -9,9 +9,26 @@
 // A run is a dsh-jobs job owned by the session: the session sees its progress and is told
 // when it ends. Each step is stored as it finishes, so a run the engine dropped (restart,
 // the app killed) is resumed with `deep_research` action `resume`, from where it stopped.
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { BlockAssembler } from '@deepseek-ai/dsh-llm';
 import { defineTool } from '@deepseek-ai/dsh-tools';
+import { searchArxiv } from './deeptutor-tools.mjs';
 import { researchResult, runResearch, topicSimilarity } from './research.mjs';
+
+const execFileAsync = promisify(execFile);
+
+async function runPythonSnippet(code, signal) {
+  const src = String(code ?? '').trim();
+  if (!src) return { error: 'empty python code' };
+  const { stdout, stderr } = await execFileAsync('python3', ['-c', src], {
+    timeout: 15_000,
+    maxBuffer: 128 * 1024,
+    signal,
+  });
+  const out = [stdout, stderr].filter(Boolean).join('\n').trim();
+  return { output: out.slice(0, 4_000) || '(no output)' };
+}
 import { appleQueryVectors } from './embed.mjs';
 import { LearningError } from './store.mjs';
 import { readResearchConfig, resolveResearchRuntime } from './research-config.mjs';
@@ -94,6 +111,7 @@ export function researchTools({ web, store, embedder, sources, signal, fetchImpl
       return { results: (result?.sources ?? []).map((s) => ({ title: s.title ?? s.url, url: s.url, snippet: s.snippet ?? s.summary ?? '' })) };
     });
     if (web) tools.fetch = (url) => fetchPage(web, url, signal, { fetchImpl });
+    tools.paper_search = (query) => searchArxiv(query, { maxResults: 5, ...(fetchImpl ? { fetchImpl } : {}), signal });
   }
   if (sources.includes('kb') && store.listDocuments().length) {
     tools.kb = async (query) => {
@@ -104,6 +122,7 @@ export function researchTools({ web, store, embedder, sources, signal, fetchImpl
       return store.searchKnowledge({ query: query.slice(0, 200), queryVectors: queryVectors?.length ? queryVectors : undefined, limit: 5 });
     };
   }
+  if (Object.keys(tools).length) tools.python = (code) => runPythonSnippet(code, signal);
   return tools;
 }
 
@@ -172,7 +191,7 @@ export class ResearchRunner {
   }
 
   /** Start or resume job `jobId` for a session's agent; returns at once. */
-  start(jobId, { agent, toolCall } = {}) {
+  start(jobId, { agent, toolCall, confirmOutline = false } = {}) {
     if (this.running.has(jobId)) return { started: false, reason: 'already running' };
     const store = this.open();
     const job = store.getResearchJob({ id: jobId, withReport: false });
@@ -229,6 +248,8 @@ export class ResearchRunner {
           signal,
           search: runtime.search,
         }),
+        concurrency: 2,
+        confirmOutline,
         signal,
         onProgress: progress,
       });
@@ -297,10 +318,13 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
     name: TOOL,
     description: DESCRIPTION,
     parameters: {
-      action: { type: 'string', enum: ['start', 'status', 'report', 'resume', 'cancel', 'list'], required: true, description: 'what to do' },
+      action: { type: 'string', enum: ['start', 'confirm_outline', 'status', 'report', 'resume', 'cancel', 'list', 'save_to_notebook'], required: true, description: 'what to do' },
       topic: { type: 'string', description: 'start: the research question, specific and self-contained' },
       depth: { type: 'string', enum: ['quick', 'standard', 'deep'], description: 'start: quick (2 parts), standard (4, default) or deep (6)' },
       sources: { type: 'array', items: { type: 'string', enum: ['web', 'kb'] }, description: 'start: web and/or kb (the learner\'s knowledge base); default both' },
+      confirmOutline: { type: 'boolean', description: 'start: true to pause after planning sub-topics so the user can review/edit the outline before searching' },
+      subtopics: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { title: { type: 'string' }, overview: { type: 'string' } } }, description: 'confirm_outline: optional edited sub-topic list' },
+      notebookId: { type: 'number', description: 'save_to_notebook: target notebook id (creates a Research notebook if omitted)' },
       id: { type: 'number', description: 'the job id, for every action except start and list' },
     },
     output: {
@@ -336,9 +360,24 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
         if (!allowWeb) sources = sources.filter((s) => s !== 'web');
         if (!sources.length) throw new Error(`${TOOL}: web search for research is turned off in Settings → Learning, and no other source was chosen`);
         const job = store.createResearchJob({ topic: args.topic ?? '', depth: args.depth ?? 'standard', sources, sessionId: typeof sessionId === 'string' ? sessionId : undefined });
-        return { ...runner.start(job.id, { agent, toolCall: exec?.toolCall }), job };
+        return { ...runner.start(job.id, { agent, toolCall: exec?.toolCall, confirmOutline: args.confirmOutline === true }), job };
       }
       if (!Number.isInteger(args.id)) throw new Error(`${TOOL}: ${args.action} needs the job id`);
+      if (args.action === 'confirm_outline') {
+        const confirmed = store.confirmResearchOutline({ id: args.id, subtopics: args.subtopics });
+        return { ...runner.start(confirmed.id, { agent, toolCall: exec?.toolCall }), job: confirmed };
+      }
+      if (args.action === 'save_to_notebook') {
+        const job = store.getResearchJob({ id: args.id, withReport: true });
+        if (!job.report) throw new Error(`${TOOL}: research #${args.id} has no finished report yet`);
+        let targetBookId = args.notebookId;
+        if (!Number.isInteger(targetBookId)) {
+          const existing = store.listNotebooks().find((b) => b.title === '深度研究报告');
+          targetBookId = existing ? existing.id : store.createNotebook({ title: '深度研究报告' }).id;
+        }
+        const note = store.createNote({ notebookId: targetBookId, title: job.topic.slice(0, 180), body: job.report });
+        return { saved: true, note, job: store.getResearchJob({ id: args.id, withReport: false }) };
+      }
       if (args.action === 'resume') return { ...runner.start(args.id, { agent }), job: store.getResearchJob({ id: args.id, withReport: false }) };
       if (args.action === 'cancel') return { job: runner.cancel(args.id) };
       const job = args.action === 'report' ? researchResult(store, args.id) : store.getResearchJob({ id: args.id, withReport: false });
@@ -354,6 +393,7 @@ function render(action, value) {
   }
   if (value.refused) return `Not started: ${value.reason}.`;
   const j = value.job;
+  if (action === 'save_to_notebook') return `Saved research #${value.job.id} report to notebook note #${value.note.id} "${value.note.title}".`;
   if (action === 'report' && j.status === 'done') return j.report ?? '(no report)';
   if (action === 'report' && j.partialReport) return `Partial report — ${j.blocksDone}/${j.blocks} parts complete.\n\n${j.partialReport}`;
   const head = `Research #${j.id} — ${j.status}${j.phase && j.phase !== j.status ? `, ${j.phase}` : ''}${j.progress ? ` (${j.progress})` : ''}`;
