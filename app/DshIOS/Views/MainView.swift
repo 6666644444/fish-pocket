@@ -981,6 +981,8 @@ struct MainView: View {
             workspace: workspace,
             rowFrames: rowFrames,
             pluginsSelected: storeOpen,
+            // On the tab bar the Bot pages are a tab of their own: the 会话 tab still shows it.
+            selectionShown: usesTabs || (!storeOpen && !botOpen),
             select: { id in storeOpen = false; botOpen = false; selection = id; if usesTabs { showInTabs(id) }; setDrawer(false) },
             newConversation: { workspace in storeOpen = false; botOpen = false; workspaceId = workspace.id; newConversation(in: workspace); setDrawer(false) },
             openSettings: { sheet = .settings },
