@@ -155,10 +155,7 @@ struct ConversationView: View {
     }
 
     @ViewBuilder
-    private func content(_ model: SessionModel) -> some View {
-        let blank = isBlank(model)
-        // A conversation that has started: the bar carries its title menu, not the model picker.
-        let started = !blank && model.subagentAddress == nil && !(!model.loaded && app.sessions[sessionId]?.blank == true)
+    private func timelineSurface(_ model: SessionModel, blank: Bool) -> some View {
         ZStack {
             TimelineList(
                 model: model,
@@ -283,6 +280,11 @@ struct ConversationView: View {
             .mask { Rectangle().padding(.vertical, -200) }
         }
         .modifier(ComposerDrop(composer: model.composer, enabled: model.subagentReadOnly(parentAvailable: parentAvailable(model)) == nil))
+    }
+
+    @ViewBuilder
+    private func chromeSurface(_ model: SessionModel, blank: Bool, started: Bool) -> some View {
+        timelineSurface(model, blank: blank)
         // Under the toolbar: what is inside an inspector's main view does not reach the navigation bar.
         .modifier(WorkbenchBeside(model: model, open: $workbenchOpen, tab: $workbenchTab, regular: workbenchBeside, inspector: !workbenchInSheet && !ThisDevice.isDuo))
         // It names the window in the iPad app switcher. Not drawn while the title is the principal
@@ -373,6 +375,14 @@ struct ConversationView: View {
                 detail = item
             }
         )))
+    }
+
+    @ViewBuilder
+    private func content(_ model: SessionModel) -> some View {
+        let blank = isBlank(model)
+        // A conversation that has started: the bar carries its title menu, not the model picker.
+        let started = !blank && model.subagentAddress == nil && !(!model.loaded && app.sessions[sessionId]?.blank == true)
+        chromeSurface(model, blank: blank, started: started)
         // Over the conversation on a phone, beside it where there is room.
         .sheet(isPresented: workbenchShown(!workbenchBeside)) {
             WorkbenchView(model: model, tab: $workbenchTab) { workbenchOpen = false }

@@ -167,7 +167,7 @@ struct TimelineCollectionView<Payload: Equatable, CellContent: View>: UIViewCont
         private var readyForOlderLoad = false
         private var olderLoadPending = false
 
-        private static let bottomThreshold: CGFloat = 25
+        private static var bottomThreshold: CGFloat { 25 }
 
         init(parent: TimelineCollectionView) {
             self.parent = parent
