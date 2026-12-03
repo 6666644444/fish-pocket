@@ -159,7 +159,7 @@ struct BotShimmer: View {
         Text(text).font(.footnote).foregroundStyle(Palette.secondary).lineLimit(1)
             .overlay {
                 if !reduceMotion {
-                    TimelineView(.animation) { timeline in
+                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
                         // The band's middle, from before the first character to past the last.
                         let middle = (timeline.date.timeIntervalSinceReferenceDate / 1.8).truncatingRemainder(dividingBy: 1) * 1.8 - 0.4
                         Text(text).font(.footnote).foregroundStyle(Palette.ink).lineLimit(1)
@@ -178,7 +178,7 @@ struct BotTypingDots: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
             let time = timeline.date.timeIntervalSinceReferenceDate
             HStack(spacing: 3) {
                 ForEach(0..<3, id: \.self) { index in

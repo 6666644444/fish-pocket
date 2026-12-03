@@ -13,16 +13,8 @@ struct ConversationView: View {
     var switchWorkspace: (Workspace) -> Void = { _ in }
     /// A Bot's chat or a group chat: its own title in the bar and its cards above the composer.
     var bot: BotChrome?
-    @AppStorage("dsh.chat.mood.ornamentVisible") private var moodOrnamentVisible = true
     @Environment(\.botTimeline) private var botTimeline
     @Environment(\.botComposer) private var botComposer
-    private var ornamentBotID: String? {
-        switch botComposer {
-        case .bot(let id): id
-        case .room: nil
-        case nil: app.botTeam.botOwning(sessionId)?.id
-        }
-    }
     /// The global automation page (the reminders sheet leads there).
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -87,7 +79,8 @@ struct ConversationView: View {
             }
         }
         .task(id: app.revision("plugin-manager/changed")) {
-            if bot != nil || ornamentBotID != nil { await app.plugins.refresh(revision: app.revision("plugin-manager/changed")) }
+            let needsPlugins = bot != nil || (botComposer == nil && app.botTeam.botOwning(sessionId) != nil)
+            if needsPlugins { await app.plugins.refresh(revision: app.revision("plugin-manager/changed")) }
         }
         .task {
             // A child opens by its parent's address, which the list knows.
@@ -286,13 +279,7 @@ struct ConversationView: View {
         }
         .background(Palette.background)
         .overlay(alignment: .bottomTrailing) {
-            if moodOrnamentVisible, ChatPlugin.mood.enabled(in: app.plugins),
-               let botID = ornamentBotID {
-                ChatMoodOrnament(sessionID: sessionId, botID: botID, available: timelineSize)
-                    .id(sessionId)
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 12)
-            }
+            ChatMoodOrnamentOverlay(sessionId: sessionId, available: timelineSize)
         }
         // Above the composer: the transcript and the ✕ while the bar is held to talk.
         .overlay { VoiceHoldOverlay(voice: model.composer.voice) }
@@ -744,6 +731,33 @@ struct ConversationView: View {
         let total = max(approvalBatch.count, pending.count)
         guard total > 1, let index = pending.firstIndex(of: approval.id) else { return nil }
         return (total - pending.count + index + 1, total)
+    }
+}
+
+/// Hosts the mood ornament in its own view so `@AppStorage` (which listens to every write in
+/// `UserDefaults.standard`) and `botOwning(sessionId)` never invalidate `ConversationView`.
+private struct ChatMoodOrnamentOverlay: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.botComposer) private var botComposer
+    @AppStorage("dsh.chat.mood.ornamentVisible") private var moodOrnamentVisible = true
+    let sessionId: String
+    let available: CGSize
+
+    private var botID: String? {
+        switch botComposer {
+        case .bot(let id): id
+        case .room: nil
+        case nil: app.botTeam.botOwning(sessionId)?.id
+        }
+    }
+
+    var body: some View {
+        if moodOrnamentVisible, ChatPlugin.mood.enabled(in: app.plugins), let botID {
+            ChatMoodOrnament(sessionID: sessionId, botID: botID, available: available)
+                .id(sessionId)
+                .padding(.trailing, 16)
+                .padding(.bottom, 12)
+        }
     }
 }
 
@@ -1628,6 +1642,7 @@ struct AssistantTurnView: View {
         // wants is drawn in the reply (`BotTurnEvents`), and opened, the line held little else.
         // A reply cut short keeps it, for the 「已停止」「处理失败」 it carries.
         let botReply = bot != nil && !inProgress && !["aborted", "interrupted", "error"].contains(info?.closedKind ?? "")
+        let hasTools = blocks.contains { if case .tool = $0 { true } else { false } }
         if tailShown {
             VStack(alignment: .leading, spacing: 8) {
                 if botReply {
@@ -1641,7 +1656,9 @@ struct AssistantTurnView: View {
                             }
                         }
                     }
-                    ForEach(madePictures, id: \.id) { call in ImageGenCard(call: call, live: false) }
+                    if hasTools {
+                        ForEach(madePictures, id: \.id) { call in ImageGenCard(call: call, live: false) }
+                    }
                 }
                 // While working the step line always shows (the one loading indicator of the turn);
                 // a streamed answer with no work before it needs none.
@@ -1676,11 +1693,11 @@ struct AssistantTurnView: View {
                     }
                 }
                 // Pictures the turn made are what it was for: they stay out when its work folds away.
-                if !botReply, !quiet, !showWork {
+                if hasTools, !botReply, !quiet, !showWork {
                     ForEach(madePictures, id: \.id) { call in ImageGenCard(call: call, live: false) }
                 }
                 // In a Bot's chat: what it did while working, above its words; a card it ended on, below them.
-                if bot != nil && !quiet, BotTurnEvents.hasDrawnTools(in: blocks.prefix(finalStart)) {
+                if hasTools, bot != nil && !quiet, BotTurnEvents.hasDrawnTools(in: blocks.prefix(finalStart)) {
                     BotTurnEvents(blocks: Array(blocks.prefix(finalStart)))
                 }
                 if tailShown {
@@ -1693,7 +1710,7 @@ struct AssistantTurnView: View {
                                     .environment(\.fileMentions, finished ? mentions : [:])
                             }
                         }
-                        if bot != nil, BotTurnEvents.hasDrawnTools(in: blocks.dropFirst(finalStart)) {
+                        if hasTools, bot != nil, BotTurnEvents.hasDrawnTools(in: blocks.dropFirst(finalStart)) {
                             BotTurnEvents(blocks: Array(blocks.dropFirst(finalStart)))
                         }
                     }
@@ -1709,10 +1726,14 @@ struct AssistantTurnView: View {
                     }
                 }
                 if finished {
-                    ForEach(plans, id: \.plan) { plan in PlanCard(title: plan.title, plan: plan.plan) }
+                    if hasTools {
+                        ForEach(plans, id: \.plan) { plan in PlanCard(title: plan.title, plan: plan.plan) }
+                    }
                     if let files = info?.deliverables, !files.isEmpty { DeliverableCards(files: files) }
-                    let changes = FileChange.collect(blocks)
-                    if !changes.isEmpty { ChangeCapsule(changes: changes, open: actions.openChanges) }
+                    if hasTools {
+                        let changes = FileChange.collect(blocks)
+                        if !changes.isEmpty { ChangeCapsule(changes: changes, open: actions.openChanges) }
+                    }
                     if let turn, let session = bot?.sessionId ?? linkScope?.sessionId {
                         PhoneRecordingCards(session: session, turn: turn)
                     }

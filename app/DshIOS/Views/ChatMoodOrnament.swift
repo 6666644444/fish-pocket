@@ -96,15 +96,18 @@ struct ChatMoodOrnament: View {
     private static func bundledURL(_ name: String) -> URL {
         EnginePaths.real("/opt/dsh/nodejs-project/chat-plugins/dsh-feiyu-mood/assets/\(name)")
     }
-    private static func bundledImage(_ name: String) -> UIImage? {
-        if let cached = bundledCache[name] { return cached }
-        let url = bundledURL(name)
-        guard let raw = UIImage(contentsOfFile: url.path) else { return nil }
-        let decoded = raw.preparingForDisplay() ?? raw
-        bundledCache[name] = decoded
-        return decoded
+    /// Downsample oversized 1254×1254 mood PNGs to crisp 3× display resolution off the main thread,
+    /// cutting GPU texture bandwidth & decode cost while remaining visually identical up to max scale.
+    private nonisolated static func decodeArtwork(_ raw: UIImage) -> UIImage {
+        let maxSide: CGFloat = 768
+        let target: UIImage
+        if max(raw.size.width * raw.scale, raw.size.height * raw.scale) > maxSide {
+            target = raw.preparingThumbnail(of: CGSize(width: maxSide, height: maxSide)) ?? raw
+        } else {
+            target = raw
+        }
+        return target.preparingForDisplay() ?? target
     }
-    private static let neutral = bundledImage("feiyu.png")
     private var usesBundledPlugin: Bool {
         app.plugins.package(ChatPlugin.mood.rawValue)?.source?.hasSuffix("/.firefly-chat/node_modules/dsh-feiyu-mood") == true
     }
@@ -151,7 +154,7 @@ struct ChatMoodOrnament: View {
 
     var body: some View {
         ZStack {
-            if let image = artwork?.image ?? Self.neutral {
+            if let image = artwork?.image ?? Self.bundledCache["feiyu.png"] {
                 Image(uiImage: image)
                     .renderingMode(.original)
                     .resizable()
@@ -219,6 +222,9 @@ struct ChatMoodOrnament: View {
         .task(id: "\(sessionID)/\(botID ?? "")/\(app.generation)/\(scenePhase)/\(showingDetails)") {
             guard scenePhase == .active else { return }
             let engine = app.client
+            if artwork == nil {
+                await loadArtwork(mood: snapshot?.mood ?? 50, engine: engine)
+            }
             while !Task.isCancelled {
                 if snapshot == nil, usesBundledPlugin, let botID, let bot = app.botTeam.bot(botID) {
                     await app.moodBindings.bindFirstBotIfNeeded(bot, engine: engine)
@@ -255,7 +261,7 @@ struct ChatMoodOrnament: View {
             let path = Self.bundledURL(name).path
             if let image = await Task.detached(priority: .utility, operation: {
                 guard let raw = UIImage(contentsOfFile: path) else { return nil as UIImage? }
-                return raw.preparingForDisplay() ?? raw
+                return Self.decodeArtwork(raw)
             }).value {
                 if !Task.isCancelled {
                     Self.bundledCache[name] = image
@@ -273,7 +279,7 @@ struct ChatMoodOrnament: View {
               !Task.isCancelled, (response as? HTTPURLResponse)?.statusCode == 200,
               let image = await Task.detached(priority: .utility, operation: {
                   guard let raw = UIImage(data: data) else { return nil as UIImage? }
-                  return raw.preparingForDisplay() ?? raw
+                  return Self.decodeArtwork(raw)
               }).value, !Task.isCancelled else { return }
         artwork = (name, image)
     }

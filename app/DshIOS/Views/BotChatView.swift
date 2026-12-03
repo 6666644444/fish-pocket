@@ -5,56 +5,18 @@ import SwiftUI
 struct BotChatView: View {
     @Environment(AppModel.self) private var app
     let botId: String
-    @State private var detailOpen = false
-    @State private var detailTab = BotDetailView.Tab.profile
-    @State private var sideChatOpen = false
-    /// Held here, not `.constant`: a constant binding reads as changed on every pass, and the
-    /// conversation view redraws without end. A session it picks (a reminder's) opens outside.
-    @State private var selection: String?
 
     var body: some View {
         let team = app.botTeam
         if let bot = team.bot(botId) {
-            ConversationView(sessionId: bot.sessionId, selection: $selection, openDrawer: nil, bot: BotChrome(
-                title: AnyView(Button { detailOpen = true } label: { BotTitle(bot: bot).modifier(BotTitleCapsule()) }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("查看 Bot 详情")),
-                // Learning mode (D50): a mark in the title, kept fresh here; the menu switches it.
-                accessory: AnyView(BotPending(bot: bot).learningModeRefresh(.bot(bot.id))),
-                menu: { model, tools in AnyView(BotChatMenu(target: .bot(bot.id), model: model, tools: tools)) },
-                tools: true
-            ))
-            .id(bot.sessionId)
-            .environment(\.botTimeline, BotTimeline(hiddenTurns: team.hiddenTurns(of: bot), earlierFrom: bot.parts.isEmpty ? nil : bot.sessionId, showsThinking: team.showsThinking, sessionId: bot.sessionId))
-            .environment(\.botComposer, .bot(bot.id))
-            .openingOtherSessions($selection, from: bot.sessionId)
-            // Sheets over the chat: their links open in the Bot's own browser too, as in the chat.
-            .sheet(isPresented: $detailOpen, onDismiss: { detailTab = .profile }) {
-                BotDetailView(botId: botId, tab: detailTab).environment(\.browserLinks, BrowserLinks(sessionId: bot.sessionId, origin: app.client.origin))
-            }
-            .sheet(isPresented: $sideChatOpen) {
-                BotSideChatSheet(botId: botId).environment(\.browserLinks, BrowserLinks(sessionId: bot.sessionId, origin: app.client.origin))
-            }
-            .onChange(of: team.memoryRequest) { _, request in
-                guard request == botId else { return }
-                team.memoryRequest = nil
-                detailTab = .memory
-                detailOpen = true
-            }
-            .onChange(of: team.sideChatRequest) { _, request in
-                guard request == botId else { return }
-                team.sideChatRequest = nil
-                Task { try? await Task.sleep(for: .milliseconds(350)); sideChatOpen = true }
-            }
-            .onChange(of: team.scheduleRequest) { _, request in
-                guard request == .bot(botId) else { return }
-                team.scheduleRequest = nil
-                detailTab = .schedules
-                // After the tray's sheet has gone.
-                Task { try? await Task.sleep(for: .milliseconds(350)); detailOpen = true }
-            }
-            .onAppear { app.clearUnread(bot.sessionId) }
-            .onDisappear { app.clearUnread(bot.sessionId) }
+            let timeline = BotTimeline(
+                hiddenTurns: team.hiddenTurns(of: bot),
+                earlierFrom: bot.parts.isEmpty ? nil : bot.sessionId,
+                showsThinking: team.showsThinking,
+                sessionId: bot.sessionId
+            )
+            BotChatHost(botId: bot.id, sessionId: bot.sessionId, timeline: timeline)
+                .equatable()
         } else if team.status == .unknown {
             // The app opened on this chat (the page it was last on) before the team answered.
             ConversationLoading().background(Palette.background)
@@ -64,26 +26,91 @@ struct BotChatView: View {
     }
 }
 
-/// The bar's title: the Bot's mark, name and what it is doing.
-private struct BotTitle: View {
+/// Shields `ConversationView` from unrelated `app.botTeam.team` updates: only `BotTitle` and
+/// `BotPending` re-evaluate when team metadata or other Bots change.
+private struct BotChatHost: View, Equatable {
     @Environment(AppModel.self) private var app
-    let bot: BotInfo
+    let botId: String
+    let sessionId: String
+    let timeline: BotTimeline
+    @State private var detailOpen = false
+    @State private var detailTab = BotDetailView.Tab.profile
+    @State private var sideChatOpen = false
+    /// Held here, not `.constant`: a constant binding reads as changed on every pass, and the
+    /// conversation view redraws without end. A session it picks (a reminder's) opens outside.
+    @State private var selection: String?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.botId == rhs.botId && lhs.sessionId == rhs.sessionId && lhs.timeline == rhs.timeline
+    }
 
     var body: some View {
         let team = app.botTeam
-        HStack(spacing: 8) {
-            BotAvatar(bot: bot, size: 28, live: true)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(bot.name).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
-                if let doing = team.doingText(bot.id) {
-                    AILabelledSubtitle { Text(doing).font(.caption2).foregroundStyle(team.isWorking(bot.id) ? Palette.running : Palette.waiting) }
-                } else if !bot.role.isEmpty {
-                    AILabelledSubtitle { Text(bot.role).font(.caption2).foregroundStyle(Palette.secondary) }
-                } else {
-                    AIContentLabel()
+        ConversationView(sessionId: sessionId, selection: $selection, openDrawer: nil, bot: BotChrome(
+            title: AnyView(Button { detailOpen = true } label: { BotTitle(botId: botId).modifier(BotTitleCapsule()) }
+                .buttonStyle(.plain)
+                .accessibilityHint("查看 Bot 详情")),
+            // Learning mode (D50): a mark in the title, kept fresh here; the menu switches it.
+            accessory: AnyView(BotPending(botId: botId).learningModeRefresh(.bot(botId))),
+            menu: { model, tools in AnyView(BotChatMenu(target: .bot(botId), model: model, tools: tools)) },
+            tools: true
+        ))
+        .id(sessionId)
+        .environment(\.botTimeline, timeline)
+        .environment(\.botComposer, .bot(botId))
+        .openingOtherSessions($selection, from: sessionId)
+        // Sheets over the chat: their links open in the Bot's own browser too, as in the chat.
+        .sheet(isPresented: $detailOpen, onDismiss: { detailTab = .profile }) {
+            BotDetailView(botId: botId, tab: detailTab).environment(\.browserLinks, BrowserLinks(sessionId: sessionId, origin: app.client.origin))
+        }
+        .sheet(isPresented: $sideChatOpen) {
+            BotSideChatSheet(botId: botId).environment(\.browserLinks, BrowserLinks(sessionId: sessionId, origin: app.client.origin))
+        }
+        .onChange(of: team.memoryRequest) { _, request in
+            guard request == botId else { return }
+            team.memoryRequest = nil
+            detailTab = .memory
+            detailOpen = true
+        }
+        .onChange(of: team.sideChatRequest) { _, request in
+            guard request == botId else { return }
+            team.sideChatRequest = nil
+            Task { try? await Task.sleep(for: .milliseconds(350)); sideChatOpen = true }
+        }
+        .onChange(of: team.scheduleRequest) { _, request in
+            guard request == .bot(botId) else { return }
+            team.scheduleRequest = nil
+            detailTab = .schedules
+            // After the tray's sheet has gone.
+            Task { try? await Task.sleep(for: .milliseconds(350)); detailOpen = true }
+        }
+        .onAppear { app.clearUnread(sessionId) }
+        .onDisappear { app.clearUnread(sessionId) }
+    }
+}
+
+/// The bar's title: the Bot's mark, name and what it is doing.
+private struct BotTitle: View {
+    @Environment(AppModel.self) private var app
+    let botId: String
+
+    var body: some View {
+        let team = app.botTeam
+        if let bot = team.bot(botId) {
+            HStack(spacing: 8) {
+                BotAvatar(bot: bot, size: 28, live: true)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(bot.name).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                    if let doing = team.doingText(bot.id) {
+                        AILabelledSubtitle { Text(doing).font(.caption2).foregroundStyle(team.isWorking(bot.id) ? Palette.running : Palette.waiting) }
+                    } else if !bot.role.isEmpty {
+                        AILabelledSubtitle { Text(bot.role).font(.caption2).foregroundStyle(Palette.secondary) }
+                    } else {
+                        AIContentLabel()
+                    }
                 }
+                LearningModeMark(owner: .bot(bot.id))
             }
-            LearningModeMark(owner: .bot(bot.id))
         }
     }
 }
@@ -103,24 +130,26 @@ struct BotTitleCapsule: ViewModifier {
 /// What waits on the user in this chat. Tool approvals are the conversation view's own.
 private struct BotPending: View {
     @Environment(AppModel.self) private var app
-    let bot: BotInfo
+    let botId: String
 
     var body: some View {
         let team = app.botTeam
-        VStack(spacing: 8) {
-            if bot.waiting { BotModelPicker(bot: bot) }
-            if let question = team.question(of: bot) { BotQuestionCard(bot: bot, question: question) }
-            if let view = team.pendingView(of: bot) { BotViewCard(bot: bot, pending: view).id(view["id"].string) }
-            BotRequestCards(bot: bot)
-            if let blocked = bot.blocked, !bot.waiting {
-                BotCard {
-                    Text("\(bot.name)上一轮没能完成").font(.subheadline.weight(.semibold))
-                    Text(Self.reason(blocked["code"].string)).font(.footnote).foregroundStyle(Palette.secondary)
-                    Button("修好了，重试") {
-                        Haptics.tap()
-                        Task { await team.run("resume", ["botId": .string(bot.id)]) }
+        if let bot = team.bot(botId) {
+            VStack(spacing: 8) {
+                if bot.waiting { BotModelPicker(bot: bot) }
+                if let question = team.question(of: bot) { BotQuestionCard(bot: bot, question: question) }
+                if let view = team.pendingView(of: bot) { BotViewCard(bot: bot, pending: view).id(view["id"].string) }
+                BotRequestCards(bot: bot)
+                if let blocked = bot.blocked, !bot.waiting {
+                    BotCard {
+                        Text("\(bot.name)上一轮没能完成").font(.subheadline.weight(.semibold))
+                        Text(Self.reason(blocked["code"].string)).font(.footnote).foregroundStyle(Palette.secondary)
+                        Button("修好了，重试") {
+                            Haptics.tap()
+                            Task { await team.run("resume", ["botId": .string(bot.id)]) }
+                        }
+                        .buttonStyle(.capsule(height: 36, fill: false))
                     }
-                    .buttonStyle(.capsule(height: 36, fill: false))
                 }
             }
         }

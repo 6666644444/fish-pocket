@@ -175,45 +175,18 @@ struct RoomRelay: Hashable {
 struct BotRoomView: View {
     @Environment(AppModel.self) private var app
     let roomId: String
-    /// See `BotChatView.selection`.
-    @State private var selection: String?
-    @State private var detailOpen = false
 
     var body: some View {
         let team = app.botTeam
         if let room = team.room(roomId) {
-            ConversationView(sessionId: room.sessionId, selection: $selection, openDrawer: nil, bot: BotChrome(
-                title: AnyView(Button { detailOpen = true } label: {
-                    HStack(spacing: 8) {
-                        RoomAvatar(room: room, size: 28)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(team.name(of: room)).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
-                            AILabelledSubtitle { Text("\(room.members.count) 个 Bot").font(.caption2).foregroundStyle(Palette.secondary) }
-                        }
-                    }
-                    .modifier(BotTitleCapsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("查看群聊设置")),
-                // Learning mode (D50): a chip in the @ row, kept fresh here.
-                accessory: AnyView(RoomMentions(room: room).learningModeRefresh(.room(room.id))),
-                menu: { model, _ in AnyView(BotChatMenu(target: .room(room.id), model: model)) }
-            ))
-            .environment(\.botTimeline, BotTimeline(room: true, earlierFrom: room.json["ownParts"].array.isEmpty ? nil : room.sessionId, showsThinking: team.showsThinking, sessionId: room.sessionId))
-            .environment(\.botComposer, .room(room.id))
-            // The round's replies as each member speaks.
-            .task(id: room.id) { await team.followRounds(of: room.id) }
-            .openingOtherSessions($selection, from: room.sessionId)
-            .sheet(isPresented: $detailOpen) {
-                RoomDetailView(roomId: roomId).environment(\.browserLinks, BrowserLinks(sessionId: room.sessionId, origin: app.client.origin))
-            }
-            .onChange(of: team.scheduleRequest) { _, request in
-                guard request == .room(roomId) else { return }
-                team.scheduleRequest = nil
-                Task { try? await Task.sleep(for: .milliseconds(350)); detailOpen = true }
-            }
-            .onAppear { app.clearUnread(room.sessionId) }
-            .onDisappear { app.clearUnread(room.sessionId) }
+            let timeline = BotTimeline(
+                room: true,
+                earlierFrom: room.json["ownParts"].array.isEmpty ? nil : room.sessionId,
+                showsThinking: team.showsThinking,
+                sessionId: room.sessionId
+            )
+            BotRoomHost(roomId: room.id, sessionId: room.sessionId, timeline: timeline)
+                .equatable()
         } else if team.status == .unknown {
             ConversationLoading().background(Palette.background)
         } else {
@@ -222,50 +195,115 @@ struct BotRoomView: View {
     }
 }
 
+/// Shields the group's `ConversationView` from unrelated `app.botTeam.team` updates.
+private struct BotRoomHost: View, Equatable {
+    @Environment(AppModel.self) private var app
+    let roomId: String
+    let sessionId: String
+    let timeline: BotTimeline
+    /// See `BotChatView.selection`.
+    @State private var selection: String?
+    @State private var detailOpen = false
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.roomId == rhs.roomId && lhs.sessionId == rhs.sessionId && lhs.timeline == rhs.timeline
+    }
+
+    var body: some View {
+        let team = app.botTeam
+        ConversationView(sessionId: sessionId, selection: $selection, openDrawer: nil, bot: BotChrome(
+            title: AnyView(Button { detailOpen = true } label: {
+                RoomTitle(roomId: roomId).modifier(BotTitleCapsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("查看群聊设置")),
+            // Learning mode (D50): a chip in the @ row, kept fresh here.
+            accessory: AnyView(RoomMentions(roomId: roomId).learningModeRefresh(.room(roomId))),
+            menu: { model, _ in AnyView(BotChatMenu(target: .room(roomId), model: model)) }
+        ))
+        .id(sessionId)
+        .environment(\.botTimeline, timeline)
+        .environment(\.botComposer, .room(roomId))
+        // The round's replies as each member speaks.
+        .task(id: roomId) { await team.followRounds(of: roomId) }
+        .openingOtherSessions($selection, from: sessionId)
+        .sheet(isPresented: $detailOpen) {
+            RoomDetailView(roomId: roomId).environment(\.browserLinks, BrowserLinks(sessionId: sessionId, origin: app.client.origin))
+        }
+        .onChange(of: team.scheduleRequest) { _, request in
+            guard request == .room(roomId) else { return }
+            team.scheduleRequest = nil
+            Task { try? await Task.sleep(for: .milliseconds(350)); detailOpen = true }
+        }
+        .onAppear { app.clearUnread(sessionId) }
+        .onDisappear { app.clearUnread(sessionId) }
+    }
+}
+
+private struct RoomTitle: View {
+    @Environment(AppModel.self) private var app
+    let roomId: String
+
+    var body: some View {
+        let team = app.botTeam
+        if let room = team.room(roomId) {
+            HStack(spacing: 8) {
+                RoomAvatar(room: room, size: 28)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(team.name(of: room)).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                    AILabelledSubtitle { Text("\(room.members.count) 个 Bot").font(.caption2).foregroundStyle(Palette.secondary) }
+                }
+            }
+        }
+    }
+}
+
 /// Above a group's composer: who speaks now, and a tap to @ a member.
 private struct RoomMentions: View {
     @Environment(AppModel.self) private var app
     @Environment(\.sessionModel) private var session
-    let room: RoomInfo
+    let roomId: String
 
     var body: some View {
         let team = app.botTeam
-        let members = room.members.compactMap(team.bot)
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(team.approvals(inRoom: room.id), id: \.["id"]) { approval in RoomApprovalCard(approval: approval) }
-            if let goal = room.json["goal"].nonNull, goal["status"].string != "complete", goal["status"].string != "stopped" {
-                Button { team.scheduleRequest = .room(room.id) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "flag").font(.caption)
-                        Text(goal["title"].string ?? goal["brief"].string ?? "").lineLimit(1)
-                        if let index = goal["current"].int, index >= 0, !goal["stages"].array.isEmpty {
-                            Text("\(min(index + 1, goal["stages"].array.count))/\(goal["stages"].array.count)").monospacedDigit()
+        if let room = team.room(roomId) {
+            let members = room.members.compactMap(team.bot)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(team.approvals(inRoom: room.id), id: \.["id"]) { approval in RoomApprovalCard(approval: approval) }
+                if let goal = room.json["goal"].nonNull, goal["status"].string != "complete", goal["status"].string != "stopped" {
+                    Button { team.scheduleRequest = .room(room.id) } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "flag").font(.caption)
+                            Text(goal["title"].string ?? goal["brief"].string ?? "").lineLimit(1)
+                            if let index = goal["current"].int, index >= 0, !goal["stages"].array.isEmpty {
+                                Text("\(min(index + 1, goal["stages"].array.count))/\(goal["stages"].array.count)").monospacedDigit()
+                            }
+                            Text(RoomGoalSection.status(goal)).foregroundStyle(Palette.secondary)
+                            Spacer(minLength: 0)
                         }
-                        Text(RoomGoalSection.status(goal)).foregroundStyle(Palette.secondary)
-                        Spacer(minLength: 0)
+                        .font(.footnote)
+                        .foregroundStyle(Palette.ink)
+                        .padding(.horizontal, 14).frame(minHeight: 34)
+                        .background(Palette.grouped, in: Capsule())
                     }
-                    .font(.footnote)
-                    .foregroundStyle(Palette.ink)
-                    .padding(.horizontal, 14).frame(minHeight: 34)
-                    .background(Palette.grouped, in: Capsule())
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    LearningModeChip(owner: .room(room.id))
-                    ForEach(members) { member in
-                        Button {
-                            Haptics.select()
-                            guard let composer = session?.composer else { return }
-                            let prefix = composer.text.isEmpty || composer.text.hasSuffix(" ") ? "" : " "
-                            composer.text += "\(prefix)@\(member.name) "
-                        } label: {
-                            Text("@\(member.name)").font(.footnote).foregroundStyle(Palette.ink)
-                                .padding(.horizontal, 12).frame(minHeight: 30)
-                                .background(Palette.field, in: Capsule())
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        LearningModeChip(owner: .room(room.id))
+                        ForEach(members) { member in
+                            Button {
+                                Haptics.select()
+                                guard let composer = session?.composer else { return }
+                                let prefix = composer.text.isEmpty || composer.text.hasSuffix(" ") ? "" : " "
+                                composer.text += "\(prefix)@\(member.name) "
+                            } label: {
+                                Text("@\(member.name)").font(.footnote).foregroundStyle(Palette.ink)
+                                    .padding(.horizontal, 12).frame(minHeight: 30)
+                                    .background(Palette.field, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }

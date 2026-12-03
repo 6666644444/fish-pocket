@@ -42,6 +42,9 @@ struct MainView: View {
     @State private var tab = HomeTab.sessions
     /// The 会话 tab's stack: the conversation on screen (`selection`) on top of the list.
     @State private var sessionsPath: [DrawerView.Route]
+    /// Single-column phone chats pushed over the whole `TabView` (`CompactChatHost`) so the
+    /// bottom tab bar slides 1:1 with the list on push and interactive swipe-back with zero delay.
+    @State private var compactChatPath: [CompactChatRoute]
     /// The 探索 tab's stack: the plugin store is pushed on it when something asks for it.
     @State private var explorePath: [ExploreTabView.Route] = []
     /// The 会话 tab's own split view, where it is wide: the list can make way for the workbench.
@@ -83,11 +86,10 @@ struct MainView: View {
     init(session: String? = nil, link: Binding<LinkRequest?> = .constant(nil)) {
         _selection = State(initialValue: session)
         _sessionsPath = State(initialValue: session.map { [.session($0)] } ?? [])
+        _compactChatPath = State(initialValue: session.map { [.session($0)] } ?? [])
         _placeRestored = State(initialValue: session != nil)
         _link = link
     }
-
-    private static let placeKey = "dsh.lastPlace"
 
     /// The page in front, as it is kept for the next launch: a conversation, the Bot list, a
     /// Bot's chat or a group.
@@ -107,7 +109,7 @@ struct MainView: View {
     /// Back to the page the app was last on, when it is still there; a link or a notification
     /// that opened the app has already picked its own.
     private func restorePlace() {
-        guard selection == nil, let kept = UserDefaults.standard.string(forKey: Self.placeKey) else { return }
+        guard selection == nil, let kept = PlaceStore.shared.read() else { return }
         let parts = kept.split(separator: ":", maxSplits: 1).map(String.init)
         let id = parts.count > 1 ? parts[1] : ""
         switch parts[0] {
@@ -127,6 +129,7 @@ struct MainView: View {
         botOpen = true
         if usesTabs { tab = .bot }
         botPath = path
+        if usesCompactChatHost { compactChatPath = path.map(CompactChatRoute.bot) }
     }
 
     /// The credential sheets (`settings.onboarding`'s steps). Unlike the web they never open by
@@ -158,7 +161,7 @@ struct MainView: View {
 
     /// The workspace a session shown here belongs to becomes the current one; the Bot team's never does.
     private func remember(workspaceOf id: String) {
-        if let owner = app.workspace(of: id), !isTeamWorkspace(owner) { workspaceId = owner.id }
+        if let owner = app.workspace(of: id), !isTeamWorkspace(owner), workspaceId != owner.id { workspaceId = owner.id }
     }
 
     /// A button of the support dialog: the ask is answered for good.
@@ -188,9 +191,9 @@ struct MainView: View {
     private var layout: some View {
         Group {
             if #available(iOS 18.0, *) {
-                tabLayout
+                if sessionsSideBySide { tabLayout } else { compactTabHost(compactTabLayout) }
             } else if usesTabs {
-                phoneTabLayout
+                if sessionsSideBySide { phoneTabLayout } else { compactTabHost(compactPhoneTabLayout) }
             } else if layoutWidth == .regular {
                 split
             } else {
@@ -223,7 +226,15 @@ struct MainView: View {
             // here, while the views are being updated: the page on screen stays as it is (a chat
             // shared to with the Bot list open never showed, and the next row tapped was pushed
             // over it). Changed a moment later, it does.
-            if #available(iOS 18.0, *) { botPath = pages } else { Task { botPath = pages } }
+            if #available(iOS 18.0, *) {
+                botPath = pages
+                if usesCompactChatHost { compactChatPath = pages.map(CompactChatRoute.bot) }
+            } else {
+                Task {
+                    botPath = pages
+                    if usesCompactChatHost { compactChatPath = pages.map(CompactChatRoute.bot) }
+                }
+            }
             setDrawer(false)
         }
         .onChange(of: app.remoteRequest) { _, token in
@@ -290,9 +301,33 @@ struct MainView: View {
         .onChange(of: botOpen) { _, open in if usesTabs, open { tab = .bot } }
         // Back to the list on the 会话 tab: no conversation on screen any more.
         .onChange(of: sessionsPath) { _, path in
-            guard usesTabs else { return }
+            guard usesTabs, !usesCompactChatHost else { return }
             let top = path.last?.session
             if top != selection { selection = top }
+        }
+        // Back to the list or previous Bot chat in the phone's outer navigation controller.
+        .onChange(of: compactChatPath) { _, path in
+            guard usesCompactChatHost else { return }
+            let topSession = path.last?.session
+            if topSession != selection { selection = topSession }
+            if path.last?.session == nil {
+                let bots = path.compactMap(\.bot)
+                if bots != botPath { botPath = bots }
+            }
+        }
+        // Rotating a big iPhone or folding/unfolding iPhone Duo keeps the open chat in place.
+        .onChange(of: sessionsSideBySide) { _, wide in
+            guard usesTabs else { return }
+            if wide {
+                if let id = compactChatPath.last?.session { sessionsPath = [.session(id)] }
+                compactChatPath = []
+            } else if botOpen, !botPath.isEmpty {
+                compactChatPath = botPath.map(CompactChatRoute.bot)
+            } else if let selection {
+                compactChatPath = [.session(selection)]
+            } else {
+                compactChatPath = []
+            }
         }
     }
 
@@ -306,7 +341,7 @@ struct MainView: View {
         .focusedSceneValue(\.windowCommands, windowCommands)
         .task(id: app.workspaces.map(\.id)) { launched() }
         .onChange(of: place) { _, place in
-            if placeRestored, let place { UserDefaults.standard.set(place, forKey: Self.placeKey) }
+            if placeRestored, let place { PlaceStore.shared.write(place) }
         }
         // Which store this copy came from: only an App Store install is asked for a rating.
         .task { await AppDistribution.refresh() }
@@ -415,7 +450,7 @@ struct MainView: View {
                     try? await Task.sleep(for: .milliseconds(100))
                 }
                 let target = request.workspaceId.flatMap { id in app.workspaces.first { $0.id == id } } ?? workspace
-                if let target { workspaceId = target.id }
+                if let target, workspaceId != target.id { workspaceId = target.id }
                 newConversation(in: target, agentPreset: request.agentPreset, draft: request.draft, prompt: request.prompt)
             }
         }
@@ -467,6 +502,10 @@ struct MainView: View {
     /// and for the Bot list beside the chat on its Bot tab.
     private var sessionsSideBySide: Bool { usesTabs && layoutWidth == .regular }
 
+    /// Single-column phone with a bottom tab bar: chats push over the whole `TabView` inside an
+    /// outer `UINavigationController` (`CompactChatHost`) for zero-delay 1:1 swipe-back transitions.
+    private var usesCompactChatHost: Bool { usesTabs && !sessionsSideBySide }
+
     /// The window's width changed on screen (an iPad window resized, iPhone Duo folded or opened).
     private func settle(_ size: UserInterfaceSizeClass?) {
         guard size != layoutWidth else { return }
@@ -489,11 +528,28 @@ struct MainView: View {
     private func showInTabs(_ id: String?) {
         guard let id else {
             sessionsPath.removeAll()
+            if usesCompactChatHost, compactChatPath.last?.session != nil {
+                compactChatPath.removeAll()
+            }
             return
         }
         remember(workspaceOf: id)
         launchedUnderBot = false
         tab = .sessions
+        if usesCompactChatHost {
+            if !botPath.isEmpty { botPath.removeAll() }
+            guard compactChatPath.last != .session(id) else { return }
+            guard !compactChatPath.isEmpty else {
+                compactChatPath = [.session(id)]
+                return
+            }
+            compactChatPath.append(.session(id))
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(500))
+                if compactChatPath.last == .session(id), compactChatPath.count > 1 { compactChatPath = [.session(id)] }
+            }
+            return
+        }
         guard sessionsPath.last != .session(id) else { return }
         guard !sessionsPath.isEmpty else {
             sessionsPath = [.session(id)]
@@ -769,6 +825,7 @@ struct MainView: View {
                         withAnimation { sessionsColumns = .all }
                     } else {
                         sessionsPath.removeAll()
+                        compactChatPath.removeAll()
                     }
                     searchRequest += 1
                     return
@@ -881,6 +938,7 @@ struct MainView: View {
         setDrawer(false)
         if usesTabs {
             sheet = nil
+            if usesCompactChatHost { compactChatPath.removeAll() }
             tab = .explore
             if explorePath.last != .plugins { explorePath = [.plugins] }
         } else if layoutWidth == .regular { storeOpen = true } else { sheet = .store }
@@ -890,6 +948,7 @@ struct MainView: View {
     private func openMiniApps() {
         if usesTabs {
             sheet = nil
+            if usesCompactChatHost { compactChatPath.removeAll() }
             tab = .explore
             if explorePath.last != .miniApps { explorePath = [.miniApps] }
         } else { sheet = .miniApps }
@@ -909,7 +968,7 @@ struct MainView: View {
             rowFrames: rowFrames,
             pluginsSelected: storeOpen,
             select: { id in storeOpen = false; botOpen = false; selection = id; if usesTabs { showInTabs(id) }; setDrawer(false) },
-            newConversation: { workspace in storeOpen = false; botOpen = false; workspaceId = workspace.id; newConversation(in: workspace); setDrawer(false) },
+            newConversation: { workspace in storeOpen = false; botOpen = false; if workspaceId != workspace.id { workspaceId = workspace.id }; newConversation(in: workspace); setDrawer(false) },
             openSettings: { sheet = .settings },
             openSchedules: { sheet = .schedules },
             openCordis: { sheet = .cordis },
@@ -922,19 +981,18 @@ struct MainView: View {
 
     // MARK: Tab bar
 
-    /// The layout from iOS 18. On single-column phones a pushed conversation, Bot chat or group
-    /// hides the bottom tab bar natively so the input sits at the bottom and slides smoothly on pop.
+    /// The layout from iOS 18 on wide screens (side-by-side split views inside the adaptable tab bar).
     @available(iOS 18.0, *)
     private var tabLayout: some View {
         TabView(selection: $tab) {
             Tab(value: HomeTab.sessions) {
-                if sessionsSideBySide { sessionsSplit.tabBarEdgeForNotices() } else { sessionsStack }
+                sessionsSplit.tabBarEdgeForNotices()
             } label: {
                 tabLabel(Text(DrawerView.sessionsTitle), "fp.message", custom: true)
             }
             .badge(badges.waiting)
             Tab(value: HomeTab.bot) {
-                if sessionsSideBySide { botSplit.tabBarEdgeForNotices() } else { botStack(openDrawer: nil, hideTabBar: true) }
+                botSplit.tabBarEdgeForNotices()
             } label: {
                 tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true)
             }
@@ -954,17 +1012,45 @@ struct MainView: View {
         .id(ThisDevice.isDuo ? layoutWidth : nil)
     }
 
-    /// The iPhone's layout before iOS 18: the same tabs, on the tab bar of that time. Its `Tab`
-    /// and `.sidebarAdaptable` came with iOS 18; this one is at the bottom in every width, and
-    /// a phone held sideways (the big ones are wide then) keeps the 会话 and Bot tabs' lists beside
-    /// the chat, as it is from iOS 18.
+    /// Single-column phone layout from iOS 18, hosted as the root of `CompactChatHost` so pushed
+    /// conversations, Bot chats and groups slide over the entire tab bar 1:1 with the swipe gesture.
+    @available(iOS 18.0, *)
+    private var compactTabLayout: some View {
+        TabView(selection: $tab) {
+            Tab(value: HomeTab.sessions) {
+                NavigationStack { drawer(.sessions).tabBarEdgeForNotices() }
+            } label: {
+                tabLabel(Text(DrawerView.sessionsTitle), "fp.message", custom: true)
+            }
+            .badge(badges.waiting)
+            Tab(value: HomeTab.bot) {
+                NavigationStack {
+                    BotHomeView(openDrawer: nil, open: { openCompactBot($0) }, externalPush: true)
+                        .tabBarEdgeForNotices()
+                }
+            } label: {
+                tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true)
+            }
+            .badge(badges.botPending)
+            Tab(value: HomeTab.explore) {
+                ExploreTabView(path: $explorePath).tabBarEdgeForNotices()
+            } label: {
+                tabLabel(Text("探索"), "square.grid.2x2")
+            }
+        }
+        .tabViewStyle(.sidebarAdaptable)
+        .background(TabBarAppearanceFollower())
+        .id(ThisDevice.isDuo ? layoutWidth : nil)
+    }
+
+    /// The iPhone's layout before iOS 18 when wide (landscape large phones): split views inside tabs.
     private var phoneTabLayout: some View {
         TabView(selection: $tab) {
-            Group { if sessionsSideBySide { sessionsSplit.tabBarEdgeForNotices() } else { sessionsStack } }
+            sessionsSplit.tabBarEdgeForNotices()
                 .tabItem { tabLabel(Text(DrawerView.sessionsTitle), "fp.message", custom: true) }
                 .tag(HomeTab.sessions)
                 .badge(badges.waiting)
-            Group { if sessionsSideBySide { botSplit.tabBarEdgeForNotices() } else { botStack(openDrawer: nil, hideTabBar: true) } }
+            botSplit.tabBarEdgeForNotices()
                 .tabItem { tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true) }
                 .tag(HomeTab.bot)
                 .badge(badges.botPending)
@@ -975,19 +1061,70 @@ struct MainView: View {
         }
     }
 
-    /// The 会话 tab where it is narrow: the list, with the conversation pushed over it.
-    private var sessionsStack: some View {
-        NavigationStack(path: $sessionsPath) {
-            drawer(.sessions)
+    /// The iPhone's single-column layout before iOS 18, hosted inside `CompactChatHost`.
+    private var compactPhoneTabLayout: some View {
+        TabView(selection: $tab) {
+            NavigationStack { drawer(.sessions).tabBarEdgeForNotices() }
+                .tabItem { tabLabel(Text(DrawerView.sessionsTitle), "fp.message", custom: true) }
+                .tag(HomeTab.sessions)
+                .badge(badges.waiting)
+            NavigationStack {
+                BotHomeView(openDrawer: nil, open: { openCompactBot($0) }, externalPush: true)
+                    .tabBarEdgeForNotices()
+            }
+            .tabItem { tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true) }
+            .tag(HomeTab.bot)
+            .badge(badges.botPending)
+            ExploreTabView(path: $explorePath)
                 .tabBarEdgeForNotices()
-                .navigationDestination(for: DrawerView.Route.self) { route in
-                    switch route {
-                    case .session(let id):
-                        pushedConversation(id)
-                            .modifier(HideTabBarModifier())
-                    }
-                }
+                .tabItem { tabLabel(Text("探索"), "square.grid.2x2") }
+                .tag(HomeTab.explore)
         }
+    }
+
+    /// Wraps the single-column phone `TabView` in a native UIKit `UINavigationController` so
+    /// chats push over the tab bar and interactive swipe-back slides the tab bar back with 0ms delay.
+    private func compactTabHost<Tabs: View>(_ tabs: Tabs) -> some View {
+        let openSession = OpenSessionAction(openSessionBox) { open(session: $0) }
+        return CompactChatHost(
+            path: $compactChatPath,
+            root: tabs
+                .environment(app)
+                .environmentObject(NodeEngine.shared)
+                .environment(docks)
+                .environment(\.openSession, openSession)
+                .toggleStyle(.appSwitch)
+                .inkTint(),
+            destination: { route in
+                compactChatDestination(route)
+                    .environment(app)
+                    .environmentObject(NodeEngine.shared)
+                    .environment(docks)
+                    .environment(\.openSession, openSession)
+                    .toggleStyle(.appSwitch)
+                    .inkTint()
+            }
+        )
+        .ignoresSafeArea()
+    }
+
+    @ViewBuilder
+    private func compactChatDestination(_ route: CompactChatRoute) -> some View {
+        switch route {
+        case .session(let id):
+            pushedConversation(id)
+        case .bot(let botRoute):
+            botPage(botRoute)
+                .environment(\.splitSidebar, SplitSidebar(makeRoom: makeRoomForWorkbench, toggle: nil))
+                .environment(\.workbenchInSheet, usesTabs && ThisDevice.isDuo)
+        }
+    }
+
+    private func openCompactBot(_ route: BotRoute) {
+        botOpen = true
+        tab = .bot
+        botPath = [route]
+        compactChatPath = [.bot(route)]
     }
 
     /// The 会话 tab where it is wide: the list beside the conversation, which is always there, as the
@@ -1072,7 +1209,7 @@ struct MainView: View {
                 .id(id)
         } else {
             ConversationView(sessionId: id, selection: $selection, openDrawer: nil, switchWorkspace: { workspace in
-                workspaceId = workspace.id
+                if workspaceId != workspace.id { workspaceId = workspace.id }
                 newConversation(in: workspace)
             })
             .id(id)
@@ -1101,8 +1238,8 @@ struct MainView: View {
     }
 
     /// The Bot list, with a Bot's chat or a group pushed on it.
-    private func botStack(openDrawer: (() -> Void)?, hideTabBar: Bool = false) -> some View {
-        NavigationStack(path: $botPath) { botList(openDrawer: openDrawer, path: $botPath, hideTabBar: hideTabBar) }
+    private func botStack(openDrawer: (() -> Void)?) -> some View {
+        NavigationStack(path: $botPath) { botList(openDrawer: openDrawer, path: $botPath) }
     }
 
     /// The same in the split view's detail (an iPad before iOS 18). `path` is `botPath` as the
@@ -1116,12 +1253,10 @@ struct MainView: View {
         NavigationStack(path: BotRoute.erased(path)) { botList(openDrawer: hideSidebar, path: path) }
     }
 
-    private func botList(openDrawer: (() -> Void)?, path: Binding<[BotRoute]>, hideTabBar: Bool = false) -> some View {
+    private func botList(openDrawer: (() -> Void)?, path: Binding<[BotRoute]>) -> some View {
         BotHomeView(openDrawer: openDrawer, open: { path.wrappedValue = [$0] })
-            .modifier(TabBarEdgeNoticeModifier(active: hideTabBar))
             .navigationDestination(for: BotRoute.self) { route in
                 botPage(route)
-                    .modifier(HideTabBarModifier(active: hideTabBar))
                     // Set here as well: what the split view sets does not reach a pushed page. A pushed
                     // chat has a back button where the conversation has its sidebar button, so the
                     // sidebar's goes beside it. On the tab bar there is no sidebar: no button for one.
@@ -1241,7 +1376,7 @@ struct MainView: View {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             let target = workspaceId.flatMap { id in app.workspaces.first { $0.id == id } } ?? workspace
-            if let target { self.workspaceId = target.id }
+            if let target, self.workspaceId != target.id { self.workspaceId = target.id }
             newConversation(in: target, agentPreset: preset, draft: draft, focus: true)
         case .share:
             if let shared { await receive(shared) }
@@ -1411,30 +1546,210 @@ private enum TabSidebar {
     }
 }
 
-/// Hides the bottom tab bar natively on pushed chat destinations (iOS 18+ `.toolbarVisibility`,
-/// iOS 17 `.toolbar`) without overriding root visibility or wrapping the enclosing NavigationStack.
-private struct HideTabBarModifier: ViewModifier {
-    var active = true
+/// Last open page persisted to its own file rather than `UserDefaults.standard`:
+/// SwiftUI's `@AppStorage` listens to every write to the shared defaults domain, so saving
+/// `dsh.lastPlace` on every chat push/pop previously invalidated `RootView`, `MainView`,
+/// `DrawerView`, `ConversationView`, and `ChatMoodOrnament` right in the middle of the transition.
+@MainActor
+private final class PlaceStore {
+    static let shared = PlaceStore()
 
-    func body(content: Content) -> some View {
-        if active {
-            if #available(iOS 18.0, *) {
-                content.toolbarVisibility(.hidden, for: .tabBar)
-            } else {
-                content.toolbar(.hidden, for: .tabBar)
-            }
-        } else {
-            content
+    nonisolated private static let file = EnginePaths.data.appendingPathComponent("last-place.txt")
+    private static let legacyKey = "dsh.lastPlace"
+    private let disk = DispatchQueue(label: "dsh.place", qos: .utility)
+    private var lastWritten: String?
+
+    func read() -> String? {
+        if let lastWritten { return lastWritten }
+        if let data = disk.sync(execute: { try? Data(contentsOf: Self.file) }),
+           let saved = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !saved.isEmpty {
+            lastWritten = saved
+            return saved
+        }
+        // One-time read fallback from legacy UserDefaults without writing back to it.
+        if let legacy = UserDefaults.standard.string(forKey: Self.legacyKey), !legacy.isEmpty {
+            write(legacy)
+            return legacy
+        }
+        return nil
+    }
+
+    func write(_ place: String) {
+        guard place != lastWritten else { return }
+        lastWritten = place
+        let data = Data(place.utf8)
+        disk.async {
+            try? FileManager.default.createDirectory(at: EnginePaths.data, withIntermediateDirectories: true)
+            try? data.write(to: Self.file, options: .atomic)
         }
     }
 }
 
-/// Reports the tab bar edge for shell notices on list roots without wrapping their NavigationStack.
-private struct TabBarEdgeNoticeModifier: ViewModifier {
-    let active: Bool
+/// A chat destination pushed over the single-column phone `TabView` (`CompactChatHost`).
+private enum CompactChatRoute: Hashable {
+    case session(String)
+    case bot(BotRoute)
 
-    func body(content: Content) -> some View {
-        if active { content.tabBarEdgeForNotices() } else { content }
+    var session: String? {
+        if case .session(let id) = self { id } else { nil }
+    }
+
+    var bot: BotRoute? {
+        if case .bot(let route) = self { route } else { nil }
+    }
+}
+
+/// Hosts the single-column phone `TabView` as the root of a native UIKit `UINavigationController`
+/// with its outer navigation bar hidden on the root tab screen and shown on pushed chats.
+/// Because the tab bar stays inside the root view controller, pushing and interactive swipe-back
+/// slide the tab bar 1:1 with the list page at 0ms delay—never triggering SwiftUI's post-pop
+/// `.toolbarVisibility(.hidden, for: .tabBar)` delay or Liquid Glass pop-in jitter.
+private struct CompactChatHost<Root: View, Destination: View>: UIViewControllerRepresentable {
+    @Binding var path: [CompactChatRoute]
+    let root: Root
+    let destination: (CompactChatRoute) -> Destination
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIViewController(context: Context) -> UINavigationController {
+        let rootVC = UIHostingController(rootView: root)
+        rootVC.view.backgroundColor = UIColor(named: "Background") ?? .systemBackground
+        rootVC.navigationItem.title = ""
+        rootVC.navigationItem.backButtonDisplayMode = .minimal
+
+        let nav = UINavigationController(rootViewController: rootVC)
+        nav.view.backgroundColor = UIColor(named: "Background") ?? .systemBackground
+        nav.navigationBar.tintColor = UIColor(named: "Ink") ?? .label
+        nav.delegate = context.coordinator
+        nav.interactivePopGestureRecognizer?.delegate = context.coordinator
+
+        context.coordinator.rootController = rootVC
+        context.coordinator.nav = nav
+
+        if !path.isEmpty {
+            let initial = path.map { ChatHostingController(route: $0, rootView: destination($0)) }
+            nav.setViewControllers([rootVC] + initial, animated: false)
+            nav.setNavigationBarHidden(false, animated: false)
+        } else {
+            nav.setNavigationBarHidden(true, animated: false)
+        }
+        return nav
+    }
+
+    func updateUIViewController(_ nav: UINavigationController, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.rootController?.rootView = root
+        context.coordinator.syncStack(in: nav)
+    }
+
+    final class ChatHostingController: UIHostingController<Destination> {
+        let route: CompactChatRoute
+
+        init(route: CompactChatRoute, rootView: Destination) {
+            self.route = route
+            super.init(rootView: rootView)
+            navigationItem.largeTitleDisplayMode = .never
+            navigationItem.backButtonDisplayMode = .minimal
+        }
+
+        @available(*, unavailable)
+        required init?(coder aDecoder: NSCoder) { fatalError("not used from a nib") }
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = UIColor(named: "Background") ?? .systemBackground
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UINavigationControllerDelegate, UIGestureRecognizerDelegate {
+        var parent: CompactChatHost
+        weak var nav: UINavigationController?
+        var rootController: UIHostingController<Root>?
+        private var isSyncing = false
+        private var pendingSync = false
+
+        init(parent: CompactChatHost) {
+            self.parent = parent
+        }
+
+        private func currentRoutes(in nav: UINavigationController) -> [CompactChatRoute] {
+            nav.viewControllers.dropFirst().compactMap { ($0 as? ChatHostingController)?.route }
+        }
+
+        func syncStack(in nav: UINavigationController) {
+            guard let rootController else { return }
+            if let coordinator = nav.transitionCoordinator {
+                if !pendingSync {
+                    pendingSync = true
+                    coordinator.animate(alongsideTransition: nil) { [weak self, weak nav] _ in
+                        guard let self, let nav, self.pendingSync else { return }
+                        self.pendingSync = false
+                        self.syncStack(in: nav)
+                    }
+                }
+                return
+            }
+
+            let desired = parent.path
+            let current = currentRoutes(in: nav)
+            guard desired != current else { return }
+
+            isSyncing = true
+            defer { isSyncing = false }
+
+            if desired.count == current.count + 1, Array(desired.dropLast()) == current, let next = desired.last {
+                let vc = ChatHostingController(route: next, rootView: parent.destination(next))
+                nav.pushViewController(vc, animated: true)
+                return
+            }
+
+            if desired.isEmpty {
+                nav.popToRootViewController(animated: true)
+                return
+            }
+
+            if desired.count < current.count, Array(current.prefix(desired.count)) == desired {
+                nav.popToViewController(nav.viewControllers[desired.count], animated: true)
+                return
+            }
+
+            var existing: [CompactChatRoute: ChatHostingController] = [:]
+            for case let vc as ChatHostingController in nav.viewControllers.dropFirst() {
+                existing[vc.route] = vc
+            }
+            let targetVCs = desired.map { route in
+                existing[route] ?? ChatHostingController(route: route, rootView: parent.destination(route))
+            }
+            let sameTop = desired.last == current.last
+            nav.setViewControllers([rootController] + targetVCs, animated: !sameTop)
+        }
+
+        func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
+            let isRoot = viewController === rootController
+            navigationController.setNavigationBarHidden(isRoot, animated: animated)
+        }
+
+        func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
+            let isRoot = viewController === rootController
+            if navigationController.isNavigationBarHidden != isRoot {
+                navigationController.setNavigationBarHidden(isRoot, animated: false)
+            }
+            guard !isSyncing else { return }
+            let actual = currentRoutes(in: navigationController)
+            guard actual != parent.path else { return }
+            DispatchQueue.main.async { [weak self, weak navigationController] in
+                guard let self, let nav = navigationController, !self.isSyncing else { return }
+                let latest = self.currentRoutes(in: nav)
+                if self.parent.path != latest { self.parent.path = latest }
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let nav, gestureRecognizer === nav.interactivePopGestureRecognizer else { return true }
+            return nav.viewControllers.count > 1 && nav.transitionCoordinator == nil
+        }
     }
 }
 

@@ -52,16 +52,21 @@ struct BotAvatar: View {
 
 /// A Bot's own picture: a `data:image/…;base64,` URL, decoded once.
 enum BotPicture {
-    private static let cache = NSCache<NSString, UIImage>()
+    private nonisolated(unsafe) static let cache = NSCache<NSString, UIImage>()
 
     static func image(_ dataURL: String) -> UIImage? {
-        if let hit = cache.object(forKey: dataURL as NSString) { return hit }
+        let key = dataURL as NSString
+        if let hit = cache.object(forKey: key) { return hit }
         guard let comma = dataURL.firstIndex(of: ","), dataURL.hasPrefix("data:image/"),
               let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])),
               let raw = UIImage(data: data) else { return nil }
-        let image = raw.preparingForDisplay() ?? raw
-        cache.setObject(image, forKey: dataURL as NSString)
-        return image
+        cache.setObject(raw, forKey: key)
+        // Pre-decode off the main thread so future renders never stall scrolling.
+        raw.prepareForDisplay { prepared in
+            guard let prepared else { return }
+            Self.cache.setObject(prepared, forKey: dataURL as NSString)
+        }
+        return raw
     }
 
     /// A photo the user picked, as the plugin keeps it: a square JPEG of at most 256 points,
@@ -283,6 +288,9 @@ struct BotHomeView: View {
     var selection: Binding<BotRoute?>?
     /// Opens a chat or a group from the search page, which is over the list and not in its stack.
     var open: (BotRoute) -> Void = { _ in }
+    /// When hosted inside the phone's outer navigation controller (`CompactChatHost`), rows call
+    /// `open` instead of pushing onto the tab's inner `NavigationStack`.
+    var externalPush = false
     @State private var creating: CreateKind?
     @State private var settingsOpen = false
     @State private var showHidden = false
@@ -597,6 +605,18 @@ struct BotHomeView: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(selection.wrappedValue == route ? .isSelected : [])
+        } else if externalPush {
+            Button { open(route) } label: {
+                HStack(spacing: 8) {
+                    label()
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         } else {
             NavigationLink(value: route, label: label)
         }

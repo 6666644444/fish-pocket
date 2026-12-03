@@ -115,8 +115,10 @@ final class SessionModel {
                         "request": [
                             "address": self.subagentAddress ?? ["kind": "session", "sessionId": .string(self.sessionId)],
                             "assistantStream": true,
-                            "maxMessages": 500,
-                            "turnWindow": ["minMessages": 50, "minTurns": 2],
+                            // Keep the initial non-lazy VStack lean on open; scrolling up seamlessly
+                            // loads earlier pages via `LoadOlderTrigger`.
+                            "maxMessages": 160,
+                            "turnWindow": ["minMessages": 24, "minTurns": 2],
                         ],
                     ])
                     for try await frame in stream {
@@ -353,9 +355,9 @@ final class SessionModel {
         self.timeline = timeline
     }
 
-    /// Read the page before the oldest loaded event (C-11). The window options are
-    /// the web's: up to 500 messages, at least 50 messages and 2 turn starts.
-    func loadOlder(minMessages: Int = 50) async {
+    /// Read the page before the oldest loaded event (C-11). Smaller pages keep the non-lazy
+    /// timeline responsive while scrolling up; turn jumps still ask for larger batches (`anchor`).
+    func loadOlder(minMessages: Int = 30) async {
         guard hasMoreHistory, !loadingOlder, let first = events.first?["seq"].int else { return }
         loadingOlder = true
         defer { loadingOlder = false }
@@ -364,7 +366,7 @@ final class SessionModel {
                 "address": ["kind": "session", "sessionId": .string(sessionId)],
                 "throughSeq": .number(Double(cursor)),
                 "beforeSeq": .number(Double(first)),
-                "maxMessages": 500,
+                "maxMessages": .number(Double(max(200, minMessages))),
                 "turnWindow": ["minMessages": .number(Double(minMessages)), "minTurns": 2],
             ]])
             // A snapshot arriving meanwhile replaced the window; this page no longer joins it.

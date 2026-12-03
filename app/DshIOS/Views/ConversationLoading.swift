@@ -85,7 +85,7 @@ private struct Sweep: ViewModifier {
     func body(content: Content) -> some View {
         if enabled {
             content.overlay {
-                TimelineView(.animation) { timeline in
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
                     let phase = (timeline.date.timeIntervalSinceReferenceDate / 1.6).truncatingRemainder(dividingBy: 1) * 1.8 - 0.4
                     LinearGradient(
                         colors: [.clear, Palette.background.opacity(0.55), .clear],
