@@ -32,15 +32,43 @@ struct BotTurnEvents: View {
     static let cards: Set<String> = ["ask_user", "show_view", "request_secret", "request_connector", "mail_send"]
 
     /// The team's tools whose calls say something a reader wants in the reply itself.
+    /// `message_bot`, `remember` and `forget` are DS Bot 0.3's names, still in older chats.
     private static let drawn: Set<String> = [
-        "message_bot", "stop_bot", "create_bot", "update_bot", "create_group", "update_group", "delete_group", "post_to_group",
-        "read_group_chat", "remember", "forget", "show_view", "ask_user", "request_secret", "request_connector", "mail_send",
+        "message_bot", "delegate_work", "note_bot", "ask_back", "answer_work", "cancel_work",
+        "stop_bot", "create_bot", "update_bot", "create_group", "update_group", "delete_group", "post_to_group",
+        "read_group_chat", "remember", "forget", "bot_remember", "bot_forget",
+        "show_view", "ask_user", "request_secret", "request_connector", "mail_send",
     ]
 
     private func find(_ nameOrId: String?) -> BotInfo? {
         guard let nameOrId, !nameOrId.isEmpty else { return nil }
         let team = app.botTeam
         return team.bot(nameOrId) ?? team.bots.first { $0.name.caseInsensitiveCompare(nameOrId) == .orderedSame }
+    }
+
+    /// Opens what this Bot and `other` said to each other, when `other` is on the team.
+    private func openExchange(_ own: BotInfo, _ other: BotInfo?) -> (() -> Void)? {
+        guard let other else { return nil }
+        return { exchange = BotExchangePair(a: own.id, b: other.id) }
+    }
+
+    /// Whether delegate_work or note_bot sent something: they answer a refusal in plain words,
+    /// not as an error.
+    private static func sent(_ call: ToolCall) -> Bool {
+        let result = call.result ?? ""
+        let answers = call.displayName == "note_bot"
+            ? ["Left a silent note"]
+            : ["Delegated", "Queued", "Called ", "Paused in ", "Not sent again: "]
+        return answers.contains(where: result.hasPrefix)
+    }
+
+    /// The other Bot, as ask_back and answer_work name it when the question or answer went out.
+    private static func otherBot(_ call: ToolCall) -> String? {
+        let result = call.result ?? ""
+        let match = call.displayName == "ask_back"
+            ? result.firstMatch(of: #/^Sent your question on work \S+ to (.+?)\. Your turn is paused/#)
+            : result.firstMatch(of: #/^Answered (.+?) on work \S+; it will resume/#)
+        return match.map { String($0.1) }
     }
 
     @ViewBuilder
@@ -58,6 +86,31 @@ struct BotTurnEvents: View {
             } else {
                 BotEventLine(symbol: "arrow.up.message", text: String(localized: "给\(name)发了消息"), bot: target) {
                     if let target { exchange = BotExchangePair(a: own.id, b: target.id) }
+                }
+            }
+        case "delegate_work", "note_bot":
+            let target = find(args["to"].string)
+            let name = target?.name ?? args["to"].string ?? "…"
+            let note = call.displayName == "note_bot"
+            if done && (failed || !Self.sent(call)) {
+                BotEventLine(symbol: "exclamationmark.bubble", text: note ? String(localized: "没能给\(name)留话") : String(localized: "没能交给\(name)"), tone: Palette.removed)
+            } else {
+                BotEventLine(symbol: note ? "note.text" : "arrow.up.message", text: note ? String(localized: "给\(name)留了话") : String(localized: "交给\(name)一件事"), bot: target, action: openExchange(own, target))
+            }
+        case "ask_back", "answer_work":
+            if done, !failed, let named = Self.otherBot(call) {
+                let target = find(named)
+                let name = target?.name ?? named
+                let asks = call.displayName == "ask_back"
+                BotEventLine(symbol: asks ? "questionmark.bubble" : "arrowshape.turn.up.left", text: asks ? String(localized: "问了\(name)一个问题") : String(localized: "回答了\(name)的问题"), bot: target, action: openExchange(own, target))
+            }
+        case "cancel_work":
+            // The target is a Bot's name or a work's ref (W1); nothing to cancel answers in words.
+            if done, !failed, call.result?.firstMatch(of: #/^Cancelled \S/#) != nil {
+                if let target = find(args["target"].string) {
+                    BotEventLine(symbol: "xmark.circle", text: String(localized: "取消了交给\(target.name)的事"), bot: target, action: openExchange(own, target))
+                } else {
+                    BotEventLine(symbol: "xmark.circle", text: String(localized: "取消了交出去的事"))
                 }
             }
         case "stop_bot":
@@ -88,7 +141,7 @@ struct BotTurnEvents: View {
                     team.openRequest = BotOpenRequest(route: .room(room.id), push: true)
                 }
             }
-        case "remember", "forget":
+        case "remember", "forget", "bot_remember", "bot_forget":
             if done { memoryEvent(call, own: own) }
         case "show_view":
             // A view that waits for an answer is the card above the composer; one that only
@@ -151,14 +204,15 @@ struct BotTurnEvents: View {
         let team = app.botTeam
         let result = call.result ?? ""
         let open = { team.memoryRequest = own.id }
+        let forgets = call.displayName == "forget" || call.displayName == "bot_forget"
         if call.isError {
-            BotEventLine(symbol: "brain", text: call.displayName == "forget" ? String(localized: "没能从记忆里去掉") : String(localized: "没能记下来"), tone: Palette.removed)
+            BotEventLine(symbol: "brain", text: forgets ? String(localized: "没能从记忆里去掉") : String(localized: "没能记下来"), tone: Palette.removed)
         } else if result.hasPrefix("Already in ") {
             BotEventLine(symbol: "brain", text: String(localized: "已经记过了"), action: open)
         } else if ["Saved to ", "Updated in ", "Removed from "].contains(where: result.hasPrefix) {
             let scope = call.arguments["scope"].string?.trimmingCharacters(in: .whitespaces) ?? ""
             let teamWide = ["team", "团队", "共享"].contains(scope.lowercased())
-            let text = teamWide ? String(localized: "更新了团队共享的记忆") : call.displayName == "forget" ? String(localized: "从记忆里去掉了一条") : String(localized: "记住了：\(call.arguments["text"].string ?? "")")
+            let text = teamWide ? String(localized: "更新了团队共享的记忆") : forgets ? String(localized: "从记忆里去掉了一条") : String(localized: "记住了：\(call.arguments["text"].string ?? "")")
             BotEventLine(symbol: "brain", text: text, action: open)
         } else {
             BotEventLine(symbol: "brain", text: String(localized: "记忆没有变化"))
@@ -221,8 +275,8 @@ struct BotExchangePair: Identifiable, Hashable {
     var id: String { a + "\u{1}" + b }
 }
 
-/// What two Bots said to each other: the requests, replies and reports that never show in
-/// either one's chat with the user.
+/// What two Bots said to each other: the work handed over, questions, answers and notes that
+/// never show in either one's chat with the user.
 struct BotExchangeSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -310,11 +364,17 @@ struct BotExchangeSheet: View {
         }
     }
 
+    /// DS Bot 0.4 writes request, reply, note, ask_back, answer, cancelled and stopped;
+    /// `report` is only in older pairs.
     private static func role(_ role: String?) -> String {
         switch role {
         case "request": String(localized: "交代")
-        case "reply": String(localized: "回复")
+        case "reply": String(localized: "完成")
         case "report": String(localized: "汇报")
+        case "note": String(localized: "留言")
+        case "ask_back": String(localized: "提问")
+        case "answer": String(localized: "回答")
+        case "cancelled": String(localized: "已取消")
         case "stopped": String(localized: "叫停")
         default: ""
         }

@@ -1301,6 +1301,7 @@ private struct LiveSection: View {
 
 /// Rows compare by value: rebuilding one with an unchanged item is skipped.
 private struct TimelineRow: View, Equatable {
+    @Environment(\.botTimeline) private var botTimeline
     let item: TimelineItem
     let model: SessionModel
     let isLast: Bool
@@ -1326,7 +1327,7 @@ private struct TimelineRow: View, Equatable {
                     .font(.footnote)
                     .foregroundStyle(isError ? Palette.removed : Palette.secondary)
                 // The web's send button turns into 继续生成 here; on a phone that button is the microphone.
-                if isError, model.canContinue(after: seq) {
+                if isError, botTimeline?.ownsFailure != true, model.canContinue(after: seq) {
                     Button("继续生成") { Haptics.tap(); Task { await model.continueGeneration() } }
                         .buttonStyle(.capsule(.outline, height: 44, fill: false))
                 }

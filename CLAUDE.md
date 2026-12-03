@@ -281,7 +281,8 @@ Bot 功能的后台是内置的 ds-bot 插件，版本锁定在 `engine/plugins/
 - 它网页版的设计只作参考借鉴。原生界面要自己设计，交互做得比它更好，不照搬它的布局和流程。
 - ds-bot 网页版能做的事，都要用原生界面做。网页版入口可以保留，但只作为次要的备用入口，不能让用户依赖它完成主要操作。
 - 群聊每一轮的回复不在 `group_relay` 的工具结果里：0.3.8 起结果只给出这一轮在群聊账本里的位置（`{from, anchor}`），回复用 `group-rows` 读（`BotModel.loadRows`），群自己的会话这一轮随即结束，成员是否还在干活看 `group-rows` 返回的 `active`。升级前的轮次结果里仍带着 `replies`，两种都要认。
-- 它的 peer 依赖全是 `*`，而 npm 上 `@deepseek-ai/dsh-llm`、`dsh-scope`、`dsh-tools`、`dsh-web`、`dsh-typert-protocol` 的 `latest` 标签还停在 `0.0.1-rc.x` 占位版。所以 `engine/package.json` 用 `overrides` 把它们钉成引擎自己的 DSH 版本；升级 `@deepseek-ai/dsh` 时这几行要一起改，否则会装出一棵顶层是占位版的树。
+- 它的 peer 依赖全是 `*`，而 npm 上这些 `@deepseek-ai/dsh-*` 包的 `latest` 标签停在 `0.0.1-rc.x` 占位版或 alpha 版。所以 `engine/package.json` 用 `overrides` 把它们全部钉成引擎自己的 DSH 版本；升级 `@deepseek-ai/dsh` 时这几行要一起改，DS Bot 新增了 peer 也要补进去，否则会装出一棵顶层是占位版的树，或者混进 alpha 版的包、安装直接报 `ERESOLVE`。
+- **网页获取默认是 `http`「本机直接获取」，不跟 DS Bot。**DS Bot 0.4.6 起把它改成自己的 `auto`，在假 IP 代理（Clash、Surge 这类）后面每次都失败，它退回浏览器的办法在 iOS 上也没有。引擎第一次启动时把 `http` 写进配置文件里 `web` 那一行（`engine/runtime/web-fetch-default.mjs`），配置里已经有用户自己设的就不动。不能写进 `ios.patch.yml`：它压在设置写入的那一层上面，用户在设置里换的提供方就永远不生效了。升级 DS Bot 后看一眼它对 `web` 的默认改没改。
 
 ## Fish Pocket 账号的订阅和积分明细
 
@@ -440,7 +441,7 @@ App 的主色（`AccentColor`）是墨色：浅色模式近黑，深色模式近
 「设置 → 导出 Bot」（`DataExportPage`、`Models/DataExport.swift`）把选中的 Bot（人设、形象、声音、记忆、私聊）写成一个 `.fishpocket` 文件，用分享面板交出去，可以存进「文件」，也可以交给登记了这种文件的 App。格式写在 `docs/export-format.md`，类型 `com.wsw.fishpocket.export` 在 `app/project.yml` 里声明。
 
 - **格式是对外的约定**：别的 App 照它读，所以改格式先改文档。只加字段不改 `version`；已有字段的含义或形状变了才加 1，读的一方见到不认识的版本会拒绝。
-- 只导出 Bot，不导出普通会话。私聊用 `chat` 一页页往前翻，所有的段都带上；网页版里 Bot 忙时另开的后台那条线（`openParts`）DS Bot 没有不切换就能读的接口，不导出。
+- 只导出 Bot，不导出普通会话。私聊用 `chat` 一页页往前翻，所有的段都带上。DS Bot 0.4 以前网页版里 Bot 忙时另开的后台那条线（`openParts`），升级后被 DS Bot 收成了私聊较早的段，也在里面。
 - 数据都走 App 自己页面用的接口（`state`、`memory-view` 不带 `summarize`、`chat` 分页），不跑模型，不读引擎的文件。
 - 文字过一遍 `SecretMask`，和分享对话时一样；图片和文件只留标记。
 - 以后 Bot 多了用户能感知的数据（比如新的形象、声音设置），同时考虑要不要加进导出，加了就更新文档。

@@ -162,40 +162,33 @@ struct BotDetailView: View {
                 }
             } header: { Text("和别的 Bot 的往来") } footer: { Text("Bot 之间交代、回复的话不出现在它和你的聊天里，在这里看。") }
         }
-        Section {
-            if team.isMain(bot) {
-                if team.mainBotIds.count > 1 {
-                    if bot.id != team.mainBotId {
-                        // The first main Bot is the one the sidebar and new requests reach.
-                        Button("设为首要主 Bot") { Task { await team.run("set-main", ["id": .string(bot.id), "main": true, "primary": true]) } }
+        // A private Bot can be neither a main Bot nor copied: ds-bot refuses both, and its web
+        // leaves both out. The switch that makes it private is on its 工作文件夹 page.
+        if bot.json["private"].bool != true {
+            Section {
+                if team.isMain(bot) {
+                    if team.mainBotIds.count > 1 {
+                        if bot.id != team.mainBotId {
+                            // The first main Bot is the one the sidebar and new requests reach.
+                            Button("设为首要主 Bot") { Task { await team.run("set-main", ["id": .string(bot.id), "main": true, "primary": true]) } }
+                        }
+                        Button("不再作为主 Bot") { Task { await team.run("set-main", ["id": .string(bot.id), "main": false]) } }
                     }
-                    Button("不再作为主 Bot") { Task { await team.run("set-main", ["id": .string(bot.id), "main": false]) } }
+                } else {
+                    Button("设为主 Bot") { Task { await team.run("set-main", ["id": .string(bot.id), "main": true]) } }
                 }
-            } else {
-                Button("设为主 Bot") { Task { await team.run("set-main", ["id": .string(bot.id), "main": true]) } }
-            }
-            // A fresh session for the chat, with a handoff note: the context starts small again,
-            // the memory and the earlier parts stay.
-            Button("开始新的一段对话") {
-                Task {
-                    if await team.run("bot-new-part", ["botId": .string(bot.id)]) {
-                        Haptics.success()
-                        app.showToast(String(localized: "已开始新的一段，之前的对话还能往上翻到"))
-                    }
-                }
-            }
-            .disabled(team.isWorking(bot.id))
-            Button("复制一份") {
-                Task {
-                    if await team.duplicate(bot) {
-                        Haptics.success()
-                        app.showToast(String(localized: "已复制\(bot.name)"))
+                Button("复制一份") {
+                    Task {
+                        if await team.duplicate(bot) {
+                            Haptics.success()
+                            app.showToast(String(localized: "已复制\(bot.name)"))
+                        }
                     }
                 }
-            }
-        } footer: {
-            if team.isMain(bot) {
-                Text("主 Bot 接下你交代的事，再分给合适的 Bot。主 Bot 不能删除，要删先把别的 Bot 设为主 Bot。")
+            } footer: {
+                if team.isMain(bot) {
+                    Text("主 Bot 接下你交代的事，再分给合适的 Bot。主 Bot 不能删除，要删先把别的 Bot 设为主 Bot。")
+                }
             }
         }
         Section {

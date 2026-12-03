@@ -12,15 +12,9 @@ struct BotInfo: Identifiable, Hashable {
     var sessionId: String { json["sessionId"].string ?? "" }
     /// Earlier parts of its own chat.
     var parts: [String] { json["parts"].array.compactMap(\.string) }
-    /// Every Session of its own chat: the current part, the earlier ones, and the parts opened
-    /// while it was busy (`openParts`, each with its own earlier parts), which ds-bot counts as
-    /// its own chat too.
-    var chatSessions: [String] {
-        let open = json["openParts"].array.flatMap { part in
-            [part["sessionId"].string].compactMap { $0 } + part["parts"].array.compactMap(\.string)
-        }
-        return ([sessionId] + parts + open).filter { !$0.isEmpty }
-    }
+    /// Every Session of its own chat: the current part and the earlier ones. Parts a Bot opened
+    /// while busy (ds-bot before 0.4) are earlier parts since ds-bot folded them in.
+    var chatSessions: [String] { ([sessionId] + parts).filter { !$0.isEmpty } }
     var colorKey: String? { json["color"].string }
     /// Holds its greeting until the user picks a model (web: the model picker).
     var waiting: Bool { json["waiting"].bool ?? false }
@@ -37,12 +31,24 @@ struct BotInfo: Identifiable, Hashable {
     var avatarImage: String? { json["avatar"]["image"].string }
     /// Its last turn failed for a reason the user can fix (`{code, …}`).
     var blocked: JSON? { json["blocked"].nonNull }
+    /// The failed last turn of its current part, as ds-bot recorded it (`{turn, code, message, …}`);
+    /// gone once a turn there completes.
+    var failure: JSON? { json["failures"][sessionId].nonNull }
     var pinned: Bool { json["pinned"].bool ?? false }
     var hidden: Bool { json["hidden"].bool ?? false }
+    /// When the last line of its own chat landed, as `state` last listed it. A newer one rides
+    /// on `live.botTails` without a new revision (`BotModel.activeAt`).
+    var lastAt: Date? { BotInfo.date(json["lastAt"]) }
     /// Capabilities given to it (names from the team's library).
     var capabilities: [String] { json["capabilities"].array.compactMap(\.string) }
     /// Its own working folder; nil: the team workspace.
     var workDir: String? { json["workDir"].string }
+
+    /// A ds-bot time (epoch milliseconds); nil when absent or zero.
+    static func date(_ value: JSON) -> Date? {
+        guard let ms = value.double, ms > 0 else { return nil }
+        return Date(timeIntervalSince1970: ms / 1000)
+    }
 }
 
 /// One group chat.
@@ -68,6 +74,12 @@ enum BotListEntry: Identifiable {
         case .room(let room): room.sessionId
         }
     }
+    var lastAt: Date? {
+        switch self {
+        case .bot(let bot): bot.lastAt
+        case .room(let room): room.lastAt
+        }
+    }
 }
 
 struct RoomInfo: Identifiable, Hashable {
@@ -81,6 +93,8 @@ struct RoomInfo: Identifiable, Hashable {
     var sessions: [String] { json["parts"].array.compactMap(\.string) + json["ownParts"].array.compactMap(\.string) }
     /// The last line, `名字：内容` (the user's own lines bare).
     var preview: String? { json["preview"].string }
+    /// When that last line landed.
+    var lastAt: Date? { BotInfo.date(json["lastAt"]) }
     /// Its own name rather than one made from the members'.
     var named: Bool { json["named"].bool ?? false }
     /// The member who takes plain messages first; nil: none.
@@ -128,7 +142,7 @@ final class BotModel {
     private(set) var work: JSON = .null
     /// The other live fields: `connectors`, `capabilityStatuses`, `learning`, `imStatus`…
     private(set) var live: [String: JSON] = [:]
-    private static let liveKeys = ["connectors", "capabilityStatuses", "learning", "learningSettled", "memoryReviews", "imStatus", "imVia"]
+    private static let liveKeys = ["connectors", "capabilityStatuses", "learning", "learningSettled", "memoryReviews", "imStatus", "imVia", "botTails"]
     /// The route answered: the plugin is loaded in this engine.
     private(set) var reachable = false
     /// The team has been read: which Sessions are the Bots' is known.
@@ -271,17 +285,23 @@ final class BotModel {
     var mainBotIds: [String] { team["mainBotIds"].array.compactMap(\.string) }
     func isMain(_ bot: BotInfo) -> Bool { mainBotIds.contains(bot.id) }
     /// The group list's order: pinned first, then the most recently active.
-    func listOrder(_ a: RoomInfo, _ b: RoomInfo) -> Bool {
-        if a.pinned != b.pinned { return a.pinned }
-        return (app.sessions[a.sessionId]?.updatedAt ?? .distantPast) > (app.sessions[b.sessionId]?.updatedAt ?? .distantPast)
-    }
+    func listOrder(_ a: RoomInfo, _ b: RoomInfo) -> Bool { listOrder(.room(a), .room(b)) }
     /// The Bot list's order: pinned first, then the most recently active.
     func listOrder(_ a: BotInfo, _ b: BotInfo) -> Bool { listOrder(.bot(a), .bot(b)) }
     /// The Bot page's one list, Bots and groups together in the same order: pinned first, then
     /// the most recently active, whichever kind it is. A main Bot has no place of its own.
     func listOrder(_ a: BotListEntry, _ b: BotListEntry) -> Bool {
         if a.pinned != b.pinned { return a.pinned }
-        return (app.sessions[a.sessionId]?.updatedAt ?? .distantPast) > (app.sessions[b.sessionId]?.updatedAt ?? .distantPast)
+        return (activeAt(a) ?? .distantPast) > (activeAt(b) ?? .distantPast)
+    }
+    /// When a Bot's chat or a group last moved, as ds-bot's own list reckons it: the later of
+    /// the current part's `updatedAt` (DSH's last prompt, which a reply after 重试 does not move)
+    /// and the last line ds-bot recorded. A Bot's newest one is in `live.botTails`, which
+    /// changes without a new revision of `state`.
+    func activeAt(_ entry: BotListEntry) -> Date? {
+        var saved = entry.lastAt
+        if case .bot(let bot) = entry, let tail = BotInfo.date((live["botTails"] ?? .null)[bot.id]["lastAt"]) { saved = tail }
+        return [app.sessions[entry.sessionId]?.updatedAt, saved].compactMap { $0 }.max()
     }
     /// The models this DSH serves: `{ref, name, providerName, needsKey?}`, the Fish Pocket ones
     /// first (as in a conversation's picker); the others keep the team's order.
@@ -396,7 +416,10 @@ final class BotModel {
         return own?.isEmpty == false ? own : nil
     }
 
-    /// What waits on the user for this Bot, anywhere: approvals, cards, a model to pick, a repair.
+    /// What waits on the user for this Bot, anywhere: approvals, cards, a model to pick, a repair,
+    /// work it handed on or was handed that ds-bot paused. Not ds-bot's inbox (`inbox`): that also
+    /// lists asks the app has nowhere to answer (in a group member's or a background task's
+    /// Session), and a count nothing can clear stays forever.
     func pendingCount(of bot: BotInfo) -> Int {
         var count = 0
         if bot.waiting { count += 1 } else if bot.blocked != nil { count += 1 }
@@ -405,7 +428,21 @@ final class BotModel {
         count += secretRequests(of: bot).count + connectorRequests(of: bot).count + mailRequests(of: bot).count
         count += work["approvals"].array.filter { $0["botId"].string == bot.id }.count
         count += live["learning"]?[bot.id].array.count ?? 0
+        count += pausedWork(of: bot).count
         return count
+    }
+
+    /// Work handed between Bots that ds-bot paused for the user (`work.paused`): `{id, ref?, from?,
+    /// to?, kind, reason, goal, question?, roomId?, at}`. A Bot's chat has what it handed on or was
+    /// handed there; work handed within a group is the group's pause (`roomPaused`).
+    func pausedWork(of bot: BotInfo) -> [JSON] {
+        work["paused"].array.filter { $0["roomId"].string == nil && ($0["from"].string == bot.id || $0["to"].string == bot.id) }
+    }
+
+    /// The group's members stopped for the user: work handed within it paused, or the relay limit
+    /// the group keeps (`idlePaused`). `resume-room-pause` takes both up again.
+    func roomPaused(_ room: RoomInfo) -> Bool {
+        room.json["idlePaused"].nonNull != nil || work["paused"].array.contains { $0["roomId"].string == room.id }
     }
 
     /// Another dsh holds the team: this one only reads it. The reason, in the plugin's words.
@@ -652,14 +689,20 @@ final class BotModel {
     }
 
     /// What a group's members wait on the user to allow (`work.approvals`):
-    /// `{id, botId, tool, reason, detail:{text?, code?}, answerable}`.
+    /// `{id, botId, tool, reason, detail:{text?, code?}, answerable, alwaysAllow?, review?:{status}}`.
     func approvals(inRoom roomId: String) -> [JSON] {
         work["approvals"].array.filter { $0["roomId"].string == roomId && $0["answerable"].bool != false }
     }
 
     func answerApproval(_ approval: JSON, allow: Bool) async {
+        await answerApproval(approval, choice: allow ? "allow" : "reject")
+    }
+
+    /// `allow`, `reject`, or `always`: allowed now and from then on for what the request's
+    /// `alwaysAllow` names (`{kind:'extra-dir', dirs, scope:'bot'|'group'}`), offered only on some.
+    func answerApproval(_ approval: JSON, choice: String) async {
         Haptics.tap()
-        await run("approval-answer", ["id": approval["id"], "choice": .string(allow ? "allow" : "reject")])
+        await run("approval-answer", ["id": approval["id"], "choice": .string(choice)])
     }
 
     func round(_ callId: String) -> JSON? { rounds.first { $0["callId"].string == callId } }

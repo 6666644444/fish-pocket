@@ -29,6 +29,8 @@ final class BotSchedules {
     let target: BotScheduleTarget
     private(set) var tasks: [JSON] = []
     private(set) var available = true
+    /// ds-bot can pause and resume tasks here (`canPause`: DSH keeps tasks for the whole host).
+    private(set) var canPause = false
     private(set) var loaded = false
     var creating = false
     let catalog = ScheduleCatalog()
@@ -42,9 +44,32 @@ final class BotSchedules {
 
     func apply(_ value: JSON) {
         available = value["available"].bool ?? false
+        canPause = value["canPause"].bool ?? false
         tasks = value["tasks"].array.filter(target.owns)
             .sorted { (ScheduleFormat.date($0["scheduledAt"].string) ?? .distantFuture) < (ScheduleFormat.date($1["scheduledAt"].string) ?? .distantFuture) }
         loaded = true
+    }
+
+    /// A running or paused task, as ds-bot's web offers it: not a one-time task whose time has
+    /// come, which is being delivered (ds-bot refuses to pause it) or has nothing left to resume to.
+    func pausable(_ task: JSON) -> Bool {
+        guard canPause, ["active", "paused"].contains(task["status"].string ?? "") else { return false }
+        let once = ["at", "after"].contains(task["kind"].string ?? "")
+        return !once || (ScheduleFormat.date(task["scheduledAt"].string) ?? .distantFuture) > .now
+    }
+
+    /// Pause a task, or resume it: it keeps its timing, and resumed it runs the next time it comes round.
+    func setActive(_ task: JSON, _ active: Bool, app: AppModel) async {
+        let sessionId = task["sessionId"].string ?? task["target"]["sessionId"].string ?? ""
+        do {
+            let value = try await app.botTeam.call("schedule-pause", ["id": task["id"], "active": .bool(active), "sessionId": .string(sessionId)])
+            apply(value)
+            Haptics.success()
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
+            // The task may have changed under it (delivered, ended): show it as it is now.
+            if let value = try? await app.botTeam.call("schedules") { apply(value) }
+        }
     }
 
     /// `task` is ds-bot's entry, or DSH's own (the detail page's), whose Session is its target's.
@@ -76,7 +101,8 @@ extension View {
 
 /// The tasks as rows. They are DSH's own tasks, so a row opens the same detail page as
 /// 设置 › 自动化 (edit, pause, run history, delete); ds-bot adds creating one for the Bot
-/// and follows it when the chat moves to a new part.
+/// and follows it when the chat moves to a new part. A swipe pauses or resumes one through
+/// ds-bot, which moves a task left on an earlier part to the chat's current one as it resumes.
 struct BotScheduleSection: View {
     @Environment(AppModel.self) private var app
     let schedules: BotSchedules
@@ -97,6 +123,13 @@ struct BotScheduleSection: View {
                     }
                     .swipeActions {
                         Button(role: .destructive) { Task { _ = await schedules.delete(task, app: app) } } label: { Label("删除", systemImage: "trash") }
+                        if schedules.pausable(task) {
+                            let running = task["status"].string == "active"
+                            Button { Task { await schedules.setActive(task, !running, app: app) } } label: {
+                                Label(running ? "暂停" : "恢复", systemImage: running ? "pause" : "play")
+                            }
+                            .tint(Palette.swipe)
+                        }
                     }
                 }
                 Button { schedules.creating = true } label: { Label("新建定时任务", systemImage: "plus") }
@@ -106,7 +139,13 @@ struct BotScheduleSection: View {
             if case .room = schedules.target { Text("定时任务") }
         } footer: {
             if schedules.loaded && schedules.available {
-                Text(schedules.tasks.isEmpty ? footerEmpty : "左滑可以删除。")
+                if schedules.tasks.isEmpty {
+                    Text(footerEmpty)
+                } else if schedules.tasks.contains(where: { schedules.pausable($0) }) {
+                    Text("左滑可以暂停或删除。")
+                } else {
+                    Text("左滑可以删除。")
+                }
             }
         }
         .groupedRow()

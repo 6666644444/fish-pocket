@@ -32,8 +32,11 @@ struct BotActivityLine: View {
             }
         }
 
-        /// ds-bot's tools that pass work to another Bot or a group.
-        static let teamTools: Set<String> = ["message_bot", "stop_bot", "create_bot", "update_bot", "create_group", "update_group", "delete_group", "post_to_group"]
+        /// ds-bot's tools that pass work to another Bot or a group (`message_bot` is 0.3's).
+        static let teamTools: Set<String> = [
+            "message_bot", "delegate_work", "ask_back", "answer_work", "cancel_work", "note_bot",
+            "stop_bot", "create_bot", "update_bot", "create_group", "update_group", "delete_group", "post_to_group",
+        ]
     }
 
     private struct Line: Equatable {

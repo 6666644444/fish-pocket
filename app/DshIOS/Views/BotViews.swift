@@ -548,7 +548,7 @@ struct BotHomeView: View {
             BotAvatar(bot: bot, size: 44, live: true)
             BotRowText(title: bot.name, line: team.rowLine(for: bot), tag: team.isMain(bot) ? String(localized: "主 Bot") : nil)
             if bot.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Palette.faint) }
-            trailing(sessionId: bot.sessionId)
+            trailing(.bot(bot))
         }
         .padding(.vertical, 4)
         .opacity(bot.hidden ? 0.5 : 1)
@@ -560,7 +560,7 @@ struct BotHomeView: View {
             RoomAvatar(room: room, size: 44)
             BotRowText(title: app.botTeam.name(of: room), line: room.preview.map { .text($0) } ?? .none)
             if room.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Palette.faint) }
-            trailing(sessionId: room.sessionId)
+            trailing(.room(room))
         }
         .padding(.vertical, 4)
         .opacity(room.hidden ? 0.5 : 1)
@@ -634,14 +634,14 @@ struct BotHomeView: View {
         .tint(Palette.secondary)
     }
 
-    private func trailing(sessionId: String) -> some View {
+    private func trailing(_ entry: BotListEntry) -> some View {
         VStack(alignment: .trailing, spacing: 6) {
-            if let date = app.sessions[sessionId]?.updatedAt {
+            if let date = app.botTeam.activeAt(entry) {
                 // As the 会话 list says it. The system's relative format counts seconds, which stand still
                 // until the row is drawn again, and a reply stamped just ahead of this clock read "in 0 seconds".
                 Text(DrawerView.relative(date)).font(.caption2).foregroundStyle(Palette.faint)
             }
-            if app.completionUnread.contains(sessionId) { Circle().fill(Palette.ink).frame(width: 8, height: 8) }
+            if app.completionUnread.contains(entry.sessionId) { Circle().fill(Palette.ink).frame(width: 8, height: 8) }
         }
     }
 }

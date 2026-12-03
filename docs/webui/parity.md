@@ -4,7 +4,7 @@
 >
 > 功能 ID 引用自同目录三份清单：`C-` → [conversation.md](conversation.md)，`S-` → [shell.md](shell.md)，`G-/A-/M-/I-/AP-/O-/P-/PC-/F-/MK-/MS-` → [settings-plugins.md](settings-plugins.md)（其中设置外壳的 `S-01…S-07` 写作 `设置 S-0x`，与 shell.md 的 `S-xx` 区分）。那三份清单里的 ☐/☑ 状态已过时，**以本文为准**。
 >
-> 更新于 2026-11-18（引擎从 `0.2.2-rc.3` 升到 `0.2.2-rc.4`，网页端没有新功能，见 §3.3 末尾；`0.2.2-rc.3` 的对齐情况见 §3.3）。状态变化时同步更新本文。
+> 更新于 2026-12-03（引擎从 `0.2.2-rc.4` 升到 `0.2.2-rc.5`，内置的 DS Bot 从 `0.3.8` 升到 `0.4.6`，见 §3.3 末尾；`0.2.2-rc.3` 的对齐情况见 §3.3）。状态变化时同步更新本文。
 
 ## 1. 现状
 
@@ -113,7 +113,7 @@ C-49 `/goal` 气泡 · C-90 原子 chip · C-16 鲸鱼动画与流光 · C-30 �
 | 失败的一轮可以「继续生成」（投影 `conversationContinuation`，发空内容的 `session/prompt`） | 已对齐。按钮在这一轮的失败提示下面，只在引擎说可以接着这一轮、输入框和队列都空时出现；时间线上记一行「已请求继续生成」 |
 | 模型的重试策略（`retryPolicy`：模式、最大重试次数、错误码、退避） | 已对齐。提供商 → 高级 → 重试策略，DeepSeek 和其他提供商都有；选回「默认」清掉覆盖 |
 | 自定义提供商的 Gemini 协议（`google-generative-ai`） | 已对齐。协议里多一项「Gemini API」，要先填 Key，推理档位只给 minimal、low、medium、high |
-| 网页搜索和网页获取各选提供方（`web/listProviders`），Search API、Fetch API 各有计费方式（`searchBilling`、`fetchBilling`） | 已对齐。插件 → 网页搜索与获取。iOS 上默认的搜索提供方是内置 Bot 插件注册的 `auto`，页面里叫「自动」；默认的获取提供方是 `http`「本机直接获取」。Search API、Fetch API 各自的地址和 Key 引用只读不改，设了就锁住计费方式并说明 |
+| 网页搜索和网页获取各选提供方（`web/listProviders`），Search API、Fetch API 各有计费方式（`searchBilling`、`fetchBilling`） | 已对齐。插件 → 网页搜索与获取。iOS 上默认的搜索提供方是内置 Bot 插件注册的 `auto`，页面里叫「自动」；默认的获取提供方是 `http`「本机直接获取」（DS Bot 0.4.6 起把它改成自己的 `auto`，iOS 不跟，见下文 rc.5 一节）。Search API、Fetch API 各自的地址和 Key 引用只读不改，设了就锁住计费方式并说明 |
 | 整个工作区的文件搜索（`workspaceFiles/search`） | 已对齐（原 S-77）。工作台 → 文件，路径右边的放大镜；可选显示隐藏项、跳过 `.gitignore` 忽略的文件。文件列表默认不显示点开头的条目，旁边的眼睛切换。没做：排除清单不能编辑，用的是官方默认那一份；这两个偏好全 App 共用，官方按工作区记 |
 | 账户通知卡片（`account/getNotifications`、`account/reportNotificationEvent`，取代赠金卡片），按 `nextPollAfterSeconds` 轮询 | 已对齐。登录期间按引擎给的间隔轮询，展示、点击、关闭各上报一次。没做：切换界面语言后重取文案（`account/getNotificationContent`），要到下一次轮询才换 |
 | 子智能体有名字（`subagentCatalog[].name`），结束通知带结束原因 | 已对齐。面板、详情和子会话切换里显示名字；通知标题按完成、中止、出错等区分 |
@@ -139,6 +139,39 @@ C-49 `/goal` 气泡 · C-90 原子 chip · C-16 鲸鱼动画与流光 · C-30 �
 | 共享会话在桌面版 Electron 里启动隧道进程的修复 | 桌面专属，和 iOS 无关 |
 
 **验证**（2026-11-18，自建模拟器）：iOS 27 iPhone 上先装 rc.3 的包，建带工具调用的会话、起过子智能体的会话、两个 Bot、一个群并各说几句，再覆盖安装 rc.4：老会话读得出来、能接着聊，子智能体在父会话运行时能追问、能中断（结束原因 `aborted / user`），Bot 记得之前的话，群里新发一条后两位成员的回复都显示出来。新建会话跑 bash 用例，工具卡片、回复、自动标题正常。拒答提示用一个本机假 DeepSeek 服务（`DEEPSEEK_BASE_URL` 指过去，返回 `refusal`）在会话、Bot 私聊和群聊里各看了一遍。`SMOKE_SCREENS=full scripts/smoke-matrix.sh` 在 iOS 27 的 iPhone、iPad、iPhone Duo，iOS 18 和 iOS 26 的 iPhone 上全部通过，截图逐张看过。
+
+### 上游 `0.2.2-rc.5` 和 DS Bot `0.4.6`
+
+引擎 2026-12-03 从 `0.2.2-rc.4` 升到 `0.2.2-rc.5`，内置的 DS Bot 同时从 `0.3.8` 升到 `0.4.6`：DS Bot 0.4 起只在 rc.5 上测。没有升 `0.2.3` 的 alpha，那一版换了会话存储，问题也多。
+
+DSH 这一版的 Remote 方法表和 rc.4 相同，网页界面只改了网页搜索设置一处：
+
+| 上游变化 | 原生现状 |
+|---|---|
+| 用 DeepSeek 模型时网页搜索默认走 DeepSeek 服务端搜索（不按次收费），其他模型走 Search API；设置里「自动」下面多一句说明，原来的「DeepSeek（旧版）」改叫「DeepSeek 服务端搜索」 | 已对齐。插件 → 网页搜索与获取：名字跟着改；没有另选提供方时，页脚照网页版说明按模型分流，并给出计费说明的链接 |
+
+DS Bot 从 0.3.8 到 0.4.6，接口从 161 个增到 213 个。Bot 和群聊做不做某个功能以它的网页版为准：
+
+| 上游变化 | 原生现状 |
+|---|---|
+| 一个 Bot 同时只有一段对话：拿掉手动「开始新的一段对话」和 0.3.8 忙时另开的并行段（`bot-new-part`、`openParts`）。升级时老的并行段按时间收进较早的段（`parts`）；只在上下文溢出、输入被拦时用 `new-part` 开新的一段 | 已对齐。资料页去掉「开始新的一段对话」；私聊往上翻读得到收进来的段，导出 Bot 一起带上（`docs/export-format.md`）；失败卡片上的「开始干净的新一段」走 `new-part` |
+| 新的失败：工具一直失败或在重复（`TURN_PAUSED_LOOP`）、连着换段停不下（`TURN_PAUSED_SWITCH_LIMIT`）、换模型时压缩失败（`MODEL_SWITCH_COMPACTION_FAILED`）、服务商拒绝内容（`CONTENT_POLICY`、`CONTENT_REFUSED`）。失败按会话记在 `failures` 里 | 已对齐。私聊的失败卡片按类型给「继续」「重试」「换个模型」「开始干净的新一段」，给不给重试和网页版的规则一致；群聊成员停下时写明原因；会话页自己的「继续生成」不在 Bot 私聊里重复出现 |
+| Bot 之间的协作改成交接（`delegate_work`、`ask_back`、`answer_work`、`cancel_work`、`note_bot`），交接停下时记进 `work.paused` 等用户决定 | 已对齐。聊天里每次交接一行事件（交给谁、问了谁、回答、取消、留话），点开看两个 Bot 的往来；往来记录多「提问」「回答」「留言」「已取消」几种；停下的交接作为卡片出现在 Bot 的待处理里，可以继续或取消，也计入 Bot 的待处理数 |
+| 成员之间来回交接停不下时，整个群聊暂停（`idlePaused`、`resume-room-pause`） | 已对齐。群里出现「群聊先停下了」卡片，点「继续」 |
+| 审批多一个「总是允许」（按目录，给这个成员或整个群），以及自动审查进行中的状态 | 已对齐。群聊审批卡片写明「总是允许」放行的范围 |
+| 问题没能发到聊天软件（`imWithheld`）时只能在 App 里回答 | 已对齐。提问卡片里写明 |
+| 计划任务可以暂停、恢复（`schedule-pause`） | 已对齐。Bot 的计划任务左滑暂停或恢复；自动化详情里暂停的任务显示「已暂停」 |
+| 自动记忆（`memoryReview`，默认开）：每段对话停下后用模型读一遍新说的话，自动记下、更新或删除记忆，可以另选模型 | 已对齐。团队设置多一节「记忆」，有开关和模型。默认照上游开着：每次停下多调一次模型，升级后第一次启动还会给每个 Bot 当前的私聊和每个群补审一次最近几句 |
+| 新工具，含上面五个交接工具和 `group_todo`、`group_task`、`read_own_chat`、`retry_connector`、`attach_capability`、`detach_capability`、`use_pack`、`drop_pack`、`read_browser`、`read_document`、`prepare_ds_bot_issue`、`bot_remember`、`bot_forget`、`bot_recall` | 卡片标题已对齐，DS Bot 的 40 个工具都有 |
+| 网页获取的默认改成它自己的 `auto`：桌面上读不了的页面改用浏览器打开。它把假 IP 代理（Clash、Surge 这类，198.18.0.0/15）给出的 IPv6 形式地址当成内网地址，在这类代理后面每次获取都失败 | 不跟。iOS 上没有浏览器可退，在常见的代理下还会全部失败。引擎第一次启动时把配置里的获取提供方写成 `http`「本机直接获取」（`engine/runtime/web-fetch-default.mjs`），配置里已经有用户自己设的就不动；之后在设置里照样能改 |
+| 使用统计（`telemetry`，用户在它的弹窗里同意后上报） | 关闭（`engine/ios.patch.yml`），和官方的数据收集一样不做 |
+| 新的全局技能 `ds-bot-manual`、`ds-bot-maintenance`、`ds-bot-plugin-dev`、`report-ds-bot-issue`，普通会话的技能目录里也有（0.3.8 只登记了 `goal-grill`） | 照旧，不改 DS Bot 的机制。其中 `ds-bot-maintenance` 讲的是桌面版、Docker 和源码部署的维护，`report-ds-bot-issue` 要用 Bot 才有的工具，在 App 里用处不大 |
+
+另外按网页版补了两处旧缺口：私有 Bot 的资料页不再给「设为主 Bot」「复制一份」，DS Bot 本来就拒绝这两件事；Bot 页列表的时间和先后取当前段的 `updatedAt` 和 DS Bot 记下的最后一句（`lastAt`）里较晚的一个，和网页版一样。DSH 的 `updatedAt` 是用户最后一次发话的时间，只看它的话，点「重试」续上的回复不会让列表上的时间变。
+
+**没做，留到后续**：Bot 的 Agent 预设；能力的三档开关和能力组合的管理页；额外目录（`extraDirs`）；群头像；默认形象里新增的 7 个（cloud、octopus、spark、bear、puppy、sprout、bloom，原生没画，按 Bot 的 id 从已有形象里挑一个顶上）；`recover-session`；`live.inbox` 进「活动」页；群聊暂停计入 Bot Tab 的角标（`MainView.botPendingCount`）。
+
+**验证**（2026-12-03，自建的 iOS 27 iPhone 模拟器，真实 DeepSeek Key）：先装升级前（rc.4 + DS Bot 0.3.8）的包，造齐老用户的各类数据：带工具调用的会话、起过子智能体的会话、归档的、置顶的、第二个工作区里写过文件的，两个 Bot（人设、形象、模型、记忆、置顶、计划任务，其中一个 Bot 忙时另开过并行段，也开过新的一段），一个带公告、待办和聊天记录的群。再覆盖安装新包：会话、消息、归档和置顶、工作区和文件、Bot 的属性和记忆、群的公告待办和历史、计划任务都在，并行段收进了较早的段、在原生私聊里往上翻读得到。在迁移的 2.2、3.0、3.8 秒三处把 App 杀掉再启动，结果都和一次迁完相同，没有重复迁移。老会话都能接着聊（归档的取消归档后能聊，rc.4 就是这样）；子智能体在父会话运行时能追问、能中断；Bot 记得升级前说过的话；群里新发一条后成员的回复显示在原生界面里。导出升级上来的两个 Bot，人设、形象、记忆和私聊的每一段都在，忙时另开过的那段也在。失败卡片用注入的失败记录看过 `CONTENT_POLICY`（点「重试」续上，回复正常）和 `MODEL_SWITCH_COMPACTION_FAILED`（「换个模型」打开模型列表）；记忆开关和模型、计划任务的暂停和恢复都点过。新建会话跑 bash 用例，工具卡片、流式回复、自动标题正常；发给模型的工具和升级前一样是 39 个，技能目录多了上面四个 DS Bot 全局技能。`SMOKE_SCREENS=full scripts/smoke-matrix.sh` 在 iOS 27 的 iPhone、iPad、iPhone Duo，iOS 26 的 iPhone 和 iOS 18 的 iPad 上全部通过，截图逐张看过；其中除 iOS 27 的 iPhone 外，四台上原本就有旧版建的 Bot 和会话，覆盖安装后照常显示。
 
 ## 3.4 本项目自有扩展（官方 Web 没有）
 

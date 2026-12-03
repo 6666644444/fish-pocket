@@ -53,6 +53,28 @@ struct BotTeamSettingsView: View {
                 }
             }
             .groupedRow()
+            // ds-bot's review after each conversation (on by default): a model call every time, so
+            // the user can turn it off or give it a cheaper model. Its web has it under 高级.
+            if team.team["memoryReviewAvailable"].bool == true {
+                let reviewing = team.team["memoryReview"].bool == true
+                Section {
+                    Toggle(isOn: Binding(get: { reviewing }, set: { on in Task { await team.setPrefs(["memoryReview": .bool(on)]) } })) {
+                        Label("自动记忆", systemImage: "brain.head.profile")
+                    }
+                    if reviewing {
+                        NavigationLink { MemoryReviewModelPage() } label: {
+                            LabeledContent {
+                                Text(team.prefs["memoryReviewModel"].string.flatMap(team.modelName) ?? String(localized: "用 Bot 自己的模型"))
+                            } label: { Label("自动记忆的模型", systemImage: "cpu") }
+                        }
+                    }
+                } header: {
+                    Text("记忆")
+                } footer: {
+                    Text("打开后，每段对话停下来时，会用模型读一遍新说的内容，自动记下、更新或删除记忆。每次都要调用一次模型，会消耗用量。关掉后，只有 Bot 自己觉得该记、或你让它记住时才会记。")
+                }
+                .groupedRow()
+            }
             if !team.privateArchives.isEmpty {
                 Section {
                     ForEach(team.privateArchives, id: \.["id"]) { archive in
@@ -123,6 +145,35 @@ struct DefaultBotModelPage: View {
         }
         .groupedList()
         .navigationTitle("新 Bot 的默认模型")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// The model the automatic memory review runs on: each Bot's own (a group's, its keeper's), or
+/// one the team picks for all of them.
+struct MemoryReviewModelPage: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let team = app.botTeam
+        List {
+            Section {
+                Picker(selection: Binding(get: { team.prefs["memoryReviewModel"].string ?? "" }, set: { ref in
+                    Task { await team.setPrefs(["memoryReviewModel": ref.isEmpty ? .null : .string(ref)]) }
+                })) {
+                    Text("用 Bot 自己的模型").tag("")
+                    ForEach(team.models.compactMap { item in item["ref"].string.map { (ref: $0, name: item["name"].string ?? $0) } }, id: \.ref) { item in
+                        Text(item.name).tag(item.ref)
+                    }
+                } label: { EmptyView() }
+                .pickerStyle(.inline)
+            } footer: {
+                Text("自动记忆时，对话片段和相关的记忆会发给所选模型的服务商。")
+            }
+            .groupedRow()
+        }
+        .groupedList()
+        .navigationTitle("自动记忆的模型")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
