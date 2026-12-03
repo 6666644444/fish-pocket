@@ -1,25 +1,25 @@
 import SwiftUI
 
-/// 存储空间 → 对话数据: what the conversation itself takes, by file or by session. Size only for
-/// now — neither attachments nor sessions can be deleted from the app yet, so the pages say what
-/// they take, and the delete button says the rest is not there yet.
+/// 存储空间 → 对话数据: what the conversation itself takes, by file or by conversation. Size only:
+/// attachments are shared by every message that carries them and the engine cannot delete a
+/// session, so nothing here is removed.
 struct DataPage: View {
     @Environment(AppModel.self) private var app
 
     @State private var attachments: [StorageFootprint.StoredAttachment] = []
-    @State private var sessions: [StoredSession] = []
+    @State private var conversations: [StoredConversation] = []
     @State private var loading = true
 
-    /// One session's record as the page lists it: the id the engine knows it by, the title the app
-    /// shows for it, and what its file takes.
-    struct StoredSession: Identifiable {
+    /// What one conversation takes as the user sees it: a conversation with its subagents, a Bot's
+    /// chat over all its sessions, or a group.
+    struct StoredConversation: Identifiable {
         let id: String
         let title: String
         let size: Int64
     }
 
     private var attachmentsTotal: Int64 { attachments.reduce(0) { $0 + $1.size } }
-    private var sessionsTotal: Int64 { sessions.reduce(0) { $0 + $1.size } }
+    private var conversationsTotal: Int64 { conversations.reduce(0) { $0 + $1.size } }
 
     var body: some View {
         List {
@@ -32,14 +32,14 @@ struct DataPage: View {
                         size: attachmentsTotal)
                 }
                 NavigationLink {
-                    SessionSizesPage(rows: sessions)
+                    ConversationSizesPage(rows: conversations)
                 } label: {
                     row("按对话大小排序",
-                        detail: loading ? String(localized: "正在统计…") : String(localized: "\(sessions.count) 个对话"),
-                        size: sessionsTotal)
+                        detail: loading ? String(localized: "正在统计…") : String(localized: "\(conversations.count) 个对话"),
+                        size: conversationsTotal)
                 }
             } footer: {
-                Text("附件、会话记录和发出的动图是对话内容本身。删除还没有做，这里先看占用。")
+                Text("附件、会话记录和发出的动图是对话内容本身，这里只显示占用。")
             }
         }
         .navigationTitle("对话数据")
@@ -61,23 +61,32 @@ struct DataPage: View {
     }
 
     private func load() async {
-        let scan = await StorageFootprint.StoredAttachment.scan()
-        let footprints = await StorageFootprint.sessionSizes()
-        let known = app.sessions
-        attachments = scan
-        sessions = footprints.map { footprint in
-            StoredSession(id: footprint.id,
-                          title: known[footprint.id]?.displayTitle ?? String(localized: "其他对话"),
-                          size: footprint.size)
+        attachments = await StorageFootprint.StoredAttachment.scan()
+        let sessions = await StorageFootprint.sessionSizes()
+        var sizes: [String: (title: String, size: Int64)] = [:]
+        for session in sessions {
+            let (key, title) = owner(of: session.id)
+            sizes[key, default: (title, 0)].size += session.size
         }
+        conversations = sizes.map { StoredConversation(id: $0.key, title: $0.value.title, size: $0.value.size) }
+            .sorted { $0.size > $1.size }
         loading = false
+    }
+
+    /// The row a session's size goes to. Sessions the app does not list (deleted, or kept by a
+    /// plugin) share one row.
+    private func owner(of session: String) -> (key: String, title: String) {
+        let place = app.place(of: session)
+        if case .session(let id) = place, app.sessions[id] == nil {
+            return ("other", String(localized: "其他对话"))
+        }
+        return ("\(place)", app.title(of: place))
     }
 }
 
-/// Every attachment on the phone, biggest first. The store keeps no file names, so a row is its
-/// type and the first characters of its id.
+/// Every attachment on the phone, biggest first. A file shows the name it was sent under; a
+/// picture has none, so it shows its type.
 struct AttachmentSizesPage: View {
-    @Environment(AppModel.self) private var app
     let items: [StorageFootprint.StoredAttachment]
 
     var body: some View {
@@ -93,8 +102,13 @@ struct AttachmentSizesPage: View {
                                 .foregroundStyle(Palette.secondary)
                                 .frame(width: 22)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.kind.title).foregroundStyle(Palette.ink)
-                                Text(verbatim: String(item.name.prefix(8)) + "…")
+                                Group {
+                                    if let name = item.name { Text(verbatim: name) } else { Text(item.kind.title) }
+                                }
+                                .foregroundStyle(Palette.ink)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                Text(item.stored, format: .dateTime.year().month().day())
                                     .font(.caption2)
                                     .foregroundStyle(Palette.faint)
                             }
@@ -105,24 +119,18 @@ struct AttachmentSizesPage: View {
                         }
                     }
                 } footer: {
-                    Text("附件在库里没有文件名，只能看到类型和大小。删除还没有做。")
+                    Text("图片在库里不保留文件名，只显示类型。同一个文件发过多次只存一份。")
                 }
             }
         }
         .navigationTitle("按文件大小排序")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("删除") { app.showToast(String(localized: "功能暂未实现，先看看占用")) }
-            }
-        }
     }
 }
 
-/// Every session's record, biggest first.
-struct SessionSizesPage: View {
-    @Environment(AppModel.self) private var app
-    let rows: [DataPage.StoredSession]
+/// Every conversation's records, biggest first. Attachments are counted on the other page.
+struct ConversationSizesPage: View {
+    let rows: [DataPage.StoredConversation]
 
     var body: some View {
         List {
@@ -142,16 +150,11 @@ struct SessionSizesPage: View {
                         }
                     }
                 } footer: {
-                    Text("删除对话还没有做，这一页先只用来看。")
+                    Text("只算对话记录，附件在「按文件大小排序」里。")
                 }
             }
         }
         .navigationTitle("按对话大小排序")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("删除") { app.showToast(String(localized: "功能暂未实现，先看看占用")) }
-            }
-        }
     }
 }

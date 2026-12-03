@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// 存储空间 → 清理缓存: the caches, each with its size, ticked to be cleared. Everything here is
-/// written again on demand, so the list says what clearing costs instead of what it keeps.
+/// 存储空间 → 清理缓存: the caches, each with its size, ticked to be cleared. Nothing goes before
+/// the user has read what clearing may break and said yes; afterwards the toast says what it freed.
 struct ClearCachePage: View {
     @Environment(AppModel.self) private var app
     let usage: StorageUsage
+    /// Back to the storage page, whose numbers have been measured again.
+    let done: () -> Void
 
     @State private var selection: Set<String> = []
     @State private var sizes: [String: Int64] = [:]
@@ -12,10 +14,10 @@ struct ClearCachePage: View {
     @State private var clearing = false
 
     private var items: [StorageFootprint.Cache] { StorageFootprint.Cache.allCases }
+    private var chosen: [StorageFootprint.Cache] { items.filter { selection.contains($0.id) } }
 
-    private var selectedBytes: Int64 {
-        items.filter { selection.contains($0.id) }.reduce(0) { $0 + (sizes[$1.id] ?? 0) }
-    }
+    /// What the ticked caches take now, which is what clearing them frees.
+    private var selectedBytes: Int64 { chosen.reduce(0) { $0 + (sizes[$1.id] ?? 0) } }
 
     var body: some View {
         List {
@@ -31,24 +33,24 @@ struct ClearCachePage: View {
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) { bottomBar }
         .task { await measure() }
-        .confirmationDialog("清理缓存？", isPresented: $confirming, titleVisibility: .visible) {
-            Button("清理", role: .destructive) { Task { await clear() } }
+        .alert("清理缓存？", isPresented: $confirming) {
             Button("取消", role: .cancel) {}
+            Button("仍要清理", role: .destructive) { Task { await clear() } }
         } message: {
-            Text("删掉的文件在用到时会重新生成或重新下载，会话和已经发出去的消息不受影响。")
+            Text(warning)
         }
     }
 
     private func row(_ item: StorageFootprint.Cache) -> some View {
-        let chosen = selection.contains(item.id)
+        let ticked = selection.contains(item.id)
         return Button {
             Haptics.select()
-            if chosen { selection.remove(item.id) } else { selection.insert(item.id) }
+            if ticked { selection.remove(item.id) } else { selection.insert(item.id) }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                Image(systemName: ticked ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
-                    .foregroundStyle(chosen ? Palette.ink : Palette.faint)
+                    .foregroundStyle(ticked ? Palette.ink : Palette.faint)
                 Text(title(item))
                     .foregroundStyle(Palette.ink)
                 Spacer(minLength: 8)
@@ -71,13 +73,38 @@ struct ClearCachePage: View {
         }
     }
 
+    /// What clearing a cache costs afterwards, one sentence each.
+    private func cost(_ item: StorageFootprint.Cache) -> String {
+        switch item {
+        case .pluginStore: String(localized: "插件商店的图标和列表要重新下载，没联网时暂时看不到。")
+        case .miniApps: String(localized: "Mini App 下次更新时要重新编译，会慢一些。")
+        case .voiceMessages: String(localized: "语音消息清掉后要重新合成，会再消耗一次用量。")
+        case .requestImages: String(localized: "发给模型的图片要重新处理，正在回复的这一轮可能发图失败。")
+        }
+    }
+
+    /// The alert's message, three paragraphs: how much goes and that clearing carries a risk; what
+    /// it costs for each ticked cache; what stays.
+    private var warning: String {
+        var risk = [
+            String(localized: "将清理约 \(StorageFootprint.text(selectedBytes))。"),
+            String(localized: "清理缓存有一定风险：正在用到这些文件的功能可能暂时出现异常。"),
+        ]
+        if !app.runningWork.isEmpty { risk.append(String(localized: "现在有任务正在进行，建议等它结束再清理。")) }
+        return [
+            risk.joined(separator: "\n"),
+            chosen.map(cost).joined(separator: "\n"),
+            String(localized: "会话记录、附件和已经发出去的消息不会被删除。"),
+        ].joined(separator: "\n\n")
+    }
+
     private var bottomBar: some View {
         HStack(spacing: 14) {
             Button("全选") { selection = Set(items.map(\.id)) }
             Button("取消选择") { selection = [] }
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 1) {
-                Text("预估")
+                Text("预计腾出")
                     .font(.caption2)
                     .foregroundStyle(Palette.secondary)
                 Text(StorageFootprint.text(selectedBytes))
@@ -87,8 +114,10 @@ struct ClearCachePage: View {
             Button("清理") { confirming = true }
                 .buttonStyle(.capsule(.primary, height: 38, fill: false))
                 .disabled(selection.isEmpty || clearing)
+                .opacity(selection.isEmpty || clearing ? 0.4 : 1)
         }
         .font(.subheadline)
+        .disabled(clearing)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(Palette.background)
@@ -105,13 +134,17 @@ struct ClearCachePage: View {
 
     private func clear() async {
         clearing = true
-        for item in items where selection.contains(item.id) {
+        let picked = chosen
+        var freed: Int64 = 0
+        for item in picked {
+            let before = await StorageFootprint.size(of: item.url)
             await StorageFootprint.empty(item.url)
+            freed += max(0, before - (await StorageFootprint.size(of: item.url)))
         }
         await usage.measure()
-        await measure()
         clearing = false
         Haptics.success()
-        app.showToast(String(localized: "已清理"))
+        app.showToast(String(localized: "已腾出 \(StorageFootprint.text(freed))"))
+        done()
     }
 }

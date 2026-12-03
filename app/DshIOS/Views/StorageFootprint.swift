@@ -1,9 +1,11 @@
+import Darwin
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// Where the app keeps what the storage pages count, in the groups those pages show. Every
-/// folder here is one the app or the engine writes; the cache ones are derivatives, the
-/// conversation ones are the messages themselves.
+/// Where the app keeps what 设置 → 存储空间 counts, in the groups that page shows. Every folder
+/// here is one the app or the engine writes; the cache ones are derivatives, the conversation ones
+/// are the messages themselves.
 enum StorageFootprint {
     /// One cache, by the id the clear page lists it under.
     enum Cache: String, CaseIterable, Identifiable {
@@ -19,64 +21,87 @@ enum StorageFootprint {
             case .pluginStore: StorageFootprint.cachesRoot.appendingPathComponent("plugin-store", isDirectory: true)
             case .miniApps: StorageFootprint.cachesRoot.appendingPathComponent("miniapp-compiled", isDirectory: true)
             case .voiceMessages: StorageFootprint.cachesRoot.appendingPathComponent("voice-messages", isDirectory: true)
-            case .requestImages: StorageFootprint.requestImagesFolder
+            // DSH's resized copies of every image a request carries: it makes them again on the
+            // next read (dsh-attachment-local's README says the cache may be cleared between requests).
+            case .requestImages: StorageFootprint.dshHome.appendingPathComponent("cache/attachments/request-images", isDirectory: true)
             }
         }
     }
 
-    /// Written again on demand: clearing costs a re-download or a recompile, nothing else.
-    static var cacheFolders: [URL] { Cache.allCases.map(\.url) }
-
     /// The conversation itself, plus the animated original of a picture a message went out with:
     /// the engine keeps only a still, so that copy is the only one there is.
-    static var conversationFolders: [URL] {
-        [dshHome.appendingPathComponent("attachments", isDirectory: true),
-         dshHome.appendingPathComponent("sessions", isDirectory: true),
-         cachesRoot.appendingPathComponent("sent-animations", isDirectory: true)]
-    }
+    static var conversationFolders: [URL] { [attachmentsFolder, sessionsRoot, sentAnimationsFolder] }
 
-    /// The stored blobs of every attachment, two levels of content-addressed folders.
-    static var attachmentsRoot: URL {
-        dshHome.appendingPathComponent("attachments", isDirectory: true)
-            .appendingPathComponent("v1", isDirectory: true)
-            .appendingPathComponent("objects", isDirectory: true)
-    }
-
-    /// One folder per workspace, one per session inside it.
-    static var sessionsRoot: URL {
-        dshHome.appendingPathComponent("sessions", isDirectory: true)
-    }
+    /// Plugins installed from the store (DSH's profile packages); the built-in ones are in the app.
+    static var pluginsFolder: URL { dshHome.appendingPathComponent("profiles", isDirectory: true) }
 
     static var cachesRoot: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
     }
 
-    private static var dshHome: URL { EnginePaths.dshHome }
+    /// One folder per workspace, one per session inside it.
+    static var sessionsRoot: URL { dshHome.appendingPathComponent("sessions", isDirectory: true) }
 
-    private static var requestImagesFolder: URL {
-        dshHome.appendingPathComponent("cache", isDirectory: true)
-            .appendingPathComponent("attachments", isDirectory: true)
-            .appendingPathComponent("request-images", isDirectory: true)
-    }
+    private static var dshHome: URL { EnginePaths.dshHome }
+    private static var attachmentsFolder: URL { dshHome.appendingPathComponent("attachments", isDirectory: true) }
+    /// dsh-attachment-local's store: `objects/` holds pictures, `file-objects/` every other file,
+    /// and `files/<digest>/<name>` the names a file was sent under, each a hard link to its object.
+    private static var attachmentStore: URL { attachmentsFolder.appendingPathComponent("v1", isDirectory: true) }
+    private static var sentAnimationsFolder: URL { cachesRoot.appendingPathComponent("sent-animations", isDirectory: true) }
 
     // MARK: Sizes
 
-    /// Allocated bytes under the folders.
-    nonisolated static func size(of folders: [URL]) async -> Int64 {
-        var total: Int64 = 0
-        for folder in folders { total += await size(of: folder) }
-        return total
+    /// The groups the storage page shows; a file belongs to the first folder it is in.
+    enum Group: Sendable { case app, cache, conversation, plugins, other }
+
+    /// What the walks so far found, by group. A file with several names (hard links: every name an
+    /// attachment was sent under, pnpm's packages and its store) counts once.
+    struct Tally: Sendable {
+        private(set) var bytes: [Group: Int64] = [:]
+        private var seen: Set<FileID> = []
+
+        subscript(group: Group) -> Int64 { bytes[group] ?? 0 }
+        var total: Int64 { bytes.values.reduce(0, +) }
+
+        fileprivate struct FileID: Hashable, Sendable {
+            let device: Int64
+            let inode: UInt64
+        }
+
+        /// Adds the files under `folder`, each to the group of the first of `groups` it is under,
+        /// else to `fallback`.
+        fileprivate mutating func add(_ folder: URL, groups: [(folder: URL, group: Group)], fallback: Group) {
+            let prefixes = groups.map { ($0.folder.path + "/", $0.group) }
+            guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil) else { return }
+            while let file = walker.nextObject() as? URL {
+                let path = file.path
+                guard let size = allocated(path) else { continue }
+                let group = prefixes.first { path.hasPrefix($0.0) }?.1 ?? fallback
+                bytes[group, default: 0] += size
+            }
+        }
+
+        /// Allocated bytes of a regular file not counted yet; nil for anything else.
+        fileprivate mutating func allocated(_ path: String) -> Int64? {
+            var info = stat()
+            guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+            if info.st_nlink > 1, !seen.insert(FileID(device: Int64(info.st_dev), inode: UInt64(info.st_ino))).inserted { return nil }
+            return Int64(info.st_blocks) * 512
+        }
     }
 
-    nonisolated static func size(of folder: URL) async -> Int64 {
+    /// One more folder into `tally`, off the main thread.
+    nonisolated static func walk(_ folder: URL, into tally: Tally, groups: [(folder: URL, group: Group)] = [], fallback: Group) async -> Tally {
         await Task.detached(priority: .utility) {
-            guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.totalFileAllocatedSizeKey]) else { return 0 }
-            var total: Int64 = 0
-            while let file = walker.nextObject() as? URL {
-                total += Int64((try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
-            }
-            return total
+            var tally = tally
+            tally.add(folder, groups: groups, fallback: fallback)
+            return tally
         }.value
+    }
+
+    /// Allocated bytes under one folder.
+    nonisolated static func size(of folder: URL) async -> Int64 {
+        await walk(folder, into: Tally(), fallback: .other).total
     }
 
     /// Removes what is inside, not the folder itself: the caches write into it again.
@@ -100,16 +125,28 @@ enum StorageFootprint {
 
     // MARK: What takes the room
 
-    /// One stored attachment: the blob has no file name of its own, so the type is read from the
-    /// bytes and the id stands in for a name.
+    /// One stored attachment. Pictures are stored by content alone; a file keeps the name it was
+    /// sent under, and its type comes from that name.
     struct StoredAttachment: Identifiable, Sendable {
         enum Kind: Sendable {
-            case image, animation, document, archive, file
+            case image, animation, video, audio, document, archive, file
+
+            init(fileName: String) {
+                guard let type = UTType(filenameExtension: (fileName as NSString).pathExtension) else { self = .file; return }
+                if type.conforms(to: .image) { self = .image }
+                else if type.conforms(to: .movie) { self = .video }
+                else if type.conforms(to: .audio) { self = .audio }
+                else if type.conforms(to: .archive) { self = .archive }
+                else if [UTType.pdf, .text, .presentation, .spreadsheet, .compositeContent].contains(where: { type.conforms(to: $0) }) { self = .document }
+                else { self = .file }
+            }
 
             var title: LocalizedStringKey {
                 switch self {
                 case .image: "图片"
                 case .animation: "动图"
+                case .video: "视频"
+                case .audio: "音频"
                 case .document: "文档"
                 case .archive: "压缩包"
                 case .file: "文件"
@@ -120,6 +157,8 @@ enum StorageFootprint {
                 switch self {
                 case .image: "photo"
                 case .animation: "square.stack.3d.down.right"
+                case .video: "film"
+                case .audio: "waveform"
                 case .document: "doc.text"
                 case .archive: "archivebox"
                 case .file: "doc"
@@ -128,62 +167,86 @@ enum StorageFootprint {
         }
 
         let id: String
-        let name: String
+        /// The name it was sent under; nil for a picture.
+        let name: String?
         let size: Int64
         let kind: Kind
+        let stored: Date
 
-        /// Every attachment on this phone, biggest first.
+        /// Every attachment on this phone and every animated original, biggest first.
         static func scan() async -> [StoredAttachment] {
             await Task.detached(priority: .utility) {
                 let manager = FileManager.default
-                guard let buckets = try? manager.contentsOfDirectory(at: StorageFootprint.attachmentsRoot, includingPropertiesForKeys: nil) else { return [] }
+                let store = StorageFootprint.attachmentStore
                 var found: [StoredAttachment] = []
-                for bucket in buckets {
-                    guard let objects = try? manager.contentsOfDirectory(at: bucket, includingPropertiesForKeys: [.totalFileAllocatedSizeKey]) else { continue }
-                    for object in objects {
-                        let size = Int64((try? object.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
-                        found.append(StoredAttachment(id: object.path, name: object.lastPathComponent, size: size, kind: kind(of: object)))
-                    }
+                for object in objects(in: store.appendingPathComponent("objects")) {
+                    found.append(object.attachment(name: nil, kind: .image))
+                }
+                for object in objects(in: store.appendingPathComponent("file-objects")) {
+                    let names = store.appendingPathComponent("files").appendingPathComponent(object.url.deletingLastPathComponent().lastPathComponent)
+                        .appendingPathComponent(object.url.lastPathComponent)
+                    // Sent several times under different names: the shortest is most likely the
+                    // plain one ("报告.pdf" before "报告 副本.pdf").
+                    let name = ((try? manager.contentsOfDirectory(atPath: names.path)) ?? []).min { ($0.count, $0) < ($1.count, $1) }
+                    found.append(object.attachment(name: name, kind: name.map(Kind.init(fileName:)) ?? .file))
+                }
+                let animations = (try? manager.contentsOfDirectory(at: StorageFootprint.sentAnimationsFolder, includingPropertiesForKeys: nil)) ?? []
+                for file in animations {
+                    if let object = Object(file) { found.append(object.attachment(name: nil, kind: .animation)) }
                 }
                 return found.sorted { $0.size > $1.size }
             }.value
         }
 
-        /// The first bytes say what it is; the store keeps no extension.
-        private static func kind(of url: URL) -> Kind {
-            guard let handle = try? FileHandle(forReadingFrom: url) else { return .file }
-            defer { try? handle.close() }
-            let head = (try? handle.read(upToCount: 12)) ?? Data()
-            if head.starts(with: [0xFF, 0xD8, 0xFF]) { return .image }
-            if head.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return .image }
-            if head.starts(with: Array("GIF8".utf8)) { return .animation }
-            if head.starts(with: Array("%PDF".utf8)) { return .document }
-            if head.starts(with: [0x50, 0x4B, 0x03, 0x04]) { return .archive }
-            return .file
+        /// A stored file and what `lstat` says about it.
+        private struct Object {
+            let url: URL
+            let size: Int64
+            let modified: Date
+
+            init?(_ url: URL) {
+                var info = stat()
+                guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+                self.url = url
+                size = Int64(info.st_blocks) * 512
+                modified = Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec))
+            }
+
+            func attachment(name: String?, kind: Kind) -> StoredAttachment {
+                StoredAttachment(id: url.path, name: name, size: size, kind: kind, stored: modified)
+            }
+        }
+
+        /// The objects of a content-addressed folder: one level of two-character buckets.
+        private static func objects(in folder: URL) -> [Object] {
+            let manager = FileManager.default
+            let buckets = (try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            return buckets.flatMap { bucket in
+                ((try? manager.contentsOfDirectory(at: bucket, includingPropertiesForKeys: nil)) ?? []).compactMap(Object.init)
+            }
         }
     }
 
-    /// One session's record on disk.
-    struct StoredSession: Identifiable, Sendable {
+    /// One session's folder on disk: its record and whatever the engine keeps beside it.
+    struct StoredSession: Sendable {
         let id: String
         let size: Int64
     }
 
-    /// Every session's record file, per workspace folder.
+    /// Every session's folder, in every workspace.
     static func sessionSizes() async -> [StoredSession] {
         await Task.detached(priority: .utility) {
             let manager = FileManager.default
-            guard let workspaces = try? manager.contentsOfDirectory(at: StorageFootprint.sessionsRoot, includingPropertiesForKeys: nil) else { return [] }
-            var found: [String: Int64] = [:]
+            let workspaces = (try? manager.contentsOfDirectory(at: StorageFootprint.sessionsRoot, includingPropertiesForKeys: nil)) ?? []
+            var found: [StoredSession] = []
             for workspace in workspaces {
-                guard let sessions = try? manager.contentsOfDirectory(at: workspace, includingPropertiesForKeys: nil) else { continue }
-                for session in sessions {
-                    let file = session.appendingPathComponent("session.v4.jsonl.zstd")
-                    guard let size = (try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize else { continue }
-                    found[session.lastPathComponent] = Int64(size)
+                for session in (try? manager.contentsOfDirectory(at: workspace, includingPropertiesForKeys: nil)) ?? [] {
+                    var tally = Tally()
+                    tally.add(session, groups: [], fallback: .conversation)
+                    found.append(StoredSession(id: session.lastPathComponent, size: tally.total))
                 }
             }
-            return found.map { StoredSession(id: $0.key, size: $0.value) }.sorted { $0.size > $1.size }
+            return found
         }.value
     }
 }
