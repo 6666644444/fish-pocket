@@ -331,6 +331,7 @@ struct BotMemoryPage: View {
         List {
             MemorySummarySection(target: ["botId": .string(botId)], memory: $memory)
             MemoryAskSection(target: ["botId": .string(botId)]) { if !$0.isNull { memory = $0 } }
+            MemoryTidySection(target: ["botId": .string(botId)], memory: $memory)
             Section {
                 if loading && memory.isNull {
                     ProgressView().frame(maxWidth: .infinity)

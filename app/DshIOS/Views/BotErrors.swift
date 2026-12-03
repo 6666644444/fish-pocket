@@ -128,6 +128,8 @@ enum BotErrorText {
         (#"it looks like a key, token, password"#, { _ in String(localized: "这条内容像是密钥或证件号，记忆里不保存这类信息") }),
         (#"cannot be restored|not a change that can be restored|not in the change log|cannot be (put back|taken out)"#, { _ in String(localized: "这条改动撤销不了") }),
         (#"already has \d+ topics"#, { _ in String(localized: "记忆的主题已经到上限了，记到已有的主题里") }),
+        (#"That tidy is not the latest one"#, { _ in String(localized: "这次整理已经不是最近一次了，撤销不了") }),
+        (#"has changed since that tidy"#, { _ in String(localized: "这次整理之后记忆又改过，不能整批撤销了") }),
         // Looks
         (#"[Aa]vatar image is too large"#, { _ in String(localized: "头像图片太大了") }),
         (#"avatar library holds at most (\d+) photos"#, { String(localized: "头像库最多存 \($0[1]) 张照片") }),

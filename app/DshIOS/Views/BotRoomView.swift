@@ -190,6 +190,7 @@ struct BotRoomView: View {
             .openingOtherSessions($selection, from: room.sessionId)
             .sheet(isPresented: $detailOpen) {
                 RoomDetailView(roomId: roomId).environment(\.browserLinks, BrowserLinks(sessionId: room.sessionId, origin: app.client.origin, roomId: room.id))
+                    .sheetNotices()
             }
             .onChange(of: team.scheduleRequest) { _, request in
                 guard request == .room(roomId) else { return }

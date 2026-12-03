@@ -2,9 +2,9 @@
 //
 // DS Bot 0.4.6 turns every session's web fetch to its own `auto` provider. That
 // one refuses a host whose addresses look half public, half private, and it
-// counts the IPv6 form a fake-IP proxy (Clash, Surge and the like, 198.18.0.0/15)
-// hands out, `::ffff:0:c612:3a`, as private while it knows the IPv4 one is a
-// proxy address: behind such a proxy every fetch fails. `http` has no such check
+// counts the IPv6 form a fake-IP proxy hands out (198.18.0.0/15; Shadowrocket
+// answers AAAA with `::ffff:0:c612:3a` for 198.18.0.58) as private while it knows
+// the IPv4 one is a proxy address: behind such a proxy every fetch fails. `http` has no such check
 // and is what fetched pages before the upgrade. `auto`'s other gain, a browser
 // for pages that need one, cannot run here: there is no Chromium on iOS.
 //

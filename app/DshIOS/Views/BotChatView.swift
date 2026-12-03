@@ -31,6 +31,7 @@ struct BotChatView: View {
             // Sheets over the chat: their links open in the Bot's own browser too, as in the chat.
             .sheet(isPresented: $detailOpen, onDismiss: { detailTab = .profile }) {
                 BotDetailView(botId: botId, tab: detailTab).environment(\.browserLinks, BrowserLinks(sessionId: bot.sessionId, origin: app.client.origin))
+                    .sheetNotices()
             }
             .sheet(isPresented: $sideChatOpen) {
                 BotSideChatSheet(botId: botId).environment(\.browserLinks, BrowserLinks(sessionId: bot.sessionId, origin: app.client.origin))

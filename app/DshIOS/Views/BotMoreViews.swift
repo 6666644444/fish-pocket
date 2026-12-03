@@ -208,6 +208,87 @@ struct MemorySummarySection: View {
     }
 }
 
+/// DS Bot's daily tidy of a memory that changed (`memoryTidy`): its latest batch, what it
+/// merged, moved to a topic and archived, and a way to undo the batch whole
+/// (`memory-tidy-undo`). Its web shows the same above the entries. Once the memory changed
+/// after the batch, ds-bot refuses the undo and says why. Undone, the batch is gone from the
+/// view, and the section with it.
+struct MemoryTidySection: View {
+    @Environment(AppModel.self) private var app
+    /// `["botId": …]` or `["roomId": …]`.
+    let target: [String: JSON]
+    @Binding var memory: JSON
+    @State private var expanded = false
+    @State private var undoing = false
+
+    var body: some View {
+        let tidy = memory["tidy"]
+        if let batch = tidy["batch"].string {
+            Section {
+                DisclosureGroup(isExpanded: $expanded) {
+                    ForEach(Array(tidy["items"].array.enumerated()), id: \.offset) { _, item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item["text"].string ?? "").font(.subheadline)
+                            Text(Self.change(item)).font(.caption2).foregroundStyle(Palette.faint)
+                        }
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Self.counts(tidy)).font(.subheadline)
+                        if let at = tidy["at"].string.flatMap({ try? Date($0, strategy: .iso8601) }) {
+                            Text(at.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(Palette.secondary)
+                        }
+                    }
+                }
+                Button("撤销这次整理") { undo(scope: tidy["scope"], batch: batch) }
+                    .disabled(undoing)
+            } header: {
+                Text("自动整理")
+            } footer: {
+                Text("有改动的记忆每天整理一次：合并重复的，归档过时的，把只偶尔用到的挪到需要时才读。之后记忆又改过，就不能整批撤销了。")
+            }
+            .groupedRow()
+        }
+    }
+
+    /// 「合并 3 条、归档 1 条」: the counts of one batch, those above zero.
+    private static func counts(_ tidy: JSON) -> String {
+        var parts: [String] = []
+        if let merged = tidy["merged"].int, merged > 0 { parts.append(String(localized: "合并 \(merged) 条")) }
+        if let moved = tidy["moved"].int, moved > 0 { parts.append(String(localized: "挪走 \(moved) 条")) }
+        if let retired = tidy["retired"].int, retired > 0 { parts.append(String(localized: "归档 \(retired) 条")) }
+        let summary = parts.joined(separator: String(localized: "、"))
+        return summary.isEmpty ? String(localized: "整理过一次") : String(localized: "整理过一次：\(summary)")
+    }
+
+    /// What became of one entry: merged into this text, archived, or moved to a topic.
+    private static func change(_ item: JSON) -> String {
+        switch item["op"].string {
+        case "merged": String(localized: "几条合并成了这一条")
+        case "moved":
+            if let topic = item["topic"].string, !topic.isEmpty { String(localized: "挪到「\(topic)」，需要时才读") } else { String(localized: "挪到需要时才读") }
+        default: String(localized: "已归档")
+        }
+    }
+
+    private func undo(scope: JSON, batch: String) {
+        undoing = true
+        var payload = target
+        payload["scope"] = scope
+        payload["batch"] = .string(batch)
+        Task {
+            do {
+                memory = try await app.botTeam.call("memory-tidy-undo", .object(payload))
+                Haptics.success()
+                app.showToast(String(localized: "已撤销这次整理"))
+            } catch {
+                app.showToast(BotErrorText.text(error.localizedDescription), tone: .warning)
+            }
+            undoing = false
+        }
+    }
+}
+
 /// Every change to a memory, newest first; each can be undone.
 struct MemoryHistoryPage: View {
     @Environment(AppModel.self) private var app
@@ -291,6 +372,7 @@ struct RoomMemoryPage: View {
         List {
             MemorySummarySection(target: target, memory: $memory)
             MemoryAskSection(target: target) { if !$0.isNull { memory = $0 } }
+            MemoryTidySection(target: target, memory: $memory)
             Section {
                 let entries = memory["entries"].array
                 if entries.isEmpty {

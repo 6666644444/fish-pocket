@@ -10224,6 +10224,40 @@
         }
       }
     },
+    "几条合并成了这一条" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Several entries were merged into this one"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Varias entradas se combinaron en esta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複数の項目をこの 1 件に統合しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "여러 항목을 이 하나로 병합했어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "幾則合併成了這一則"
+          }
+        }
+      }
+    },
     "分享为图片" : {
       "localizations" : {
         "en" : {
@@ -46368,6 +46402,40 @@
         }
       }
     },
+    "合并 %lld 条" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld merged"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld combinadas"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件を統合"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld개 병합"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合併 %lld 則"
+          }
+        }
+      }
+    },
     "同一步内最多同时运行多少个可并行的调用。" : {
       "localizations" : {
         "en" : {
@@ -58253,6 +58321,40 @@
         }
       }
     },
+    "已撤销这次整理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tidy-up undone"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Organización deshecha"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この整理を元に戻しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이번 정리를 되돌렸어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已還原這次整理"
+          }
+        }
+      }
+    },
     "已收到，等待处理" : {
       "localizations" : {
         "en" : {
@@ -61621,6 +61723,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "封存"
+          }
+        }
+      }
+    },
+    "归档 %lld 条" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld archived"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld archivadas"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件をアーカイブ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld개 보관"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "封存 %lld 則"
           }
         }
       }
@@ -70012,6 +70148,40 @@
         }
       }
     },
+    "撤销这次整理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Undo This Tidy-Up"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deshacer esta organización"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この整理を元に戻す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이번 정리 되돌리기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還原這次整理"
+          }
+        }
+      }
+    },
     "播放" : {
       "localizations" : {
         "en" : {
@@ -71540,6 +71710,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "整理今天的待辦事項"
+          }
+        }
+      }
+    },
+    "整理过一次" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tidied up"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se organizó"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整理しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "정리했어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整理過一次"
+          }
+        }
+      }
+    },
+    "整理过一次：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tidied up: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se organizó: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整理しました：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "정리했어요: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整理過一次：%@"
           }
         }
       }
@@ -77539,6 +77777,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "有排程任務"
+          }
+        }
+      }
+    },
+    "有改动的记忆每天整理一次：合并重复的，归档过时的，把只偶尔用到的挪到需要时才读。之后记忆又改过，就不能整批撤销了。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Memory that has changed is tidied up once a day: duplicates are merged, outdated entries archived, and ones used only now and then moved to be read only when needed. Once the memory changes again, the tidy-up can no longer be undone as a whole."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La memoria que ha cambiado se organiza una vez al día: se combinan las entradas duplicadas, se archivan las obsoletas y las que se usan solo de vez en cuando se mueven para leerse solo cuando haga falta. Si la memoria vuelve a cambiar después, la organización ya no se puede deshacer entera."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更のあったメモリは 1 日 1 回整理されます：重複は統合し、古くなったものはアーカイブし、たまにしか使わないものは必要なときだけ読み込むように移動します。その後メモリがまた変更されると、まとめて元に戻すことはできなくなります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "변경된 메모리는 하루에 한 번 정리돼요: 중복은 병합하고, 오래된 항목은 보관하고, 가끔만 쓰는 항목은 필요할 때만 읽도록 옮겨요. 그 뒤에 메모리가 다시 바뀌면 한꺼번에 되돌릴 수 없어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有變更的記憶每天整理一次：合併重複的，封存過時的，把只偶爾用到的移到需要時才讀。之後記憶又改過，就不能整批還原了。"
           }
         }
       }
@@ -98760,6 +99032,40 @@
         }
       }
     },
+    "自动整理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic Tidy-Up"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Organización automática"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動整理"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 정리"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動整理"
+          }
+        }
+      }
+    },
     "自动朗读回复" : {
       "localizations" : {
         "en" : {
@@ -110276,6 +110582,74 @@
         }
       }
     },
+    "这次整理之后记忆又改过，不能整批撤销了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Memory has changed since this tidy-up, so it can’t be undone as a whole"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La memoria cambió después de esta organización, así que ya no se puede deshacer entera"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この整理の後にメモリが変更されたため、まとめて元に戻せません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이번 정리 후에 메모리가 바뀌어서 한꺼번에 되돌릴 수 없어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這次整理之後記憶又改過，不能整批還原了"
+          }
+        }
+      }
+    },
+    "这次整理已经不是最近一次了，撤销不了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This is no longer the latest tidy-up, so it can’t be undone"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta ya no es la organización más reciente, así que no se puede deshacer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この整理はもう最新ではないため、元に戻せません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이번 정리는 더 이상 가장 최근 정리가 아니라서 되돌릴 수 없어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這次整理已經不是最近一次了，還原不了"
+          }
+        }
+      }
+    },
     "这段概括写在记忆改动之前。" : {
       "localizations" : {
         "en" : {
@@ -119747,6 +120121,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "依專案"
+          }
+        }
+      }
+    },
+    "挪到「%@」，需要时才读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moved to “%@”, read only when needed"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movida a «%@», se lee solo cuando hace falta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」に移動、必要なときだけ読み込み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’(으)로 이동, 필요할 때만 읽음"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到「%@」，需要時才讀"
+          }
+        }
+      }
+    },
+    "挪到需要时才读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moved to be read only when needed"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movida para leerse solo cuando haga falta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "必要なときだけ読み込むよう移動"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "필요할 때만 읽도록 이동"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到需要時才讀"
+          }
+        }
+      }
+    },
+    "挪走 %lld 条" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld moved"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld movidas"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件を移動"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld개 이동"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移走 %lld 則"
           }
         }
       }
