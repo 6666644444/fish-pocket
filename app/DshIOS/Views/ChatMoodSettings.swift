@@ -2,12 +2,7 @@ import SwiftUI
 
 struct ChatMoodSettings: View {
     @Environment(AppModel.self) private var app
-    @AppStorage("dsh.chat.mood.ornamentVisible") private var ornamentVisible = true
-    @AppStorage("dsh.chat.mood.ornamentScale") private var ornamentScale = 1.0
-    @AppStorage("dsh.chat.mood.ornamentCompact") private var ornamentCompact = false
-    @AppStorage("dsh.chat.mood.ornamentX") private var ornamentX = 0.0
-    @AppStorage("dsh.chat.mood.ornamentY") private var ornamentY = 0.0
-    @AppStorage("dsh.chat.mood.selectedSlot") private var selected = ""
+    @State private var selected = UserDefaults.standard.string(forKey: "dsh.chat.mood.selectedSlot") ?? ""
     @State private var draft = ChatPluginSettingsDraft()
     @State private var sessions: [JSON] = []
     @State private var workspaces: [JSON] = []
@@ -25,23 +20,24 @@ struct ChatMoodSettings: View {
         List {
             ChatPluginSettingStatus(draft: draft, retry: load)
             if draft.ready {
-                Group {
-                    overview
-                    bindings
-                    judging
-                    names
-                    ornament
-                    Section {
-                        Button("保存设置") { Task { await save() } }
-                            .disabled(draft.changes.isEmpty && followedBots == app.moodBindings.bots)
-                    }
-                    .groupedRow()
+                overview
+                bindings
+                judging
+                names
+                ChatMoodOrnamentControls()
+                Section {
+                    Button("保存设置") { Task { await save() } }
+                        .disabled(draft.busy || (draft.changes.isEmpty && followedBots == app.moodBindings.bots))
                 }
-                .disabled(draft.busy)
+                .groupedRow()
             }
         }
         .groupedList()
+        .scrollDismissesKeyboard(.interactively)
         .task { if !draft.ready { await load() } }
+        .onChange(of: selected) { _, next in
+            UserDefaults.standard.set(next, forKey: "dsh.chat.mood.selectedSlot")
+        }
         .alert("重置这份心情？", isPresented: $confirmingReset) {
             Button("取消", role: .cancel) {}
             Button("重置", role: .destructive) { Task { await reset() } }
@@ -55,10 +51,11 @@ struct ChatMoodSettings: View {
             Picker("查看哪一份", selection: $selected) {
                 if slots.isEmpty { Text("默认").tag("") }
                 ForEach(slotIDs, id: \.self) { id in
-                    Text(verbatim: title(slotBinding(id).wrappedValue)).tag(id)
+                    Text(verbatim: slotTitle(id)).tag(id)
                 }
             }
             Button("刷新心情") { Task { await refreshPreview() } }
+                .disabled(draft.busy)
             if let preview {
                 Text(verbatim: "\(preview["emoji"].string ?? "") \(preview["moodLabel"].string ?? "") \(preview["mood"].int ?? 0)/100")
                 if let reason = preview["lastReason"].string, !reason.isEmpty { Text(verbatim: reason) }
@@ -75,6 +72,7 @@ struct ChatMoodSettings: View {
                     ChatMoodHistory(entries: preview["timeline"].array)
                 }
                 Button("重置这份心情", role: .destructive) { confirmingReset = true }
+                    .disabled(draft.busy)
             }
         }
         .groupedRow()
@@ -96,17 +94,17 @@ struct ChatMoodSettings: View {
                         workspaces: workspaces, bots: app.botTeam.bots
                     )
                 } label: {
-                    Text(verbatim: title(slotBinding(id).wrappedValue))
+                    Text(verbatim: slotTitle(id))
                 }
             }
-            Button("添加一份心情") { addSlot() }.disabled(slots.count >= 6)
+            Button("添加一份心情") { addSlot() }.disabled(draft.busy || slots.count >= 6)
             if slots.count > 1 {
                 Button("移除选中的绑定", role: .destructive) {
                     draft.values["slots"] = .array(slots.filter { $0["id"].string != selected })
                     followedBots.removeValue(forKey: selected)
                     selected = slots.first?["id"].string ?? ""
                 }
-                .disabled(selected.isEmpty)
+                .disabled(draft.busy || selected.isEmpty)
             }
         }
         .groupedRow()
@@ -162,25 +160,20 @@ struct ChatMoodSettings: View {
         .groupedRow()
     }
 
-    private var ornament: some View {
-        Section("挂饰") {
-            Toggle("在 Bot 私聊显示挂饰", isOn: $ornamentVisible)
-            Toggle("使用小挂饰", isOn: $ornamentCompact)
-            LabeledContent("挂饰大小", value: ornamentScale.formatted(.percent))
-            Slider(value: $ornamentScale, in: 0.6...1.6, step: 0.05)
-                .accessibilityLabel("挂饰大小")
-            Button("恢复默认挂饰") {
-                ornamentScale = 1
-                ornamentCompact = false
-                ornamentX = 0
-                ornamentY = 0
-            }
-        }
-        .groupedRow()
-    }
-
     private var models: [JSON] {
         providers.first { $0["id"] == draft.values["judgeProvider"] }?["models"].array ?? []
+    }
+
+    private func slotTitle(_ id: String) -> String {
+        let row = slotBinding(id).wrappedValue
+        if let botId = followedBots[id], let bot = app.botTeam.bot(botId), !bot.name.isEmpty {
+            let saved = row["label"].string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if saved.isEmpty || MoodBotBindings.shouldAutoSyncName(saved, previousBotName: app.moodBindings.lastKnownBotName(for: botId)) {
+                return bot.name
+            }
+            return saved
+        }
+        return title(row)
     }
 
     private func title(_ row: JSON, key: String = "label") -> String {
@@ -208,15 +201,30 @@ struct ChatMoodSettings: View {
 
     private func followBinding(_ id: String) -> Binding<String> {
         Binding(get: { followedBots[id] ?? "" }, set: { next in
-            if let old = followedBots[id], old != next, let bot = app.botTeam.bot(old) {
-                let binding = slotBinding(id)
-                var slot = binding.wrappedValue.object
+            let old = followedBots[id]
+            let oldBot = old.flatMap { app.botTeam.bot($0) }
+            let binding = slotBinding(id)
+            var slot = binding.wrappedValue.object
+            var mutated = false
+            if let old, old != next, let bot = oldBot {
                 let owned = Set(bot.chatSessions.map(MoodBotBindings.sessionKey))
                 slot["sessions"] = .array((slot["sessions"]?.array ?? []).filter {
                     !owned.contains(MoodBotBindings.sessionKey($0.string ?? ""))
                 })
-                binding.wrappedValue = .object(slot)
+                mutated = true
             }
+            if !next.isEmpty, let nextBot = app.botTeam.bot(next), !nextBot.name.isEmpty {
+                let prevName = oldBot?.name ?? old.flatMap { app.moodBindings.lastKnownBotName(for: $0) }
+                if MoodBotBindings.shouldAutoSyncName(slot["label"]?.string ?? "", previousBotName: prevName) {
+                    slot["label"] = .string(nextBot.name)
+                    mutated = true
+                }
+                if MoodBotBindings.shouldAutoSyncName(slot["selfName"]?.string ?? "", previousBotName: prevName) {
+                    slot["selfName"] = .string(nextBot.name)
+                    mutated = true
+                }
+            }
+            if mutated { binding.wrappedValue = .object(slot) }
             followedBots[id] = next.isEmpty ? nil : next
         })
     }
@@ -256,7 +264,6 @@ struct ChatMoodSettings: View {
 
     private func refreshPreview() async {
         let key = selected
-        preview = nil
         await draft.perform {
             let state = try await readPreview(key)
             if selected == key && !Task.isCancelled { preview = state }
@@ -357,6 +364,7 @@ private struct ChatMoodSlotEditor: View {
             }
         }
         .groupedList()
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("心情绑定")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -373,6 +381,33 @@ private struct ChatMoodSlotEditor: View {
         var updated = slot.object
         updated["sessions"] = .array(ids.map(JSON.string))
         slot = .object(updated)
+    }
+}
+
+/// Isolated ornament preferences so background `UserDefaults` writes never rebuild `ChatMoodSettings`'s
+/// `List` mid-scroll, and using a `Stepper` instead of an inline `Slider` avoids vertical-drag lockups.
+private struct ChatMoodOrnamentControls: View {
+    @AppStorage("dsh.chat.mood.ornamentVisible") private var ornamentVisible = true
+    @AppStorage("dsh.chat.mood.ornamentScale") private var ornamentScale = 1.0
+    @AppStorage("dsh.chat.mood.ornamentCompact") private var ornamentCompact = false
+    @AppStorage("dsh.chat.mood.ornamentX") private var ornamentX = 0.0
+    @AppStorage("dsh.chat.mood.ornamentY") private var ornamentY = 0.0
+
+    var body: some View {
+        Section("挂饰") {
+            Toggle("在 Bot 私聊显示挂饰", isOn: $ornamentVisible)
+            Toggle("使用小挂饰", isOn: $ornamentCompact)
+            Stepper(value: $ornamentScale, in: 0.6...1.6, step: 0.05) {
+                LabeledContent("挂饰大小", value: ornamentScale.formatted(.percent))
+            }
+            Button("恢复默认挂饰") {
+                ornamentScale = 1
+                ornamentCompact = false
+                ornamentX = 0
+                ornamentY = 0
+            }
+        }
+        .groupedRow()
     }
 }
 

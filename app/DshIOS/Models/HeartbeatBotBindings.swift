@@ -93,6 +93,9 @@ final class HeartbeatBotBindings {
 
     /// Engine-room sessions belonging to Heartbeat (excluded from normal chat lists).
     private(set) var hiddenEngineSessionIds: Set<String> = []
+    /// Standalone non-Bot sessions/workspaces created by `dsh-fish` before Bot binding.
+    private(set) var hiddenFishSessionIds: Set<String> = []
+    private(set) var hiddenFishWorkspaceIds: Set<String> = []
     /// Primary session ID of `@ssamurias/dsh-fish` if active.
     private(set) var fishHomeSessionId: String?
 
@@ -145,6 +148,10 @@ final class HeartbeatBotBindings {
                     hidden.insert(homeId)
                 }
                 if hidden != hiddenEngineSessionIds { hiddenEngineSessionIds = hidden }
+                let fishHiddenSessions = Set(meta["hiddenFishSessionIds"].array.compactMap(\.string))
+                if fishHiddenSessions != hiddenFishSessionIds { hiddenFishSessionIds = fishHiddenSessions }
+                let fishHiddenWorkspaces = Set(meta["hiddenFishWorkspaceIds"].array.compactMap(\.string))
+                if fishHiddenWorkspaces != hiddenFishWorkspaceIds { hiddenFishWorkspaceIds = fishHiddenWorkspaces }
                 let fishId = meta["fishHomeSessionId"].string
                 if fishId != fishHomeSessionId { fishHomeSessionId = fishId }
             } catch {
@@ -217,6 +224,118 @@ final class HeartbeatBotBindings {
     private func persist() {
         if let encoded = try? JSONEncoder().encode(rules) {
             UserDefaults.standard.set(encoded, forKey: Self.storageKey)
+        }
+    }
+}
+
+/// Binds upstream `@ssamurias/dsh-fish` directly to a selected Firefly Bot so growth memories,
+/// Bilibili observations, scheduled wakes, and proactive messages live inside that Bot's chat
+/// and follow every Bot segment rotation and rename without opening a separate standalone room.
+@MainActor
+@Observable
+final class FishBotBindings {
+    private static let storageKey = "dsh.chat.fish.boundBotId.v1"
+    private static let configuredKey = "dsh.chat.fish.configured.v1"
+
+    private struct SyncSnapshot: Equatable {
+        var botId: String
+        var sessionId: String
+        var botName: String
+    }
+
+    private(set) var boundBotId: String? = {
+        let raw = UserDefaults.standard.string(forKey: storageKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw?.isEmpty == false ? raw : nil
+    }()
+
+    @ObservationIgnored private var lastSynced: SyncSnapshot?
+    @ObservationIgnored private var syncTask: Task<Void, Never>?
+
+    func setBoundBot(_ botId: String?, bots: [BotInfo], engine: EngineClient, companionMeta: HeartbeatBotBindings? = nil) async throws {
+        let cleaned = botId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetId = cleaned?.isEmpty == false ? cleaned : nil
+        UserDefaults.standard.set(true, forKey: Self.configuredKey)
+
+        let previousParts = boundBotId
+            .flatMap { oldId in bots.first(where: { $0.id == oldId })?.chatSessions } ?? []
+
+        if let targetId, let bot = bots.first(where: { $0.id == targetId }), !bot.sessionId.isEmpty {
+            let payload: [String: JSON] = [
+                "botId": .string(bot.id),
+                "sessionId": .string(bot.sessionId),
+                "botName": .string(bot.name),
+                "previousSessionIds": .array(previousParts.map(JSON.string)),
+            ]
+            let _: JSON = try await LearningClient(engine: engine).call("companion.fishBind", payload)
+            boundBotId = bot.id
+            lastSynced = SyncSnapshot(botId: bot.id, sessionId: bot.sessionId, botName: bot.name)
+            UserDefaults.standard.set(bot.id, forKey: Self.storageKey)
+        } else {
+            let payload: [String: JSON] = [
+                "botId": .string(""),
+                "sessionId": .string(""),
+                "botName": .string(""),
+                "previousSessionIds": .array(previousParts.map(JSON.string)),
+            ]
+            let _: JSON = try await LearningClient(engine: engine).call("companion.fishBind", payload)
+            boundBotId = nil
+            lastSynced = nil
+            UserDefaults.standard.removeObject(forKey: Self.storageKey)
+        }
+        companionMeta?.refreshCompanionMeta(engine: engine)
+    }
+
+    func synchronize(_ team: [BotInfo], engine: EngineClient, companionMeta: HeartbeatBotBindings? = nil) {
+        guard syncTask == nil, !team.isEmpty else { return }
+        syncTask = Task {
+            defer { syncTask = nil }
+            await autoBindMainIfNeeded(team, engine: engine, companionMeta: companionMeta)
+            guard let targetId = boundBotId,
+                  let bot = team.first(where: { $0.id == targetId }),
+                  !bot.sessionId.isEmpty else { return }
+            let desired = SyncSnapshot(botId: bot.id, sessionId: bot.sessionId, botName: bot.name)
+            guard desired != lastSynced else { return }
+            do {
+                let oldParts = bot.parts.filter { $0 != bot.sessionId }
+                let _: JSON = try await LearningClient(engine: engine).call("companion.fishBind", [
+                    "botId": .string(bot.id),
+                    "sessionId": .string(bot.sessionId),
+                    "botName": .string(bot.name),
+                    "previousSessionIds": .array(oldParts.map(JSON.string)),
+                ])
+                lastSynced = desired
+                companionMeta?.refreshCompanionMeta(engine: engine)
+            } catch {
+                // Learning/fish plugin may still be starting; next team refresh retries.
+            }
+        }
+    }
+
+    private func autoBindMainIfNeeded(_ team: [BotInfo], engine: EngineClient, companionMeta: HeartbeatBotBindings?) async {
+        guard !UserDefaults.standard.bool(forKey: Self.configuredKey), boundBotId == nil else { return }
+        guard let mainBot = team.first(where: { !$0.hidden && !$0.sessionId.isEmpty }) else { return }
+        do {
+            let current: JSON = try await LearningClient(engine: engine).call("companion.fishBinding")
+            if let existingBotId = current["botId"].string, !existingBotId.isEmpty,
+               team.contains(where: { $0.id == existingBotId }) {
+                boundBotId = existingBotId
+                UserDefaults.standard.set(existingBotId, forKey: Self.storageKey)
+                UserDefaults.standard.set(true, forKey: Self.configuredKey)
+                return
+            }
+            let _: JSON = try await LearningClient(engine: engine).call("companion.fishBind", [
+                "botId": .string(mainBot.id),
+                "sessionId": .string(mainBot.sessionId),
+                "botName": .string(mainBot.name),
+                "previousSessionIds": .array([]),
+            ])
+            boundBotId = mainBot.id
+            lastSynced = SyncSnapshot(botId: mainBot.id, sessionId: mainBot.sessionId, botName: mainBot.name)
+            UserDefaults.standard.set(mainBot.id, forKey: Self.storageKey)
+            UserDefaults.standard.set(true, forKey: Self.configuredKey)
+            companionMeta?.refreshCompanionMeta(engine: engine)
+        } catch {
+            // Engine not ready yet; next sync retries.
         }
     }
 }

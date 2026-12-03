@@ -52,6 +52,7 @@ struct ChatFishSettings: View {
             }
         }
         .groupedList()
+        .scrollDismissesKeyboard(.interactively)
         .task { await load() }
         .refreshable { await load() }
         .sheet(item: $webSheet) { target in
@@ -69,18 +70,49 @@ struct ChatFishSettings: View {
         }
     }
 
+    private var visibleBots: [BotInfo] {
+        app.botTeam.bots.filter { !$0.hidden }
+    }
+
+    private var boundBot: BotInfo? {
+        guard let id = app.fishBindings.boundBotId else { return nil }
+        return app.botTeam.bot(id)
+    }
+
     private var homeAndObservatorySection: some View {
         Section {
-            Button {
-                if let sid = homeSessionId, !sid.isEmpty {
-                    LinkInbox.shared.request = LinkRequest(link: .session(sid))
-                } else {
-                    app.showToast("大肥鱼的房间正在准备中，请稍候刷新", tone: .warning)
+            Picker("绑定的 Bot", selection: Binding(
+                get: { app.fishBindings.boundBotId ?? "" },
+                set: { next in
+                    let target = next.isEmpty ? nil : next
+                    guard target != app.fishBindings.boundBotId else { return }
+                    Task { await bindBot(target) }
                 }
-            } label: {
-                Label("进入「跟大肥鱼说话」", systemImage: "bubble.left.and.bubble.right.fill")
-                    .fontWeight(.medium)
+            )) {
+                Text("未绑定").tag("")
+                ForEach(visibleBots) { bot in
+                    Text(verbatim: bot.name).tag(bot.id)
+                }
+                if let boundId = app.fishBindings.boundBotId,
+                   !visibleBots.contains(where: { $0.id == boundId }) {
+                    Text(verbatim: boundBot?.name ?? boundId).tag(boundId)
+                }
             }
+            .disabled(busy)
+
+            if let bot = boundBot {
+                Button {
+                    LinkInbox.shared.request = LinkRequest(link: .bot(bot.id))
+                } label: {
+                    Label("打开「\(bot.name)」私聊", systemImage: "bubble.left.and.bubble.right.fill")
+                        .fontWeight(.medium)
+                }
+            } else {
+                Text("请先在上方选择一个 Bot，大肥鱼的自主生长会直接绑定到该 Bot。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
             Button { Task { await openMemoryMap() } } label: {
                 Label("打开交互式记忆星图", systemImage: "sparkles")
             }
@@ -88,9 +120,9 @@ struct ChatFishSettings: View {
                 Label("查看内置说明百科", systemImage: "book.pages")
             }
         } header: {
-            Text("大肥鱼的家")
+            Text("绑定 Bot")
         } footer: {
-            Text("她拥有独立房间与只增不改的事件流，没有好感度或性格滑条，完全按真实相处自然长出自己的性格与规则。")
+            Text("大肥鱼只绑定到你选择的 Bot，自动跟随该 Bot 换段与改名；她的成长记忆、定时醒来和「劲儿」主动发言都会直接落在这个 Bot 私聊里，不再单独开房间。")
         }
         .groupedRow()
     }
@@ -184,7 +216,10 @@ struct ChatFishSettings: View {
             async let st = app.client.fishRequest("state")
             async let cfg = app.client.fishRequest("config")
             async let hm = app.client.fishRequest("home")
+            async let botList: Void = app.botTeam.refreshState()
             let (stv, cfgv, hmv) = try await (st, cfg, hm)
+            await botList
+            app.fishBindings.synchronize(app.botTeam.bots, engine: app.client, companionMeta: app.heartbeatBindings)
             let blv = try? await app.client.fishRequest("bili/state")
             stateData = stv
             config = cfgv["config"].isNull ? cfgv : cfgv["config"]
@@ -195,6 +230,27 @@ struct ChatFishSettings: View {
             if let c = config { applyConfig(c) }
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    private func bindBot(_ botId: String?) async {
+        busy = true
+        defer { busy = false }
+        do {
+            try await app.fishBindings.setBoundBot(
+                botId,
+                bots: app.botTeam.bots,
+                engine: app.client,
+                companionMeta: app.heartbeatBindings
+            )
+            if let botId, let bot = app.botTeam.bot(botId) {
+                app.showToast("已将大肥鱼绑定到「\(bot.name)」", tone: .success)
+            } else {
+                app.showToast("已解除大肥鱼 Bot 绑定")
+            }
+            await load()
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
         }
     }
 
@@ -225,6 +281,10 @@ struct ChatFishSettings: View {
             } else if !allowMemeTool {
                 allow.removeAll { $0 == "search_meme_wiki" }
             }
+            var toolsPatch: [String: JSON] = ["allow": .array(allow.map(JSON.string))]
+            if app.fishBindings.boundBotId != nil {
+                toolsPatch["restrict"] = .bool(false)
+            }
             var patch: [String: JSON] = [
                 "wakesPerDay": .number(Double(wakesPerDay)),
                 "windows": .array([.array([.string(windowStart), .string(windowEnd)])]),
@@ -236,8 +296,11 @@ struct ChatFishSettings: View {
                 "diary": ["visible": .bool(diaryVisible)],
                 "browse": ["enabled": .bool(browseEnabled)],
                 "video": ["enabled": .bool(videoEnabled)],
-                "tools": ["allow": .array(allow.map(JSON.string))],
+                "tools": .object(toolsPatch),
             ]
+            if app.fishBindings.boundBotId != nil {
+                patch["chat"] = ["rotateAfter": .number(0)]
+            }
             if !allowMemeTool { patch["allowShrink"] = .string("confirm") }
             _ = try await app.client.fishRequest("config", method: "POST", body: .object(patch), requireOK: true)
             app.showToast("大肥鱼环境设置已保存")

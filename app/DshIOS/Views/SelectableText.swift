@@ -53,7 +53,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> SizingTextView {
-        let view = SizingTextView()
+        let view = SizingTextView.makeTextKit1()
         view.delegate = context.coordinator
         view.isEditable = false
         view.isSelectable = true
@@ -84,12 +84,14 @@ struct InlineSelectableTextView: UIViewRepresentable {
         if view.textContainer.maximumNumberOfLines != targetLines {
             view.textContainer.maximumNumberOfLines = targetLines
             view.textContainer.lineBreakMode = lineLimit != nil ? .byTruncatingTail : .byWordWrapping
+            context.coordinator.cachedSize = nil
             view.invalidateIntrinsicContentSize()
         }
         // Only rewrite `attributedText` when the rendered content or appearance actually changed,
         // so active selection handles and the Liquid Glass edit menu never reset mid-drag.
         if context.coordinator.lastSignature != signature {
             context.coordinator.lastSignature = signature
+            context.coordinator.cachedSize = nil
             view.attributedText = attributedText
             view.invalidateIntrinsicContentSize()
         }
@@ -101,12 +103,34 @@ struct InlineSelectableTextView: UIViewRepresentable {
             let fitted = uiView.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
             return CGSize(width: ceil(fitted.width), height: ceil(fitted.height))
         }
+        let widthBucket = Int((maxWidth * 2).rounded())
+        if let cached = context.coordinator.cachedSize,
+           cached.signature == signature,
+           cached.widthBucket == widthBucket,
+           cached.expand == expandToProposedWidth {
+            return cached.size
+        }
         let fitted = uiView.sizeThatFits(CGSize(width: maxWidth, height: CGFloat.greatestFiniteMagnitude))
         let width = expandToProposedWidth ? maxWidth : min(ceil(fitted.width), maxWidth)
-        return CGSize(width: width, height: ceil(fitted.height))
+        let size = CGSize(width: width, height: ceil(fitted.height))
+        context.coordinator.cachedSize = (signature, widthBucket, expandToProposedWidth, size)
+        return size
     }
 
     final class SizingTextView: UITextView {
+        /// TextKit 1 (`NSLayoutManager`) is 5–10x faster to initialize and measure inside scrolling
+        /// timelines than TextKit 2 while preserving identical native iOS 26 Liquid Glass edit menus,
+        /// drag selection handles, and `primaryActionFor textItem:` link taps.
+        static func makeTextKit1() -> SizingTextView {
+            let storage = NSTextStorage()
+            let layoutManager = NSLayoutManager()
+            let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+            container.widthTracksTextView = true
+            layoutManager.addTextContainer(container)
+            storage.addLayoutManager(layoutManager)
+            return SizingTextView(frame: .zero, textContainer: container)
+        }
+
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
             // Keep copy/select/selectAll enabled so UIKit surfaces native selection & selectAll,
             // while disallowing editing/lookup/translate/speak selectors even from shortcuts.
@@ -124,6 +148,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
         var menuContext: MessageMenuContext
         var onOpenURL: ((URL) -> Void)?
         var lastSignature: String = ""
+        var cachedSize: (signature: String, widthBucket: Int, expand: Bool, size: CGSize)?
 
         init(menuContext: MessageMenuContext, onOpenURL: ((URL) -> Void)?) {
             self.menuContext = menuContext
@@ -241,12 +266,81 @@ struct InlineSelectableTextView: UIViewRepresentable {
 /// seamlessly across multiple paragraphs of a reply, just like Claude iOS.
 @MainActor
 enum SelectableMarkdownBuilder {
+    struct BuiltResult {
+        let attributed: NSAttributedString
+        let signature: String
+    }
+
+    private final class CacheBox: NSObject {
+        let result: BuiltResult
+        init(_ result: BuiltResult) { self.result = result }
+    }
+
+    private static let cache: NSCache<NSString, CacheBox> = {
+        let c = NSCache<NSString, CacheBox>()
+        c.countLimit = 256
+        return c
+    }()
+
+    static func buildCached(
+        cacheKey: String,
+        blocks: [MarkdownBlock],
+        dark: Bool,
+        linksFiles: Bool,
+        fileMentions: [String: String],
+        isRemote: Bool
+    ) -> BuiltResult {
+        let key = cacheKey as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit.result
+        }
+        var attachments = 0
+        var pendingIcons = false
+        let attributed = build(
+            blocks: blocks,
+            dark: dark,
+            linksFiles: linksFiles,
+            fileMentions: fileMentions,
+            isRemote: isRemote,
+            attachmentCount: &attachments,
+            pendingIcons: &pendingIcons
+        )
+        let signature = "\(cacheKey)|\(attributed.length)|\(attachments)"
+        let built = BuiltResult(attributed: attributed, signature: signature)
+        if !pendingIcons {
+            cache.setObject(CacheBox(built), forKey: key)
+        }
+        return built
+    }
+
     static func build(
         blocks: [MarkdownBlock],
         dark: Bool,
         linksFiles: Bool,
         fileMentions: [String: String],
         isRemote: Bool
+    ) -> NSAttributedString {
+        var attachments = 0
+        var pendingIcons = false
+        return build(
+            blocks: blocks,
+            dark: dark,
+            linksFiles: linksFiles,
+            fileMentions: fileMentions,
+            isRemote: isRemote,
+            attachmentCount: &attachments,
+            pendingIcons: &pendingIcons
+        )
+    }
+
+    private static func build(
+        blocks: [MarkdownBlock],
+        dark: Bool,
+        linksFiles: Bool,
+        fileMentions: [String: String],
+        isRemote: Bool,
+        attachmentCount: inout Int,
+        pendingIcons: inout Bool
     ) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let ink = UIColor(named: "Ink") ?? .label
@@ -274,7 +368,9 @@ enum SelectableMarkdownBuilder {
                     dark: dark,
                     linksFiles: linksFiles,
                     fileMentions: fileMentions,
-                    isRemote: isRemote
+                    isRemote: isRemote,
+                    attachmentCount: &attachmentCount,
+                    pendingIcons: &pendingIcons
                 ))
 
             case .paragraph(let text):
@@ -291,7 +387,9 @@ enum SelectableMarkdownBuilder {
                     dark: dark,
                     linksFiles: linksFiles,
                     fileMentions: fileMentions,
-                    isRemote: isRemote
+                    isRemote: isRemote,
+                    attachmentCount: &attachmentCount,
+                    pendingIcons: &pendingIcons
                 ))
 
             case .list(let items, let ordered):
@@ -323,7 +421,9 @@ enum SelectableMarkdownBuilder {
                         dark: dark,
                         linksFiles: linksFiles,
                         fileMentions: fileMentions,
-                        isRemote: isRemote
+                        isRemote: isRemote,
+                        attachmentCount: &attachmentCount,
+                        pendingIcons: &pendingIcons
                     ))
                 }
 
@@ -348,7 +448,9 @@ enum SelectableMarkdownBuilder {
                     dark: dark,
                     linksFiles: linksFiles,
                     fileMentions: fileMentions,
-                    isRemote: isRemote
+                    isRemote: isRemote,
+                    attachmentCount: &attachmentCount,
+                    pendingIcons: &pendingIcons
                 ))
 
             default:
@@ -408,7 +510,9 @@ enum SelectableMarkdownBuilder {
         dark: Bool,
         linksFiles: Bool,
         fileMentions: [String: String],
-        isRemote: Bool
+        isRemote: Bool,
+        attachmentCount: inout Int,
+        pendingIcons: inout Bool
     ) -> NSAttributedString {
         var source = MarkdownCache.inline(text)
         if linksFiles && !fileMentions.isEmpty { source = MarkdownView.linkMentionsPublic(source, fileMentions) }
@@ -421,9 +525,13 @@ enum SelectableMarkdownBuilder {
         for run in source.runs {
             let runText = String(source[run.range].characters)
             if let link = run.link, link != previousLink,
-               (link.scheme == "http" || link.scheme == "https"),
-               let iconAttachment = linkIconAttachment(for: link, size: size, paragraph: paragraph) {
-                result.append(iconAttachment)
+               (link.scheme == "http" || link.scheme == "https") {
+                if let iconAttachment = linkIconAttachment(for: link, size: size, paragraph: paragraph) {
+                    result.append(iconAttachment)
+                    attachmentCount += 1
+                } else {
+                    pendingIcons = true
+                }
             }
             previousLink = run.link
 
@@ -441,6 +549,7 @@ enum SelectableMarkdownBuilder {
                             let attStr = NSMutableAttributedString(attachment: att)
                             attStr.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: attStr.length))
                             result.append(attStr)
+                            attachmentCount += 1
                         }
                     } else {
                         result.append(NSAttributedString(string: formula.source, attributes: [

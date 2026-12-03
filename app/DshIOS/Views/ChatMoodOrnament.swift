@@ -119,10 +119,6 @@ struct ChatMoodOrnament: View {
         return target.preparingForDisplay() ?? target
     }
 
-    private var usesBundledPlugin: Bool {
-        app.plugins.package(ChatPlugin.mood.rawValue)?.source?.hasSuffix("/.firefly-chat/node_modules/dsh-feiyu-mood") == true
-    }
-
     let sessionID: String
     let botID: String?
     let available: CGSize
@@ -212,7 +208,13 @@ struct ChatMoodOrnament: View {
     }
 
     var body: some View {
-        Group {
+        // Concrete ZStack anchor ensures `.task` always fires on frame 0 even while
+        // `artwork` is still nil (a `Group` resolving to `EmptyView` drops `.task` in SwiftUI).
+        ZStack(alignment: .bottomTrailing) {
+            Color.clear
+                .frame(width: 1, height: 1)
+                .allowsHitTesting(false)
+
             if panelOpen, available.width > 0, available.height > 0 {
                 ZStack(alignment: .topLeading) {
                     Color.black.opacity(0.001)
@@ -255,7 +257,7 @@ struct ChatMoodOrnament: View {
             if artwork == nil { await loadBodyArtwork(mood: moodNow, engine: engine) }
             if panelOpen && faceArtwork == nil { await loadFaceArtwork(mood: moodNow, engine: engine) }
             while !Task.isCancelled {
-                if snapshot == nil, usesBundledPlugin, let botID, let bot = app.botTeam.bot(botID) {
+                if snapshot == nil, let botID, let bot = app.botTeam.bot(botID) {
                     await app.moodBindings.bindFirstBotIfNeeded(bot, engine: engine)
                 }
                 do {
@@ -592,11 +594,11 @@ struct ChatMoodOrnament: View {
     }
 
     private func loadImage(named name: String, maxSide: CGFloat, engine: EngineClient) async -> UIImage? {
-        if usesBundledPlugin {
-            if let cached = Self.bundledCache[name] { return cached }
-            let path = Self.bundledURL(name).path
+        if let cached = Self.bundledCache[name] { return cached }
+        let localPath = Self.bundledURL(name).path
+        if FileManager.default.fileExists(atPath: localPath) {
             if let image = await Task.detached(priority: .utility, operation: {
-                guard let raw = UIImage(contentsOfFile: path) else { return nil as UIImage? }
+                guard let raw = UIImage(contentsOfFile: localPath) else { return nil as UIImage? }
                 return Self.decodeArtwork(raw, maxSide: maxSide)
             }).value {
                 if !Task.isCancelled {

@@ -110,6 +110,7 @@ final class AppModel {
     let cordis = CordisModel()
     let moodBindings = MoodBotBindings()
     let heartbeatBindings = HeartbeatBotBindings()
+    let fishBindings = FishBotBindings()
     /// Agent sessions on the user's computers, through Agents Anywhere; idle until signed in.
     let remote = RemoteStore.shared
     /// This engine's conversations opened in this run (DSH's own, a Bot's chat, a group's), kept
@@ -245,6 +246,7 @@ final class AppModel {
                 await FishPocketImageGen.sync(in: settings)
             }
             botTeam.start()
+            Task { await self.plugins.refresh(revision: self.revision("plugin-manager/changed")) }
             VoiceMessageSync.shared.attach(self)
             BackgroundKeeper.shared.attach { [weak self] in await self?.refreshSessions() }
             LiveActivityController.shared.attach(self)
@@ -271,7 +273,7 @@ final class AppModel {
         // The Bot team's sessions (its Bots' chats, the groups and their members' hidden
         // sessions) live on the Bot pages.
         let team = botTeam.teamSessionIds
-        let hiddenEngines = heartbeatBindings.hiddenEngineSessionIds
+        let hiddenEngines = heartbeatBindings.hiddenEngineSessionIds.union(heartbeatBindings.hiddenFishSessionIds)
         return members
             .filter { includeArchived || !archived.contains($0.id) }
             .filter { !$0.isSubagent && !$0.blank && !team.contains($0.id) && !hiddenEngines.contains($0.id) }

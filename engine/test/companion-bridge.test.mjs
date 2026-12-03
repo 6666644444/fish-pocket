@@ -127,3 +127,101 @@ test('companion bridge isolates heartbeat engine rooms, protects fish voice, arb
   assert.match(book.content, /买牛奶/);
   assert.equal(bridge.readHeartbeatBook({ name: '../secret' }).exists, false);
 });
+
+test('binding dsh-fish to a Bot updates home/config, hides standalone room, and preserves Bot mood & tone', async (t) => {
+  const fishHome = await fs.mkdtemp(path.join(os.tmpdir(), 'firefly-fish-bind-'));
+  const prevFish = process.env.DSH_FISH_HOME;
+  process.env.DSH_FISH_HOME = fishHome;
+  t.after(async () => {
+    if (prevFish === undefined) delete process.env.DSH_FISH_HOME; else process.env.DSH_FISH_HOME = prevFish;
+    await fs.rm(fishHome, { recursive: true, force: true });
+  });
+
+  await fs.writeFile(path.join(fishHome, 'home.json'), JSON.stringify({
+    wsId: 'ws-fish-standalone',
+    sessionId: 'session-fish-standalone',
+    turns: 3,
+  }));
+
+  const store = new LearningStore(':memory:');
+  const indexed = indexTeam({
+    bots: { main: { id: 'main', name: '阿鱼', sessionId: 'session-bot-main', parts: ['session-bot-old'] } },
+    rooms: {},
+  });
+  const team = {
+    workspaceId: 'ws-bot-team',
+    ownerOf: (sessionId) => indexed.sessions.get(sessionId),
+    bot: (id) => indexed.bots.get(id),
+    room: (id) => indexed.rooms.get(id),
+  };
+
+  const ctx = new Context();
+  const fibers = [ctx.plugin(SystemPrompt), ctx.plugin(Tools), ctx.plugin(Native)];
+  await new Promise(setImmediate);
+  const bridge = createCompanionBridge(ctx, { team });
+  const policy = ctx.plugin({
+    name: 'test-policy-bot-fish',
+    inject: ['tools'],
+    apply: (scope) => installChatPluginPolicies(scope, () => store, team, bridge),
+  });
+  t.after(async () => {
+    bridge.dispose();
+    await policy.dispose();
+    for (const f of fibers.reverse()) await f.dispose();
+    store.close();
+  });
+  await new Promise(setImmediate);
+
+  setTonePreference(store, { kind: 'bot', id: 'main', enabled: true });
+  ctx.systemPrompt.section({ name: 'fish-tone:voice', order: 920, text: 'stock voice' });
+  ctx.systemPrompt.context({ name: 'feiyu-mood', order: 900, text: () => 'mood note' });
+  ctx.systemPrompt.context({ name: 'memewiki:prefetch', order: 950, text: () => 'meme entry' });
+
+  const bound = await bridge.bindFishBot({
+    botId: 'main',
+    sessionId: 'session-bot-main',
+    botName: '阿鱼',
+    previousSessionIds: ['session-bot-old'],
+  });
+  assert.equal(bound.ok, true);
+  assert.equal(bound.bound, true);
+  assert.equal(bound.botId, 'main');
+  assert.equal(bound.sessionId, 'session-bot-main');
+
+  const homeAfter = JSON.parse(await fs.readFile(path.join(fishHome, 'home.json'), 'utf8'));
+  assert.equal(homeAfter.sessionId, 'session-bot-main');
+  assert.equal(homeAfter.title, '跟大肥鱼说话');
+  assert.equal(homeAfter.turns, 3);
+  assert.equal(homeAfter.boundBotName, '阿鱼');
+
+  const cfgAfter = JSON.parse(await fs.readFile(path.join(fishHome, 'config.json'), 'utf8'));
+  assert.equal(cfgAfter.tools.restrict, false);
+  assert.equal(cfgAfter.chat.rotateAfter, 0);
+
+  const meta = bridge.meta();
+  assert.equal(meta.fishBoundBotId, 'main');
+  assert.equal(meta.fishBoundBotName, '阿鱼');
+  assert.deepEqual(meta.hiddenFishSessionIds, ['session-fish-standalone']);
+  assert.deepEqual(meta.hiddenFishWorkspaceIds, ['ws-fish-standalone']);
+  assert.equal(bridge.isFishSession('session-bot-main'), true);
+
+  // Bot bound to dsh-fish MUST still receive Mood, Tone, and MemeWiki!
+  assert.equal(moodPaused('session-bot-main'), false);
+  const agent = { session: { id: 'session-bot-main', header: {} } };
+  const toolSet = await ctx.tools.resolve({ agent, signal: new AbortController().signal });
+  let assembled;
+  try {
+    assembled = await ctx.systemPrompt.assemble({ agent, scope: agent, toolSet });
+  } finally { toolSet.dispose(); }
+  assert.ok(assembled.sections.some((s) => s.name === 'fish-tone:voice'));
+  assert.deepEqual(assembled.contexts.map((c) => c.name).sort(), ['feiyu-mood', 'memewiki:prefetch']);
+
+  // Unbinding restores standalone session and stops hiding it.
+  const unbound = await bridge.bindFishBot({ botId: '', sessionId: '' });
+  assert.equal(unbound.ok, true);
+  assert.equal(unbound.bound, false);
+  assert.equal(bridge.fishBinding().bound, false);
+  assert.deepEqual(bridge.meta().hiddenFishSessionIds, []);
+  const homeRestored = JSON.parse(await fs.readFile(path.join(fishHome, 'home.json'), 'utf8'));
+  assert.equal(homeRestored.sessionId, 'session-fish-standalone');
+});

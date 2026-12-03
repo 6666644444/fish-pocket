@@ -693,9 +693,11 @@ struct DrawerView: View {
         // workspace shows only the user's own conversations there: the team can be moved to
         // a workspace the user also works in. Left with none, it is no group of its own.
         let team = app.botTeam.teamWorkspaceId
+        let hiddenFishWorkspaces = app.heartbeatBindings.hiddenFishWorkspaceIds
         var result = app.workspaces.compactMap { workspace -> SessionGroup? in
             let rows = app.sessions(in: workspace).map(Entry.local)
-            if workspace.id == team, rows.isEmpty { return nil }
+            let isHiddenFish = hiddenFishWorkspaces.contains(workspace.id) || workspace.path.hasSuffix("/.dsh-fish/home")
+            if (workspace.id == team || isHiddenFish), rows.isEmpty { return nil }
             return SessionGroup(id: workspace.id, workspace: workspace, title: workspace.displayTitle, rows: rows)
         }
         let loose = app.sessions(in: nil)

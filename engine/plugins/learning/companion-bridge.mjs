@@ -11,9 +11,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const SILENT_RE = /^\s*(?:本轮沉默[。.!！]?|\[silent\]|\(silent\))\s*$/i;
 const PROACTIVE_TTL_MS = 10 * 60_000;
+const FISH_BINDING_FILE = 'firefly-bot-binding.json';
 const HEARTBEAT_BOOKS = {
   ledger: 'ledger.md',
   'ledger-done': 'ledger-done.md',
@@ -39,6 +41,35 @@ function readJsonSafe(file) {
   } catch {
     return null;
   }
+}
+
+function writeJsonAtomic(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+  fs.renameSync(tmp, file);
+}
+
+function findFishPackageDir() {
+  const candidates = [];
+  if (process.env.DSH_FISH_PKG_DIR) candidates.push(process.env.DSH_FISH_PKG_DIR);
+  const dshHome = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
+  candidates.push(
+    path.join(dshHome, 'profiles', 'web', '.firefly-chat', 'node_modules', '@ssamurias', 'dsh-fish'),
+    path.join(dshHome, 'profiles', 'web', 'node_modules', '@ssamurias', 'dsh-fish'),
+    path.join(dshHome, '.firefly-chat', 'node_modules', '@ssamurias', 'dsh-fish'),
+    path.join(dshHome, 'node_modules', '@ssamurias', 'dsh-fish'),
+  );
+  for (const dir of candidates) {
+    if (!dir) continue;
+    try {
+      const real = fs.realpathSync(dir);
+      if (fs.existsSync(path.join(real, 'lib', 'restrict.js'))) return real;
+    } catch {
+      // Candidate does not exist.
+    }
+  }
+  return null;
 }
 
 function extractText(data) {
@@ -69,7 +100,20 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
   const heartbeatEngineIds = new Set();
   const activeProactive = new Map();
   let appState = 'foreground';
-  let fishCache = { at: 0, homeId: '', ids: new Set() };
+  let fishCache = { at: 0, homeId: '', wsId: '', ids: new Set(), binding: null };
+
+  function readFishBinding() {
+    const raw = readJsonSafe(path.join(fishRootDir(), FISH_BINDING_FILE));
+    if (!raw || typeof raw !== 'object') return null;
+    return {
+      botId: typeof raw.botId === 'string' && raw.botId ? raw.botId : null,
+      botName: typeof raw.botName === 'string' ? raw.botName : '',
+      sessionId: typeof raw.sessionId === 'string' && raw.sessionId ? raw.sessionId : null,
+      standaloneSessionId: typeof raw.standaloneSessionId === 'string' && raw.standaloneSessionId ? raw.standaloneSessionId : null,
+      standaloneWorkspaceId: typeof raw.standaloneWorkspaceId === 'string' && raw.standaloneWorkspaceId ? raw.standaloneWorkspaceId : null,
+      updatedAt: Number(raw.updatedAt ?? 0) || 0,
+    };
+  }
 
   function loadFishSessions() {
     const now = Date.now();
@@ -77,11 +121,15 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     const root = fishRootDir();
     const ids = new Set();
     let homeId = '';
+    let wsId = '';
     const home = readJsonSafe(path.join(root, 'home.json'));
     if (home?.sessionId) {
       homeId = String(home.sessionId);
       ids.add(homeId);
     }
+    if (home?.wsId) wsId = String(home.wsId);
+    const binding = readFishBinding();
+    if (binding?.sessionId) ids.add(binding.sessionId);
     const channels = readJsonSafe(path.join(root, 'channels.json'));
     if (channels && typeof channels === 'object') {
       const list = Array.isArray(channels.channels) ? channels.channels : Object.values(channels);
@@ -97,8 +145,155 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
         if (sid && sid.startsWith('session-')) ids.add(sid);
       }
     }
-    fishCache = { at: now, homeId, ids };
+    fishCache = { at: now, homeId, wsId, ids, binding };
     return fishCache;
+  }
+
+  function invalidateFishCache() {
+    fishCache = { at: 0, homeId: '', wsId: '', ids: new Set(), binding: null };
+  }
+
+  async function syncLiveFishModules({ addSessionId = '', removeSessionIds = [] } = {}) {
+    const pkgDir = findFishPackageDir();
+    if (!pkgDir) return { loaded: false, equipped: false };
+    const herDir = path.join(fishRootDir(), 'home');
+    try {
+      const [restrictMod, claimMod, identityMod] = await Promise.all([
+        import(pathToFileURL(path.join(pkgDir, 'lib', 'restrict.js')).href),
+        import(pathToFileURL(path.join(pkgDir, 'lib', 'claim.js')).href),
+        import(pathToFileURL(path.join(pkgDir, 'lib', 'identity.js')).href),
+      ]);
+      for (const oldId of removeSessionIds) {
+        if (!oldId || oldId === addSessionId) continue;
+        try { restrictMod.forgetHerSession?.(oldId, herDir); } catch { /* ignore */ }
+        try { identityMod.detachOutside?.(oldId); } catch { /* ignore */ }
+      }
+      let equipped = false;
+      if (addSessionId) {
+        try { restrictMod.rememberHerSession?.(addSessionId, herDir); } catch { /* ignore */ }
+        try { equipped = Boolean(claimMod.equipClaimed?.(addSessionId)); } catch { /* ignore */ }
+      }
+      return { loaded: true, equipped };
+    } catch (err) {
+      logger?.debug?.(`companion-bridge: live dsh-fish sync skipped: ${err?.message ?? err}`);
+      return { loaded: false, equipped: false };
+    }
+  }
+
+  async function bindFishBot({ botId = '', sessionId = '', botName = '', previousSessionIds = [] } = {}) {
+    const root = fishRootDir();
+    fs.mkdirSync(root, { recursive: true });
+    const homeFile = path.join(root, 'home.json');
+    const cfgFile = path.join(root, 'config.json');
+    const bindingFile = path.join(root, FISH_BINDING_FILE);
+    const home = readJsonSafe(homeFile) || {};
+    const prev = readFishBinding();
+    const cleanBotId = typeof botId === 'string' ? botId.trim() : '';
+    const cleanSid = typeof sessionId === 'string' ? sessionId.trim() : '';
+    const cleanName = typeof botName === 'string' ? botName.trim() : '';
+
+    const isBotOwned = (sid) => {
+      if (!sid) return false;
+      try { return team?.ownerOf?.(sid)?.kind === 'bot'; } catch { return false; }
+    };
+
+    let standaloneSessionId = prev?.standaloneSessionId || null;
+    if (home?.sessionId && String(home.sessionId) !== cleanSid && !isBotOwned(String(home.sessionId))) {
+      standaloneSessionId = String(home.sessionId);
+    }
+    let standaloneWorkspaceId = prev?.standaloneWorkspaceId || null;
+    if (home?.wsId && String(home.wsId) !== team?.workspaceId) {
+      standaloneWorkspaceId = String(home.wsId);
+    }
+
+    if (!cleanBotId || !cleanSid) {
+      const toRemove = [prev?.sessionId, ...(Array.isArray(previousSessionIds) ? previousSessionIds : [])].filter(Boolean);
+      const nextBinding = {
+        botId: null,
+        botName: '',
+        sessionId: null,
+        standaloneSessionId,
+        standaloneWorkspaceId,
+        updatedAt: Date.now(),
+      };
+      writeJsonAtomic(bindingFile, nextBinding);
+      if (standaloneSessionId) {
+        writeJsonAtomic(homeFile, { ...home, sessionId: standaloneSessionId });
+      }
+      await syncLiveFishModules({ addSessionId: standaloneSessionId || '', removeSessionIds: toRemove });
+      invalidateFishCache();
+      return { ok: true, bound: false, botId: null, botName: '', sessionId: null };
+    }
+
+    // Bind dsh-fish directly to the selected Bot's live session:
+    // - Preserve `title: '跟大肥鱼说话'` in home.json so upstream ensureTalkSessionOnce does
+    //   not attempt to rename the Bot's underlying DSH session on boot.
+    // - Disable upstream tool-surface restriction (`tools.restrict = false`) so the Bot keeps
+    //   all of its Firefly tools alongside dsh-fish's growth/recall/B站 tools.
+    // - Disable upstream 40-turn room rotation (`chat.rotateAfter = 0`) because ds-bot manages
+    //   Bot segment rotation and FishBotBindings follows every new segment automatically.
+    const nextHome = {
+      ...home,
+      sessionId: cleanSid,
+      title: '跟大肥鱼说话',
+      adoptedAt: new Date().toISOString(),
+      boundBotId: cleanBotId,
+      boundBotName: cleanName,
+    };
+    delete nextHome.status;
+    delete nextHome.archivedAt;
+    writeJsonAtomic(homeFile, nextHome);
+
+    const cfg = readJsonSafe(cfgFile) || {};
+    if (cfg?.tools?.restrict !== false || cfg?.chat?.rotateAfter !== 0) {
+      const nextCfg = {
+        ...cfg,
+        tools: { ...(cfg.tools && typeof cfg.tools === 'object' ? cfg.tools : {}), restrict: false },
+        chat: { ...(cfg.chat && typeof cfg.chat === 'object' ? cfg.chat : {}), rotateAfter: 0 },
+      };
+      writeJsonAtomic(cfgFile, nextCfg);
+    }
+
+    const nextBinding = {
+      botId: cleanBotId,
+      botName: cleanName,
+      sessionId: cleanSid,
+      standaloneSessionId,
+      standaloneWorkspaceId,
+      updatedAt: Date.now(),
+    };
+    writeJsonAtomic(bindingFile, nextBinding);
+
+    const toRemove = [
+      prev?.sessionId,
+      standaloneSessionId,
+      ...(Array.isArray(previousSessionIds) ? previousSessionIds : []),
+    ].filter((id) => id && id !== cleanSid);
+    const live = await syncLiveFishModules({ addSessionId: cleanSid, removeSessionIds: toRemove });
+    invalidateFishCache();
+    return {
+      ok: true,
+      bound: true,
+      botId: cleanBotId,
+      botName: cleanName,
+      sessionId: cleanSid,
+      liveLoaded: live.loaded,
+      liveEquipped: live.equipped,
+    };
+  }
+
+  function fishBinding() {
+    const binding = loadFishSessions().binding;
+    if (!binding?.botId || !binding?.sessionId) {
+      return { bound: false, botId: null, botName: '', sessionId: null };
+    }
+    return {
+      bound: true,
+      botId: binding.botId,
+      botName: binding.botName,
+      sessionId: binding.sessionId,
+      updatedAt: binding.updatedAt,
+    };
   }
 
   function isFishSession(sessionId) {
@@ -249,15 +444,34 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
   return {
     isFishSession,
     isHeartbeatEngineSession,
+    bindFishBot,
+    fishBinding,
     setLifecycle({ state } = {}) {
       if (state === 'foreground' || state === 'background') appState = state;
       return { state: appState };
     },
     meta() {
       const fish = loadFishSessions();
+      const binding = fish.binding;
+      const hiddenFishSessionIds = [];
+      const hiddenFishWorkspaceIds = [];
+      if (binding?.botId) {
+        if (binding.standaloneSessionId && binding.standaloneSessionId !== binding.sessionId) {
+          hiddenFishSessionIds.push(binding.standaloneSessionId);
+        }
+        const wsToHide = binding.standaloneWorkspaceId || fish.wsId;
+        if (wsToHide && wsToHide !== team?.workspaceId) {
+          hiddenFishWorkspaceIds.push(wsToHide);
+        }
+      }
       return {
         fishHomeSessionId: fish.homeId || null,
         fishSessionIds: [...fish.ids],
+        fishBoundBotId: binding?.botId || null,
+        fishBoundBotName: binding?.botName || '',
+        fishBoundSessionId: binding?.sessionId || null,
+        hiddenFishSessionIds,
+        hiddenFishWorkspaceIds,
         heartbeatEngineIds: [...heartbeatEngineIds],
         appState,
       };

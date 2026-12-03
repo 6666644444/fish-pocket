@@ -156,7 +156,10 @@ struct MainView: View {
     /// The Bot team's workspace: by the team's word once it answers, before that (the launch races the
     /// Bot plugin) by ds-bot's default folder. The engine lists it before the first-use workspace.
     private func isTeamWorkspace(_ workspace: Workspace) -> Bool {
-        workspace.id == app.botTeam.teamWorkspaceId || workspace.path.hasSuffix("/.dsh/bot/workspace")
+        workspace.id == app.botTeam.teamWorkspaceId
+            || workspace.path.hasSuffix("/.dsh/bot/workspace")
+            || workspace.path.hasSuffix("/.dsh-fish/home")
+            || app.heartbeatBindings.hiddenFishWorkspaceIds.contains(workspace.id)
     }
 
     /// The workspace a session shown here belongs to becomes the current one; the Bot team's never does.

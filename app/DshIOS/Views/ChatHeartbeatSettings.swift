@@ -44,6 +44,7 @@ struct ChatHeartbeatSettings: View {
             }
         }
         .groupedList()
+        .scrollDismissesKeyboard(.interactively)
         .task { await load() }
         .refreshable { await load() }
         .sheet(isPresented: $showingBiliQR, onDismiss: { Task { await load() } }) {

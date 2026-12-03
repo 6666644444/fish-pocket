@@ -111,15 +111,19 @@ export function installChatPluginPolicies(ctx, open, team, companion = null) {
   const isFish = (sessionId) => {
     try { return Boolean(companion?.isFishSession?.(sessionId)); } catch { return false; }
   };
+  const isStandaloneFish = (sessionId) => {
+    if (!isFish(sessionId)) return false;
+    try { return learningOwner(team, sessionId).kind !== 'bot'; } catch { return true; }
+  };
   const learning = (sessionId) => {
     if (!sessionId) return false;
     try { return pausedForLearning(open(), team, learningOwner(team, sessionId)); } catch { return false; }
   };
-  const moodBlocked = (sessionId, agent) => learning(sessionId) || isHeartbeatEngine(agent ?? sessionId) || isFish(sessionId);
+  const moodBlocked = (sessionId, agent) => learning(sessionId) || isHeartbeatEngine(agent ?? sessionId) || isStandaloneFish(sessionId);
   const tone = (agent) => {
     const sessionId = agent?.session?.id;
     if (!sessionId || agent.session.header?.origin === 'subagent') return false;
-    if (isHeartbeatEngine(agent) || isFish(sessionId)) return false;
+    if (isHeartbeatEngine(agent) || isStandaloneFish(sessionId)) return false;
     try {
       const owner = learningOwner(team, sessionId);
       if (owner.kind !== 'bot' && owner.kind !== 'room') return false;

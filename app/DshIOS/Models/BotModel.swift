@@ -533,11 +533,14 @@ final class BotModel {
             for key in Self.liveKeys where !value[key].isNull && live[key] != value[key] { live[key] = value[key] }
             revision = value["revision"].double
             liveKey = value["liveKey"].string
-            if ChatPlugin.mood.enabled(in: app.plugins) {
+            if ChatPlugin.mood.enabled(in: app.plugins) || !app.moodBindings.bots.isEmpty {
                 app.moodBindings.synchronize(bots, engine: app.client)
             }
-            if ChatPlugin.heartbeat.enabled(in: app.plugins) {
+            if ChatPlugin.heartbeat.enabled(in: app.plugins) || !app.heartbeatBindings.rules.isEmpty {
                 app.heartbeatBindings.synchronize(bots, engine: app.client)
+            }
+            if ChatPlugin.fish.enabled(in: app.plugins) || app.fishBindings.boundBotId != nil {
+                app.fishBindings.synchronize(bots, engine: app.client, companionMeta: app.heartbeatBindings)
             }
         } catch is Unreachable {
             if reachable { reachable = false }
@@ -806,7 +809,25 @@ final class BotModel {
     func update(_ bot: BotInfo, _ patch: [String: JSON]) async -> Bool {
         var payload = patch
         payload["id"] = .string(bot.id)
-        return await run("update-bot", payload)
+        let ok = await run("update-bot", payload)
+        if ok, let rawName = patch["name"]?.string {
+            let newName = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !newName.isEmpty {
+                let updatedBot = self.bot(bot.id) ?? bot
+                let sessionIds = Array(Set(updatedBot.chatSessions))
+                let targetApp = self.app
+                let client = targetApp.client
+                Task { [weak targetApp] in
+                    for sid in sessionIds where !sid.isEmpty {
+                        _ = try? await client.call("session/rename", [
+                            "request": ["sessionId": .string(sid), "title": .string(newName)]
+                        ])
+                    }
+                    await targetApp?.refreshSessions()
+                }
+            }
+        }
+        return ok
     }
 
     @discardableResult

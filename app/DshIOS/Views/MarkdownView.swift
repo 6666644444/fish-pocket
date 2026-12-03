@@ -37,10 +37,10 @@ struct MarkdownView: View {
         VStack(alignment: .leading, spacing: 10) {
             if useInlineUITextView {
                 let groups = Self.groupTextBlocks(blocks)
-                ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+                ForEach(Array(groups.enumerated()), id: \.offset) { groupIndex, group in
                     switch group {
                     case .text(let run):
-                        selectableTextGroup(run)
+                        selectableTextGroup(run, groupIndex: groupIndex)
                     case .custom(let block):
                         view(for: block, useCache: true)
                     }
@@ -58,30 +58,26 @@ struct MarkdownView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func selectableTextGroup(_ blocks: [MarkdownBlock]) -> some View {
+    private func selectableTextGroup(_ blocks: [MarkdownBlock], groupIndex: Int) -> some View {
         let dark = colorScheme == .dark
         let isRemote = linkScope?.isRemote == true
-        let attributed = SelectableMarkdownBuilder.build(
+        let mentionsCount = linksFiles ? fileMentions.count : 0
+        let cacheKey = "\(text.hashValue)|\(text.utf8.count)|\(groupIndex)|\(blocks.count)|\(dark)|\(dynamicTypeSize)|\(mentionsCount)|\(isRemote)"
+        let built = SelectableMarkdownBuilder.buildCached(
+            cacheKey: cacheKey,
             blocks: blocks,
             dark: dark,
             linksFiles: linksFiles,
             fileMentions: fileMentions,
             isRemote: isRemote
         )
-        // Include rendered length + appearance + dynamic type so selection stays stable on unrelated ticks,
-        // yet refreshes when favicons, KaTeX math attachments, color scheme, or font size change.
-        var attachments = 0
-        attributed.enumerateAttribute(.attachment, in: NSRange(location: 0, length: attributed.length)) { val, _, _ in
-            if val != nil { attachments += 1 }
-        }
-        let sig = "\(attributed.string.hashValue)|\(attributed.length)|\(attachments)|\(dark)|\(dynamicTypeSize)|\(linksFiles ? fileMentions.count : 0)|\(isRemote)"
         var effectiveMenu = menuContext
         if effectiveMenu.fullText.isEmpty {
             effectiveMenu.fullText = text
         }
         return InlineSelectableTextView(
-            attributedText: attributed,
-            signature: sig,
+            attributedText: built.attributed,
+            signature: built.signature,
             menuContext: effectiveMenu,
             expandToProposedWidth: true,
             onOpenURL: { url in openURL(url) }
