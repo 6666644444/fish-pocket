@@ -50,6 +50,11 @@ struct MainView: View {
     @State private var sessionsColumns = NavigationSplitViewVisibility.all
     /// The Bot tab's, as the 会话 tab's: the Bot list beside the chat.
     @State private var botColumns = NavigationSplitViewVisibility.all
+    /// The times each list came back where it had made way for the workbench (`SplitSidebar.listBack`):
+    /// the sidebar of an iPad before iOS 18, the 会话 tab's list, the Bot tab's.
+    @State private var sidebarBack = 0
+    @State private var sessionsListBack = 0
+    @State private var botListBack = 0
     @State private var drag: CGFloat = 0
     /// The way a drag on the shell set off, fixed by its first move; nil between drags.
     /// A plain reference filled by the drawer's rows.
@@ -735,11 +740,13 @@ struct MainView: View {
             }
             .modifier(PastTheFold())
             // Every conversation in the detail, a Bot's chat too, can ask for the sidebar's room.
-            .environment(\.splitSidebar, SplitSidebar(makeRoom: makeRoomForWorkbench))
+            .environment(\.splitSidebar, SplitSidebar(makeRoom: makeRoomForWorkbench, listBack: sidebarBack))
         }
         // Side by side wherever both fit. Where they do not, the system keeps the sidebar
         // away and its button slides it over the conversation.
         .navigationSplitViewStyle(.balanced)
+        // However it comes back (its button, a swipe from the edge), where it made way for the workbench.
+        .onChange(of: sidebar) { if cameBack($0, $1) { sidebarBack += 1 } }
         // This layout stays while the window is drawn narrow out of sight (`settledWidth`), and the
         // split view has to stay as it is too. Following the window, it folds into one column and
         // opens again, and in between a page pushed in its detail is laid out without the
@@ -828,6 +835,13 @@ struct MainView: View {
     /// The workbench takes about 420 pt: under this much, the conversation would be left too little.
     private func makeRoomForWorkbench() {
         if windowWidth < 1100 { withAnimation { sidebar = .detailOnly } }
+    }
+
+    /// A list shown again in a window where it makes way for the workbench (`makeRoomForWorkbench`):
+    /// the workbench beside the conversation gives the room back. Kept open, the conversation was
+    /// squeezed to a strip with its start cut off and the workbench pushed off the window's edge.
+    private func cameBack(_ old: NavigationSplitViewVisibility, _ new: NavigationSplitViewVisibility) -> Bool {
+        old == .detailOnly && new != .detailOnly && windowWidth < 1100
     }
 
     private var drawerLayout: some View {
@@ -1059,7 +1073,7 @@ struct MainView: View {
             .modifier(BelowFloatingTabBar())
             // The list's button where the system's cannot be counted on (`systemSidebarButton`), and
             // room for the workbench.
-            .environment(\.splitSidebar, SplitSidebar(makeRoom: makeRoomInSessions, toggle: sessionsListToggle))
+            .environment(\.splitSidebar, SplitSidebar(makeRoom: makeRoomInSessions, toggle: sessionsListToggle, listBack: sessionsListBack))
         }
         .navigationSplitViewStyle(.balanced)
         // This is the layout while the width on screen is regular (`settledWidth`), and the split
@@ -1068,6 +1082,8 @@ struct MainView: View {
         // on iPadOS 18 the list then came back with an empty bar, its buttons and search field
         // gone until the next launch, and on iPhone Duo it came back put away.
         .environment(\.horizontalSizeClass, .regular)
+        // As the sidebar's (`split`); also when the tab bar's sidebar folds off it.
+        .onChange(of: sessionsColumns) { if cameBack($0, $1) { sessionsListBack += 1 } }
         // Only while this tab is in front: a conversation archived from another one does not pull it here.
         .task(id: selection == nil && !app.workspaces.isEmpty && tab == .sessions) {
             if selection == nil, !app.workspaces.isEmpty, tab == .sessions { newConversation(in: workspace) }
@@ -1172,7 +1188,7 @@ struct MainView: View {
                     // Set here as well: what the split view sets does not reach a pushed page. A pushed
                     // chat has a back button where the conversation has its sidebar button, so the
                     // sidebar's goes beside it. On the tab bar there is no sidebar: no button for one.
-                    .environment(\.splitSidebar, SplitSidebar(makeRoom: makeRoomForWorkbench, toggle: !usesTabs && layoutWidth == .regular ? hideSidebar : nil))
+                    .environment(\.splitSidebar, SplitSidebar(makeRoom: makeRoomForWorkbench, toggle: !usesTabs && layoutWidth == .regular ? hideSidebar : nil, listBack: sidebarBack))
                     // iPhone Duo open: no inspector on a pushed chat (see `workbenchInSheet`).
                     .environment(\.workbenchInSheet, usesTabs && ThisDevice.isDuo)
             }
@@ -1211,11 +1227,12 @@ struct MainView: View {
             .modifier(BelowFloatingTabBar())
             // The list's button where the system's cannot be counted on (`systemSidebarButton`), and
             // room for the workbench.
-            .environment(\.splitSidebar, SplitSidebar(makeRoom: makeRoomInBots, toggle: systemSidebarButton ? nil : toggleBotList))
+            .environment(\.splitSidebar, SplitSidebar(makeRoom: makeRoomInBots, toggle: systemSidebarButton ? nil : toggleBotList, listBack: botListBack))
         }
         .navigationSplitViewStyle(.balanced)
         // As the 会话 tab's (`sessionsSplit`): not folded while the window is narrow out of sight.
         .environment(\.horizontalSizeClass, .regular)
+        .onChange(of: botColumns) { if cameBack($0, $1) { botListBack += 1 } }
     }
 
     private func toggleBotList() {
