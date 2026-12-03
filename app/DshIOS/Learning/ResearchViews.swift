@@ -123,7 +123,7 @@ extension LearningClient {
 enum ResearchText {
     static func status(_ job: ResearchJob) -> String {
         if job.awaitingOutline == true { return String(localized: "等待确认大纲") }
-        switch job.status {
+        return switch job.status {
         case "planned": String(localized: "等待开始")
         case "running": job.cancelRequested ? String(localized: "正在停止") : String(localized: "进行中")
         case "paused": String(localized: "已暂停")
