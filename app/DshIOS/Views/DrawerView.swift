@@ -42,6 +42,9 @@ struct DrawerView: View {
     let rowFrames: DrawerRowFrames
     /// The plugin store is what the window shows beside the sidebar.
     var pluginsSelected = false
+    /// The window shows `selection` beside the list. Not while the Bot pages or the plugin store
+    /// stand in its place: its row is not marked then, as if two places were open at once.
+    var selectionShown = true
     let select: (String) -> Void
     let newConversation: (Workspace) -> Void
     let openSettings: () -> Void
@@ -817,7 +820,7 @@ struct DrawerView: View {
 
     /// A tap folds the group; holding it starts a session there or manages the workspace.
     private func groupHeader(_ group: SessionGroup, open: Bool) -> some View {
-        let holdsCurrent = selection.map { id in group.rows.contains { $0.id == id } } ?? false
+        let holdsCurrent = marked.map { id in group.rows.contains { $0.id == id } } ?? false
         let offline = group.device?.online == false
         return Button {
             Haptics.select()
@@ -934,6 +937,10 @@ struct DrawerView: View {
     private func isExpanded(_ group: SessionGroup) -> Bool {
         expansion[group.id] ?? true
     }
+
+    /// The session whose row is marked as the one open: `selection`, while it is on screen.
+    /// The list still keeps it in view (`shownCount`, `revealSelection`) when it is not.
+    private var marked: String? { selectionShown ? selection : nil }
 
     /// The group whose rows show the current session. A new conversation is blank and
     /// in none until its first message, when it shows up here.
@@ -1181,7 +1188,7 @@ struct DrawerView: View {
     /// A session: status mark, title (and the small line under it), then a waiting label or the relative time.
     /// An archived row does not open, as on the web: it offers to come back instead.
     private func row(_ session: SessionSummary, indent: Bool = false, subtitle: String? = nil, phoneTag: Bool = false) -> some View {
-        let current = session.id == selection
+        let current = session.id == marked
         let archived = app.isArchived(session.id)
         let twoLine = subtitle != nil || phoneTag
         return Button {
@@ -1283,7 +1290,7 @@ struct DrawerView: View {
     /// computer is away is dimmed: it opens, but only to its history.
     private func remoteRow(_ session: RemoteSession, indent: Bool = false, machine: Bool = false, detail: String?) -> some View {
         let id = RemoteStore.selection(session.id)
-        let current = id == selection
+        let current = id == marked
         return Button {
             if session.archived {
                 app.showToast(String(localized: "取消归档后才能查看"), tone: .warning, actions: [

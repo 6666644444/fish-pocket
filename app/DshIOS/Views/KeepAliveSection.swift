@@ -32,7 +32,11 @@ struct KeepAliveSection: View {
             // On the row, not the section: from there iOS 18 sets the alert in the header's capitals.
             .alert("关闭静音音频？", isPresented: $confirmingOff) {
                 Button("取消", role: .cancel) {}
-                Button("关闭", role: .destructive) { silentAudio = false }
+                // Its own key: the shared 关闭 is "Close", which reads wrong on a switch.
+                Button(String(localized: "keepAlive.silentAudio.turnOff", defaultValue: "关闭",
+                              comment: "Alert button: turns the silent audio switch off"), role: .destructive) {
+                    silentAudio = false
+                }
             } message: {
                 Text([String(localized: "离开 App 时\(turnsOffScreen)，之后引擎可能被系统暂停，自动化和开发服务器会中断。"),
                       app.chatAppsOffWarning].compactMap { $0 }.joined(separator: "\n"))

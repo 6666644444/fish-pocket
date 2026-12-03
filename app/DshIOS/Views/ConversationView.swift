@@ -22,11 +22,14 @@ struct ConversationView: View {
     /// (in a Bot's chat, which is pushed and has no drawer button of its own) the sidebar's button.
     @Environment(\.splitSidebar) private var splitSidebar
     @Environment(\.workbenchInSheet) private var workbenchInSheet
+    @Environment(\.openWorkbenches) private var openWorkbenches
     @State private var model: SessionModel?
     /// `model` is held in `app.localSessions` while the page is on screen: taken as it appears, given back as it goes.
     @State private var held = false
     @State private var context = ComposerContext()
     @State private var workbenchOpen = false
+    /// On screen: not under a page pushed over it, nor on a tab out of sight (`shareRoom`).
+    @State private var inFront = false
     /// The workbench's tab, kept as the last one looked at in any conversation (`WorkbenchTab.last`).
     /// A state of this view and not an `@AppStorage`: the binding of one is a new one on every
     /// pass of this body, so the workbench beside the conversation was set again each time
@@ -448,8 +451,27 @@ struct ConversationView: View {
                 }
             }
         }
-        .onChange(of: workbenchOpen) { _, open in if open, workbenchBeside { splitSidebar.makeRoom() } }
-        .onChange(of: splitSidebar.listBack) { if workbenchOpen, workbenchBeside { workbenchOpen = false } }
+        // The split view's list makes way for the workbench where the two do not both fit beside the
+        // conversation, and comes back as the workbench closes or the room is there again
+        // (`WorkbenchRoom`). Said by the conversation on screen only: one pushed over another (a
+        // Bot's chat over a group) speaks for the list while it is on top, and the one under it
+        // says again as it comes back.
+        .onChange(of: workbenchOpen) { _, open in
+            shareRoom()
+            if inFront { open ? openWorkbenches?.opened(sessionId) : openWorkbenches?.closed(sessionId) }
+        }
+        .onChange(of: splitSidebar.roomCheck) { shareRoom() }
+        .onAppear {
+            inFront = true
+            // iPhone Duo: open again what the fold closed by making the page again (`OpenWorkbenches`).
+            if workbenchOpen { openWorkbenches?.opened(sessionId) } else if openWorkbenches?.takeBack(sessionId) == true { workbenchOpen = true }
+            shareRoom()
+        }
+        .onDisappear {
+            inFront = false
+            if workbenchOpen { openWorkbenches?.closed(sessionId) }
+        }
+        .onChange(of: splitSidebar.listBack) { if inFront, workbenchOpen, workbenchBeside { workbenchOpen = false } }
         .onChange(of: workbenchTab) { _, tab in WorkbenchTab.last = tab }
         .focusedSceneValue(\.workbenchCommands, WorkbenchCommands(workbenchCommandsBox, available: !blank && hasTools, toggle: toggleWorkbench, open: openWorkbench))
         // The sheet leaves the background live, so the composer keeps its focus and the
@@ -523,8 +545,21 @@ struct ConversationView: View {
         titleBesideWorkbench ? .topBarLeading : .principal
     }
 
-    /// The workbench opens beside the conversation where there is room, over it otherwise.
-    private var workbenchBeside: Bool { sizeClass == .regular && !workbenchInSheet }
+    /// The workbench opens beside the conversation where there is room, over it otherwise: in a
+    /// compact width, on a page pushed where it cannot be beside (`workbenchInSheet`), and in a
+    /// split view too narrow for it even with the list away (`WorkbenchRoom`).
+    private var workbenchBeside: Bool { sizeClass == .regular && !workbenchInSheet && splitSidebar.fit != .sheet }
+
+    /// The list away while the workbench is open beside the conversation and would crowd it,
+    /// back otherwise. A list the user put away stays away (`MainView.giveRoomBack`).
+    private func shareRoom() {
+        guard inFront else { return }
+        if workbenchOpen, workbenchBeside, splitSidebar.fit == .listAway {
+            splitSidebar.makeRoom()
+        } else {
+            splitSidebar.giveRoomBack()
+        }
+    }
 
     private var titleBesideWorkbench: Bool { workbenchBeside && workbenchOpen }
 
@@ -888,9 +923,38 @@ extension EnvironmentValues {
     /// push from showing at all (the path takes it, the list stays on screen, a link to it reports
     /// no destination); the workbench beside it, with stacks of its own, takes the page away too.
     @Entry var workbenchInSheet = false
+    /// iPhone Duo: the conversations with the workbench open, kept above the tab view a fold makes
+    /// again (`OpenWorkbenches`). Nil elsewhere.
+    @Entry var openWorkbenches: OpenWorkbenches?
     @Entry var timelineScroll = TimelineScroll()
     /// The user's own messages in a Bot's chat, in the Bot's colour; nil keeps the plain bubble.
     @Entry var userBubbleTint: BubbleTint?
+}
+
+/// iPhone Duo folded or opened makes its tab view again (`MainView.tabLayout`), and every page in
+/// it: the workbench, open or not as a state of the conversation's page, was closed by the fold.
+/// What is open on screen is counted here, outside the tab view, and the page the fold makes again
+/// opens its workbench again: as a sheet folded, beside the conversation open, the way an iPad
+/// window narrowed and widened keeps it.
+@MainActor final class OpenWorkbenches {
+    /// Pages on screen with the workbench open, by conversation. Counted: the page made again can
+    /// open it before the one it takes the place of has gone.
+    private var open: [String: Int] = [:]
+    /// Open as the fold came: the page of each, made again, opens it once.
+    private var carried: Set<String> = []
+
+    func opened(_ sessionId: String) { open[sessionId, default: 0] += 1 }
+
+    func closed(_ sessionId: String) {
+        guard let count = open[sessionId] else { return }
+        open[sessionId] = count > 1 ? count - 1 : nil
+    }
+
+    /// The fold is about to make the pages again.
+    func carry() { carried = Set(open.keys) }
+
+    /// A page come on screen: whether its workbench was open as the fold came.
+    func takeBack(_ sessionId: String) -> Bool { carried.remove(sessionId) != nil }
 }
 
 /// A bubble's fill and the text that reads on it.
@@ -2105,14 +2169,77 @@ private struct CommandBlock: View {
 /// actions are there: a closure is new on every pass of the view that sets it, and an environment
 /// value that changes each time redraws everything under it.
 struct SplitSidebar: Equatable {
-    /// A narrow window gives up its sidebar for the workbench.
+    /// The list makes way for the workbench beside the conversation (`WorkbenchRoom.Fit.listAway`).
     var makeRoom: () -> Void = {}
+    /// The workbench no longer needs the list's room: a list that made way for it comes back.
+    var giveRoomBack: () -> Void = {}
     /// Shows or hides the sidebar, where the bar needs a button for it (nil where the system's is there).
     var toggle: (() -> Void)?
-    /// Goes up each time the sidebar comes back where it made room: the workbench beside closes.
+    /// Goes up each time the user brings the list back where the workbench beside needs its room:
+    /// the workbench closes.
     var listBack = 0
+    /// Goes up each time the system brought the list back as the window was resized, once the
+    /// split view has its new width (`MainView.listMoved`).
+    var resized = 0
+    /// Where the workbench goes as this split view's width stands. Outside a split view, beside
+    /// the conversation wherever the width is regular.
+    var fit = WorkbenchRoom.Fit.besideList
 
-    static func == (lhs: Self, rhs: Self) -> Bool { (lhs.toggle == nil) == (rhs.toggle == nil) && lhs.listBack == rhs.listBack }
+    /// As either changes, the conversation on screen puts its rule to the split view again.
+    var roomCheck: RoomCheck { RoomCheck(fit: fit, resized: resized) }
+
+    struct RoomCheck: Equatable {
+        let fit: WorkbenchRoom.Fit
+        let resized: Int
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        (lhs.toggle == nil) == (rhs.toggle == nil) && lhs.listBack == rhs.listBack && lhs.resized == rhs.resized && lhs.fit == rhs.fit
+    }
+}
+
+/// The room for the workbench beside a conversation in a split view: one rule for the 会话 tab,
+/// the Bot tab and the split view of an iPad before iOS 18, worked out from what the split view
+/// itself is given and its list takes, not from the window. The window's width says nothing of the
+/// tab bar's sidebar, a column of its own from iPadOS 26 on in landscape (iPad Pro 11, landscape:
+/// 1210 pt, of which the conversation and the workbench had 610 beside the list, and iOS 26's
+/// inspector, with no room, was laid over the conversation, dimmed), nor of a window narrowed by
+/// Stage Manager or Split View.
+///
+/// The workbench is beside the conversation as long as the conversation is left `conversation`
+/// beside it: with the list where the split view has room for the list too, with the list away
+/// (it comes back once the workbench closes, or the room is there again) where it has not. Where
+/// even that is too little, the workbench is the conversation's sheet, as in a compact width.
+struct WorkbenchRoom: Equatable {
+    /// The workbench beside the conversation: the column's width, and the inspector's as it opens.
+    static let workbench: CGFloat = 420
+    /// The least the conversation is left beside it: the narrow column of an iPad's Split View.
+    /// Short of room, iOS 26's inspector narrows to its least (320) and keeps beside a conversation
+    /// of 392 (iPad Pro 13, upright, the list there), but lies over one of 290 (iPad Pro 11 on
+    /// iPadOS 27, landscape, the tab bar's sidebar and the list there): with 420 + 320 it never
+    /// comes near that, and the column before iOS 26 leaves the conversation 320 at the least.
+    static let conversation: CGFloat = 320
+
+    enum Fit: Equatable {
+        /// The conversation and the workbench both fit beside the list.
+        case besideList
+        /// They fit once the list is away.
+        case listAway
+        /// No room beside the conversation: the workbench is its sheet.
+        case sheet
+    }
+
+    /// The split view's width: the tab's page (without the tab bar's sidebar where it is a column),
+    /// the window's where there is no tab bar. 0 until it is measured.
+    var split: CGFloat = 0
+    /// The list's column, as it was last seen; its ideal width before then.
+    var list: CGFloat = 320
+
+    var fit: Fit {
+        let needed = Self.workbench + Self.conversation
+        if split == 0 || split - list >= needed { return .besideList }
+        return split >= needed ? .listAway : .sheet
+    }
 }
 
 /// The workbench beside the conversation. From iPadOS 26 on, an inspector. Before that an inspector
@@ -2140,7 +2267,7 @@ private struct WorkbenchBeside: ViewModifier {
             content.inspector(isPresented: Binding(get: { regular && open }, set: { if !$0 { open = false } })) {
                 // Only where it is shown: on a phone this content stays built while closed, and its
                 // toolbar lands in the conversation's bar.
-                if regular { page.inspectorColumnWidth(min: 320, ideal: 420, max: 640) }
+                if regular { page.inspectorColumnWidth(min: 320, ideal: WorkbenchRoom.workbench, max: 640) }
             }
         } else {
             HStack(spacing: 0) {
@@ -2148,7 +2275,7 @@ private struct WorkbenchBeside: ViewModifier {
                 if open && regular {
                     HStack(spacing: 0) {
                         Divider()
-                        page.frame(width: 420)
+                        page.frame(width: WorkbenchRoom.workbench)
                     }
                     .transition(.move(edge: .trailing))
                 }

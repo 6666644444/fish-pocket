@@ -142245,6 +142245,527 @@
           }
         }
       }
+    },
+    "keepAlive.silentAudio.turnOff" : {
+      "comment" : "Alert button: turns the silent audio switch off",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn Off"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desactivar"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフにする"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "끄기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉"
+          }
+        }
+      }
+    },
+    "宠物已加入桌宠外观" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pet added to your desk pet looks"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mascota añadida a los aspectos de la mascota"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペットをデスクペットの外観に追加しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "펫을 데스크톱 펫 모양에 추가했어요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "宠物已加入桌宠外观"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "寵物已加入桌寵外觀"
+          }
+        }
+      }
+    },
+    "桌宠小黑猫" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Little Black Cat Desk Pet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un gatito negro como mascota de escritorio"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デスクペットの黒猫"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데스크톱 펫 검은 고양이"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "桌宠小黑猫"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "桌寵小黑貓"
+          }
+        }
+      }
+    },
+    "看看占了多少空间" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "See What Takes Up Space"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mira cuánto espacio ocupa"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使っている容量をチェック"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용 중인 저장 공간 확인"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "看看占了多少空间"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "看看佔了多少空間"
+          }
+        }
+      }
+    },
+    "设置 → 存储空间：缓存、对话数据各占多少一目了然，缓存可以直接清掉" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Settings → Storage shows at a glance how much the cache and conversation data take up, and the cache can be cleared right there"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configuración → Almacenamiento muestra de un vistazo cuánto ocupan la caché y los datos de conversaciones, y la caché se puede borrar ahí mismo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定 → ストレージで、キャッシュと会話データの容量がひと目でわかります。キャッシュはその場で消去できます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정 → 저장 공간에서 캐시와 대화 데이터가 각각 얼마나 차지하는지 한눈에 보이고, 캐시는 바로 지울 수 있어요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置 → 存储空间：缓存、对话数据各占多少一目了然，缓存可以直接清掉"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定 → 儲存空間：快取、對話資料各佔多少一目了然，快取可以直接清掉"
+          }
+        }
+      }
+    },
+    "会话和 Bot 聊天里多了只小黑猫，AI 干活时它也在敲键盘。猫咪外观和键盘可以让 AI 帮你做，也能装工坊里的作品。在探索 → 桌宠里设置（iOS 17 的 iPad 上在侧边栏）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A little black cat now keeps you company in sessions and Bot chats, typing away while the AI works. Ask the AI to make it a new cat skin or keyboard, or install creations from the Workshop. Set it up in Explore → Desk Pet (in the sidebar on an iPad before iOS 18)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un gatito negro te acompaña en las sesiones y los chats con Bots, y teclea mientras la IA trabaja. Pide a la IA que le haga un nuevo aspecto de gato o un teclado, o instala creaciones del taller. Configúralo en Explorar → Mascota de escritorio (en la barra lateral en un iPad con una versión anterior a iOS 18)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションや Bot チャットに小さな黒猫が登場。AI が作業している間、一緒にキーボードを叩きます。猫のスキンやキーボードは AI に作ってもらえるほか、ワークショップの作品もインストールできます。設定は 探索 → デスクペット から（iOS 18 より前の iPad ではサイドバー）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세션과 Bot 채팅에 작은 검은 고양이가 함께해요. AI가 일하는 동안 고양이도 키보드를 두드려요. 고양이 스킨과 키보드는 AI에게 만들어 달라고 하거나 워크숍 작품을 설치할 수 있어요. 설정은 탐색 → 데스크톱 펫에서 하세요(iOS 18 이전 iPad에서는 사이드바)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会话和 Bot 聊天里多了只小黑猫，AI 干活时它也在敲键盘。猫咪外观和键盘可以让 AI 帮你做，也能装工坊里的作品。在探索 → 桌宠里设置（iOS 17 的 iPad 上在侧边栏）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "對話和 Bot 聊天裡多了隻小黑貓，AI 工作時牠也在敲鍵盤。貓咪外觀和鍵盤可以讓 AI 幫你做，也能安裝工坊裡的作品。在探索 → 桌寵裡設定（iOS 17 的 iPad 上在側邊欄）"
+          }
+        }
+      }
+    },
+    "等你处理的事、闹钟、自动化、打开的浏览器和后台任务都列在这里，多了也一眼看得完" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Things that need you, alarms, automations, open browsers and background jobs in one place, easy to take in at a glance even when there are many"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lo que está pendiente de ti, alarmas, automatizaciones, navegadores abiertos y tareas en segundo plano en un solo lugar, fáciles de ver de un vistazo aunque haya muchas"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "対応待ちのこと、アラーム、オートメーション、開いているブラウザ、バックグラウンドジョブをまとめて表示。数が多くてもひと目で見渡せます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "처리를 기다리는 일, 알람, 자동화, 열려 있는 브라우저, 백그라운드 작업을 한곳에 모았어요. 많아도 한눈에 볼 수 있어요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等你处理的事、闹钟、自动化、打开的浏览器和后台任务都列在这里，多了也一眼看得完"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等你處理的事、鬧鐘、自動化、開啟的瀏覽器和背景任務都列在這裡，多了也一眼看得完"
+          }
+        }
+      }
+    },
+    "Bot 更好管" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Easier Bot Management"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bots más fáciles de gestionar"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot の管理がもっと簡単に"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "더 쉬워진 Bot 관리"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot 更好管"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot 更好管"
+          }
+        }
+      }
+    },
+    "· 资料页可以选 Agent 预设，能力分常驻、按需、关三档\n· Bot 和群聊能多加几个文件夹，群聊能换头像\n· 群聊里能看到每个成员各自的浏览器\n· 回复失败时，可以一键继续、重试或换个模型" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· Pick an Agent preset on the profile page, and set each capability to Always, On Demand or Off\n· Bots and group chats can add extra folders, and group chats can change their avatar\n· See each member's own browser in a group chat\n· When a reply fails, continue, retry or choose another model in one tap"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· Elige un preajuste del agente en el perfil y pon cada capacidad en Siempre, A demanda o Apagado\n· Los Bots y los grupos pueden añadir carpetas adicionales, y los grupos pueden cambiar su avatar\n· Mira el navegador de cada miembro en un grupo\n· Si una respuesta falla, continúa, reintenta o elige otro modelo con un toque"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· プロフィールでエージェントプリセットを選べ、各機能を常駐・必要時・オフの 3 段階で設定できます\n· Bot とグループチャットに追加フォルダを足せて、グループチャットはアバターを変えられます\n· グループチャットでメンバーそれぞれのブラウザが見られます\n· 返信に失敗したら、ワンタップで続ける・再試行・別のモデルを選ぶ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· 프로필에서 에이전트 프리셋을 고르고, 각 기능을 상시·필요할 때·끔 세 단계로 설정할 수 있어요\n· Bot과 그룹 채팅에 추가 폴더를 넣을 수 있고, 그룹 채팅은 아바타를 바꿀 수 있어요\n· 그룹 채팅에서 멤버마다 쓰는 브라우저를 볼 수 있어요\n· 답장이 실패하면 한 번에 계속, 다시 시도, 다른 모델 선택"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· 资料页可以选 Agent 预设，能力分常驻、按需、关三档\n· Bot 和群聊能多加几个文件夹，群聊能换头像\n· 群聊里能看到每个成员各自的浏览器\n· 回复失败时，可以一键继续、重试或换个模型"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· 資料頁可以選 Agent 預設組合，能力分常駐、按需、關三段\n· Bot 和群組能多加幾個資料夾，群組能換大頭貼\n· 群組裡能看到每個成員各自的瀏覽器\n· 回覆失敗時，可以一鍵繼續、重試或換個模型"
+          }
+        }
+      }
+    },
+    "记忆自动整理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Memory Tidies Itself"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La memoria se organiza sola"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メモリを自動整理"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메모리 자동 정리"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "记忆自动整理"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "記憶自動整理"
+          }
+        }
+      }
+    },
+    "Bot 和群的记忆每天自动合并整理一次，记忆页里看得到改了哪些，不满意可以撤销" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot and group memories are merged and tidied once a day. The Memory page shows what changed, and you can undo it if you don't like it"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La memoria de los Bots y los grupos se combina y organiza una vez al día. La página Memoria muestra qué cambió, y puedes deshacerlo si no te convence"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot とグループのメモリが 1 日 1 回自動でまとめて整理されます。メモリページで何が変わったか確認でき、気に入らなければ元に戻せます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot과 그룹의 메모리를 하루에 한 번 자동으로 합치고 정리해요. 메모리 페이지에서 무엇이 바뀌었는지 볼 수 있고, 마음에 들지 않으면 실행 취소할 수 있어요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot 和群的记忆每天自动合并整理一次，记忆页里看得到改了哪些，不满意可以撤销"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot 和群組的記憶每天自動合併整理一次，記憶頁裡看得到改了哪些，不滿意可以還原"
+          }
+        }
+      }
+    },
+    "通话不怕忘了挂" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No More Calls Left Running"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ya no se queda una llamada abierta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通話の切り忘れも安心"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "통화 끊는 걸 잊어도 괜찮아요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通话不怕忘了挂"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通話不怕忘了掛"
+          }
+        }
+      }
+    },
+    "3 分钟没人说话，它会问一句你还在不在；再过 30 秒没回应就自动挂断" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After 3 minutes of silence, it asks if you're still there; with no answer in another 30 seconds, it hangs up"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tras 3 minutos de silencio, pregunta si sigues ahí; si nadie responde en otros 30 segundos, cuelga"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3 分間だれも話さないと、まだいるか声をかけてくれます。さらに 30 秒応答がなければ自動で切ります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3분 동안 아무 말이 없으면 아직 있는지 물어봐요. 30초 더 대답이 없으면 자동으로 끊어요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3 分钟没人说话，它会问一句你还在不在；再过 30 秒没回应就自动挂断"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3 分鐘沒人說話，它會問一句你還在不在；再過 30 秒沒回應就自動掛斷"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

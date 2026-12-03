@@ -3,7 +3,7 @@ name: browser-cli
 description: Use the workbench browser for interactive sites, logins, forms, tabs, screenshots, downloads and PDFs, and to look at a site or Mini App you are building. Load this skill before running the `browser` command.
 ---
 
-`browser` is a shell command (run it through `bash`) that drives this conversation's own browser: real WebKit pages, the ones the user sees under Workbench → Browser. JavaScript runs, so use it where `curl` and `web_fetch` fall short: pages that render with scripts, logins, forms, anything that takes several clicks, and a site you are building (start its server, then `browser open localhost:<port>`). For public page text, `web_fetch` is enough.
+`browser` is a shell command (run it through `bash`) that drives this conversation's own browser: real WebKit pages, the ones the user sees in the workbench's browser tab (工作台 → 浏览器 in Chinese: name app places in the user's language). JavaScript runs, so use it where `curl` and `web_fetch` fall short: pages that render with scripts, logins, forms, anything that takes several clicks, and a site you are building (start its server, then `browser open localhost:<port>`). For public page text, `web_fetch` is enough.
 
 `browser --help` lists the actions; `browser help ACTION` gives an action's arguments. Required arguments go in order, the rest as `--name value`. Arrays and objects are quoted JSON: `browser upload 3 '["report.pdf"]'`.
 
