@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { PRELOAD, installRealPaths } from '../runtime/real-paths.mjs';
 
@@ -87,7 +88,10 @@ test('named ESM imports see the wrappers', async () => {
 });
 
 test('PRELOAD loads in a worker', async () => {
-  assert.deepEqual(PRELOAD, [`--import=${new URL('../runtime/real-paths.mjs', import.meta.url).href}`]);
+  assert.deepEqual(PRELOAD, [
+    `--import=${new URL('../runtime/real-paths.mjs', import.meta.url).href}`,
+    `--require=${fileURLToPath(new URL('../runtime/self-signal.cjs', import.meta.url))}`,
+  ]);
   const worker = new Worker('require("worker_threads").parentPort.postMessage("up")', { eval: true, execArgv: PRELOAD });
   assert.equal(await new Promise((resolve, reject) => { worker.once('message', resolve); worker.once('error', reject); }), 'up');
   await worker.terminate();

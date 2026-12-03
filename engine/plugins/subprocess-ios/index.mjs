@@ -221,7 +221,8 @@ export class IosSubprocessRuntime extends SubprocessRuntime {
       signal.removeEventListener('abort', stop);
       out.end();
       err.end();
-      return signal.aborted ? { exitCode: null, signal: 'SIGTERM' } : { exitCode: code, signal: null };
+      if (signal.aborted) return { exitCode: null, signal: 'SIGTERM' };
+      return child.signal ? { exitCode: null, signal: child.signal } : { exitCode: code, signal: null };
     })();
     return { control: child.control, done };
   }

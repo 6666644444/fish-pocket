@@ -1,13 +1,28 @@
 // Start an emulated Node child (see worker-main.mjs) from a node-style argv.
 import { Duplex, PassThrough, Writable } from 'node:stream';
-import { Worker } from 'node:worker_threads';
+import { BroadcastChannel, Worker } from 'node:worker_threads';
 import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import v8 from 'node:v8';
 import { PRELOAD } from './real-paths.mjs';
 
 const require = createRequire(import.meta.url);
 const MAIN = new URL('./worker-main.mjs', import.meta.url);
+const { CHANNEL } = require('./self-signal.cjs');
+
+/** Children started from this thread, by the token their threads carry: what ends each with a signal it sent itself. */
+const children = new Map();
+let channel;
+function onSignalFromItself(token, end) {
+  if (!channel) {
+    channel = new BroadcastChannel(CHANNEL);
+    channel.onmessage = ({ data }) => children.get(data?.process)?.(data.signal);
+    channel.unref();
+  }
+  children.set(token, end);
+}
 
 /** Package-manager CLIs that are JavaScript and therefore runnable as Node children. */
 // pnpm exports only its package.json, which locates the package directory.
@@ -100,14 +115,20 @@ function controlPipe(worker) {
 }
 
 /**
- * Run one emulated Node child.
+ * Run one emulated Node child. A child that signals itself (self-signal.cjs) ends
+ * with that signal: `signal` names it, and `exited` gives 128 plus its number, as a
+ * shell reports it.
  * @param {object} spec - { script | code (+print), args, flags, cwd, env, stdin: boolean, ipc: boolean, control: boolean }
- * @returns {{ worker: Worker, stdin?: import('node:stream').Writable, stdout, stderr, control?: import('node:stream').Duplex, exited: Promise<number> }}
+ * @returns {{ worker: Worker, stdin?: import('node:stream').Writable, stdout, stderr, control?: import('node:stream').Duplex, exited: Promise<number>, signal: string | null }}
  */
 export function startNodeWorker({ script, code, print, args = [], flags = [], cwd, env, stdin = false, ipc = false, control = false }) {
   const workerEnv = { ...(env ?? process.env) };
   // The child entry reads this and opens fd 7; it is consumed, not inherited.
   if (control) workerEnv.DSH_SUBPROCESS_CONTROL = 'pipe';
+  // Marks every thread of this child, the workers it starts included.
+  const token = randomUUID();
+  workerEnv.DSH_IOS_PROCESS = token;
+  let signal = null;
   const limits = workerLimits(flags);
   const worker = new Worker(MAIN, {
     workerData: { script, code, print, cwd, ipc, stdin, control },
@@ -127,13 +148,20 @@ export function startNodeWorker({ script, code, print, args = [], flags = [], cw
   const stderr = new PassThrough();
   worker.stderr.pipe(stderr, { end: false });
   const workerStderrEnded = new Promise((resolve) => worker.stderr.once('end', resolve));
+  onSignalFromItself(token, (name) => {
+    if (signal) return;
+    signal = name;
+    worker.terminate();
+  });
   const exited = new Promise((resolve) => {
     let failed = false;
     worker.on('error', (error) => { failed = true; stderr.write(`${error?.stack ?? error}\n`); });
     worker.on('exit', async (exitCode) => {
+      children.delete(token);
       await Promise.race([workerStderrEnded, new Promise((r) => setTimeout(r, 50))]);
       stderr.end();
-      resolve(failed && exitCode === 0 ? 1 : exitCode ?? 1);
+      if (signal) resolve(128 + os.constants.signals[signal]);
+      else resolve(failed && exitCode === 0 ? 1 : exitCode ?? 1);
     });
   });
   // stdin travels over the worker port (see worker-main.mjs): Node's own
@@ -143,5 +171,5 @@ export function startNodeWorker({ script, code, print, args = [], flags = [], cw
     final(callback) { try { worker.postMessage({ stdinEnd: true }); } catch {} callback(); },
   }) : undefined;
   const pipe = control ? controlPipe(worker) : undefined;
-  return { worker, stdin: input, stdout: worker.stdout, stderr, control: pipe, exited };
+  return { worker, stdin: input, stdout: worker.stdout, stderr, control: pipe, exited, get signal() { return signal; } };
 }
