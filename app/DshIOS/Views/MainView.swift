@@ -541,7 +541,7 @@ struct MainView: View {
     }
 
     #if DEBUG
-    /// Screenshots and UI checks: `simctl launch … -dshOpen drawer|workbench|approval|question|timeline|settings|modelsettings|imagegen|plugins|store|schedules|signin|support|share|watch|connectors|whatsnew|capabilities|phonecontrol|shortcuts|remote|start|fishpocket|credits|topup|miniapps|miniapp|export|todo`.
+    /// Screenshots and UI checks: `simctl launch … -dshOpen drawer|workbench|approval|question|timeline|settings|modelsettings|imagegen|plugins|store|schedules|signin|support|share|watch|connectors|whatsnew|capabilities|phonecontrol|shortcuts|remote|start|fishpocket|credits|topup|miniapps|miniapp|export|todo|deskpet|deskpetworkshop`.
     /// `miniapp` opens the tool `-dshApp <id>` names.
     /// The conversation takes `workbench|filesearch|approval|question|timeline` itself; `filesearch` is the workbench's
     /// file search, with `-dshQuery <text>` to start it on a search.
@@ -563,6 +563,8 @@ struct MainView: View {
         case "capabilities": sheet = .capabilities
         case "phonecontrol": sheet = .phoneControl
         case "shortcuts": if usesTabs { tab = .explore; explorePath = [.shortcuts] } else { sheet = .shortcuts }
+        // 探索 → 桌宠, and its 从工坊添加 page (`deskpetworkshop`), on the tabs only.
+        case "deskpet", "deskpetworkshop": if usesTabs { tab = .explore; explorePath = [.deskPet] }
         case "remote": sheet = .remote
         case "start": Task { await openCredentials(.start) }
         // `credits` goes on to 积分明细 (FishPocketPage pushes it when it sees the argument).
@@ -639,6 +641,12 @@ struct MainView: View {
             case .key(let ref):
                 OnboardingKeySheet(ref: ref) { onboarding = nil }
             }
+        }
+        .sheet(item: Binding(get: { DeskPetLibrary.shared.preview }, set: { DeskPetLibrary.shared.preview = $0 })) { pet in
+            SheetStack { DeskPetPreview(pet: pet, onRevise: reviseDeskPet) }.sheetNotices()
+        }
+        .sheet(item: Binding(get: { DeskPetLibrary.shared.importPreview }, set: { DeskPetLibrary.shared.importPreview = $0 })) { preview in
+            SheetStack { DeskPetImportPreview(preview: preview) }.sheetNotices()
         }
         .sheet(item: $whatsNew) { WhatsNewSheet(release: $0) }
         .modifier(ShellDialogs())
@@ -920,6 +928,18 @@ struct MainView: View {
         setDrawer(false)
     }
 
+    /// 继续修改: back to the conversation whose agent made the pet (`desk-pet add`), where its
+    /// file is. The user says what to change; the agent installs the new version over this one.
+    private func reviseDeskPet(_ origin: StoredDeskPet.CreationOrigin) {
+        guard app.sessions[origin.sessionId] != nil else {
+            app.showToast(String(localized: "原会话已不可用。可从桌宠设置重新创建。"), tone: .warning)
+            return
+        }
+        DeskPetLibrary.shared.preview = nil
+        app.pendingFocus.insert(origin.sessionId)
+        open(session: origin.sessionId)
+    }
+
     /// A row of the 活动 tab: the conversation, or the Bot's chat or the group it belongs to.
     private func openWork(_ place: RunningWork.Place) {
         switch place {
@@ -969,7 +989,8 @@ struct MainView: View {
             openSignIn: { sheet = .signIn },
             searchRequest: searchRequest,
             openInWindow: supportsMultipleWindows ? { openWindow(id: DshIOSApp.window, value: SessionWindow(session: $0)) } : nil,
-            style: style
+            style: style,
+            onReviseDeskPet: reviseDeskPet
         )
     }
 
@@ -999,7 +1020,7 @@ struct MainView: View {
                 tabLabel(Text(ActivityPage.title), "fp.todo", custom: true)
             }
             Tab(value: HomeTab.explore) {
-                ExploreTabView(path: $explorePath).tabBarEdgeForNotices()
+                ExploreTabView(path: $explorePath, onReviseDeskPet: reviseDeskPet).tabBarEdgeForNotices()
             } label: {
                 tabLabel(Text("探索"), "square.grid.2x2")
             }
@@ -1034,7 +1055,7 @@ struct MainView: View {
                 .tabBarEdgeForNotices()
                 .tabItem { tabLabel(Text(ActivityPage.title), "fp.todo", custom: true) }
                 .tag(HomeTab.todo)
-            ExploreTabView(path: $explorePath)
+            ExploreTabView(path: $explorePath, onReviseDeskPet: reviseDeskPet)
                 .tabBarEdgeForNotices()
                 .tabItem { tabLabel(Text("探索"), "square.grid.2x2") }
                 .tag(HomeTab.explore)

@@ -105,3 +105,35 @@ libgit2 的完整许可证见其仓库的 [COPYING](https://github.com/libgit2/l
 - **官方 Web UI：** `docs/webui/` 的功能清单和协议说明，以及原生界面的部分文案和行为，整理或移植自 `@deepseek-ai/*`（MIT，Copyright (c) 2026 DeepSeek）。
 - **DSH Go：** AGPL-3.0。本项目参考过它的方案和协议，没有使用它的代码。
 - **Agents Anywhere：** Apache-2.0，Copyright 2026 Agents Anywhere Contributors。远程控制（`app/DshIOS/Remote/`）对接它的服务器接口，事件合并、斜杠指令和交互表单的处理规则参照它公开的 iOS 客户端重新实现。App 不捆绑它的任何组件，电脑端和服务器由用户自己安装或部署。
+
+## KuroCat 桌宠
+
+小黑猫的离线动画帧由 [KuroCat v1.5.2](https://github.com/chanke17/KuroCat/tree/v1.5.2) 的 Canvas 渲染器和经典黑猫皮肤生成。动画在应用内由 SwiftUI 播放。[KuroCat 的 MIT 许可证原文](https://github.com/chanke17/KuroCat/blob/v1.5.2/LICENSE)与下方全文相同。
+
+应用也随包提供 [KuroCat Workshop](https://github.com/chanke17/KuroCat-Workshop/tree/b6e313ed8df72815e14e2df3bc54cc81c9fa121e) 的 `spec.js` 和 `renderer.js`（MIT，Copyright (c) 2026 chanke17），用于在本地绘制工坊猫咪、键盘主题和 Agent 做的猫咪外观。其中 `renderer.js` 在原版基础上改了部分动作（跳跃、收爪、拖动等），改动记在 `scripts/kurocat/renderer.patch`，由 `scripts/update-kurocat.sh` 打到原版上。应用在首次绘制前等待贴纸和部件贴图解码。两份相同的许可证原文随渲染器资源一起打包。用户可以通过作品链接或下载后的文件安装社区作品，作者和来源随本地素材保留。工坊代码的 MIT 许可不适用于社区投稿素材。
+
+App 里的 Agent 用的桌宠 skill 随包附带 [KuroCat](https://github.com/chanke17/KuroCat/blob/d1a556621a9bdb2995ada2719768720c3c18227b/docs/skin-format.en.md) 的皮肤格式说明（`docs/skin-format.en.md`，MIT，Copyright (c) 2026 chanke17），放在 `engine/skills/desk-pet/references/skin-format.md`，供连不上 GitHub 时参考；`references/keyboard-format.md` 是照 [KuroCat Workshop](https://github.com/chanke17/KuroCat-Workshop/blob/b6e313ed8df72815e14e2df3bc54cc81c9fa121e/index.html) 投稿指南里「投稿键盘」一节的键盘格式说明改写的英文版（MIT，Copyright (c) 2026 chanke17）。许可证与下方全文相同。
+
+```text
+MIT License
+
+Copyright (c) 2026 chanke17
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

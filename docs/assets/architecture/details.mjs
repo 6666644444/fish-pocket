@@ -170,15 +170,15 @@ function commands() {
 
 function bridge() {
   const tools = { x: 40, y: 30, w: 240, h: 76, kind: 'eng', title: 'ios-native 插件登记的定义', lines: ['模型只看到常驻的 notify', '其余经下面的命令调用'] };
-  const cmd = { x: 40, y: 136, w: 240, h: 60, kind: 'low', title: 'device · browser · open', lines: ['just-bash 里的命令'] };
+  const cmd = { x: 40, y: 128, w: 240, h: 76, kind: 'low', title: 'device · browser · open', lines: ['just-bash 里的命令', '还有 desk-pet · end-call'] };
   const third = { x: 40, y: 226, w: 240, h: 60, kind: 'ext', title: '第三方插件', lines: ['够得到，但不承诺'] };
   const addon = { x: 340, y: 96, w: 230, h: 120, kind: 'bridge', title: '原生 addon', lines: ['`native/ios-native`', '权限 · 写策略 · 使用记录', '检查全在这里，JS 不做决定'] };
   const page = { x: 340, y: 270, w: 230, h: 60, kind: 'app', title: 'App 的「本机能力」页', lines: ['开关 · 使用记录'] };
   const fw = { x: 630, y: 30, w: 230, h: 76, kind: 'os', title: 'iOS 系统框架', lines: ['EventKit · HealthKit · Photos', 'Vision · CoreLocation …'] };
-  const app = { x: 630, y: 150, w: 230, h: 118, kind: 'app', title: 'App（Swift）', lines: ['要界面或 Swift 框架的交给它', '浏览器 BrowserAgent', '写操作确认 NativeBridge', '闹钟 · 天气'] };
+  const app = { x: 630, y: 150, w: 230, h: 118, kind: 'app', title: 'App（Swift）', lines: ['要界面或 Swift 框架的交给它', '浏览器 BrowserAgent', '写操作确认 NativeBridge', '闹钟 · 天气 · 通话 · 桌宠'] };
   return {
     h: 350,
-    label: '本机桥：device、browser、open 命令和常驻的 notify 工具都经过原生 addon，addon 管权限和记录，再调 iOS 系统框架，要界面的交给 App',
+    label: '本机桥：device、browser、desk-pet、open 等命令和常驻的 notify 工具都经过原生 addon，addon 管权限和记录，再调 iOS 系统框架，要界面的交给 App',
     boxes: [tools, cmd, third, addon, page, fw, app],
     edges: [
       edge(tools, addon, { from: 'r', to: 'l', toAt: 0.2, via: 310 }),
@@ -229,7 +229,7 @@ function appLayer() {
   const watch = { x: col(3), y: sysY, w: w4, h: 60, kind: 'low', title: '手表 App', lines: ['`app/Watch`'] };
   const state = { x: 56, y: 228, w: 788, h: 56, kind: 'app', title: '把状态交给系统扩展', lines: ['App Group 里的快照和列表（会话 · Bot · Mini Apps · 分享目标）· WatchConnectivity'] };
   const rowY = 304;
-  const views = { x: col(0), y: rowY, w: w4, h: 60, kind: 'app', title: 'SwiftUI 界面', lines: ['`app/DshIOS/Views`'] };
+  const views = { x: col(0), y: rowY, w: w4, h: 60, kind: 'app', title: 'SwiftUI 界面', lines: ['会话 · 探索 · 本地桌宠'] };
   const models = { x: col(1), y: rowY, w: w4, h: 60, kind: 'app', title: '状态模型', lines: ['SessionModel · BotModel…'] };
   const client = { x: col(2), y: rowY, w: w4, h: 60, kind: 'app', title: 'EngineClient', lines: ['HTTP + 一条 WebSocket'] };
   const web = { x: col(3), y: rowY, w: w4, h: 60, kind: 'app', title: '网页版（备用入口）', lines: ['WKWebView'] };
