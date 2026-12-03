@@ -117,6 +117,19 @@ try {
   console.error('[dsh-ios] market timeout not set', error);
 }
 
+// Web fetch over plain HTTP, not DS Bot's `auto`, as a default the user can change (runtime/web-fetch-default.mjs).
+try {
+  const { seedWebFetchDefault } = await import('./runtime/web-fetch-default.mjs');
+  const outcome = await seedWebFetchDefault({
+    home: process.env.DSH_HOME,
+    marker: path.join(process.env.DSH_HOME, '.ios-web-fetch-default'),
+    installAnchor: path.join(here, 'node_modules/@deepseek-ai/dsh/package.json'),
+  });
+  if (outcome !== 'done') console.log(`[dsh-ios] web fetch default: ${outcome}`);
+} catch (error) {
+  console.error('[dsh-ios] web fetch default not set', error);
+}
+
 process.argv = [
   process.execPath,
   path.join(here, 'node_modules/@deepseek-ai/dsh/lib/bin.js'),

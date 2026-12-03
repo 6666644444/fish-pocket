@@ -142,7 +142,7 @@ final class DataExport {
 
     /// Everything said in a Bot's own chat, oldest first: what the user and it wrote. `chat` pages
     /// back through every part of it (ds-bot moves a long chat to a fresh Session and keeps the
-    /// old ones, as 开始新的一段对话 does), so a page with no cursor left is the first part's start.
+    /// old ones), so a page with no cursor left is the first part's start.
     private func chat(of bot: BotInfo) async throws -> [JSON] {
         var items: [JSON] = []
         var cursor: JSON = .null

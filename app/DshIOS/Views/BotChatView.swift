@@ -24,13 +24,14 @@ struct BotChatView: View {
                 tools: true
             ))
             .id(bot.sessionId)
-            .environment(\.botTimeline, BotTimeline(hiddenTurns: team.hiddenTurns(of: bot), earlierFrom: bot.parts.isEmpty ? nil : bot.sessionId, showsThinking: team.showsThinking, sessionId: bot.sessionId))
+            .environment(\.botTimeline, BotTimeline(hiddenTurns: team.hiddenTurns(of: bot), earlierFrom: bot.parts.isEmpty ? nil : bot.sessionId, showsThinking: team.showsThinking, sessionId: bot.sessionId, ownsFailure: BotFailureCard.shows(bot, in: team)))
             .environment(\.botComposer, .bot(bot.id))
             .environment(\.userBubbleTint, team.bubbleTint(of: bot))
             .openingOtherSessions($selection, from: bot.sessionId)
             // Sheets over the chat: their links open in the Bot's own browser too, as in the chat.
             .sheet(isPresented: $detailOpen, onDismiss: { detailTab = .profile }) {
                 BotDetailView(botId: botId, tab: detailTab).environment(\.browserLinks, BrowserLinks(sessionId: bot.sessionId, origin: app.client.origin))
+                    .sheetNotices()
             }
             .sheet(isPresented: $sideChatOpen) {
                 BotSideChatSheet(botId: botId).environment(\.browserLinks, BrowserLinks(sessionId: bot.sessionId, origin: app.client.origin))
@@ -107,12 +108,14 @@ private struct BotPending: View {
     var body: some View {
         let team = app.botTeam
         VStack(spacing: 8) {
+            if bot.sessionMissing { BotLostSessionCard(bot: bot) }
             if bot.waiting { BotModelPicker(bot: bot) }
             if let question = team.question(of: bot) {
                 BotQuestionCard(bot: bot, question: question).id(question["id"].string)
             }
             if let view = team.pendingView(of: bot) { BotViewCard(bot: bot, pending: view).id(view["id"].string) }
             BotRequestCards(bot: bot)
+            ForEach(team.pausedWork(of: bot), id: \.["id"]) { BotPausedWorkCard(work: $0) }
             if let blocked = bot.blocked, !bot.waiting {
                 BotCard {
                     Text("\(bot.name)上一轮没能完成").font(.subheadline.weight(.semibold))
@@ -123,7 +126,174 @@ private struct BotPending: View {
                     }
                     .buttonStyle(.capsule(height: 36, fill: false))
                 }
+            } else if BotFailureCard.shows(bot, in: team) {
+                BotFailureCard(bot: bot)
             }
+        }
+    }
+}
+
+/// The Session of the Bot's current part is gone from DSH (`sessionMissing`): what it said there
+/// cannot be read again, so the way on is a new part (`recover-session`), as ds-bot's web chat
+/// offers. Its memory and its earlier parts stay.
+private struct BotLostSessionCard: View {
+    @Environment(AppModel.self) private var app
+    let bot: BotInfo
+    @State private var working = false
+
+    var body: some View {
+        BotCard {
+            Text("这段对话找不到了").font(.subheadline.weight(.semibold))
+            Text("\(bot.name)的这段对话记录不见了，读不回来。开一段新的接着聊，它的记忆和更早的对话都还在。")
+                .font(.footnote).foregroundStyle(Palette.secondary)
+            Button {
+                Haptics.tap()
+                working = true
+                Task {
+                    await app.botTeam.recoverSession(bot)
+                    working = false
+                }
+            } label: {
+                if working { ProgressView() } else { Text("开一段新对话") }
+            }
+            .buttonStyle(.capsule(height: 36, fill: false))
+            .disabled(working)
+        }
+    }
+}
+
+/// A failed turn of the Bot's current part that ds-bot has a way out of besides a key, a sign-in
+/// or a balance (those block the Bot: the card above). As its web card does (turn-error.js): a
+/// fresh part when the input was refused or the chat no longer fits the context window, Continue
+/// when the Bot paused itself, another model or Retry when switching models could not compact the
+/// chat. The notice in the chat says what failed; this card is what to do.
+private struct BotFailureCard: View {
+    @Environment(AppModel.self) private var app
+    let bot: BotInfo
+    @State private var busy = false
+    @State private var choosingModel = false
+
+    /// The codes this card is for. Any other failure keeps the chat's own 继续生成.
+    static let codes: Set<String> = ["INPUT_CONTENT_BLOCKED", "CONTEXT_WINDOW_EXCEEDED", "TURN_PAUSED_LOOP", "TURN_PAUSED_SWITCH_LIMIT", "MODEL_SWITCH_COMPACTION_FAILED", "CONTENT_POLICY", "CONTENT_REFUSED"]
+
+    static func shows(_ bot: BotInfo, in team: BotModel) -> Bool {
+        guard !bot.waiting, !team.isWorking(bot.id), let code = bot.failure?["code"].string else { return false }
+        return codes.contains(code)
+    }
+
+    var body: some View {
+        let team = app.botTeam
+        let code = bot.failure?["code"].string ?? ""
+        BotCard {
+            Text(title(code)).font(.subheadline.weight(.semibold))
+            Text(detail(code)).font(.footnote).foregroundStyle(Palette.secondary)
+            HStack(spacing: 8) {
+                switch code {
+                case "TURN_PAUSED_LOOP", "TURN_PAUSED_SWITCH_LIMIT":
+                    // ds-bot's Retry: the Bot answers the user's last message again, its loop guard cleared.
+                    Button("继续") { act { await team.run("resume", ["botId": .string(bot.id)]) } }
+                        .buttonStyle(.capsule(height: 36, fill: false))
+                case "CONTENT_POLICY", "CONTENT_REFUSED":
+                    // DSH cannot continue these (no 继续生成); ds-bot's Retry sends the last message again.
+                    Button("重试") { act { await team.run("resume", ["botId": .string(bot.id)]) } }
+                        .buttonStyle(.capsule(height: 36, fill: false))
+                case "MODEL_SWITCH_COMPACTION_FAILED":
+                    Button("换个模型") { choosingModel = true }
+                        .buttonStyle(.capsule(height: 36, fill: false))
+                    Button("重试") { act { await team.run("resume", ["botId": .string(bot.id)]) } }
+                        .buttonStyle(.capsule(.outline, height: 36, fill: false))
+                default:
+                    Button(code == "INPUT_CONTENT_BLOCKED" ? "开始干净的新一段" : "开始新的一段") {
+                        act {
+                            guard await team.run("new-part", ["botId": .string(bot.id), "sessionId": .string(bot.sessionId)]) else { return false }
+                            app.showToast(String(localized: "已开始新的一段，之前的对话还能往上翻到"))
+                            return true
+                        }
+                    }
+                    .buttonStyle(.capsule(height: 36, fill: false))
+                    if code == "CONTEXT_WINDOW_EXCEEDED" {
+                        Button("换个模型") { choosingModel = true }
+                            .buttonStyle(.capsule(.outline, height: 36, fill: false))
+                    }
+                }
+            }
+            .disabled(busy)
+        }
+        .sheet(isPresented: $choosingModel) { CatalogModelSheet(target: .bot(bot.id)) }
+    }
+
+    private func act(_ run: @escaping () async -> Bool) {
+        Haptics.tap()
+        busy = true
+        Task {
+            if await run() { Haptics.success() }
+            busy = false
+        }
+    }
+
+    private func title(_ code: String) -> String {
+        switch code {
+        case "TURN_PAUSED_LOOP", "TURN_PAUSED_SWITCH_LIMIT": String(localized: "\(bot.name)先停下了")
+        default: String(localized: "\(bot.name)上一轮没能完成")
+        }
+    }
+
+    private func detail(_ code: String) -> String {
+        switch code {
+        case "INPUT_CONTENT_BLOCKED":
+            String(localized: "模型服务拦下了这次的输入。开始干净的新一段接着聊，记忆和之前的对话都还在。")
+        case "CONTEXT_WINDOW_EXCEEDED":
+            String(localized: "这段对话太长，模型的上下文装不下了。开始新的一段接着聊，或者换个上下文更大的模型。")
+        case "TURN_PAUSED_LOOP":
+            String(localized: "它的工具调用一直失败或在重复。回一句指点它，或者点「继续」。")
+        case "CONTENT_POLICY", "CONTENT_REFUSED":
+            String(localized: "模型服务拒绝了这次的内容。换个说法重新发，或者点「重试」。")
+        case "MODEL_SWITCH_COMPACTION_FAILED":
+            String(localized: "换到新模型时，这段对话没能压缩到它装得下的长度。重试，或者换个模型。")
+        default:
+            String(localized: "它连着换了好几段对话还没停下。回一句指点它，或者点「继续」。")
+        }
+    }
+}
+
+/// Work this Bot handed on, or was handed, that ds-bot paused for the user (hand-offs going round
+/// without progress, a restart that cut it off). As its web card does (work-pause-card.js):
+/// Continue takes it up again, Cancel drops it with what it handed on in turn.
+private struct BotPausedWorkCard: View {
+    @Environment(AppModel.self) private var app
+    let work: JSON
+    @State private var busy = false
+
+    var body: some View {
+        let team = app.botTeam
+        let from = work["from"].string.flatMap(team.bot)?.name ?? work["fromName"].string
+        let to = work["to"].string.flatMap(team.bot)?.name ?? work["toName"].string
+        BotCard {
+            Text(title(from: from, to: to)).font(.subheadline.weight(.semibold))
+            if let detail = work["question"].string ?? work["goal"].string, !detail.isEmpty {
+                Text(detail).font(.footnote).foregroundStyle(Palette.secondary).lineLimit(3)
+            }
+            HStack(spacing: 8) {
+                Button("继续") { act("resume-work") }
+                    .buttonStyle(.capsule(height: 36, fill: false))
+                Button("取消") { act("cancel-work") }
+                    .buttonStyle(.capsule(.outline, height: 36, fill: false))
+            }
+            .disabled(busy)
+        }
+    }
+
+    private func title(from: String?, to: String?) -> String {
+        if let from, let to { return String(localized: "\(from)交给\(to)的工作暂停了") }
+        return String(localized: "\(to ?? from ?? "")的工作暂停了")
+    }
+
+    private func act(_ endpoint: String) {
+        Haptics.tap()
+        busy = true
+        Task {
+            if await app.botTeam.run(endpoint, ["id": work["id"]]) { Haptics.success() }
+            busy = false
         }
     }
 }
@@ -204,6 +374,11 @@ private struct BotQuestionCard: View {
         let typed = custom.trimmingCharacters(in: .whitespacesAndNewlines)
         if let detail = question["detail"].string, !detail.isEmpty {
             Text(detail).font(.footnote).foregroundStyle(Palette.secondary)
+        }
+        // The turn came from a chat app, but ds-bot could not ask there (`imWithheld`): only here can it be answered.
+        if let withheld = question["imWithheld"].nonNull {
+            let platform = withheld["platform"].string.map { IMPlatform.name($0) } ?? String(localized: "聊天软件")
+            Text("这个问题没有发到\(platform)，请在这里回答").font(.footnote).foregroundStyle(Palette.secondary)
         }
         VStack(alignment: .leading, spacing: 8) {
             ForEach(options, id: \.self) { label in

@@ -614,13 +614,20 @@ private struct WebSearchSettingsPage: View {
             Text(capability == .search ? "网页搜索" : "网页获取")
         } footer: {
             VStack(alignment: .leading, spacing: 2) {
-                // What the provider says about itself: what it costs and what it cannot reach.
-                if let note = current.flatMap({ localized($0.description) }), !note.isEmpty {
+                // What the provider says about itself: what it costs and what it cannot reach. ds-bot's
+                // fetch falls back to a browser it finds on a desktop; a phone has none, so the page
+                // says what it does here.
+                if capability == .fetch, current?.id == Self.builtInAuto {
+                    Text("免费，能读内网和本机地址，自动跟随安全的跳转。")
+                } else if let note = current.flatMap({ localized($0.description) }), !note.isEmpty {
                     Text(note)
                 } else if current?.id == Self.builtInAuto {
                     Text("先用当前对话那条模型线路自带的搜索，费用算在那条线路自己的 Key 或账号上；用不了时改为读取公开的搜索结果页，不另外收费。")
+                } else if capability == .search, current == nil, automatic(capability) {
+                    // DSH picks by the turn's model route (0.2.2-rc.5).
+                    Text("跟随当前会话的模型：DeepSeek 模型使用 DeepSeek 服务端搜索，搜索不按次收费；其他模型使用 DeepSeek Search API。")
                 }
-                if capability == .search, shown == .api, let url = URL(string: String(localized: "https://api-docs.deepseek.com/zh-cn/guides/search")) {
+                if capability == .search, shown == .api || (current == nil && automatic(capability)), let url = URL(string: String(localized: "https://api-docs.deepseek.com/zh-cn/guides/search")) {
                     Link("功能与计费说明", destination: url)
                 }
                 if shown == .plugin { Text("由插件提供，到该插件自己的设置里配置。") }
@@ -660,7 +667,7 @@ private struct WebSearchSettingsPage: View {
     private static func officialName(_ id: String) -> String? {
         switch id {
         case "deepseek-search-api": String(localized: "DeepSeek 搜索 API")
-        case "deepseek-official": String(localized: "DeepSeek（旧版）")
+        case "deepseek-official": String(localized: "DeepSeek 服务端搜索")
         case "http": String(localized: "本机直接获取")
         case "deepseek-fetch-api": String(localized: "DeepSeek 获取 API")
         case builtInAuto: String(localized: "自动")
@@ -668,9 +675,9 @@ private struct WebSearchSettingsPage: View {
         }
     }
 
-    /// The search provider the built-in Bot plugin registers and makes the default here
-    /// (`ds-bot/web-search`). It names and describes nothing about itself, and has no settings
-    /// page of its own to point at, so the page speaks for it.
+    /// The search and fetch providers the built-in Bot plugin registers and makes the default here
+    /// (`ds-bot/web-search`, `ds-bot/web-fetch`). They have no settings page of their own to point
+    /// at, so the page speaks for them.
     private static let builtInAuto = "auto"
 
     /// Whether the menu offers automatic selection: the deployment composes no provider for the
@@ -690,7 +697,7 @@ private struct WebSearchSettingsPage: View {
             return mirror.serves("web-deepseek-api") ? .api : .plain
         case (.search, "deepseek-official"):
             return mirror.serves("web-search-deepseek") ? .legacy : .plain
-        case (.fetch, "http"), (.search, Self.builtInAuto):
+        case (.fetch, "http"), (_, Self.builtInAuto):
             return .plain
         default:
             return listed == nil ? .plain : .plugin

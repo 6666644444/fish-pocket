@@ -383,7 +383,7 @@ struct ScheduleDetailView: View {
                             LabeledContent("下次运行", value: ScheduleFormat.nextRun(at, now: context.date))
                         }
                     } else {
-                        LabeledContent("状态", value: String(localized: "已结束"))
+                        LabeledContent("状态", value: task["status"].string == "paused" ? String(localized: "已暂停") : String(localized: "已结束"))
                     }
                 }
                 .contextMenu {

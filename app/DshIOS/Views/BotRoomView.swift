@@ -34,6 +34,9 @@ struct BotTimeline: Equatable {
     var showsThinking = false
     /// The session these replies belong to, for what is kept per reply (a reaction).
     var sessionId = ""
+    /// ds-bot's card above the composer handles the last failure (BotFailureCard): the chat's
+    /// notice offers no 继续生成, which would go around ds-bot.
+    var ownsFailure = false
 
     func hides(_ block: AssistantBlock) -> Bool {
         if case .reasoning = block { return !showsThinking }
@@ -187,6 +190,7 @@ struct BotRoomView: View {
             .openingOtherSessions($selection, from: room.sessionId)
             .sheet(isPresented: $detailOpen) {
                 RoomDetailView(roomId: roomId).environment(\.browserLinks, BrowserLinks(sessionId: room.sessionId, origin: app.client.origin, roomId: room.id))
+                    .sheetNotices()
             }
             .onChange(of: team.scheduleRequest) { _, request in
                 guard request == .room(roomId) else { return }
@@ -214,6 +218,7 @@ private struct RoomMentions: View {
         let members = room.members.compactMap(team.bot)
         VStack(alignment: .leading, spacing: 8) {
             ForEach(team.approvals(inRoom: room.id), id: \.["id"]) { approval in RoomApprovalCard(approval: approval) }
+            if team.roomPaused(room) { RoomPauseCard(room: room) }
             if let goal = room.json["goal"].nonNull, goal["status"].string != "complete", goal["status"].string != "stopped" {
                 Button { team.scheduleRequest = .room(room.id) } label: {
                     HStack(spacing: 6) {
@@ -253,7 +258,8 @@ private struct RoomMentions: View {
     }
 }
 
-/// A member waits for the user to allow a tool in the group (only answerable here).
+/// A member waits for the user to allow a tool in the group (only answerable here). While the
+/// group's automatic review weighs it, it says so; answering first settles it all the same.
 private struct RoomApprovalCard: View {
     @Environment(AppModel.self) private var app
     let approval: JSON
@@ -262,6 +268,8 @@ private struct RoomApprovalCard: View {
     var body: some View {
         let team = app.botTeam
         let name = approval["botId"].string.flatMap(team.bot)?.name ?? ""
+        // ds-bot offers it for some requests (file edits outside the folders it may write); not to a reading window.
+        let always = team.readOnly == nil ? approval["alwaysAllow"].nonNull : nil
         BotCard {
             Text("\(name)想要使用「\(approval["tool"].string ?? "")」").font(.subheadline.weight(.semibold))
             if let reason = approval["reason"].string, !reason.isEmpty {
@@ -272,17 +280,69 @@ private struct RoomApprovalCard: View {
                     .padding(8).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Palette.background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
-            HStack(spacing: 8) {
-                Button("允许一次") { answer(true) }.buttonStyle(.capsule(height: 36, fill: false))
-                Button("拒绝") { answer(false) }.buttonStyle(.capsule(.outline, height: 36, fill: false))
+            if approval["review"]["status"].string == "reviewing" {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("正在自动审查这个操作…").font(.footnote).foregroundStyle(Palette.secondary)
+                }
             }
+            if let always, let scope = Self.scope(always, name: name) {
+                Text(scope).font(.caption).foregroundStyle(Palette.secondary).lineLimit(3)
+            }
+            HStack(spacing: 8) {
+                Button("允许一次") { answer("allow") }.buttonStyle(.capsule(height: 36, fill: false))
+                if always != nil {
+                    Button("总是允许") { answer("always") }.buttonStyle(.capsule(.outline, height: 36, fill: false))
+                }
+                Button("拒绝") { answer("reject") }.buttonStyle(.capsule(.outline, height: 36, fill: false))
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
             .disabled(sending)
         }
     }
 
-    private func answer(_ allow: Bool) {
+    /// What 总是允许 lets from then on: edits in these folders, for the member or, when the group has
+    /// a folder of its own, for the whole group (web: alwaysAllowScopeLabel).
+    private static func scope(_ always: JSON, name: String) -> String? {
+        let dirs = always["dirs"].array.compactMap(\.string)
+        guard always["kind"].string == "extra-dir", !dirs.isEmpty else { return nil }
+        let list = dirs.joined(separator: String(localized: "、"))
+        return always["scope"].string == "group"
+            ? String(localized: "选「总是允许」，这个群改 \(list) 里的文件就不再问你")
+            : String(localized: "选「总是允许」，\(name)改 \(list) 里的文件就不再问你")
+    }
+
+    private func answer(_ choice: String) {
         sending = true
-        Task { await app.botTeam.answerApproval(approval, allow: allow); sending = false }
+        Task { await app.botTeam.answerApproval(approval, choice: choice); sending = false }
+    }
+}
+
+/// The group's members stopped for the user: work handed between them paused (it went round
+/// without progress, or a restart cut it off), or the group reached its relay limit. Continue takes
+/// it up again; a message in the group does too.
+private struct RoomPauseCard: View {
+    @Environment(AppModel.self) private var app
+    let room: RoomInfo
+    @State private var busy = false
+
+    var body: some View {
+        BotCard {
+            Text("群聊先停下了").font(.subheadline.weight(.semibold))
+            Text("成员之间交接的工作停下了，等你决定。点「继续」让它们接着做，或者在群里说句话。")
+                .font(.footnote).foregroundStyle(Palette.secondary)
+            Button("继续") {
+                Haptics.tap()
+                busy = true
+                Task {
+                    if await app.botTeam.run("resume-room-pause", ["roomId": .string(room.id)]) { Haptics.success() }
+                    busy = false
+                }
+            }
+            .buttonStyle(.capsule(height: 36, fill: false))
+            .disabled(busy)
+        }
     }
 }
 

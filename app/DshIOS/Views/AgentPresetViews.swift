@@ -51,7 +51,7 @@ final class AgentPresetCatalog {
         }
     }
 
-    fileprivate nonisolated static func shippedCopy(_ id: String) -> (name: String, description: String)? {
+    nonisolated static func shippedCopy(_ id: String) -> (name: String, description: String)? {
         switch id {
         case "standard": (String(localized: "标准模式"), String(localized: "处理代码、文件和资料，适合大多数任务。Agent 会按需使用检索、编辑和终端等工具。"))
         case "ptc": (String(localized: "PTC 模式"), String(localized: "包含标准模式的所有能力，更适合批量调用工具，并对结果进行筛选、整理、去重、统计或汇总的任务。"))

@@ -4242,6 +4242,46 @@
         }
       }
     },
+    "%@交给%@的工作暂停了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The work %1$@ handed to %2$@ is paused"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El trabajo que %1$@ encargó a %2$@ está en pausa"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ が %2$@ に依頼した作業が一時停止しています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@이(가) %2$@에게 맡긴 작업이 일시 정지됐어요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@交给%2$@的工作暂停了"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@交給%2$@的工作暫停了"
+          }
+        }
+      }
+    },
     "%@做完了" : {
       "localizations" : {
         "en" : {
@@ -4346,6 +4386,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@停下來等你核准"
+          }
+        }
+      }
+    },
+    "%@先停下了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ paused"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ se detuvo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ はいったん止まりました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@이(가) 잠시 멈췄어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@先停下了"
           }
         }
       }
@@ -5106,6 +5180,40 @@
         }
       }
     },
+    "%@的这段对话记录不见了，读不回来。开一段新的接着聊，它的记忆和更早的对话都还在。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@’s current conversation is gone and can’t be read back. Start a new one to keep chatting; its memory and earlier conversations are still there."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La conversación actual de %@ ya no existe y no se puede recuperar. Empieza una nueva para seguir hablando; su memoria y las conversaciones anteriores se conservan."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ の今の会話の記録が見つからず、読み戻せません。新しい会話を始めて続けましょう。記憶とそれより前の会話は残っています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@의 지금 대화 기록이 사라져 다시 불러올 수 없어요. 새 대화를 시작해 이어서 이야기하세요. 기억과 그 전의 대화는 그대로 남아 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@的這段對話紀錄不見了，讀不回來。開一段新的接著聊，它的記憶和更早的對話都還在。"
+          }
+        }
+      }
+    },
     "%@的副本" : {
       "localizations" : {
         "en" : {
@@ -5278,6 +5386,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@的工作已停止"
+          }
+        }
+      }
+    },
+    "%@的工作暂停了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@’s work is paused"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El trabajo de %@ está en pausa"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ の作業が一時停止しています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@의 작업이 일시 정지됐어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@的工作暫停了"
           }
         }
       }
@@ -9709,6 +9851,40 @@
         }
       }
     },
+    "Bot 和群聊停下来等你的事，点一下去处理。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Things Bots and group chats stopped to wait on you for. Tap one to handle it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lo que los Bots y los grupos se detuvieron a esperar de ti. Toca uno para atenderlo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot やグループチャットが止まってあなたを待っていることです。タップして対応しましょう。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot과 그룹 채팅이 멈춰서 기다리고 있는 일이에요. 눌러서 처리하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot 和群組停下來等你的事，點一下去處理。"
+          }
+        }
+      }
+    },
     "Bot 模式" : {
       "localizations" : {
         "en" : {
@@ -9773,6 +9949,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bot 聊天"
+          }
+        }
+      }
+    },
+    "DeepSeek 服务端搜索" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek server-side search"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Búsqueda en servidor de DeepSeek"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek サーバー側検索"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek 서버 측 검색"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek 伺服器端搜尋"
           }
         }
       }
@@ -10651,6 +10861,1196 @@
         }
       }
     },
+    "交给 Bot 去做" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delegate to Bot"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encargar a un Bot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot に依頼"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot에게 맡기기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交給 Bot 去做"
+          }
+        }
+      }
+    },
+    "交给%@一件事" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Handed %@ a task"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le encargó una tarea a %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ に作業を依頼しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@에게 작업을 맡겼어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交給%@一件事"
+          }
+        }
+      }
+    },
+    "任务刚刚有变动，再试一次" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The task just changed. Try again"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La tarea acaba de cambiar. Inténtalo de nuevo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タスクが変更されたばかりです。もう一度お試しください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "작업이 방금 변경됐어요. 다시 시도하세요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任務剛剛有變動，再試一次"
+          }
+        }
+      }
+    },
+    "先给自动记忆选一个模型" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a model for automatic memory first"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primero elige un modelo para la memoria automática"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先に自動記憶に使うモデルを選んでください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "먼저 자동 기억에 쓸 모델을 선택하세요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先給自動記憶選一個模型"
+          }
+        }
+      }
+    },
+    "免费，能读内网和本机地址，自动跟随安全的跳转。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Free. Reaches intranet and local addresses, and follows safe redirects."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gratis. Llega a direcciones de la intranet y locales, y sigue las redirecciones seguras."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無料。イントラネットやローカルのアドレスにも届き、安全なリダイレクトには自動で従います。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "무료예요. 내부망과 로컬 주소에도 접근하고, 안전한 리디렉션은 자동으로 따라가요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "免費，能讀取內部網路和本機位址，自動跟隨安全的重新導向。"
+          }
+        }
+      }
+    },
+    "准备问题反馈" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prepare issue report"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparar informe de problema"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不具合報告を準備"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "문제 신고 준비"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "準備問題回報"
+          }
+        }
+      }
+    },
+    "加载能力组合" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load pack"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cargar paquete"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パックを読み込む"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "팩 불러오기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "載入能力組合"
+          }
+        }
+      }
+    },
+    "卸下能力" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detach capability"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar capacidad"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "機能を外す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기능 해제"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "卸下能力"
+          }
+        }
+      }
+    },
+    "卸下能力组合" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unload pack"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar paquete"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パックを外す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "팩 해제"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "卸下能力組合"
+          }
+        }
+      }
+    },
+    "取消了交出去的事" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelled a handed-off task"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canceló un encargo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "依頼した作業を取り消しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "맡긴 작업을 취소했어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消了交出去的事"
+          }
+        }
+      }
+    },
+    "取消了交给%@的事" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelled the task handed to %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canceló lo que le había encargado a %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ への依頼を取り消しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@에게 맡긴 작업을 취소했어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消了交給%@的事"
+          }
+        }
+      }
+    },
+    "取消交出去的事" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel delegated work"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelar un encargo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "依頼した作業を取り消す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "맡긴 작업 취소"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消交出去的事"
+          }
+        }
+      }
+    },
+    "向 Bot 提问" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask Bot"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preguntar a un Bot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot に質問"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot에게 질문하기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向 Bot 提問"
+          }
+        }
+      }
+    },
+    "回答 Bot" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Answer Bot"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Responder a un Bot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot に回答"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot에게 답하기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回答 Bot"
+          }
+        }
+      }
+    },
+    "回答了%@的问题" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Answered %@’s question"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Respondió la pregunta de %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ の質問に回答しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@의 질문에 답했어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回答了%@的問題"
+          }
+        }
+      }
+    },
+    "它的工具调用一直失败或在重复。回一句指点它，或者点「继续」。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its tool calls kept failing or repeating. Reply with some guidance, or tap Continue."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sus llamadas a herramientas seguían fallando o repitiéndose. Responde con alguna indicación o toca Continuar."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ツール呼び出しの失敗や繰り返しが続きました。返信でヒントを伝えるか、「続ける」をタップしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "도구 호출이 계속 실패하거나 반복됐어요. 방향을 알려 주거나 '계속'을 탭하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它的工具呼叫一直失敗或在重複。回一句指點它，或者點「繼續」。"
+          }
+        }
+      }
+    },
+    "它连着换了好几段对话还没停下。回一句指点它，或者点「继续」。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It switched to a new conversation several times in a row without stopping. Reply with some guidance, or tap Continue."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pasó a una conversación nueva varias veces seguidas sin detenerse. Responde con alguna indicación o toca Continuar."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しい会話への切り替えを何度も続けて、止まりませんでした。返信でヒントを伝えるか、「続ける」をタップしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 대화로 여러 번 연달아 넘어가며 멈추지 않았어요. 방향을 알려 주거나 '계속'을 탭하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它連著換了好幾段對話還沒停下。回一句指點它，或者點「繼續」。"
+          }
+        }
+      }
+    },
+    "对话太长，模型的上下文装不下了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the conversation no longer fits in the model's context"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "la conversación ya no cabe en el contexto del modelo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会話が長すぎてモデルのコンテキストに収まりません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "대화가 너무 길어 모델의 컨텍스트에 들어가지 않아요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "對話太長，模型的上下文裝不下了"
+          }
+        }
+      }
+    },
+    "工具调用一直失败或在重复，先停下了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "its tool calls kept failing or repeating, so it paused"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sus llamadas a herramientas seguían fallando o repitiéndose, así que se detuvo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ツール呼び出しの失敗や繰り返しが続いたため、いったん止まりました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "도구 호출이 계속 실패하거나 반복돼서 잠시 멈췄어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工具呼叫一直失敗或在重複，先停下了"
+          }
+        }
+      }
+    },
+    "工具调用一直失败或在重复，先停下了。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tool calls kept failing or repeating, so it paused."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las llamadas a herramientas seguían fallando o repitiéndose, así que se detuvo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ツール呼び出しの失敗や繰り返しが続いたため、いったん止まりました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "도구 호출이 계속 실패하거나 반복돼서 잠시 멈췄어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工具呼叫一直失敗或在重複，先停下了。"
+          }
+        }
+      }
+    },
+    "左滑可以暂停或删除。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Swipe left to pause or delete."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desliza a la izquierda para pausar o eliminar."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左にスワイプすると一時停止や削除ができます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "왼쪽으로 쓸어 넘겨 일시 정지하거나 삭제할 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左滑可以暫停或刪除。"
+          }
+        }
+      }
+    },
+    "开始干净的新一段" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start a Clean Conversation"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empezar una conversación limpia"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "まっさらな新しい会話を始める"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "깨끗한 새 대화 시작하기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開始乾淨的新一段"
+          }
+        }
+      }
+    },
+    "开始新的一段" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start a New Conversation"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empezar una conversación nueva"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しい会話を始める"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 대화 시작하기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開始新的一段"
+          }
+        }
+      }
+    },
+    "总是允许" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Always Allow"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir siempre"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "常に許可"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "항상 허용"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一律允許"
+          }
+        }
+      }
+    },
+    "恢复" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resume"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reanudar"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再開"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "재개"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢復"
+          }
+        }
+      }
+    },
+    "成员之间交接的工作停下了，等你决定。点「继续」让它们接着做，或者在群里说句话。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Work handed between members has paused and is waiting for you. Tap Continue to let them carry on, or say something in the group."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El trabajo que se pasaban los miembros se detuvo y espera tu decisión. Toca Continuar para que sigan, o di algo en el grupo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メンバー間で引き継いだ作業が止まり、あなたの判断を待っています。「続ける」をタップして作業を続けさせるか、グループで何か話しかけてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "멤버끼리 넘겨받은 작업이 멈추고 결정을 기다리고 있어요. ‘계속’을 탭해 이어서 하게 하거나 그룹에 한마디 남기세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "成員之間交接的工作停下了，等你決定。點「繼續」讓它們接著做，或者在群組裡說句話。"
+          }
+        }
+      }
+    },
+    "打开后，每段对话停下来时，会用模型读一遍新说的内容，自动记下、更新或删除记忆。每次都要调用一次模型，会消耗用量。关掉后，只有 Bot 自己觉得该记、或你让它记住时才会记。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When on, each time a conversation stops, a model reads what was just said and adds, updates or removes memories on its own. Each pass calls the model once and counts toward your usage. When off, a Bot only remembers what it decides is worth keeping, or what you ask it to remember."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si se activa, cada vez que se detiene una conversación, un modelo lee lo nuevo y añade, actualiza o borra recuerdos por su cuenta. Cada vez llama al modelo una vez y consume uso. Si se desactiva, el Bot solo recuerda lo que él considera importante o lo que le pidas que recuerde."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オンにすると、会話が止まるたびにモデルが新しいやり取りを読み、記憶を自動で追加・更新・削除します。毎回モデルを1回呼び出すため、使用量を消費します。オフにすると、Bot 自身が覚えるべきだと判断したときか、あなたが覚えるよう頼んだときだけ記憶します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "켜면 대화가 멈출 때마다 모델이 새로 오간 내용을 읽고 기억을 자동으로 추가, 업데이트, 삭제해요. 매번 모델을 한 번 호출하므로 사용량이 소모돼요. 끄면 Bot이 스스로 기억할 만하다고 판단하거나 기억해 달라고 할 때만 기억해요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟後，每段對話停下來時，會用模型讀一遍新說的內容，自動記下、更新或刪除記憶。每次都要呼叫一次模型，會消耗用量。關閉後，只有 Bot 自己覺得該記、或你讓它記住時才會記。"
+          }
+        }
+      }
+    },
+    "换个模型" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Another Model"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegir otro modelo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のモデルを選ぶ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 모델 선택"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "換個模型"
+          }
+        }
+      }
+    },
+    "换到新模型时，这段对话没能压缩到它装得下的长度。重试，或者换个模型。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This conversation couldn’t be compacted enough to fit the new model. Retry, or choose another model."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo compactar esta conversación para que quepa en el nuevo modelo. Reinténtalo o elige otro modelo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいモデルに切り替える際、この会話をモデルに収まる長さまで圧縮できませんでした。再試行するか、別のモデルを選んでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 모델로 바꾸는 중에 이 대화를 모델에 들어갈 길이로 압축하지 못했어요. 다시 시도하거나 다른 모델을 선택하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "換到新模型時，這段對話沒能壓縮到它裝得下的長度。重試，或者換個模型。"
+          }
+        }
+      }
+    },
+    "更新群任务" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update group task"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualizar tarea del grupo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グループのタスクを更新"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그룹 작업 업데이트"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新群組任務"
+          }
+        }
+      }
+    },
+    "更新群待办" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update group to-dos"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualizar pendientes del grupo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グループの ToDo を更新"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그룹 할 일 업데이트"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新群組待辦"
+          }
+        }
+      }
+    },
+    "模型服务拒绝了这次的内容。换个说法重新发，或者点「重试」。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The model service refused this content. Rephrase it and send again, or tap Retry."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El servicio del modelo rechazó este contenido. Reformúlalo y vuelve a enviarlo, o toca Reintentar."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデルのサービスがこの内容を拒否しました。言い方を変えて送り直すか、「再試行」をタップしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모델 서비스가 이번 내용을 거부했어요. 표현을 바꿔 다시 보내거나 ‘다시 시도’를 탭하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型服務拒絕了這次的內容。換個說法重新傳送，或者點「重試」。"
+          }
+        }
+      }
+    },
+    "模型服务拦下了这次的输入" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the model service blocked this input"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "el servicio del modelo bloqueó esta entrada"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデルのサービスがこの入力をブロックしました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모델 서비스가 이번 입력을 막았어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型服務擋下了這次的輸入"
+          }
+        }
+      }
+    },
+    "模型服务拦下了这次的输入。开始干净的新一段接着聊，记忆和之前的对话都还在。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The model service blocked this input. Start a clean conversation to keep chatting; memories and earlier conversations stay."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El servicio del modelo bloqueó esta entrada. Empieza una conversación limpia para seguir; los recuerdos y las conversaciones anteriores se conservan."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデルのサービスがこの入力をブロックしました。まっさらな新しい会話で続けられます。記憶と以前の会話はそのまま残ります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모델 서비스가 이번 입력을 막았어요. 깨끗한 새 대화로 이어서 이야기할 수 있고, 기억과 이전 대화는 그대로 남아요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型服務擋下了這次的輸入。開始乾淨的新一段接著聊，記憶和之前的對話都還在。"
+          }
+        }
+      }
+    },
+    "正在自动审查这个操作…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto review is checking this action…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La revisión automática está comprobando esta acción…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この操作を自動認可レビューで確認しています…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 작업을 자동 검토하고 있어요…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在自動審查這個操作…"
+          }
+        }
+      }
+    },
     "没有要在后台跑的事时，让系统照常暂停 App，回来时自动恢复" : {
       "localizations" : {
         "en" : {
@@ -11089,6 +12489,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不要點下面列表裡的 Fish Pocket：那裡選不了具體是哪個 Bot。"
+          }
+        }
+      }
+    },
+    "不设照片时，群头像由成员的头像拼成。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Without a photo, the group’s avatar is made from its members’ avatars."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin foto, el avatar del grupo se forma con los avatares de sus miembros."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真を設定しないときは、グループのアバターはメンバーのアバターを組み合わせて表示します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사진을 설정하지 않으면 그룹 아바타는 멤버들의 아바타를 모아 만들어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不設照片時，群組大頭貼由成員的大頭貼拼成。"
           }
         }
       }
@@ -12224,6 +13658,40 @@
         }
       }
     },
+    "几条合并成了这一条" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Several entries were merged into this one"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Varias entradas se combinaron en esta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複数の項目をこの 1 件に統合しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "여러 항목을 이 하나로 병합했어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "幾則合併成了這一則"
+          }
+        }
+      }
+    },
     "分享为图片" : {
       "localizations" : {
         "en" : {
@@ -12952,6 +14420,998 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "只在閒聊時偶爾發，比如打招呼、聊天、安慰、開玩笑，覺得說出來比打字更合適的時候。做事時不發：做任務、寫程式碼、查資料、給步驟或數據，以及我可能想回頭再看的內容，都用文字。我要你發語音時就發。"
+          }
+        }
+      }
+    },
+    "没能交给%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t hand it to %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No pudo encargárselo a %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ に依頼できませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@에게 맡기지 못했어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒能交給%@"
+          }
+        }
+      }
+    },
+    "没能给%@留话" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t leave %@ a note"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No pudo dejarle una nota a %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ に伝言できませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@에게 메모를 남기지 못했어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒能給%@留話"
+          }
+        }
+      }
+    },
+    "用 Bot 自己的模型" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use the Bot’s Own Model"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar el modelo del propio Bot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot 自身のモデルを使う"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot 자체 모델 사용"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用 Bot 自己的模型"
+          }
+        }
+      }
+    },
+    "留言" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Note"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nota"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "伝言"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메모"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留言"
+          }
+        }
+      }
+    },
+    "给 Bot 留话" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leave Bot a note"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dejar una nota a un Bot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot に伝言"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot에게 메모 남기기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "給 Bot 留話"
+          }
+        }
+      }
+    },
+    "给%@留了话" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Left %@ a note"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le dejó una nota a %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ に伝言しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@에게 메모를 남겼어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "給%@留了話"
+          }
+        }
+      }
+    },
+    "群聊先停下了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The group chat paused"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El grupo se detuvo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グループチャットが一時停止しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그룹 채팅이 잠시 멈췄어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "群組先停下了"
+          }
+        }
+      }
+    },
+    "翻自己的聊天记录" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read own chat"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leer su propio chat"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自分のチャット履歴を読む"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자기 채팅 기록 보기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻閱自己的聊天紀錄"
+          }
+        }
+      }
+    },
+    "自动记忆" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic Memory"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Memoria automática"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動記憶"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 기억"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動記憶"
+          }
+        }
+      }
+    },
+    "自动记忆时，对话片段和相关的记忆会发给所选模型的服务商。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "With automatic memory, parts of the conversation and related memories are sent to the selected model’s provider."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Con la memoria automática, fragmentos de la conversación y los recuerdos relacionados se envían al proveedor del modelo elegido."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動記憶では、会話の一部と関連する記憶が選択したモデルの提供元に送られます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 기억 중에는 대화 일부와 관련 기억이 선택한 모델의 제공업체로 전송돼요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動記憶時，對話片段和相關的記憶會傳給所選模型的服務商。"
+          }
+        }
+      }
+    },
+    "自动记忆的模型" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic Memory Model"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modelo de la memoria automática"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動記憶のモデル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 기억 모델"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動記憶的模型"
+          }
+        }
+      }
+    },
+    "装上能力" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attach capability"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añadir capacidad"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "機能を追加"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기능 연결"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裝上能力"
+          }
+        }
+      }
+    },
+    "识别文档" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read document"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leer documento"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ドキュメントを読み取る"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "문서 인식"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "辨識文件"
+          }
+        }
+      }
+    },
+    "读取浏览器页面" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read browser page"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leer página del navegador"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブラウザのページを読む"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "브라우저 페이지 읽기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "讀取瀏覽器頁面"
+          }
+        }
+      }
+    },
+    "跟随当前会话的模型：DeepSeek 模型使用 DeepSeek 服务端搜索，搜索不按次收费；其他模型使用 DeepSeek Search API。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Follows the session's model: DeepSeek models use DeepSeek server-side search, which has no per-search charge; other models use DeepSeek Search API."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sigue el modelo de la sesión: los modelos de DeepSeek usan la búsqueda en servidor de DeepSeek, sin cargo por búsqueda; los demás modelos usan DeepSeek Search API."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のセッションのモデルに従います。DeepSeek モデルでは検索ごとの料金がかからない DeepSeek サーバー側検索を、他のモデルでは DeepSeek Search API を使います。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 세션의 모델을 따라가요. DeepSeek 모델은 검색당 요금이 없는 DeepSeek 서버 측 검색을, 다른 모델은 DeepSeek Search API를 사용해요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟隨目前對話的模型：DeepSeek 模型使用 DeepSeek 伺服器端搜尋，搜尋不按次收費；其他模型使用 DeepSeek Search API。"
+          }
+        }
+      }
+    },
+    "这个任务已经到点了，不能暂停" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This task is due now and can’t be paused"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta tarea ya está por ejecutarse y no se puede pausar"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このタスクはすでに実行時刻になっているため、一時停止できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 작업은 이미 실행 시간이 되어 일시 정지할 수 없어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個任務已經到點了，不能暫停"
+          }
+        }
+      }
+    },
+    "这个任务所在的对话已经结束，删掉后重新建一个" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The chat this task belongs to has ended. Delete it and create a new one"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El chat de esta tarea ya terminó. Elimínala y crea una nueva"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このタスクの会話はすでに終了しています。削除して新しく作成してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 작업이 속한 대화가 이미 끝났어요. 삭제하고 새로 만드세요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個任務所在的對話已經結束，刪掉後重新建一個"
+          }
+        }
+      }
+    },
+    "这个问题没有发到%@，请在这里回答" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This question wasn’t sent to %@. Answer it here"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta pregunta no se envió a %@. Respóndela aquí"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この質問は %@ には送られていません。ここで回答してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 질문은 %@(으)로 보내지지 않았어요. 여기에서 답하세요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個問題沒有傳到%@，請在這裡回答"
+          }
+        }
+      }
+    },
+    "这个预设会换掉 Bot 自己的身份和说明，不能用在 Bot 上。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This preset replaces the Bot’s own identity and instructions, so it can’t be used for a Bot."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este preajuste reemplaza la identidad y las instrucciones propias del Bot, así que no se puede usar en un Bot."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプリセットは Bot 自身の人格と指示を置き換えるため、Bot には使えません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 프리셋은 Bot 자신의 정체성과 지침을 바꿔 버려서 Bot에는 쓸 수 없어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個預設組合會換掉 Bot 自己的身分和說明，不能用在 Bot 上。"
+          }
+        }
+      }
+    },
+    "这个预设启动不了。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This preset can’t start."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este preajuste no se puede iniciar."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプリセットは起動できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 프리셋은 시작할 수 없어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個預設組合無法啟動。"
+          }
+        }
+      }
+    },
+    "这段对话太长，模型的上下文装不下了。开始新的一段接着聊，或者换个上下文更大的模型。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This conversation no longer fits in the model's context. Start a new conversation to keep chatting, or choose a model with a larger context."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta conversación ya no cabe en el contexto del modelo. Empieza una conversación nueva para seguir o elige un modelo con más contexto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この会話は長すぎてモデルのコンテキストに収まりません。新しい会話で続けるか、コンテキストの大きいモデルを選んでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 대화가 너무 길어 모델의 컨텍스트에 들어가지 않아요. 새 대화로 이어서 이야기하거나 컨텍스트가 더 큰 모델을 선택하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這段對話太長，模型的上下文裝不下了。開始新的一段接著聊，或者換個上下文更大的模型。"
+          }
+        }
+      }
+    },
+    "这段对话找不到了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This conversation is gone"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta conversación ya no está"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この会話が見つかりません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 대화를 찾을 수 없어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這段對話找不到了"
+          }
+        }
+      }
+    },
+    "连着换了好几段对话还没停下，先暂停了。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It switched to a new conversation several times in a row without stopping, so it paused."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pasó a una conversación nueva varias veces seguidas sin detenerse, así que se detuvo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しい会話への切り替えを何度も続けて止まらなかったため、いったん止まりました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 대화로 여러 번 연달아 넘어가며 멈추지 않아서 잠시 멈췄어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連著換了好幾段對話還沒停下，先暫停了。"
+          }
+        }
+      }
+    },
+    "连着换了好几段对话，先暂停了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "it switched to a new conversation several times in a row, so it paused"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "pasó a una conversación nueva varias veces seguidas, así que se detuvo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しい会話への切り替えを何度も続けたため、いったん止まりました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 대화로 여러 번 연달아 넘어가서 잠시 멈췄어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連著換了好幾段對話，先暫停了"
+          }
+        }
+      }
+    },
+    "选「总是允许」，%@改 %@ 里的文件就不再问你" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "With Always Allow, %1$@ won’t ask you again before editing files in %2$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Con «Permitir siempre», %1$@ ya no te preguntará antes de editar archivos en %2$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「常に許可」を選ぶと、%1$@ が %2$@ 内のファイルを編集するときに今後は確認しません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘항상 허용’을 선택하면 %1$@이(가) %2$@ 안의 파일을 수정할 때 더 이상 묻지 않아요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选「总是允许」，%1$@改 %2$@ 里的文件就不再问你"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選「一律允許」，%1$@改 %2$@ 裡的檔案就不再問你"
+          }
+        }
+      }
+    },
+    "选「总是允许」，这个群改 %@ 里的文件就不再问你" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "With Always Allow, this group won’t ask you again before editing files in %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Con «Permitir siempre», este grupo ya no te preguntará antes de editar archivos en %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「常に許可」を選ぶと、このグループが %@ 内のファイルを編集するときに今後は確認しません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘항상 허용’을 선택하면 이 그룹이 %@ 안의 파일을 수정할 때 더 이상 묻지 않아요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選「一律允許」，這個群組改 %@ 裡的檔案就不再問你"
+          }
+        }
+      }
+    },
+    "重新连接服务" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconnect connector"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconectar conector"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サービスに再接続"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "커넥터 다시 연결"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新連接服務"
+          }
+        }
+      }
+    },
+    "问了%@一个问题" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asked %@ a question"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le hizo una pregunta a %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ に質問しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@에게 질문했어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "問了%@一個問題"
+          }
+        }
+      }
+    },
+    "问了你一个问题" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asked you a question"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te hizo una pregunta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "質問しています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "질문을 했어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "問了你一個問題"
           }
         }
       }
@@ -15036,6 +17496,40 @@
         }
       }
     },
+    "想补一条规则" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wants to add a rule"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quiere añadir una regla"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ルールを追加したがっています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "규칙을 추가하고 싶어 해요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "想補一條規則"
+          }
+        }
+      }
+    },
     "想要什么 Mini App？" : {
       "localizations" : {
         "en" : {
@@ -15066,6 +17560,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "想要什麼 Mini App？"
+          }
+        }
+      }
+    },
+    "想记下一个技能" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wants to save a skill"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quiere guardar una habilidad"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スキルを保存したがっています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스킬을 저장하고 싶어 해요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "想記下一個技能"
           }
         }
       }
@@ -17989,6 +20517,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "有事找你時震動"
+          }
+        }
+      }
+    },
+    "有事等你处理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs you"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te necesita"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "対応が必要です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "처리할 일이 있어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有事等你處理"
           }
         }
       }
@@ -22875,6 +25437,40 @@
         }
       }
     },
+    "要你填一个密钥" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs you to fill in a secret"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Necesita que rellenes un secreto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "シークレットの入力を求めています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시크릿을 입력해 달라고 해요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要你填一個金鑰"
+          }
+        }
+      }
+    },
     "装好开源的 iCTRL 后，智能体可以替你点按、输入、读取其他 App 的屏幕。侧边栏新增「操控手机」，在那里查看状态、一键启动，还有设置教程。" : {
       "localizations" : {
         "en" : {
@@ -22974,6 +25570,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要先登入 DeepSeek 帳號。"
+          }
+        }
+      }
+    },
+    "要发一封邮件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wants to send an email"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quiere enviar un correo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メールを送ろうとしています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이메일을 보내려고 해요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要寄一封郵件"
           }
         }
       }
@@ -26561,6 +29191,74 @@
         }
       }
     },
+    "DS Bot 自带" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Built into DS Bot"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incluido en DS Bot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DS Bot 組み込み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DS Bot 기본 제공"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DS Bot 內建"
+          }
+        }
+      }
+    },
+    "DS Bot 自带的能力不能修改，也不能删除。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capabilities built into DS Bot can’t be changed or deleted."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las capacidades incluidas en DS Bot no se pueden modificar ni eliminar."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DS Bot に組み込まれた機能は変更も削除もできません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DS Bot에 기본 제공되는 기능은 수정하거나 삭제할 수 없어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DS Bot 內建的能力不能修改，也不能刪除。"
+          }
+        }
+      }
+    },
     "DS Bot 项目主页" : {
       "localizations" : {
         "en" : {
@@ -26591,6 +29289,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "DS Bot 專案首頁"
+          }
+        }
+      }
+    },
+    "DS Bot 默认（%@）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DS Bot Default (%@)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Predeterminado de DS Bot (%@)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DS Bot のデフォルト（%@）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DS Bot 기본값(%@)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DS Bot 預設（%@）"
           }
         }
       }
@@ -27325,6 +30057,7 @@
       }
     },
     "DeepSeek（旧版）" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -27974,40 +30707,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "MCP 服務"
-          }
-        }
-      }
-    },
-    "MCP 服务、技能说明或它们的组合，整个团队共用一个能力库。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "MCP servers, skills, or packs of them. The whole team shares one capability library."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Servidores MCP, habilidades o paquetes de ellos. Todo el equipo comparte una biblioteca de capacidades."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "MCP サーバ、スキル、またはその組み合わせ。チーム全体で 1 つの機能ライブラリを共有します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "MCP 서버, 스킬 또는 그 조합. 팀 전체가 하나의 기능 라이브러리를 공유해요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "MCP 服務、技能說明或它們的組合，整個團隊共用一個能力庫。"
           }
         }
       }
@@ -29485,6 +32184,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上一輪沒做完，等你處理"
+          }
+        }
+      }
+    },
+    "上一轮没能完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t finish its last turn"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No pudo terminar su último turno"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前回のターンを完了できませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지난 턴을 끝내지 못했어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上一輪沒能完成"
           }
         }
       }
@@ -32246,6 +34979,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "交代"
+          }
+        }
+      }
+    },
+    "交接的工作停下了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Handed-off work stopped"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El trabajo delegado se detuvo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引き継いだ作業が止まりました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "넘겨준 작업이 멈췄어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交接的工作停下了"
           }
         }
       }
@@ -38446,6 +41213,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全部 %lld 個鬧鐘"
+          }
+        }
+      }
+    },
+    "全部 %lld 项" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All %lld Items"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todos los elementos (%lld)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべての項目（%lld 件）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "항목 %lld개 모두 보기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部 %lld 項"
           }
         }
       }
@@ -47069,6 +49870,40 @@
         }
       }
     },
+    "合并 %lld 条" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld merged"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld combinadas"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件を統合"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld개 병합"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合併 %lld 則"
+          }
+        }
+      }
+    },
     "同一步内最多同时运行多少个可并行的调用。" : {
       "localizations" : {
         "en" : {
@@ -47609,40 +50444,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "最新的在最上面。執行不到 5 秒的指令不列出。"
-          }
-        }
-      }
-    },
-    "闹钟、自动化、打开的浏览器和后台任务，都会列在这里。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Alarms, automations, open browsers and background jobs will show up here."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aquí aparecerán las alarmas, automatizaciones, navegadores abiertos y tareas en segundo plano."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "アラーム、オートメーション、開いているブラウザ、バックグラウンドジョブがここに表示されます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "알람, 자동화, 열려 있는 브라우저, 백그라운드 작업이 여기에 표시돼요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "鬧鐘、自動化、開啟的瀏覽器和背景任務，都會列在這裡。"
           }
         }
       }
@@ -50681,36 +53482,36 @@
         }
       }
     },
-    "在每个 Bot 的资料页里打开开关，它才会用上。左滑可以删除。" : {
+    "在每个 Bot 的资料页里选常驻或按需，它才会用上。左滑可以删除，DS Bot 自带的除外。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Turn it on in a Bot’s profile for that Bot to use it. Swipe left to delete."
+            "value" : "Choose Always or On Demand in a Bot’s profile for that Bot to use it. Swipe left to delete, except those built into DS Bot."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Actívalo en el perfil de cada bot para que lo use. Desliza a la izquierda para eliminar."
+            "value" : "Elige Siempre o A demanda en el perfil de cada Bot para que lo use. Desliza a la izquierda para eliminar, salvo las incluidas en DS Bot."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "各 Bot のプロフィールでスイッチをオンにすると、その Bot が使用します。左にスワイプして削除できます。"
+            "value" : "各 Bot のプロフィールで「常駐」か「必要時」を選ぶと、その Bot が使用します。左にスワイプして削除できます（DS Bot 組み込みのものを除く）。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "각 Bot의 프로필에서 스위치를 켜야 그 Bot이 사용해요. 왼쪽으로 쓸어 넘겨 삭제할 수 있어요."
+            "value" : "각 Bot의 프로필에서 상시 또는 필요할 때를 골라야 그 Bot이 사용해요. 왼쪽으로 쓸어 넘겨 삭제할 수 있어요. DS Bot 기본 제공 기능은 제외예요."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在每個 Bot 的資料頁裡打開開關，它才會用上。左滑可以刪除。"
+            "value" : "在每個 Bot 的資料頁裡選常駐或按需，它才會用上。左滑可以刪除，DS Bot 內建的除外。"
           }
         }
       }
@@ -58954,6 +61755,40 @@
         }
       }
     },
+    "已撤销这次整理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tidy-up undone"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Organización deshecha"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この整理を元に戻しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이번 정리를 되돌렸어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已還原這次整理"
+          }
+        }
+      }
+    },
     "已收到，等待处理" : {
       "localizations" : {
         "en" : {
@@ -60688,6 +63523,40 @@
         }
       }
     },
+    "常驻" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Always"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Siempre"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "常駐"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "상시"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "常駐"
+          }
+        }
+      }
+    },
     "常驻替你干活，到点自己开工" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -60707,6 +63576,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "常駐替你做事，時間到了自己開工"
+          }
+        }
+      }
+    },
+    "常驻的每一轮都带着；按需的只告诉它有这一项，用到时再加载，占的上下文少。MCP 服务、技能说明或它们的组合，整个团队共用一个能力库。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Always comes with every turn; On Demand only tells it the item is there and loads it when needed, taking less context. MCP servers, skills, or packs of them: the whole team shares one capability library."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Siempre va en cada turno; A demanda solo le indica que existe y lo carga cuando hace falta, ocupando menos contexto. Servidores MCP, habilidades o paquetes de ellos: todo el equipo comparte una biblioteca de capacidades."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「常駐」は毎ターン含まれます。「必要時」はその項目があることだけを伝え、使うときに読み込むので、コンテキストを節約できます。MCP サーバ、スキル、またはその組み合わせ。チーム全体で 1 つの機能ライブラリを共有します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "상시는 매 턴마다 함께 가요. 필요할 때는 그 항목이 있다는 것만 알려 주고 쓸 때 불러와서 컨텍스트를 덜 차지해요. MCP 서버, 스킬 또는 그 조합. 팀 전체가 하나의 기능 라이브러리를 공유해요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "常駐的每一輪都帶著；按需的只告訴它有這一項，用到時再載入，佔的上下文少。MCP 服務、技能說明或它們的組合，整個團隊共用一個能力庫。"
           }
         }
       }
@@ -60877,6 +63780,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "開"
+          }
+        }
+      }
+    },
+    "开一段新对话" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start a New Conversation"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empezar una conversación nueva"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しい会話を始める"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 대화 시작하기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開一段新對話"
           }
         }
       }
@@ -61178,6 +64115,7 @@
       }
     },
     "开始新的一段对话" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -62219,6 +65157,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "封存"
+          }
+        }
+      }
+    },
+    "归档 %lld 条" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld archived"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld archivadas"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件をアーカイブ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld개 보관"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "封存 %lld 則"
           }
         }
       }
@@ -66467,6 +69439,40 @@
         }
       }
     },
+    "找不到这个预设" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preset not found"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encuentra este preajuste"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプリセットが見つかりません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 프리셋을 찾을 수 없어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "找不到這個預設組合"
+          }
+        }
+      }
+    },
     "找不到这段对话" : {
       "localizations" : {
         "en" : {
@@ -67630,6 +70636,40 @@
         }
       }
     },
+    "按需" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On Demand"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A demanda"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "必要時"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "필요할 때"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按需"
+          }
+        }
+      }
+    },
     "换一个值" : {
       "localizations" : {
         "en" : {
@@ -67660,6 +70700,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "換一個值"
+          }
+        }
+      }
+    },
+    "换一个，它才能接着干活。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pick another one so it can keep working."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige otro para que pueda seguir trabajando."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のものを選ぶと、作業を続けられます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 것을 골라야 계속 일할 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "換一個，它才能接著做事。"
           }
         }
       }
@@ -70542,6 +73616,40 @@
         }
       }
     },
+    "撤销这次整理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Undo This Tidy-Up"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deshacer esta organización"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この整理を元に戻す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이번 정리 되돌리기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還原這次整理"
+          }
+        }
+      }
+    },
     "播放" : {
       "localizations" : {
         "en" : {
@@ -72070,6 +75178,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "整理今天的待辦事項"
+          }
+        }
+      }
+    },
+    "整理过一次" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tidied up"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se organizó"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整理しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "정리했어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整理過一次"
+          }
+        }
+      }
+    },
+    "整理过一次：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tidied up: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se organizó: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整理しました：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "정리했어요: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整理過一次：%@"
           }
         }
       }
@@ -76849,6 +80025,40 @@
         }
       }
     },
+    "更换群头像" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change Group Avatar"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambiar avatar del grupo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グループのアバターを変更"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그룹 아바타 변경"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更換群組大頭貼"
+          }
+        }
+      }
+    },
     "更改涉及 DSH 自身已加载的模块。" : {
       "localizations" : {
         "en" : {
@@ -78035,6 +81245,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "有排程任務"
+          }
+        }
+      }
+    },
+    "有改动的记忆每天整理一次：合并重复的，归档过时的，把只偶尔用到的挪到需要时才读。之后记忆又改过，就不能整批撤销了。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Memory that has changed is tidied up once a day: duplicates are merged, outdated entries archived, and ones used only now and then moved to be read only when needed. Once the memory changes again, the tidy-up can no longer be undone as a whole."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La memoria que ha cambiado se organiza una vez al día: se combinan las entradas duplicadas, se archivan las obsoletas y las que se usan solo de vez en cuando se mueven para leerse solo cuando haga falta. Si la memoria vuelve a cambiar después, la organización ya no se puede deshacer entera."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更のあったメモリは 1 日 1 回整理されます：重複は統合し、古くなったものはアーカイブし、たまにしか使わないものは必要なときだけ読み込むように移動します。その後メモリがまた変更されると、まとめて元に戻すことはできなくなります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "변경된 메모리는 하루에 한 번 정리돼요: 중복은 병합하고, 오래된 항목은 보관하고, 가끔만 쓰는 항목은 필요할 때만 읽도록 옮겨요. 그 뒤에 메모리가 다시 바뀌면 한꺼번에 되돌릴 수 없어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有變更的記憶每天整理一次：合併重複的，封存過時的，把只偶爾用到的移到需要時才讀。之後記憶又改過，就不能整批還原了。"
           }
         }
       }
@@ -81371,6 +84615,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "標準模式"
+          }
+        }
+      }
+    },
+    "标准模式用不了，现在改用%@。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard mode isn’t available, so %@ is used instead."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El modo estándar no está disponible; ahora se usa %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標準モードが使えないため、代わりに %@ を使っています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "표준 모드를 쓸 수 없어 지금은 %@을(를) 사용해요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標準模式用不了，現在改用%@。"
+          }
+        }
+      }
+    },
+    "标准模式用不了，由 DSH 选一个预设。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard mode isn’t available; DSH picks a preset."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El modo estándar no está disponible; DSH elige un preajuste."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標準モードが使えないため、DSH がプリセットを選びます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "표준 모드를 쓸 수 없어 DSH가 프리셋을 골라요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標準模式用不了，由 DSH 選一個預設組合。"
           }
         }
       }
@@ -88009,6 +91321,40 @@
         }
       }
     },
+    "浏览器里有一步要你来" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A step in the browser needs you"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un paso en el navegador te necesita"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブラウザで操作してほしいステップがあります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "브라우저에서 직접 해야 할 단계가 있어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "瀏覽器裡有一步要你來"
+          }
+        }
+      }
+    },
     "浏览器：%@" : {
       "localizations" : {
         "en" : {
@@ -88549,6 +91895,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新增外掛"
+          }
+        }
+      }
+    },
+    "添加文件夹" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Folder"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregar carpeta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダを追加"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "폴더 추가"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增資料夾"
           }
         }
       }
@@ -92656,6 +96036,40 @@
         }
       }
     },
+    "私有 Bot 只在自己的文件夹里工作，先移除上面的额外文件夹才能设为私有。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A private Bot works only in its own folder. Remove the extra folders above to make it private."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un Bot privado solo trabaja en su propia carpeta. Quita las carpetas adicionales de arriba para hacerlo privado."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プライベート Bot は自分のフォルダでのみ作業します。プライベートにするには、先に上の追加フォルダを削除してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "비공개 Bot은 자기 폴더에서만 작업해요. 비공개로 하려면 위의 추가 폴더를 먼저 제거하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "私人 Bot 只在自己的資料夾裡工作，先移除上面的額外資料夾才能設為私人。"
+          }
+        }
+      }
+    },
     "私有 Bot 只在自己的文件夹里工作，别的 Bot 和群聊都碰不到它的文件和记忆。它需要一个不和别人重叠的文件夹，不能是主 Bot，也不能在群聊里。" : {
       "localizations" : {
         "en" : {
@@ -93060,6 +96474,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移除照片"
+          }
+        }
+      }
+    },
+    "移除照片，显示成员" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove Photo, Show Members"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar foto y mostrar miembros"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真を削除してメンバーを表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사진 제거하고 멤버 표시"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除照片，顯示成員"
           }
         }
       }
@@ -93826,6 +97274,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "等你填一張卡片"
+          }
+        }
+      }
+    },
+    "等你处理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs You"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pendiente de ti"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "対応待ち"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "처리 대기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等你處理"
+          }
+        }
+      }
+    },
+    "等你处理的事、闹钟、自动化、打开的浏览器和后台任务，都会列在这里。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Things that need you, alarms, automations, open browsers and background jobs will show up here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aquí aparecerá lo que te espera, las alarmas, automatizaciones, navegadores abiertos y tareas en segundo plano."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "対応待ちのこと、アラーム、オートメーション、開いているブラウザ、バックグラウンドジョブがここに表示されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "처리할 일, 알람, 자동화, 열려 있는 브라우저, 백그라운드 작업이 여기에 표시돼요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等你處理的事、鬧鐘、自動化、開啟的瀏覽器和背景任務，都會列在這裡。"
           }
         }
       }
@@ -96190,36 +99706,36 @@
         }
       }
     },
-    "给 Bot 打开一个组合，就同时打开里面的每一项。" : {
+    "给 Bot 用上一个组合，里面的每一项就照组合的常驻或按需一起用上。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Turning on a pack for a Bot turns on everything in it."
+            "value" : "When a Bot uses a pack, every item in it is used too, Always or On Demand as the pack says."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Activar un paquete para un bot activa todo lo que contiene."
+            "value" : "Cuando un Bot usa un paquete, también usa cada uno de sus elementos, Siempre o A demanda según el paquete."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bot のパックをオンにすると、中の項目もすべてオンになります。"
+            "value" : "Bot にパックを使わせると、中の各項目もパックの「常駐」か「必要時」の設定どおりに使われます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bot에 팩을 켜면 그 안의 모든 항목이 함께 켜져요."
+            "value" : "Bot에 팩을 쓰게 하면 그 안의 각 항목도 팩에 정한 상시 또는 필요할 때 방식으로 함께 쓰여요."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "給 Bot 開啟一個組合，就同時開啟裡面的每一項。"
+            "value" : "給 Bot 用上一個組合，裡面的每一項就照組合的常駐或按需一起用上。"
           }
         }
       }
@@ -96356,6 +99872,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "幫任務取個名字"
+          }
+        }
+      }
+    },
+    "给你看一样东西" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Has something to show you"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quiere mostrarte algo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "見てほしいものがあります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보여 줄 게 있어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "給你看一樣東西"
           }
         }
       }
@@ -97686,6 +101236,40 @@
         }
       }
     },
+    "群头像" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Group Avatar"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avatar del grupo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グループのアバター"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그룹 아바타"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "群組大頭貼"
+          }
+        }
+      }
+    },
     "群目标" : {
       "localizations" : {
         "en" : {
@@ -97716,6 +101300,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "群組目標"
+          }
+        }
+      }
+    },
+    "群目标在等你" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The group goal is waiting on you"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El objetivo del grupo te espera"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グループの目標があなたを待っています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그룹 목표가 기다리고 있어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "群組目標在等你"
           }
         }
       }
@@ -98130,6 +101748,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "群組裡每個 Bot 發言前都會先讀"
+          }
+        }
+      }
+    },
+    "群里每个成员都能这样往这些文件夹里写东西，不再先问你，跑命令照样会问。群有自己的工作文件夹时，成员只用群的这些文件夹。最多 %lld 个，左滑移除。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Every member can write to these folders the same way without asking first; running commands still asks. When the group has its own working folder, members use only the group’s folders. Up to %lld; swipe left to remove."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cada miembro puede escribir en estas carpetas de la misma forma sin preguntarte antes; ejecutar comandos seguirá preguntando. Si el grupo tiene su propia carpeta de trabajo, los miembros solo usan las carpetas del grupo. Hasta %lld; desliza a la izquierda para quitar."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グループの各メンバーも同じように、確認なしでこれらのフォルダに書き込めます。コマンドの実行は引き続き確認します。グループに専用の作業フォルダがあるときは、メンバーはグループのフォルダだけを使います。最大 %lld 個まで。左にスワイプして削除できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그룹의 모든 멤버가 이 폴더들에 먼저 묻지 않고 같은 방식으로 쓸 수 있어요. 명령 실행은 여전히 물어봐요. 그룹에 자체 작업 폴더가 있으면 멤버는 그룹의 폴더만 사용해요. 최대 %lld개, 왼쪽으로 쓸어 넘겨 제거하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "群組裡每個成員都能這樣往這些資料夾裡寫東西，不再先問你，執行指令照樣會問。群組有自己的工作資料夾時，成員只用群組的這些資料夾。最多 %lld 個，左滑移除。"
           }
         }
       }
@@ -98844,6 +102496,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自動換行"
+          }
+        }
+      }
+    },
+    "自动整理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic Tidy-Up"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Organización automática"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動整理"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 정리"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動整理"
           }
         }
       }
@@ -110500,6 +114186,74 @@
         }
       }
     },
+    "这次整理之后记忆又改过，不能整批撤销了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Memory has changed since this tidy-up, so it can’t be undone as a whole"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La memoria cambió después de esta organización, así que ya no se puede deshacer entera"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この整理の後にメモリが変更されたため、まとめて元に戻せません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이번 정리 후에 메모리가 바뀌어서 한꺼번에 되돌릴 수 없어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這次整理之後記憶又改過，不能整批還原了"
+          }
+        }
+      }
+    },
+    "这次整理已经不是最近一次了，撤销不了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This is no longer the latest tidy-up, so it can’t be undone"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta ya no es la organización más reciente, así que no se puede deshacer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この整理はもう最新ではないため、元に戻せません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이번 정리는 더 이상 가장 최근 정리가 아니라서 되돌릴 수 없어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這次整理已經不是最近一次了，還原不了"
+          }
+        }
+      }
+    },
     "这段概括写在记忆改动之前。" : {
       "localizations" : {
         "en" : {
@@ -114854,6 +118608,74 @@
         }
       }
     },
+    "随「%@」常驻" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Always, with “%@”"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Siempre, con «%@»"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」とともに常駐"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’와 함께 상시"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隨「%@」常駐"
+          }
+        }
+      }
+    },
+    "随「%@」按需加载" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On demand, with “%@”"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A demanda, con «%@»"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」とともに必要時に読み込み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’와 함께 필요할 때 불러옴"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隨「%@」按需載入"
+          }
+        }
+      }
+    },
     "随时可用" : {
       "localizations" : {
         "en" : {
@@ -116018,6 +119840,40 @@
         }
       }
     },
+    "预设决定它用哪些工具和提示词干活。改了之后，它一空下来就换一段新的对话，群聊里也一样，之前的对话还能往前翻。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The preset decides which tools and prompts it works with. After a change, it moves on to a new conversation as soon as it’s idle, in group chats too; earlier conversations can still be read."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El preajuste decide con qué herramientas e instrucciones trabaja. Tras un cambio, pasa a una conversación nueva en cuanto queda libre, también en los grupos; las conversaciones anteriores se pueden seguir leyendo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プリセットは、作業に使うツールとプロンプトを決めます。変更すると、手が空きしだい新しい会話に切り替わります（グループチャットでも同じです）。これまでの会話はさかのぼって読めます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프리셋은 어떤 도구와 프롬프트로 일할지 정해요. 바꾸면 한가해지는 대로 새 대화로 넘어가요. 그룹 채팅에서도 마찬가지이고, 이전 대화는 계속 볼 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預設組合決定它用哪些工具和提示詞做事。改了之後，它一空下來就換一段新的對話，群組裡也一樣，之前的對話還能往前翻。"
+          }
+        }
+      }
+    },
     "领取" : {
       "localizations" : {
         "en" : {
@@ -116116,6 +119972,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "頻道和訊息"
+          }
+        }
+      }
+    },
+    "额外文件夹" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Extra Folders"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Carpetas adicionales"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "追加フォルダ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "추가 폴더"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "額外資料夾"
           }
         }
       }
@@ -119261,6 +123151,40 @@
         }
       }
     },
+    "它用文件工具往这些文件夹里写东西时不再先问你，跑命令照样会问。最多 %lld 个，左滑移除。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It won’t ask before writing to these folders with file tools; running commands still asks. Up to %lld; swipe left to remove."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No te preguntará antes de escribir en estas carpetas con herramientas de archivos; ejecutar comandos seguirá preguntando. Hasta %lld; desliza a la izquierda para quitar."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルツールでこれらのフォルダに書き込むときは確認しません。コマンドの実行は引き続き確認します。最大 %lld 個まで。左にスワイプして削除できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 도구로 이 폴더들에 쓸 때는 먼저 묻지 않아요. 명령 실행은 여전히 물어봐요. 최대 %lld개, 왼쪽으로 쓸어 넘겨 제거하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它用檔案工具往這些資料夾裡寫東西時不再先問你，執行指令照樣會問。最多 %lld 個，左滑移除。"
+          }
+        }
+      }
+    },
     "密码" : {
       "localizations" : {
         "en" : {
@@ -119835,6 +123759,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "依專案"
+          }
+        }
+      }
+    },
+    "挪到「%@」，需要时才读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moved to “%@”, read only when needed"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movida a «%@», se lee solo cuando hace falta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」に移動、必要なときだけ読み込み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’(으)로 이동, 필요할 때만 읽음"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到「%@」，需要時才讀"
+          }
+        }
+      }
+    },
+    "挪到需要时才读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moved to be read only when needed"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movida para leerse solo cuando haga falta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "必要なときだけ読み込むよう移動"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "필요할 때만 읽도록 이동"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到需要時才讀"
+          }
+        }
+      }
+    },
+    "挪走 %lld 条" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld moved"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld movidas"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件を移動"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld개 이동"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移走 %lld 則"
           }
         }
       }
@@ -122565,6 +126591,40 @@
         }
       }
     },
+    "要用一个密钥" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wants to use a secret"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quiere usar un secreto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "シークレットを使おうとしています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시크릿을 쓰려고 해요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要用一個金鑰"
+          }
+        }
+      }
+    },
     "要用你的账号？先在这里登录，Agent 就能接着用。所有会话的浏览器共用登录状态。" : {
       "localizations" : {
         "en" : {
@@ -122601,6 +126661,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要用你的帳號？先在這裡登入，Agent 就能接著用。所有對話的瀏覽器共用登入狀態。"
+          }
+        }
+      }
+    },
+    "要连接一个服务" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wants to connect a service"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quiere conectar un servicio"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サービスに接続しようとしています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서비스를 연결하려고 해요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要連接一個服務"
           }
         }
       }
@@ -135876,6 +139970,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "預設生成品質"
+          }
+        }
+      }
+    },
+    "默认的预设不能用在 Bot 上，换一个。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The default preset can’t be used for a Bot. Pick another."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El preajuste predeterminado no se puede usar en un Bot. Elige otro."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デフォルトのプリセットは Bot に使えません。別のものを選んでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본 프리셋은 Bot에 쓸 수 없어요. 다른 것을 고르세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預設的那個預設組合不能用在 Bot 上，換一個。"
           }
         }
       }

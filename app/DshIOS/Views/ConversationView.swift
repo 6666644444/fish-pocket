@@ -447,6 +447,7 @@ struct ConversationView: View {
             }
         }
         .onChange(of: workbenchOpen) { _, open in if open, workbenchBeside { splitSidebar.makeRoom() } }
+        .onChange(of: splitSidebar.listBack) { if workbenchOpen, workbenchBeside { workbenchOpen = false } }
         .onChange(of: workbenchTab) { _, tab in WorkbenchTab.last = tab }
         .focusedSceneValue(\.workbenchCommands, WorkbenchCommands(workbenchCommandsBox, available: !blank && hasTools, toggle: toggleWorkbench, open: openWorkbench))
         // The sheet leaves the background live, so the composer keeps its focus and the
@@ -1309,6 +1310,7 @@ private struct LiveSection: View {
 
 /// Rows compare by value: rebuilding one with an unchanged item is skipped.
 private struct TimelineRow: View, Equatable {
+    @Environment(\.botTimeline) private var botTimeline
     let item: TimelineItem
     let model: SessionModel
     let isLast: Bool
@@ -1334,7 +1336,7 @@ private struct TimelineRow: View, Equatable {
                     .font(.footnote)
                     .foregroundStyle(isError ? Palette.removed : Palette.secondary)
                 // The web's send button turns into 继续生成 here; on a phone that button is the microphone.
-                if isError, model.canContinue(after: seq) {
+                if isError, botTimeline?.ownsFailure != true, model.canContinue(after: seq) {
                     Button("继续生成") { Haptics.tap(); Task { await model.continueGeneration() } }
                         .buttonStyle(.capsule(.outline, height: 44, fill: false))
                 }
@@ -2105,8 +2107,10 @@ struct SplitSidebar: Equatable {
     var makeRoom: () -> Void = {}
     /// Shows or hides the sidebar, where the bar needs a button for it (nil where the system's is there).
     var toggle: (() -> Void)?
+    /// Goes up each time the sidebar comes back where it made room: the workbench beside closes.
+    var listBack = 0
 
-    static func == (lhs: Self, rhs: Self) -> Bool { (lhs.toggle == nil) == (rhs.toggle == nil) }
+    static func == (lhs: Self, rhs: Self) -> Bool { (lhs.toggle == nil) == (rhs.toggle == nil) && lhs.listBack == rhs.listBack }
 }
 
 /// The workbench beside the conversation. From iPadOS 26 on, an inspector. Before that an inspector
@@ -2148,11 +2152,29 @@ private struct WorkbenchBeside: ViewModifier {
                 }
             }
             .animation(.snappy(duration: 0.3), value: open && regular)
+            .modifier(BarOverWorkbench(beside: open && regular))
         }
     }
 
     private var page: some View {
         WorkbenchView(model: model, tab: $tab, beside: true) { open = false }
+    }
+}
+
+/// Before iOS 26 the conversation's bar takes the page colour once the messages run under it
+/// (`conversationBar`). The bar spans the workbench beside the conversation too, and then went by
+/// the workbench's list, at its top, and stayed see-through: the messages ran on under the status
+/// bar and the floating tab bar (seen on iPadOS 18). So while the workbench is there, it is always
+/// shown. From iOS 26 the bar is see-through anyway.
+private struct BarOverWorkbench: ViewModifier {
+    let beside: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+        } else {
+            content.toolbarBackground(beside ? .visible : .automatic, for: .navigationBar)
+        }
     }
 }
 
