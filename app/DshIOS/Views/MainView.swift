@@ -2066,9 +2066,10 @@ private struct HomeBadgeCounter: View {
         return local.count + remote
     }
 
-    /// What the Bots wait on the user for, on the Bot tab.
+    /// What the Bots wait on the user for, on the Bot tab: each Bot's, and each group that stopped
+    /// for the user (work handed within it paused, or members going back and forth without end).
     private var botPendingCount: Int {
         let team = app.botTeam
-        return team.bots.reduce(0) { $0 + team.pendingCount(of: $1) }
+        return team.bots.reduce(0) { $0 + team.pendingCount(of: $1) } + team.rooms.filter(team.roomPaused).count
     }
 }

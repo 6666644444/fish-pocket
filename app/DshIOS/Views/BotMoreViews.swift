@@ -32,13 +32,20 @@ struct BotFolderPage: View {
                      : "换了文件夹后，下一轮会在新文件夹里开始新的一段对话。要用别的文件夹，先在会话列表的菜单里添加一个工作区。")
             }
             .groupedRow()
+            // A private Bot works in its own folder only.
+            if extraFolders { BotExtraFoldersSection(target: target, folders: folders) }
             if case .bot(let id) = target, let bot = team.bot(id) {
                 Section {
-                    Toggle("私有 Bot", isOn: Binding(get: { bot.json["private"].bool == true }, set: { on in
+                    Toggle("私有 Bot", isOn: Binding(get: { bot.isPrivate }, set: { on in
                         Task { await team.update(bot, ["private": .bool(on)]) }
                     }))
+                    .disabled(!bot.isPrivate && !bot.extraDirs.isEmpty)
                 } footer: {
-                    Text("私有 Bot 只在自己的文件夹里工作，别的 Bot 和群聊都碰不到它的文件和记忆。它需要一个不和别人重叠的文件夹，不能是主 Bot，也不能在群聊里。")
+                    if !bot.isPrivate && !bot.extraDirs.isEmpty {
+                        Text("私有 Bot 只在自己的文件夹里工作，先移除上面的额外文件夹才能设为私有。")
+                    } else {
+                        Text("私有 Bot 只在自己的文件夹里工作，别的 Bot 和群聊都碰不到它的文件和记忆。它需要一个不和别人重叠的文件夹，不能是主 Bot，也不能在群聊里。")
+                    }
                 }
                 .groupedRow()
             }
@@ -59,6 +66,19 @@ struct BotFolderPage: View {
                 }
             }
         }
+    }
+
+    private var extraFolders: Bool {
+        switch target {
+        case .bot(let id): app.botTeam.bot(id).map { !$0.isPrivate } ?? false
+        case .room: true
+        }
+    }
+
+    /// The working folder's name for the row that opens this page, and how many extra folders there are.
+    static func summary(workDir: String?, extra: [String], none: String) -> String {
+        let name = workDir.map { ($0 as NSString).lastPathComponent } ?? none
+        return extra.isEmpty ? name : "\(name) +\(extra.count)"
     }
 
     private func row(title: String, path: String?, selected: Bool, action: @escaping () -> Void) -> some View {

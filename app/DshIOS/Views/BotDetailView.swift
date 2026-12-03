@@ -133,7 +133,13 @@ struct BotDetailView: View {
                 }
             }
             NavigationLink { BotFolderPage(target: .bot(bot.id)) } label: {
-                row("工作文件夹", "folder", bot.workDir.map { ($0 as NSString).lastPathComponent } ?? String(localized: "团队工作区"))
+                row("工作文件夹", "folder", BotFolderPage.summary(workDir: bot.workDir, extra: bot.extraDirs, none: String(localized: "团队工作区")))
+            }
+            // A Bot on a local agent CLI (desktop) takes no preset: its CLI is its agent.
+            if !bot.onLocalAgent {
+                NavigationLink { BotPresetPage(botId: bot.id) } label: {
+                    row("Agent 预设", "square.stack.3d.up", BotPresetPage.name(of: bot.agentPreset))
+                }
             }
         } header: {
             Text("工作方式")
@@ -217,7 +223,8 @@ struct BotDetailView: View {
         .listRowSeparator(.hidden)
     }
 
-    /// The team's capabilities this Bot may use, each switched on or off here.
+    /// The team's capabilities, each given to this Bot always on, in its catalog, or not at all.
+    /// DS Bot's own ones are only ever in the catalog: it refuses them always on.
     @ViewBuilder
     private func capabilities(_ bot: BotInfo) -> some View {
         let team = app.botTeam
@@ -225,17 +232,35 @@ struct BotDetailView: View {
             ForEach(team.capabilities, id: \.["name"]) { item in
                 let name = item["name"].string ?? ""
                 let status = team.capabilityStatus(name, of: bot)
-                Toggle(isOn: Binding(get: { bot.capabilities.contains(name) }, set: { on in
-                    Task { await team.run("bot-capability", ["botId": .string(bot.id), "name": .string(name), "attached": .bool(on)]) }
-                })) {
+                let mode = team.capabilityMode(name, of: bot)
+                // The choice sits at the end of the row: as the picker's own label the name and its
+                // line pushed it under them.
+                HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(name)
                         if let error = status["error"].string, status["state"].string == "error" {
                             Text(error).font(.caption).foregroundStyle(.red).lineLimit(2)
+                        } else if mode == .off, let via = team.inherited(name, of: bot) {
+                            Text(via.mode == .always ? "随「\(via.pack)」常驻" : "随「\(via.pack)」按需加载").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         } else if let detail = item["description"].string, !detail.isEmpty {
                             Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
+                    Spacer(minLength: 8)
+                    Picker(name, selection: Binding(get: { mode }, set: { next in
+                        guard next != mode else { return }
+                        Haptics.select()
+                        var payload: [String: JSON] = ["botId": .string(bot.id), "name": .string(name), "attached": .bool(next != .off)]
+                        if next != .off { payload["mode"] = .string(next.rawValue) }
+                        Task { await team.run("bot-capability", payload) }
+                    })) {
+                        if !team.catalogOnly(item) { Text("常驻").tag(BotModel.CapabilityMode.always) }
+                        Text("按需").tag(BotModel.CapabilityMode.catalog)
+                        Text("关").tag(BotModel.CapabilityMode.off)
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
                 }
             }
             NavigationLink { BotCapabilitiesPage() } label: {
@@ -244,7 +269,7 @@ struct BotDetailView: View {
         } header: {
             Text("能力")
         } footer: {
-            Text("MCP 服务、技能说明或它们的组合，整个团队共用一个能力库。")
+            Text("常驻的每一轮都带着；按需的只告诉它有这一项，用到时再加载，占的上下文少。MCP 服务、技能说明或它们的组合，整个团队共用一个能力库。")
         }
     }
 

@@ -107,6 +107,7 @@ private struct BotPending: View {
     var body: some View {
         let team = app.botTeam
         VStack(spacing: 8) {
+            if bot.sessionMissing { BotLostSessionCard(bot: bot) }
             if bot.waiting { BotModelPicker(bot: bot) }
             if let question = team.question(of: bot) {
                 BotQuestionCard(bot: bot, question: question).id(question["id"].string)
@@ -127,6 +128,35 @@ private struct BotPending: View {
             } else if BotFailureCard.shows(bot, in: team) {
                 BotFailureCard(bot: bot)
             }
+        }
+    }
+}
+
+/// The Session of the Bot's current part is gone from DSH (`sessionMissing`): what it said there
+/// cannot be read again, so the way on is a new part (`recover-session`), as ds-bot's web chat
+/// offers. Its memory and its earlier parts stay.
+private struct BotLostSessionCard: View {
+    @Environment(AppModel.self) private var app
+    let bot: BotInfo
+    @State private var working = false
+
+    var body: some View {
+        BotCard {
+            Text("这段对话找不到了").font(.subheadline.weight(.semibold))
+            Text("\(bot.name)的这段对话记录不见了，读不回来。开一段新的接着聊，它的记忆和更早的对话都还在。")
+                .font(.footnote).foregroundStyle(Palette.secondary)
+            Button {
+                Haptics.tap()
+                working = true
+                Task {
+                    await app.botTeam.recoverSession(bot)
+                    working = false
+                }
+            } label: {
+                if working { ProgressView() } else { Text("开一段新对话") }
+            }
+            .buttonStyle(.capsule(height: 36, fill: false))
+            .disabled(working)
         }
     }
 }

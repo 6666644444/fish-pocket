@@ -39,10 +39,21 @@ struct BotInfo: Identifiable, Hashable {
     /// When the last line of its own chat landed, as `state` last listed it. A newer one rides
     /// on `live.botTails` without a new revision (`BotModel.activeAt`).
     var lastAt: Date? { BotInfo.date(json["lastAt"]) }
-    /// Capabilities given to it (names from the team's library).
+    /// Capabilities given to it always on (names from the team's library).
     var capabilities: [String] { json["capabilities"].array.compactMap(\.string) }
+    /// Capabilities it has in its catalog: listed to the model, loaded when it asks (`use_pack`).
+    var packs: [String] { json["packs"].array.compactMap(\.string) }
     /// Its own working folder; nil: the team workspace.
     var workDir: String? { json["workDir"].string }
+    /// More folders it works in, as real paths: writes there by file tools are approved for it.
+    var extraDirs: [String] { json["extraDirs"].array.compactMap(\.string) }
+    /// The Agent preset its Sessions start from; nil: DS Bot's default.
+    var agentPreset: String? { json["agentPreset"].string }
+    /// It runs on a local agent CLI (desktop only), which has no preset or extra folders of its own.
+    var onLocalAgent: Bool { json["engine"].string.map { !$0.isEmpty && $0 != "model" } ?? false }
+    /// The Session of its current part is gone from DSH's store (`recover-session` makes a new one).
+    var sessionMissing: Bool { json["sessionMissing"].string.map { !$0.isEmpty } ?? false }
+    var isPrivate: Bool { json["private"].bool == true }
 
     /// A ds-bot time (epoch milliseconds); nil when absent or zero.
     static func date(_ value: JSON) -> Date? {
@@ -107,6 +118,12 @@ struct RoomInfo: Identifiable, Hashable {
     var permission: String? { json["permission"].string }
     var pinned: Bool { json["pinned"].bool ?? false }
     var hidden: Bool { json["hidden"].bool ?? false }
+    /// A picture of its own (a data URL), drawn instead of its members.
+    var avatarImage: String? { json["avatar"]["image"].string }
+    /// Its own working folder; nil: each member works in its own.
+    var workDir: String? { json["workDir"].string }
+    /// More folders every member works in here.
+    var extraDirs: [String] { json["extraDirs"].array.compactMap(\.string) }
 }
 
 /// The Bot feature: ds-bot's team behind native pages. The plugin's HTTP route
@@ -142,7 +159,7 @@ final class BotModel {
     private(set) var work: JSON = .null
     /// The other live fields: `connectors`, `capabilityStatuses`, `learning`, `imStatus`…
     private(set) var live: [String: JSON] = [:]
-    private static let liveKeys = ["connectors", "capabilityStatuses", "learning", "learningSettled", "memoryReviews", "imStatus", "imVia", "botTails"]
+    private static let liveKeys = ["connectors", "capabilityStatuses", "learning", "learningSettled", "memoryReviews", "imStatus", "imVia", "botTails", "inbox"]
     /// The route answered: the plugin is loaded in this engine.
     private(set) var reachable = false
     /// The team has been read: which Sessions are the Bots' is known.
@@ -443,6 +460,52 @@ final class BotModel {
     /// the group keeps (`idlePaused`). `resume-room-pause` takes both up again.
     func roomPaused(_ room: RoomInfo) -> Bool {
         room.json["idlePaused"].nonNull != nil || work["paused"].array.contains { $0["roomId"].string == room.id }
+    }
+
+    /// How a Bot has a capability of the team's library: always on, in its catalog (listed to the
+    /// model, loaded when it asks), or not at all (`bot-capability`).
+    enum CapabilityMode: String, CaseIterable {
+        case always, catalog, off
+    }
+
+    func capabilityMode(_ name: String, of bot: BotInfo) -> CapabilityMode {
+        bot.capabilities.contains(name) ? .always : bot.packs.contains(name) ? .catalog : .off
+    }
+
+    /// The pack a capability comes with, where the Bot has the pack and not the capability on its
+    /// own: the pack always on first, else one in its catalog.
+    func inherited(_ name: String, of bot: BotInfo) -> (pack: String, mode: CapabilityMode)? {
+        let packs = capabilities.filter { $0["kind"].string == "pack" && $0["items"].array.compactMap(\.string).contains(name) }
+            .compactMap { $0["name"].string }
+        if let pack = packs.first(where: bot.capabilities.contains) { return (pack, .always) }
+        if let pack = packs.first(where: bot.packs.contains) { return (pack, .catalog) }
+        return nil
+    }
+
+    /// DS Bot's own capabilities, and packs holding one, are only ever in a catalog: it refuses them always on.
+    func catalogOnly(_ item: JSON) -> Bool {
+        if item["builtin"].bool == true { return true }
+        guard item["kind"].string == "pack" else { return false }
+        let builtin = Set(capabilities.filter { $0["builtin"].bool == true }.compactMap { $0["name"].string })
+        return item["items"].array.contains { $0.string.map(builtin.contains) ?? false }
+    }
+
+    /// What waits on the user across the team (ds-bot's `inbox`): to decide, then to fix, then
+    /// suggestions, the longest waiting first in each. Only what the app can take the user to:
+    /// not asks in a background task's Session, nor the computer's (no computer use here).
+    var inbox: [JSON] {
+        (live["inbox"]?["items"].array ?? []).filter { item in
+            guard item["taskId"].string == nil, item["kind"].string != "computer", item["surface"].string != "computer" else { return false }
+            return item["roomId"].string.flatMap(room) != nil || item["botId"].string.flatMap(bot) != nil
+        }
+    }
+
+    /// Start a Bot's chat again where DSH lost the Session of its current part (`sessionMissing`): a
+    /// new part in its folder, with its preset, model, tasks and unsent messages. What the lost
+    /// part said cannot be read again. Back on its own: ds-bot only clears the mark.
+    @discardableResult
+    func recoverSession(_ bot: BotInfo) async -> Bool {
+        await run("recover-session", ["botId": .string(bot.id)])
     }
 
     /// Another dsh holds the team: this one only reads it. The reason, in the plugin's words.

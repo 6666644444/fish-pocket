@@ -4,7 +4,9 @@ import SwiftUI
 ///
 /// The top card says whether leaving the app keeps it running, and why: it reads the same lists as
 /// `BackgroundKeeper`. Running sessions are only counted there (the conversation list and the Bot
-/// tab show them) and connected chat apps are chips on it. Below come the alarms the agent set (the
+/// tab show them) and connected chat apps are chips on it. Next is what the Bots wait on the user
+/// for (ds-bot's inbox: an approval, a question, a model to pick), which needs no running app and
+/// so does not count to the card. Below come the alarms the agent set (the
 /// Clock app does not show them), the switched-on automations, the open browsers and, last, the
 /// background jobs, which come and go. Each list shows its next three and a row to all of them, and
 /// the browsers scroll sideways, so the page stays about one screen however much there is. The
@@ -39,13 +41,27 @@ struct ActivityPage: View {
         let schedules = app.armedSchedules
         let browsers = app.openBrowsers
         let jobList = jobs.items(app.liveJobs)
+        let inbox = app.botTeam.inbox
         let holds = sessions > 0 || jobList.contains { !$0.over } || !schedules.isEmpty || !chatApps.isEmpty
-        let listed = !alarmList.isEmpty || !schedules.isEmpty || !browsers.isEmpty || !jobList.isEmpty
+        let listed = !inbox.isEmpty || !alarmList.isEmpty || !schedules.isEmpty || !browsers.isEmpty || !jobList.isEmpty
         List {
             Section {
                 status(sessions: sessions, chatApps: chatApps, holds: holds)
             } footer: {
                 Text("只算这台手机上要引擎才能进行的事。远程控制的会话在电脑上跑，不受影响。")
+            }
+
+            if !inbox.isEmpty {
+                Section {
+                    ForEach(inbox.prefix(Self.first), id: \.["id"]) { item in InboxLine(item: item, open: open) }
+                    if inbox.count > Self.first {
+                        NavigationLink { ActivityInbox(open: open) } label: { more(Text("全部 \(inbox.count) 项")) }
+                    }
+                } header: {
+                    Text("等你处理")
+                } footer: {
+                    Text("Bot 和群聊停下来等你的事，点一下去处理。")
+                }
             }
 
             if !alarmList.isEmpty {
@@ -113,7 +129,7 @@ struct ActivityPage: View {
 
             if !listed {
                 Section {
-                    Text("闹钟、自动化、打开的浏览器和后台任务，都会列在这里。")
+                    Text("等你处理的事、闹钟、自动化、打开的浏览器和后台任务，都会列在这里。")
                         .font(.footnote)
                         .foregroundStyle(Palette.faint)
                         .multilineTextAlignment(.center)
@@ -703,6 +719,90 @@ private struct ActivityAlarms: View {
         .navigationTitle(Text("闹钟"))
         .navigationBarTitleDisplayMode(.inline)
         .modifier(AlarmRemoval(removing: $removing, alarms: alarms))
+    }
+}
+
+/// Everything the Bots wait on the user for, the longest waiting first in each group as ds-bot
+/// orders them.
+private struct ActivityInbox: View {
+    let open: (RunningWork.Place) -> Void
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(app.botTeam.inbox, id: \.["id"]) { item in InboxLine(item: item, open: open) }
+            } footer: {
+                Text("Bot 和群聊停下来等你的事，点一下去处理。")
+            }
+        }
+        .navigationTitle(Text("等你处理"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// One thing a Bot or group waits on the user for (an item of ds-bot's inbox): who, what kind of
+/// thing in a few words, and its text. A tap opens the group it is in, or the Bot's chat, where
+/// the card to answer it is.
+private struct InboxLine: View {
+    let item: JSON
+    let open: (RunningWork.Place) -> Void
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let team = app.botTeam
+        let room = item["roomId"].string.flatMap(team.room)
+        let bot = item["botId"].string.flatMap(team.bot)
+        Button {
+            Haptics.tap()
+            if let room { open(.room(room.id)) } else if let bot { open(.bot(bot.id)) }
+        } label: {
+            HStack(spacing: 12) {
+                Group {
+                    if let room { RoomAvatar(room: room, size: 30) } else { BotAvatar(bot: bot, size: 30) }
+                }
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: "\(room?.name ?? bot?.name ?? "") · \(Self.phrase(item))")
+                        .font(.subheadline).foregroundStyle(Palette.ink).lineLimit(1)
+                    if let text = Self.detail(item) {
+                        Text(verbatim: text).font(.caption).foregroundStyle(Palette.secondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.faint)
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// What it waits for, in a few words.
+    static func phrase(_ item: JSON) -> String {
+        switch item["kind"].string {
+        case "approval": String(localized: "等你批准")
+        case "question": String(localized: "问了你一个问题")
+        case "view": String(localized: "给你看一样东西")
+        case "secret": item["need"].string == "fill" ? String(localized: "要你填一个密钥") : String(localized: "要用一个密钥")
+        case "connector": String(localized: "要连接一个服务")
+        case "mail": String(localized: "要发一封邮件")
+        case "handoff": String(localized: "浏览器里有一步要你来")
+        case "goal": String(localized: "群目标在等你")
+        case "blocked": String(localized: "上一轮没能完成")
+        case "model": String(localized: "等你选模型")
+        case "paused": String(localized: "交接的工作停下了")
+        case "room-paused": String(localized: "群聊先停下了")
+        case "learning": item["proposal"].string == "agents" ? String(localized: "想补一条规则") : String(localized: "想记下一个技能")
+        default: String(localized: "有事等你处理")
+        }
+    }
+
+    /// Its text where that says something to a person: not an error code.
+    static func detail(_ item: JSON) -> String? {
+        guard item["kind"].string != "blocked" else { return nil }
+        let text = (item["note"].string ?? item["text"].string)?.trimmed ?? ""
+        return text.isEmpty ? nil : text.replacingOccurrences(of: "\n", with: " ")
     }
 }
 

@@ -85,7 +85,7 @@ enum BotPicture {
     }
 }
 
-/// Two members overlapping, for a group chat.
+/// A group chat's face: its own photo, or two members overlapping.
 struct RoomAvatar: View {
     @Environment(AppModel.self) private var app
     let room: RoomInfo
@@ -95,7 +95,9 @@ struct RoomAvatar: View {
         let team = app.botTeam
         let members = room.members.compactMap(team.bot).prefix(2)
         ZStack(alignment: .topLeading) {
-            if members.isEmpty {
+            if let data = room.avatarImage, let image = BotPicture.image(data) {
+                Image(uiImage: image).resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
+            } else if members.isEmpty {
                 Image(systemName: "person.2.fill").font(.system(size: size * 0.4)).foregroundStyle(Palette.secondary)
                     .frame(width: size, height: size).background(Palette.control, in: Circle())
             } else {
@@ -168,12 +170,13 @@ struct BotDrawerEntry: View {
     private var status: some View {
         let team = app.botTeam
         let waiting = team.bots.filter { team.pendingCount(of: $0) > 0 }
-        let pending = waiting.reduce(0) { $0 + team.pendingCount(of: $1) }
+        // As the Bot tab's badge: a group that stopped for the user counts too.
+        let pending = waiting.reduce(0) { $0 + team.pendingCount(of: $1) } + team.rooms.filter(team.roomPaused).count
         let working = team.bots.filter { team.isWorking($0.id) }
         if team.status != .ready {
             Text(team.status == .unknown ? String(localized: "正在准备…") : String(localized: "暂时用不了")).font(.footnote).foregroundStyle(Palette.secondary)
-        } else if let first = waiting.first {
-            Text(pending == 1 ? waitingLine(first) : String(localized: "\(pending) 件事等你处理"))
+        } else if pending > 0 {
+            Text(pending == 1 ? waiting.first.map(waitingLine) ?? String(localized: "群聊先停下了") : String(localized: "\(pending) 件事等你处理"))
                 .font(.footnote).foregroundStyle(Palette.waiting).lineLimit(1)
         } else if let first = working.first {
             HStack(spacing: 5) {
@@ -558,7 +561,7 @@ struct BotHomeView: View {
     private func roomRow(_ room: RoomInfo) -> some View {
         HStack(spacing: 12) {
             RoomAvatar(room: room, size: 44)
-            BotRowText(title: app.botTeam.name(of: room), line: room.preview.map { .text($0) } ?? .none)
+            BotRowText(title: app.botTeam.name(of: room), line: app.botTeam.roomPaused(room) ? .waiting(String(localized: "群聊先停下了")) : room.preview.map { .text($0) } ?? .none)
             if room.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Palette.faint) }
             trailing(.room(room))
         }
@@ -799,7 +802,7 @@ struct BotCreateSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var role = ""
-    @State private var shape: String? = BotCharacter.friendly.randomElement()
+    @State private var shape: String? = BotCharacter.starters.randomElement()
     @State private var color: String?
     @State private var model = ""
     @State private var instructions = ""

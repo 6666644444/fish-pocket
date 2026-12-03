@@ -196,10 +196,13 @@ struct BotCapabilitiesPage: View {
                     ForEach(team.capabilities, id: \.["name"]) { item in
                         NavigationLink { BotCapabilityEditor(original: item) } label: { BotCapabilityRow(item: item) }
                             .swipeActions {
-                                Button("删除", role: .destructive) { Task { await team.run("capability-delete", ["name": item["name"]]) } }
+                                // DS Bot's own ones stay: it refuses to change or delete them.
+                                if item["builtin"].bool != true {
+                                    Button("删除", role: .destructive) { Task { await team.run("capability-delete", ["name": item["name"]]) } }
+                                }
                             }
                     }
-                } footer: { Text("在每个 Bot 的资料页里打开开关，它才会用上。左滑可以删除。") }
+                } footer: { Text("在每个 Bot 的资料页里选常驻或按需，它才会用上。左滑可以删除，DS Bot 自带的除外。") }
                 .groupedRow()
             }
             Section { Button { adding = true } label: { Label("新建能力", systemImage: "plus") } }
@@ -221,6 +224,9 @@ struct BotCapabilityRow: View {
                 Text(item["name"].string ?? "").foregroundStyle(Palette.ink)
                 Text(Self.kind(item)).font(.caption2).foregroundStyle(Palette.secondary)
                     .padding(.horizontal, 6).padding(.vertical, 1).background(Palette.control, in: Capsule())
+                if item["builtin"].bool == true {
+                    Text("DS Bot 自带").font(.caption2).foregroundStyle(Palette.secondary)
+                }
             }
             if let detail = item["description"].string, !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(Palette.secondary).lineLimit(2) }
             if item["transport"].string == "stdio" { Text("需要在电脑上运行，iOS 上用不了").font(.caption2).foregroundStyle(Palette.waiting) }
@@ -254,6 +260,9 @@ struct BotCapabilityEditor: View {
     @State private var saving = false
     @State private var loaded = false
 
+    /// DS Bot's own capability: shown as it is, not changed.
+    private var builtin: Bool { original?["builtin"].bool == true }
+
     var body: some View {
         let team = app.botTeam
         Form {
@@ -269,7 +278,7 @@ struct BotCapabilityEditor: View {
                 }
                 TextField("一句话说明它做什么", text: $detail, axis: .vertical)
             } footer: {
-                if original == nil { Text("名字只能用小写字母、数字和连字符。") }
+                if builtin { Text("DS Bot 自带的能力不能修改，也不能删除。") } else if original == nil { Text("名字只能用小写字母、数字和连字符。") }
             }
             switch kind {
             case .mcp:
@@ -289,12 +298,13 @@ struct BotCapabilityEditor: View {
                         let itemName = item["name"].string ?? ""
                         Toggle(itemName, isOn: Binding(get: { items.contains(itemName) }, set: { if $0 { items.insert(itemName) } else { items.remove(itemName) } }))
                     }
-                } header: { Text("包含") } footer: { Text("给 Bot 打开一个组合，就同时打开里面的每一项。") }
+                } header: { Text("包含") } footer: { Text("给 Bot 用上一个组合，里面的每一项就照组合的常驻或按需一起用上。") }
             }
         }
+        .disabled(builtin)
         .navigationTitle(original == nil ? "新建能力" : (original?["name"].string ?? ""))
         .navigationBarTitleDisplayMode(.inline)
-        .saveToolbar(canSave: canSave, saving: saving, cancel: original == nil ? { dismiss() } : nil) { save() }
+        .saveToolbar(canSave: canSave && !builtin, saving: saving, cancel: original == nil ? { dismiss() } : nil) { save() }
         .onAppear(perform: fill)
     }
 
