@@ -440,7 +440,7 @@ struct MainView: View {
                 let target = request.workspaceId.flatMap { id in app.workspaces.first { $0.id == id } } ?? workspace
                 guard let target else { return }
                 workspaceId = target.id
-                await startConversation(in: target, mark: mark, agentPreset: request.agentPreset, draft: request.draft, prompt: request.prompt, createsDeskPet: request.createsDeskPet)
+                await startConversation(in: target, mark: mark, agentPreset: request.agentPreset, draft: request.draft, prompt: request.prompt)
             }
         }
         .onChange(of: app.credentialRequest?.token) { _, token in
@@ -914,12 +914,13 @@ struct MainView: View {
         setDrawer(false)
     }
 
+    /// 继续修改: back to the conversation whose agent made the pet (`desk-pet add`), where its
+    /// file is. The user says what to change; the agent installs the new version over this one.
     private func reviseDeskPet(_ origin: StoredDeskPet.CreationOrigin) {
         guard app.sessions[origin.sessionId] != nil else {
             app.showToast(String(localized: "原会话已不可用。可从桌宠设置重新创建。"), tone: .warning)
             return
         }
-        app.deskPetCreation.revise(origin)
         DeskPetLibrary.shared.preview = nil
         app.pendingFocus.insert(origin.sessionId)
         open(session: origin.sessionId)
@@ -1436,11 +1437,11 @@ struct MainView: View {
     }
 
     /// `mark`: the navigation this conversation is for (`beginNavigation`).
-    private func startConversation(in workspace: Workspace, mark: Int, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false, quietly: Bool = false, createsDeskPet: Bool = false) async {
+    private func startConversation(in workspace: Workspace, mark: Int, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false, quietly: Bool = false) async {
         do {
             // A second ask for the same workspace and preset while one is out joins it
             // (`createSession`): both get the same conversation, and the newer one shows it.
-            let id = try await app.createSession(in: workspace, agentPreset: agentPreset, reuseBlank: !createsDeskPet)
+            let id = try await app.createSession(in: workspace, agentPreset: agentPreset)
             // Gone somewhere else meanwhile, or a newer new conversation asked for: that stands.
             // The session is made all the same (blank, out of the list), and the next 新会话
             // there hands it back.
@@ -1448,7 +1449,6 @@ struct MainView: View {
                 if let files { try? FileManager.default.removeItem(at: files.folder) }
                 return
             }
-            if createsDeskPet, !id.isEmpty { app.deskPetCreation.register(id) }
             if let draft { app.pendingDrafts[id] = draft }
             if let files { app.pendingFiles[id] = files }
             if let prompt { app.pendingPrompts[id] = prompt }

@@ -10,12 +10,13 @@ struct StoredDeskPet: Codable, Identifiable, Equatable, Sendable {
     let height: Int
     var workshop: WorkshopCredit? = nil
     var generatedSkin: Bool? = nil
+    /// Made by an agent with `desk-pet add`: the conversation it was made in, which 「继续修改」
+    /// opens. Only these can an agent replace.
     var creation: CreationOrigin? = nil
     var imageRevision: UUID? = nil
 
     struct CreationOrigin: Codable, Equatable, Sendable {
         let sessionId: String
-        let turn: Int
     }
 
     var hasSkin: Bool { workshop != nil || generatedSkin == true }
@@ -111,11 +112,22 @@ final class DeskPetLibrary {
         defaults.set(true, forKey: PetDefaults.enabled)
     }
 
-    func installGeneratedSkin(_ asset: KuroWorkshop.Asset, id: UUID, creation: StoredDeskPet.CreationOrigin) async throws {
-        guard asset.isGenerated else { throw KuroWorkshop.AssetError.invalid }
-        guard !pets.contains(where: { $0.id == id }) else { return }
-        let thumbnail = try await skinThumbnail(asset.data)
-        try add(thumbnail, name: asset.credit.title, id: id, skin: asset.data, creation: creation)
+    /// A skin an agent wrote (`desk-pet add`). The renderer that will draw it checks it first, so
+    /// a skin it cannot draw is refused with the reason, for the agent to fix. `replacing` is a pet
+    /// an agent made before, changed in place.
+    func addAgentSkin(_ skin: String, origin: StoredDeskPet.CreationOrigin,
+                      replacing: StoredDeskPet?) async throws -> StoredDeskPet {
+        let page = KuroWorkshopPage()
+        let name: String
+        switch try await page.check(skin: skin) {
+        case .success(let checked): name = checked
+        case .failure(let failure): throw failure
+        }
+        let thumbnail = try await page.thumbnail(skin: skin)
+        try Task.checkCancellation()
+        guard let replacing else { return try add(thumbnail, name: name, skin: Data(skin.utf8), creation: origin) }
+        guard pets.contains(where: { $0.id == replacing.id }) else { throw CocoaError(.fileNoSuchFile) }
+        return try add(thumbnail, name: name, id: replacing.id, skin: Data(skin.utf8), creation: origin, replacing: true)
     }
 
     private func skinThumbnail(_ data: Data) async throws -> Data {
@@ -165,7 +177,10 @@ final class DeskPetLibrary {
         guard pet.workshop == nil else { throw CocoaError(.fileReadNoPermission) }
         if pet.generatedSkin == true {
             let data = try Data(contentsOf: folder(for: pet.id).appending(path: "skin.json"))
-            return (data, KuroWorkshop.Kind.cat.type)
+            // Marked, so importing the file again makes it the user's own skin, not a workshop work.
+            guard var skin = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw InvalidPetImage() }
+            skin["fishPocketGenerated"] = true
+            return (try JSONSerialization.data(withJSONObject: skin, options: .withoutEscapingSlashes), KuroWorkshop.Kind.cat.type)
         }
         let data = try Data(contentsOf: imageURL(for: pet))
         guard let source = Self.source(data), let id = CGImageSourceGetType(source) as String?,

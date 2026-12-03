@@ -38,14 +38,30 @@ final class KuroWorkshopPage: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { ready = false }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { ready = false }
 
-    func configure(skin: String?, keyboard: WorkshopKeyboard?) async throws {
+    private func loaded() async throws {
         for _ in 0..<100 where ready == nil { try await Task.sleep(for: .milliseconds(50)) }
         guard ready == true else { throw KuroWorkshop.AssetError.invalid }
+    }
+
+    func configure(skin: String?, keyboard: WorkshopKeyboard?) async throws {
+        try await loaded()
         let status = try await view.callAsyncJavaScript("return await configurePet(skin, keyboard)", arguments: [
             "skin": skin ?? "", "keyboard": keyboard?.json ?? "",
         ], contentWorld: .page) as? String
         if status == "artwork" { throw KuroWorkshop.AssetError.artwork }
+        if status == "newer" { throw KuroWorkshop.AssetError.unsupportedVersion }
         guard status == "ok" else { throw KuroWorkshop.AssetError.invalid }
+    }
+
+    /// Whether this page can draw a skin: its name when it can, and when it cannot, the reason in
+    /// words for whoever wrote the file (`desk-pet add`).
+    func check(skin: String) async throws -> Result<String, DeskPetCheckFailure> {
+        try await loaded()
+        let answer = try await view.callAsyncJavaScript("return checkPet(skin)", arguments: ["skin": skin],
+                                                        contentWorld: .page) as? [String: Any]
+        guard let status = answer?["status"] as? String else { throw KuroWorkshop.AssetError.invalid }
+        if status == "ok", let name = answer?["name"] as? String { return .success(name) }
+        return .failure(DeskPetCheckFailure(reason: answer?["error"] as? String ?? status))
     }
 
     func update(activity: String, keys: [String], animate: Bool, dragPosition: CGPoint?) async throws {
@@ -68,6 +84,10 @@ final class KuroWorkshopPage: NSObject, WKNavigationDelegate {
         }
         return data
     }
+}
+
+struct DeskPetCheckFailure: Error {
+    let reason: String
 }
 
 struct KuroWorkshopScene: UIViewRepresentable {

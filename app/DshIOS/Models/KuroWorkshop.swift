@@ -43,30 +43,6 @@ enum KuroWorkshop {
         }
     }
 
-    private struct GeneratedSkin: Codable {
-        let formatVersion: Int
-        let name: String
-        let palette: [String: String]
-        var fishPocketGenerated: Bool?
-
-        static func canonicalData(_ data: Data) throws -> Data {
-            let limit = 32 * 1024
-            guard data.count <= limit,
-                  var skin = try? JSONDecoder().decode(Self.self, from: data) else { throw AssetError.invalid }
-            guard skin.formatVersion == 1 else { throw AssetError.unsupportedVersion }
-            guard !skin.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  skin.name.utf16.count <= 40,
-                  skin.palette["body"] != nil,
-                  skin.palette.values.allSatisfy({ $0.utf8.count == 7 && WorkshopKeyboard.isColor($0) }) else {
-                throw AssetError.invalid
-            }
-            skin.fishPocketGenerated = true
-            let result = try JSONEncoder().encode(skin)
-            guard result.count <= limit else { throw AssetError.invalid }
-            return result
-        }
-    }
-
     struct WorkMetadata: Decodable, Sendable {
         let title: String
         let author: String
@@ -80,7 +56,7 @@ enum KuroWorkshop {
         let credit: WorkshopCredit
         let isGenerated: Bool
 
-        enum Source: Equatable { case workshop, file, creation }
+        enum Source: Equatable { case workshop, file }
 
         init(kind: Kind, data: Data, name: String, slug: String, source: Source = .workshop,
              metadata: WorkMetadata? = nil) throws {
@@ -104,10 +80,11 @@ enum KuroWorkshop {
             let authorURL = authorLink.flatMap { URL(string: $0) }.flatMap { url in
                 url.scheme == "https" && url.host != nil && url.user == nil && url.password == nil ? url : nil
             }
-            let generated = kind == .cat && (source == .creation || (source == .file && header.fishPocketGenerated == true))
+            // A skin made in Fish Pocket and exported again is the user's own, not a workshop work.
+            let generated = kind == .cat && source == .file && header.fishPocketGenerated == true
             self.kind = kind
             self.isGenerated = generated
-            self.data = generated ? try GeneratedSkin.canonicalData(data) : data
+            self.data = data
             self.credit = WorkshopCredit(slug: slug, title: label(metadata?.title ?? header.name, fallback: name),
                                          author: label(metadata?.author ?? header.author, fallback: "KuroCat"), authorURL: authorURL)
         }
@@ -196,8 +173,15 @@ enum KuroWorkshop {
 }
 
 struct WorkshopKeyboard: Codable, Equatable, Sendable {
-    let credit: WorkshopCredit
+    /// Who made it, for one from the workshop; nil for one an agent made (`creation`).
+    let credit: WorkshopCredit?
     let json: String
+    /// Made by an agent with `desk-pet keyboard`: the conversation it was made in, which 「继续修改」
+    /// opens.
+    var creation: StoredDeskPet.CreationOrigin? = nil
+
+    /// What it is called: the workshop's title, or the `name` in the file.
+    var title: String { credit?.title ?? Self.name(in: json) ?? "" }
 
     init(credit: WorkshopCredit, data: Data) throws {
         struct Theme: Decodable {
@@ -213,6 +197,49 @@ struct WorkshopKeyboard: Codable, Equatable, Sendable {
         }) else { throw KuroWorkshop.AssetError.invalid }
         self.credit = credit
         self.json = String(decoding: data, as: UTF8.self)
+    }
+
+    /// A keyboard an agent wrote (`desk-pet keyboard`), once `problem(in:)` found nothing wrong.
+    init(agentFile text: String, creation: StoredDeskPet.CreationOrigin) {
+        credit = nil
+        json = text
+        self.creation = creation
+    }
+
+    static let colorNames = ["base", "deck", "key", "keyBorder", "accent", "mouseBody", "mouseBorder", "wheel"]
+
+    /// Why a keyboard file an agent wrote cannot be used, in words for it to fix, or nil. The rules
+    /// are the workshop's guide to the format (its 投稿键盘 section), which the desk-pet skill gives.
+    static func problem(in text: String) -> String? {
+        let parsed: Any
+        do { parsed = try JSONSerialization.jsonObject(with: Data(text.utf8)) }
+        catch { return "not JSON: \((error as NSError).userInfo[NSDebugDescriptionErrorKey] as? String ?? error.localizedDescription)" }
+        guard let theme = parsed as? [String: Any] else { return "the file must be a JSON object { … }" }
+        guard let version = theme["formatVersion"] as? NSNumber, CFGetTypeID(version) == CFNumberGetTypeID() else {
+            return "formatVersion must be 1"
+        }
+        if version.doubleValue > 1 { return "formatVersion \(version) is newer than this app reads (1)" }
+        guard version.doubleValue == 1 else { return "formatVersion must be 1" }
+        guard name(in: text) != nil else { return "name is missing" }
+        guard let colors = theme["colors"] as? [String: Any] else { return "the colors object is missing" }
+        for color in colorNames {
+            guard let value = colors[color] else { return "colors.\(color) is missing" }
+            guard let value = value as? String, isColor(value) else { return "colors.\(color) must be a \"#RRGGBB\" color" }
+        }
+        if let darkText = colors["darkText"] {
+            guard let flag = darkText as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else {
+                return "colors.darkText must be true or false"
+            }
+        }
+        return nil
+    }
+
+    /// The file's `name`, trimmed, when it has one.
+    static func name(in text: String) -> String? {
+        guard let theme = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+              let name = (theme["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty else { return nil }
+        return name
     }
 
     private enum ColorValue: Decodable {

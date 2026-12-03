@@ -172,15 +172,51 @@
     }
   }
 
+  /// Why this page cannot draw a skin, or null. The reason is for whoever wrote the file (an agent
+  /// through `desk-pet add`), so it says what to change; the validator's own messages are Chinese.
+  function skinProblem(raw) {
+    // These styles are drawn from picture atlases the workshop site hosts and this app does not ship.
+    if (['beagle', 'damiao', 'naimi'].includes(raw && raw.renderStyle)) {
+      return { status: 'artwork', error: `renderStyle "${raw.renderStyle}" is not drawn in this app; leave it out` };
+    }
+    const check = KuroSpec.validateRawSkin(raw);
+    if (!check.ok) return { status: 'invalid', error: check.error };
+    if (raw.minAppVersion && KuroSpec.compareVersions(raw.minAppVersion, KuroSpec.NEXT_APP_VERSION) > 0) {
+      return { status: 'newer', error: `minAppVersion ${raw.minAppVersion} is newer than this app draws (${KuroSpec.NEXT_APP_VERSION})` };
+    }
+    if ((raw.decorations || []).some(deco => !/^(?:data:image\/png;base64,)?[A-Za-z0-9+/=]+$/.test(deco.png))) {
+      return { status: 'invalid', error: 'decorations[].png must be base64 PNG data' };
+    }
+    return null;
+  }
+
+  /// Part textures are drawn once the renderer has decoded them, so wait for that before the first frame.
+  async function partTexturesReady(resolved) {
+    const sources = Object.values(resolved.partTextures || {}).filter(Boolean);
+    if (!sources.length) return;
+    await Promise.all(sources.map(data => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,' + data;
+      return image.decode().catch(() => {});
+    }));
+    renderer.preloadPartTextures(resolved);
+    await new Promise(done => setTimeout(done, 50));
+  }
+
+  window.checkPet = skinJSON => {
+    let raw;
+    try { raw = JSON.parse(skinJSON); } catch (error) { return { status: 'invalid', error: 'not JSON: ' + error.message }; }
+    return skinProblem(raw) || { status: 'ok', name: raw.name.trim() };
+  };
+
   window.configurePet = async (skinJSON, keyboardJSON) => {
     const revision = ++loadRevision;
     cancelDraw();
     const raw = skinJSON ? JSON.parse(skinJSON) : classic;
-    if (['beagle', 'damiao', 'naimi'].includes(raw.renderStyle)) return 'artwork';
-    if (!KuroSpec.validateRawSkin(raw).ok) return 'invalid';
-    if ((raw.decorations || []).some(deco => !/^(?:data:image\/png;base64,)?[A-Za-z0-9+/=]+$/.test(deco.png))) return 'invalid';
+    const problem = skinProblem(raw);
+    if (problem) return problem.status;
     const resolved = KuroSpec.resolveSkin(raw);
-    await renderer.preloadDecorations(resolved.decorations);
+    await Promise.all([renderer.preloadDecorations(resolved.decorations), partTexturesReady(resolved)]);
     if (revision !== loadRevision) return 'invalid';
     skin = resolved;
     theme = 'classicMilk';

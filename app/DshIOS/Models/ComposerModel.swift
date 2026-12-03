@@ -553,12 +553,7 @@ final class ComposerModel {
                 guard let session else { throw CancellationError() }
                 var content = try Self.content(for: sent)
                 if !trimmed.isEmpty { content.append(["type": "text", "text": .string(trimmed)]) }
-                if app.deskPetCreation.contains(sessionId) {
-                    try await app.deskPetCreation.sendPrompt(content: content, steer: steer, requestId: requestId,
-                                                             session: session, in: app)
-                } else {
-                    try await session.prompt(content: content, steer: steer, requestId: requestId)
-                }
+                try await session.prompt(content: content, steer: steer, requestId: requestId)
                 ShareSuggestions.didSend(in: sessionId, app: app)
                 mentions = [:]
                 // The Host has the bytes now: the private copies are done with.

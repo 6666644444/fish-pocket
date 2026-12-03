@@ -99,6 +99,8 @@ final class NodeEngine: ObservableObject {
         BrowserAgent.install()
         // 通话里的 `end-call`：挂断的是 Swift 侧的 VoiceCall。
         CallHangUpProvider.install()
+        // `desk-pet`：桌宠在 Swift 侧（DeskPetLibrary），检查皮肤也要用画它的那个渲染页。
+        DeskPetAgent.install()
         guard EnginePaths.install() else {
             phase = .exited(-1)
             return

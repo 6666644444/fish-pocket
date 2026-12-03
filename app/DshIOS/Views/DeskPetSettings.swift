@@ -46,9 +46,9 @@ struct DeskPetSettingsPage: View {
                 }
                 Button {
                     onCreate?()
-                    app.newSessionRequest = NewSessionRequest(draft: DeskPetCreation.draft, createsDeskPet: true)
+                    app.newSessionRequest = NewSessionRequest(draft: DeskPetAgent.draft)
                 } label: {
-                    row("用 AI 创建", "sparkles", detail: "说说想要什么样的宠物，AI 来画")
+                    row("用 AI 创建", "sparkles", detail: "说说想要什么样的猫咪外观或键盘，AI 来做")
                 }
                 .disabled(app.workspaces.isEmpty)
                 Button { choosingFile = true } label: {
@@ -88,8 +88,15 @@ struct DeskPetSettingsPage: View {
             if let keyboard = DeskPetLibrary.shared.keyboard {
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: keyboard.credit.title)
-                        WorkshopAuthor(credit: keyboard.credit)
+                        Text(verbatim: keyboard.title)
+                        if let credit = keyboard.credit {
+                            WorkshopAuthor(credit: credit)
+                        } else if keyboard.creation != nil {
+                            Text("AI 在对话里做的").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    if let origin = keyboard.creation, let onRevise {
+                        Button("继续修改") { onRevise(origin) }
                     }
                     Button("恢复默认键盘") {
                         do { try DeskPetLibrary.shared.selectKeyboard(nil) }
