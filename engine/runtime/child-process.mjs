@@ -254,7 +254,10 @@ function spawn(file, args, options) {
     if (options.signal) options.signal.addEventListener('abort', () => child.kill(), { once: true });
     let killedWith = null;
     stop = (signal) => { killedWith = signal; worker.worker.terminate(); };
-    worker.exited.then((code) => finish(killedWith ? null : code, killedWith));
+    worker.exited.then((code) => {
+      const signal = killedWith ?? worker.signal;
+      finish(signal ? null : code, signal);
+    });
   }
 
   function runNative(planned) {
