@@ -193,9 +193,10 @@ struct ModelSearchList: View {
     }
 
     /// A model's levels, as capsules under its row. The one marked is what a second tap on the
-    /// row would pick: the level in force for the current model, the default for another.
+    /// row would pick: the level in force for the current model, the default for another. With
+    /// no level picked or reported, that is the off level (`ThinkingLevel.implicit`).
     private func levels(_ choice: ModelChoice) -> some View {
-        let marked = isCurrent(choice) ? (selection?.effort ?? choice.defaultEffort) : choice.defaultEffort
+        let marked = isCurrent(choice) ? (selection?.effort ?? choice.implicitEffort) : choice.implicitEffort
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 Text("推理").font(.caption).foregroundStyle(Palette.secondary)

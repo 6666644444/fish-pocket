@@ -570,6 +570,8 @@ struct ModelChoice: Hashable, Identifiable {
     var reasoningEfforts: [(id: String, name: String)]
     var defaultEffort: String?
     var id: String { "\(provider)/\(model)" }
+    /// The level a turn runs at when none is picked (`ThinkingLevel.implicit`).
+    var implicitEffort: String? { ThinkingLevel.implicit(defaultEffort: defaultEffort, ids: reasoningEfforts.map(\.id)) }
 
     static func == (lhs: ModelChoice, rhs: ModelChoice) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
