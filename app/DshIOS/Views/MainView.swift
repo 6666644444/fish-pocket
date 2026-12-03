@@ -187,8 +187,8 @@ struct MainView: View {
         scenePhase == .active && onboarding == nil && sheet == nil && whatsNew == nil
     }
 
-    /// The width's own layout, with the way into the plugin store.
-    private var layout: some View {
+    /// The width's own root view, kept separate from `layout`'s modifier chains for fast type-checking.
+    private var rootContent: some View {
         Group {
             if #available(iOS 18.0, *) {
                 if sessionsSideBySide { tabLayout } else { compactTabHost(compactTabLayout) }
@@ -203,6 +203,11 @@ struct MainView: View {
         // Counted outside this body. Counted here, every change to the session list or to what the
         // Bots are doing would redraw this view, and with it the list and the conversation it builds.
         .background { HomeBadgeCounter(badges: $badges) }
+    }
+
+    /// The root layout with model-driven navigation and sheet requests attached.
+    private var requestSyncedLayout: some View {
+        rootContent
         // The drawer and the Bot pages, which have no way to the store themselves.
         .onChange(of: app.pluginStoreRequest) { _, token in
             guard token != nil, scenePhase != .background else { return }
@@ -280,6 +285,11 @@ struct MainView: View {
             sheet = .phoneControl
         }
         .fullScreenCover(isPresented: $webOpen) { WebFallbackView() }
+    }
+
+    /// The width's own layout, with tab/path synchronization and incoming link handling.
+    private var layout: some View {
+        requestSyncedLayout
         // The Live Activity and the widgets; a cold launch keeps the link until this view is up.
         .onChange(of: link?.token, initial: true) {
             guard let request = link else { return }
