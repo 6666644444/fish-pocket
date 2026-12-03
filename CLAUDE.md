@@ -282,6 +282,7 @@ Bot 功能的后台是内置的 ds-bot 插件，版本锁定在 `engine/plugins/
 - ds-bot 网页版能做的事，都要用原生界面做。网页版入口可以保留，但只作为次要的备用入口，不能让用户依赖它完成主要操作。
 - 群聊每一轮的回复不在 `group_relay` 的工具结果里：0.3.8 起结果只给出这一轮在群聊账本里的位置（`{from, anchor}`），回复用 `group-rows` 读（`BotModel.loadRows`），群自己的会话这一轮随即结束，成员是否还在干活看 `group-rows` 返回的 `active`。升级前的轮次结果里仍带着 `replies`，两种都要认。
 - 它的 peer 依赖全是 `*`，而 npm 上这些 `@deepseek-ai/dsh-*` 包的 `latest` 标签停在 `0.0.1-rc.x` 占位版或 alpha 版。所以 `engine/package.json` 用 `overrides` 把它们全部钉成引擎自己的 DSH 版本；升级 `@deepseek-ai/dsh` 时这几行要一起改，DS Bot 新增了 peer 也要补进去，否则会装出一棵顶层是占位版的树，或者混进 alpha 版的包、安装直接报 `ERESOLVE`。
+- **配置目录里自己装的旧 DS Bot，启动时删掉。**内置之前（2026-11-10 以前）有人从插件商店把 ds-bot 装进了自己的 web 配置，这份副本比 App 带的先被找到：插件管理器读的是 App 那份的配置项，代码却从配置目录里加载，于是跑的是旧版 DS Bot，原生页面要的接口它没有，0.4.6 新加的 `web-fetch-auto` 也因为旧版没有 `ds-bot/web-fetch` 起不来（引擎日志里的「1 entry did not activate」）。发版测试用的都是新装的模拟器，看不出来。所以引擎每次启动时，把配置目录里版本和 App 带的不一样的内置插件（`pins.json` 里标 `builtin` 的）连同配置 `package.json` 里的依赖一起删掉，和 DSH 官方包的旧副本是同一处（`engine/runtime/stale-copies.mjs`）；同版本的留着。钉死的版本挡掉了其他版本的安装，所以这样的副本只会是更早钉过的旧版。以后加内置插件自动受这条管。
 - **网页获取默认是 `http`「本机直接获取」，不跟 DS Bot。**DS Bot 0.4.6 起把它改成自己的 `auto`，在假 IP 代理后面每次都失败（实测 Shadowrocket：它给同一个网站回一个 198.18 的 IPv4 和一个同址的 IPv6，DS Bot 认得前者是代理地址、把后者当内网，判成「一半公网一半内网」拒掉），它退回浏览器的办法在 iOS 上也没有。引擎第一次启动时把 `http` 写进配置文件里 `web` 那一行（`engine/runtime/web-fetch-default.mjs`），配置里已经有用户自己设的就不动。不能写进 `ios.patch.yml`：它压在设置写入的那一层上面，用户在设置里换的提供方就永远不生效了。升级 DS Bot 后看一眼它对 `web` 的默认改没改。
 
 ## Fish Pocket 账号的订阅和积分明细
