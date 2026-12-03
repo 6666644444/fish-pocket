@@ -49149,40 +49149,6 @@
         }
       }
     },
-    "只算这台手机上要引擎才能进行的事。远程控制的会话在电脑上跑，不受影响。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Only work that needs the engine on this phone counts. Remote Control sessions run on your computer and are not affected."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Solo cuenta lo que necesita el motor de este teléfono. Las sesiones de Control remoto se ejecutan en tu ordenador y no se ven afectadas."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この iPhone のエンジンが必要な作業だけが対象です。リモート操作のセッションはコンピュータ上で動くので影響を受けません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 휴대폰의 엔진이 필요한 작업만 해당돼요. 원격 제어 세션은 컴퓨터에서 실행되니 영향을 받지 않아요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "只算這支手機上需要引擎才能進行的事。遠端控制的對話在電腦上執行，不受影響。"
-          }
-        }
-      }
-    },
     "只粘贴密钥本身，不要带「名字=」" : {
       "localizations" : {
         "en" : {
@@ -95866,74 +95832,6 @@
         }
       }
     },
-    "离开 App 后，系统会照常暂停它，回来时自动恢复。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "After you leave the app, the system pauses it as usual, and it picks up again when you come back."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Al salir de la app, el sistema la pausa como siempre y se reanuda cuando vuelves."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "App を離れると、システムがいつもどおり一時停止し、戻ると自動的に再開します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "앱을 떠나면 시스템이 평소처럼 일시정지하고, 돌아오면 자동으로 다시 이어져요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "離開 App 後，系統會照常暫停它，回來時自動恢復。"
-          }
-        }
-      }
-    },
-    "离开 App 后，这些事可能被系统暂停。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "After you leave the app, the system may suspend these."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Al salir de la app, el sistema podría suspender esto."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "App を離れると、これらはシステムによって一時停止されることがあります。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "앱을 떠나면 이 항목들이 시스템에 의해 일시정지될 수 있어요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "離開 App 後，這些事可能被系統暫停。"
-          }
-        }
-      }
-    },
     "离开 App 时%@，之后引擎可能被系统暂停，自动化和开发服务器会中断。" : {
       "localizations" : {
         "en" : {
@@ -113604,74 +113502,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這個問題已結束，無法再回答。"
-          }
-        }
-      }
-    },
-    "这些事需要引擎继续运行，会多耗一些电。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "These need the engine to keep running. This uses a bit more battery."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Esto necesita que el motor siga funcionando. Consume un poco más de batería."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "これらにはエンジンの実行継続が必要です。バッテリーの消費が少し増えます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 항목들은 엔진이 계속 실행되어야 해요. 배터리를 조금 더 사용해요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這些事需要引擎繼續執行，會多耗一些電。"
-          }
-        }
-      }
-    },
-    "没有任务或计划时也在后台运行，会多耗一些电。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "It keeps running in the background even with no tasks or schedules. This uses a bit more battery."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sigue funcionando en segundo plano aunque no haya tareas ni programaciones. Consume un poco más de batería."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "タスクや予定がなくてもバックグラウンドで動き続けます。バッテリーの消費が少し増えます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "작업이나 예약이 없어도 백그라운드에서 계속 실행돼요. 배터리를 조금 더 사용해요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "沒有任務或計畫時也在背景執行，會多耗一些電。"
           }
         }
       }
