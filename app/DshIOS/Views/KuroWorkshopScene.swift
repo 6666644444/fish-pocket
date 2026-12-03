@@ -51,16 +51,6 @@ final class KuroWorkshopPage: NSObject, WKNavigationDelegate {
         ], contentWorld: .page)
     }
 
-    func workshopThumbnail(skin: String?, keyboard: WorkshopKeyboard?, keyboardOnly: Bool) async throws -> Data? {
-        for _ in 0..<100 where ready == nil { try await Task.sleep(for: .milliseconds(50)) }
-        guard ready == true else { return nil }
-        let encoded = try await view.callAsyncJavaScript(
-            "return await workshopThumbnail(skin, keyboard, keyboardOnly)", arguments: [
-                "skin": skin ?? "", "keyboard": keyboard?.json ?? "", "keyboardOnly": keyboardOnly,
-            ], contentWorld: .page) as? String
-        return encoded.flatMap { Data(base64Encoded: $0) }
-    }
-
     func thumbnail(skin: String) async throws -> Data {
         try await configure(skin: skin, keyboard: nil)
         let encoded = try await view.callAsyncJavaScript("return petThumbnail()", arguments: [:], contentWorld: .page) as? String

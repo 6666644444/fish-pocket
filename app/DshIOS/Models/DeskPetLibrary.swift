@@ -21,15 +21,10 @@ final class DeskPetLibrary {
     private(set) var keyboard: WorkshopKeyboard?
     var preview: StoredDeskPet?
     private let root = URL.applicationSupportDirectory.appending(path: "DeskPets", directoryHint: .isDirectory)
-    private static let removedBuiltInsKey = "dsh.deskPet.removedBuiltIns"
-    private var removedBuiltIns: Set<String>
 
-    var styles: [DeskPetStyle] {
-        DeskPetStyle.builtIn.filter { !removedBuiltIns.contains($0.id) } + pets.map(DeskPetStyle.custom)
-    }
+    var styles: [DeskPetStyle] { DeskPetStyle.builtIn + pets.map(DeskPetStyle.custom) }
 
     private init() {
-        removedBuiltIns = Set(UserDefaults.standard.stringArray(forKey: Self.removedBuiltInsKey) ?? [])
         let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         pets = folders.compactMap { folder in
             guard let id = UUID(uuidString: folder.lastPathComponent),
@@ -40,11 +35,9 @@ final class DeskPetLibrary {
             return pet
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         let defaults = UserDefaults.standard
-        if defaults.string(forKey: PetDefaults.style) == "rabbit" {
-            // Respect a previous removal of KuroCat and keep imported pets available.
-            let replacement = styles.first
-            defaults.set(replacement?.id ?? "", forKey: PetDefaults.style)
-            if replacement == nil { defaults.set(false, forKey: PetDefaults.enabled) }
+        if let selection = defaults.string(forKey: PetDefaults.style),
+           !styles.contains(where: { $0.id == selection }) {
+            defaults.set(PetDefaults.initialStyle, forKey: PetDefaults.style)
         }
         if let data = try? Data(contentsOf: keyboardURL) {
             keyboard = try? JSONDecoder().decode(WorkshopKeyboard.self, from: data)
@@ -63,7 +56,23 @@ final class DeskPetLibrary {
         keyboard = theme
     }
 
-    func installSkin(_ data: Data, credit: WorkshopCredit) async throws -> StoredDeskPet {
+    func install(_ asset: KuroWorkshop.Asset) async throws {
+        let selected: String
+        switch asset.kind {
+        case .cat:
+            selected = try await installSkin(asset.data, credit: asset.credit).id.uuidString
+        case .keyboard:
+            try selectKeyboard(WorkshopKeyboard(credit: asset.credit, data: asset.data))
+            selected = PetDefaults.kuroCatSelected
+                ? UserDefaults.standard.string(forKey: PetDefaults.style) ?? PetDefaults.initialStyle
+                : PetDefaults.initialStyle
+        }
+        let defaults = UserDefaults.standard
+        defaults.set(selected, forKey: PetDefaults.style)
+        defaults.set(true, forKey: PetDefaults.enabled)
+    }
+
+    private func installSkin(_ data: Data, credit: WorkshopCredit) async throws -> StoredDeskPet {
         if let existing = pets.first(where: { $0.workshop?.slug == credit.slug }) { return existing }
         guard let skin = String(data: data, encoding: .utf8) else { throw KuroWorkshop.AssetError.invalid }
         let thumbnail = try await KuroWorkshopPage().thumbnail(skin: skin)
@@ -93,24 +102,14 @@ final class DeskPetLibrary {
         sortPets()
     }
 
-    func remove(_ style: DeskPetStyle) throws {
-        switch style {
-        case .kuroCat:
-            guard removedBuiltIns.insert(style.id).inserted else { return }
-            UserDefaults.standard.set(removedBuiltIns.sorted(), forKey: Self.removedBuiltInsKey)
-        case .custom(let pet):
-            guard pets.contains(where: { $0.id == pet.id }) else { return }
-            try FileManager.default.removeItem(at: folder(for: pet.id))
-            pets.removeAll { $0.id == pet.id }
-            if preview?.id == pet.id { preview = nil }
-        }
-
+    func remove(_ pet: StoredDeskPet) throws {
+        guard pets.contains(where: { $0.id == pet.id }) else { return }
+        try FileManager.default.removeItem(at: folder(for: pet.id))
+        pets.removeAll { $0.id == pet.id }
+        if preview?.id == pet.id { preview = nil }
         let defaults = UserDefaults.standard
-        let selected = defaults.string(forKey: PetDefaults.style) ?? PetDefaults.initialStyle
-        if selected == style.id || styles.isEmpty {
-            let replacement = styles.first
-            defaults.set(replacement?.id ?? "", forKey: PetDefaults.style)
-            if replacement == nil { defaults.set(false, forKey: PetDefaults.enabled) }
+        if defaults.string(forKey: PetDefaults.style) == pet.id.uuidString {
+            defaults.set(PetDefaults.initialStyle, forKey: PetDefaults.style)
         }
     }
 

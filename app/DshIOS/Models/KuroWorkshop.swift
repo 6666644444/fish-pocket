@@ -1,5 +1,5 @@
 import Foundation
-import Observation
+import UniformTypeIdentifiers
 
 struct WorkshopCredit: Codable, Equatable, Sendable {
     let slug: String
@@ -10,119 +10,119 @@ struct WorkshopCredit: Codable, Equatable, Sendable {
     static let site = URL(string: "https://workshop.kurocat.cc/")!
 }
 
-struct WorkshopEntry: Decodable, Identifiable, Sendable {
-    let slug: String
-    let title: String
-    let author: String
-    let authorUrl: String?
-    let description: String?
-    let previewPath: String?
-    let paletteSummary: [String]?
-    let colors: [String: StringOrBool]?
-    var id: String { slug }
-
-    enum StringOrBool: Decodable, Sendable {
-        case string(String), bool(Bool)
-
-        init(from decoder: Decoder) throws {
-            let value = try decoder.singleValueContainer()
-            if let string = try? value.decode(String.self) { self = .string(string) }
-            else { self = .bool(try value.decode(Bool.self)) }
-        }
-    }
-
-    var credit: WorkshopCredit {
-        let url = authorUrl.flatMap { URL(string: $0) }.flatMap { candidate in
-            candidate.scheme == "https" && candidate.host != nil ? candidate : nil
-        }
-        return WorkshopCredit(slug: slug, title: title, author: author, authorURL: url)
-    }
-
-    var swatches: [String] {
-        if let paletteSummary { return Array(paletteSummary.prefix(3)) }
-        return ["base", "deck", "key", "accent"].compactMap {
-            guard case .string(let color)? = colors?[$0] else { return nil }
-            return color
-        }
-    }
-}
-
 enum KuroWorkshop {
-    enum Kind: String, CaseIterable, Identifiable {
-        case cats = "community"
-        case keyboards = "community-keyboards"
-        var id: String { rawValue }
-        var file: String { self == .cats ? "skin.kurocat" : "keyboard.json" }
+    static let homepage = URL(string: "https://kurocat.cc/")!
+    static let repository = URL(string: "https://github.com/chanke17/KuroCat")!
+
+    enum Kind: String, Sendable {
+        case cat = "kurocat", keyboard = "kurokb"
+
+        var type: UTType { UTType(importedAs: "cc.kurocat.\(rawValue)", conformingTo: .json) }
+        var limit: Int { self == .cat ? 8 << 20 : 64 << 10 }
     }
+
+    static var importTypes: [UTType] { [Kind.cat.type, Kind.keyboard.type] }
 
     enum AssetError: LocalizedError {
-        case invalid, artwork
+        case invalid, artwork, unsupportedVersion, invalidLink
 
         var errorDescription: String? {
             switch self {
             case .invalid: String(localized: "无法读取工坊素材。")
             case .artwork: String(localized: "这款外观依赖独立插画，暂不支持安装。")
+            case .unsupportedVersion: String(localized: "暂不支持此工坊文件的格式版本。")
+            case .invalidLink: String(localized: "请粘贴 KuroCat 工坊的作品链接。")
             }
         }
     }
 
-    private struct Catalog: Decodable {
-        let skins: [WorkshopEntry]?
-        let keyboards: [WorkshopEntry]?
-    }
+    struct Asset: Sendable {
+        let kind: Kind
+        let data: Data
+        let credit: WorkshopCredit
 
-    static func catalog(_ kind: Kind) async throws -> [WorkshopEntry] {
-        let data = try await download([kind.rawValue, "index.json"], limit: 2 << 20)
-        let catalog = try JSONDecoder().decode(Catalog.self, from: data)
-        return (kind == .cats ? catalog.skins : catalog.keyboards) ?? []
-    }
-
-    static func asset(_ entry: WorkshopEntry, kind: Kind) async throws -> Data {
-        guard validSlug(entry.slug) else { throw AssetError.invalid }
-        return try await download([kind.rawValue, entry.slug, kind.file], limit: kind == .cats ? 8 << 20 : 64 << 10)
-    }
-
-    static func preview(_ entry: WorkshopEntry, kind: Kind) async throws -> Data? {
-        guard validSlug(entry.slug), let path = entry.previewPath else { return nil }
-        let prefix = "\(kind.rawValue)/\(entry.slug)/"
-        let relative = path.hasPrefix("./") ? String(path.dropFirst(2)) : path
-        guard relative.hasPrefix(prefix) else { return nil }
-        let filename = String(relative.dropFirst(prefix.count))
-        guard ["preview.png", "preview.gif", "preview.webp", "preview.jpg", "preview.jpeg"].contains(filename) else { return nil }
-        return try await download([kind.rawValue, entry.slug, filename], limit: 4 << 20)
-    }
-
-    // The workshop's illustrated cats use fixed artwork instead of the procedural skin renderer.
-    static func illustration(style: String) async throws -> Data? {
-        guard style == "damiao" || style == "naimi" else { return nil }
-        return try await download(["assets", "special", "\(style).png"], limit: 4 << 20)
-    }
-
-    private static func validSlug(_ slug: String) -> Bool {
-        !slug.isEmpty && slug.utf8.count <= 100 && slug.utf8.allSatisfy {
-            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+        init(kind: Kind, data: Data, name: String, slug: String) throws {
+            struct Header: Decodable {
+                let formatVersion: Int?
+                let name: String?
+                let author: String?
+                let authorUrl: String?
+            }
+            guard !data.isEmpty, data.count <= kind.limit,
+                  let header = try? JSONDecoder().decode(Header.self, from: data) else { throw AssetError.invalid }
+            guard let version = header.formatVersion,
+                  (1...(kind == .cat ? 2 : 1)).contains(version) else { throw AssetError.unsupportedVersion }
+            func label(_ value: String?, fallback: String) -> String {
+                guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return fallback }
+                return String(value.prefix(80))
+            }
+            let authorURL = header.authorUrl.flatMap { URL(string: $0) }.flatMap { url in
+                url.scheme == "https" && url.host != nil ? url : nil
+            }
+            self.kind = kind
+            self.data = data
+            self.credit = WorkshopCredit(slug: slug, title: label(header.name, fallback: name),
+                                         author: label(header.author, fallback: "KuroCat"), authorURL: authorURL)
         }
     }
 
-    private static func download(_ path: [String], limit: Int) async throws -> Data {
-        let url = path.reduce(WorkshopCredit.site) { $0.appending(path: $1) }
+    static func asset(at file: URL) async throws -> Asset {
+        guard file.isFileURL, let kind = Kind(rawValue: file.pathExtension.lowercased()) else { throw AssetError.invalid }
+        return try await Task.detached(priority: .userInitiated) {
+            let scoped = file.startAccessingSecurityScopedResource()
+            defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            let data = try handle.read(upToCount: kind.limit + 1) ?? Data()
+            return try Asset(kind: kind, data: data, name: file.deletingPathExtension().lastPathComponent,
+                             slug: UUID().uuidString)
+        }.value
+    }
+
+    static func destination(for link: String) throws -> (kind: Kind, slug: String, url: URL) {
+        guard let parts = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
+              parts.scheme?.lowercased() == "https", parts.host?.lowercased() == WorkshopCredit.site.host,
+              parts.user == nil, parts.password == nil, parts.port == nil else { throw AssetError.invalidLink }
+        let path = parts.percentEncodedPath.split(separator: "/").map(String.init)
+        let fragment = parts.percentEncodedFragment?.split(separator: "/").map(String.init) ?? []
+        let kind: Kind, slug: String, filename: String
+        if (path.isEmpty || path == ["index.html"]), fragment.count == 2, fragment[0] == "plaza" {
+            // The workshop shares this public URL from the skin's detail sheet.
+            (kind, slug, filename) = (.cat, fragment[1], "skin.kurocat")
+        } else if path.count == 3, path[0] == "community", path[2] == "skin.kurocat" {
+            (kind, slug, filename) = (.cat, path[1], path[2])
+        } else if path.count == 3, path[0] == "community-keyboards", path[2] == "keyboard.json" {
+            (kind, slug, filename) = (.keyboard, path[1], path[2])
+        } else {
+            throw AssetError.invalidLink
+        }
+        guard !slug.isEmpty, slug.utf8.count <= 100, slug.utf8.allSatisfy({
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+        }) else { throw AssetError.invalidLink }
+        let folder = kind == .cat ? "community" : "community-keyboards"
+        let url = WorkshopCredit.site.appending(path: folder).appending(path: slug).appending(path: filename)
+        return (kind, slug, url)
+    }
+
+    static func asset(from link: String) async throws -> Asset {
+        let (kind, slug, url) = try destination(for: link)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 20
         configuration.httpShouldSetCookies = false
-        let session = URLSession(configuration: configuration, delegate: SameOrigin(), delegateQueue: nil)
+        let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(from: url)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.expectedContentLength <= Int64(limit) else { throw AssetError.invalid }
+              http.expectedContentLength <= Int64(kind.limit) else { throw AssetError.invalid }
         var data = Data()
         for try await byte in bytes {
-            guard data.count < limit else { throw AssetError.invalid }
+            guard data.count < kind.limit else { throw AssetError.invalid }
             data.append(byte)
         }
-        return data
+        return try Asset(kind: kind, data: data, name: slug, slug: slug)
     }
 
-    private final class SameOrigin: NSObject, URLSessionTaskDelegate {
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
             completionHandler(nil)
@@ -137,16 +137,27 @@ struct WorkshopKeyboard: Codable, Equatable, Sendable {
     init(credit: WorkshopCredit, data: Data) throws {
         struct Theme: Decodable {
             let formatVersion: Int
-            let colors: [String: WorkshopEntry.StringOrBool]
+            let colors: [String: ColorValue]
         }
         let theme = try JSONDecoder().decode(Theme.self, from: data)
+        guard theme.formatVersion == 1 else { throw KuroWorkshop.AssetError.unsupportedVersion }
         let keys = ["mouseBody", "mouseBorder", "wheel", "base", "deck", "key", "keyBorder", "accent"]
-        guard theme.formatVersion == 1, keys.allSatisfy({ key in
+        guard keys.allSatisfy({ key in
             guard case .string(let value)? = theme.colors[key] else { return false }
             return Self.isColor(value)
         }) else { throw KuroWorkshop.AssetError.invalid }
         self.credit = credit
         self.json = String(decoding: data, as: UTF8.self)
+    }
+
+    private enum ColorValue: Decodable {
+        case string(String), bool
+
+        init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            if let string = try? value.decode(String.self) { self = .string(string) }
+            else { _ = try value.decode(Bool.self); self = .bool }
+        }
     }
 
     static func isColor(_ value: String) -> Bool {

@@ -20,6 +20,8 @@ private struct ImagePasteModifier: ViewModifier {
     let focused: Bool
     let composer: ComposerModel
     @Environment(AppModel.self) private var app
+    @AppStorage(PetDefaults.enabled) private var deskPetEnabled = false
+    @State private var petInput: UITextView?
 
     func body(content: Content) -> some View {
         content.onChange(of: focused, initial: true) { _, now in
@@ -27,7 +29,6 @@ private struct ImagePasteModifier: ViewModifier {
             // The text view becomes first responder as focus lands: one turn later it is there to find.
             DispatchQueue.main.async {
                 guard let view = UIResponder.focusedTextView else { return }
-                ReturnKey.attach(to: view, composer: composer)
                 ImagePaste.attach(to: view, accepts: { true }) { pasted in
                     switch pasted {
                     case .image(let data):
@@ -39,6 +40,22 @@ private struct ImagePasteModifier: ViewModifier {
                 }
             }
         }
+        .task(id: focused && deskPetEnabled) {
+            detachPetInput()
+            guard focused && deskPetEnabled else { return }
+            // The text view becomes first responder after the SwiftUI focus update.
+            await Task.yield()
+            guard !Task.isCancelled, let view = UIResponder.focusedTextView else { return }
+            ReturnKey.attach(to: view, composer: composer)
+            petInput = view
+        }
+        .onDisappear { detachPetInput() }
+    }
+
+    private func detachPetInput() {
+        guard let petInput else { return }
+        ReturnKey.detachPetInput(from: petInput, composer: composer)
+        self.petInput = nil
     }
 }
 
@@ -215,7 +232,6 @@ enum ReturnKey {
         var action: Action?
         weak var composer: ComposerModel?
         var composition = KuroCatComposition()
-        var updatingMarkedText = false
         var lastMarkedText: String?
         weak var input: UITextView?
         private var pendingTextKey: KuroCatKey?
@@ -238,8 +254,7 @@ enum ReturnKey {
             guard let storage = notification.object as? NSTextStorage,
                   storage.editedMask.contains(.editedCharacters) else { return }
             pendingTextKey = nil
-            guard let view = input, view.isFirstResponder, !updatingMarkedText, lastMarkedText == nil,
-                  view.markedTextRange == nil, PetDefaults.kuroCatEnabled, composer != nil,
+            guard PetDefaults.kuroCatEnabled, let view = input, view.isFirstResponder, composer != nil,
                   let key = KuroCatKey.edited(in: storage.mutableString, range: storage.editedRange,
                                                changeInLength: storage.changeInLength) else { return }
             pendingTextKey = key
@@ -255,7 +270,7 @@ enum ReturnKey {
         @objc func textDidChange(_ notification: Notification) {
             let key = pendingTextKey
             pendingTextKey = nil
-            guard !updatingMarkedText, let view = notification.object as? UITextView,
+            guard PetDefaults.kuroCatEnabled, let view = notification.object as? UITextView,
                   view.isFirstResponder else { return }
             let wasComposing = lastMarkedText != nil
             let marked = view.markedTextRange.flatMap { view.text(in: $0) }
@@ -263,7 +278,9 @@ enum ReturnKey {
             if !wasComposing, marked == nil, let key { composer?.showKuroCatTextKey(key) }
         }
 
-        @objc func editingDidEnd(_ notification: Notification) {
+        @objc func editingDidEnd(_ notification: Notification) { resetPetInput() }
+
+        func resetPetInput() {
             pendingTextKey = nil
             lastMarkedText = nil
             composition = KuroCatComposition()
@@ -276,6 +293,16 @@ enum ReturnKey {
 
     nonisolated(unsafe) private static var targetKey: UInt8 = 0
     nonisolated(unsafe) private static var patched: Set<ObjectIdentifier> = []
+
+    @MainActor
+    static func detachPetInput(from view: UITextView, composer: ComposerModel) {
+        guard let target = objc_getAssociatedObject(view, &targetKey) as? Target,
+              target.composer === composer else { return }
+        NotificationCenter.default.removeObserver(target)
+        target.resetPetInput()
+        target.composer = nil
+        target.input = nil
+    }
 
     @MainActor
     static func attach(to view: UITextView, action: Action? = nil, composer: ComposerModel? = nil) {
@@ -297,15 +324,12 @@ enum ReturnKey {
         objc_setAssociatedObject(view, &targetKey, target, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         let cls: AnyClass? = object_getClass(view)
         guard let cls, patched.insert(ObjectIdentifier(cls)).inserted else { return }
-        observeComposition(on: cls, selector: #selector(UITextInput.setMarkedText(_:selectedRange:)))
-        observeComposition(on: cls, selector: #selector(UITextInput.setAttributedMarkedText(_:selectedRange:)))
-        observeCompositionEnd(on: cls)
         patch(cls, #selector(UIResponder.pressesBegan(_:with:))) { this, presses, plain in
             guard let target = objc_getAssociatedObject(this, &targetKey) as? Target,
                   let textView = this as? UITextView, textView.isFirstResponder,
                   presses.count == 1, let press = presses.anyObject() as? UIPress,
                   let key = press.key else { return false }
-            if let composer = target.composer {
+            if PetDefaults.isEnabled, let composer = target.composer {
                 if let keycap = key.kuroCatKey { composer.showKuroCatKey(keycap) }
                 else { composer.recordDeskPetInput() }
             }
@@ -342,42 +366,6 @@ enum ReturnKey {
                 return target.taken.remove(ObjectIdentifier(press)) != nil
             }
         }
-    }
-
-    /// Observe the public UITextInput composition call without replacing the editor or its delegate.
-    @MainActor
-    private static func observeComposition(on cls: AnyClass, selector: Selector) {
-        guard let method = class_getInstanceMethod(cls, selector) else { return }
-        typealias SetMarked = @convention(c) (AnyObject, Selector, AnyObject?, NSRange) -> Void
-        let original = unsafeBitCast(method_getImplementation(method), to: SetMarked.self)
-        let block: @convention(block) (AnyObject, AnyObject?, NSRange) -> Void = { this, value, range in
-            guard let target = objc_getAssociatedObject(this, &targetKey) as? Target,
-                  let view = this as? UITextView, view.isFirstResponder, !target.updatingMarkedText else {
-                original(this, selector, value, range)
-                return
-            }
-            target.updatingMarkedText = true
-            defer { target.updatingMarkedText = false }
-            let text = (value as? NSAttributedString)?.string ?? (value as? String)
-            target.reportMarkedText(text)
-            original(this, selector, value, range)
-        }
-        class_replaceMethod(cls, selector, imp_implementationWithBlock(block), method_getTypeEncoding(method))
-    }
-
-    @MainActor
-    private static func observeCompositionEnd(on cls: AnyClass) {
-        let selector = #selector(UITextInput.unmarkText)
-        guard let method = class_getInstanceMethod(cls, selector) else { return }
-        typealias Unmark = @convention(c) (AnyObject, Selector) -> Void
-        let original = unsafeBitCast(method_getImplementation(method), to: Unmark.self)
-        let block: @convention(block) (AnyObject) -> Void = { this in
-            original(this, selector)
-            if let target = objc_getAssociatedObject(this, &targetKey) as? Target, !target.updatingMarkedText {
-                target.reportMarkedText(nil)
-            }
-        }
-        class_replaceMethod(cls, selector, imp_implementationWithBlock(block), method_getTypeEncoding(method))
     }
 
     /// `take` answers whether the presses are dealt with; otherwise the class's own handling runs.

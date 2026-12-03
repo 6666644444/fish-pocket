@@ -219,6 +219,8 @@ final class VoiceCall {
     /// Nobody has talked for a while: the call ends at this moment unless the user speaks or
     /// says to go on.
     private(set) var idleDeadline: Date?
+    /// She has asked whether anyone is there; once she is done asking, the wait for an answer starts.
+    @ObservationIgnored private var askedIfThere = false
 
     @ObservationIgnored let app: AppModel
     @ObservationIgnored private var session: SessionModel?
@@ -521,11 +523,6 @@ final class VoiceCall {
     /// 继续通话: the user is there after all.
     func keepTalking() {
         Haptics.select()
-        // Her question stops if it is still being asked.
-        if phase == .speaking, !inTurn, !armed {
-            stopSpeaking()
-            phase = .listening
-        }
         stillHere()
     }
 
@@ -533,7 +530,8 @@ final class VoiceCall {
 
     /// Volcengine bills recognition by the sound sent to it, so a call left open bills all night
     /// whether anyone talks or not. After this long with nothing heard from the user while she is
-    /// neither working on an answer nor speaking, she asks whether anyone is there.
+    /// neither working on an answer nor speaking, she asks whether anyone is there, in her own words
+    /// (a turn the engine starts for it), and the call ends if nobody answers.
     private static var idleLimit: TimeInterval {
         #if DEBUG
         // `-dshCallIdle 10`: ask after ten seconds, to try it.
@@ -574,25 +572,26 @@ final class VoiceCall {
             lastActivity = now
             return
         }
+        // She has asked and is done asking: the answer has this long to come.
+        if askedIfThere {
+            log("asked: waiting for an answer")
+            idleDeadline = now.addingTimeInterval(Self.idleGrace)
+            Haptics.warning()
+            return
+        }
         guard now.timeIntervalSince(lastActivity) >= Self.idleLimit else { return }
         log("nobody talked for \(Int(Self.idleLimit)) s: asking")
-        idleDeadline = now.addingTimeInterval(Self.idleGrace)
-        Haptics.warning()
-        // Said by the synthesis directly; the conversation does not see it.
-        if let synthesizer, reply == nil, !inTurn, !armed {
-            let id = synthesizer.begin()
-            reply = id
-            replyMade = false
-            sentence = 0
-            unheard = [:]
-            synthesizer.say(String(localized: "还在吗？没声音的话我先挂了"), reply: id)
-            synthesizer.end(reply: id)
-        }
+        askedIfThere = true
+        // The engine wakes the model with a message the timeline does not show; its answer is
+        // spoken like any other.
+        post("idle", ["sessionId": sessionId])
+        expectAnswer()
     }
 
     /// The user spoke or touched the call: the quiet starts again from now.
     private func stillHere() {
         lastActivity = Date()
+        askedIfThere = false
         guard idleDeadline != nil else { return }
         log("someone is there: the call goes on")
         idleDeadline = nil
@@ -612,13 +611,18 @@ final class VoiceCall {
     }
 
     private func report(active: Bool) {
+        post("state", ["sessionId": sessionId, "active": active])
+    }
+
+    /// `POST /api/ios-call/<path>` (`engine/plugins/ios-call`), without waiting for it.
+    private func post(_ path: String, _ body: [String: Any]) {
         let client = app.client
-        let sessionId = sessionId
+        let data = try? JSONSerialization.data(withJSONObject: body)
         Task.detached {
-            var request = client.request(client.origin.appendingPathComponent("api/ios-call/state"))
+            var request = client.request(client.origin.appendingPathComponent("api/ios-call/\(path)"))
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "content-type")
-            request.httpBody = try? JSONSerialization.data(withJSONObject: ["sessionId": sessionId, "active": active])
+            request.httpBody = data
             request.timeoutInterval = 10
             _ = try? await client.session.data(for: request)
         }
@@ -706,12 +710,17 @@ final class VoiceCall {
     private func deliver(_ text: String) {
         guard let session else { return }
         lastUserText = text
-        replyText = ""
-        armed = true
-        phase = .thinking
         // Sent like a message typed into the conversation (its bubble shows at once); while the
         // stopped turn winds down it waits in the queue.
         session.composer.send(prompt: text)
+        expectAnswer()
+    }
+
+    /// A turn is on its way: she thinks until it starts, then speaks it.
+    private func expectAnswer() {
+        replyText = ""
+        armed = true
+        phase = .thinking
         recognizer?.setContext(context())
         watchdog?.cancel()
         watchdog = Task { [weak self] in

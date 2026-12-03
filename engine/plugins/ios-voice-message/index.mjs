@@ -14,14 +14,18 @@
 // What the app sent is kept in `<DSH_IOS_DATA>/voice-message.json`: the engine restarts on its
 // own (a plugin change, a crash), and the app, which sent it already, does not send it again.
 //
-// Never offered:
+// Whether the tool is offered depends only on things that stay put for a conversation: the
+// tool list sits at the head of every request, so a tool that comes and goes mid-conversation
+// makes the provider read the whole conversation again uncached. Never offered:
 // - in a group: what members say there is read from ds-bot's group book, which a member's
 //   tool call never reaches, so the group would see the member say nothing;
 // - to a subagent: what it says goes to its parent, not to the user;
+// - when the app has no speech service to read it with (`ready`), or the user switched it off.
+//
+// Offered but refused for one turn (`turnRefusal`), since these change from turn to turn:
 // - on a voice call: everything is spoken already;
 // - in a turn an IM chat started (WeChat, Telegram…): ds-bot relays the reply's text there,
 //   and a voice message has none.
-// - when the app has no speech service to read it with (`ready`).
 import fs from 'node:fs';
 import path from 'node:path';
 import { defineTool } from '@deepseek-ai/dsh-tools';
@@ -125,15 +129,26 @@ export function fromIm(session) {
   return entry.im;
 }
 
-/** Whether the agent of this step may send a voice message. */
+/** Whether the tool is offered to the agent of this step: only what stays put for a conversation. */
 export function allowed(agent) {
   const session = agent?.session;
   if (settings === undefined || !settings.ready || session === undefined) return false;
   if (session.header?.origin === 'subagent') return false;
   const id = session.id;
-  if (settings.groups.has(id) || onCall(id)) return false;
-  if (!(settings.bots.has(id) ? settings.allowBots : settings.allowSessions)) return false;
-  return !fromIm(session);
+  if (settings.groups.has(id)) return false;
+  return settings.bots.has(id) ? settings.allowBots : settings.allowSessions;
+}
+
+/** Why this turn cannot have a voice message, or undefined when it can. */
+export function turnRefusal(session) {
+  if (session === undefined) return undefined;
+  if (onCall(session.id)) {
+    return 'the user is on a voice call with you, so everything you write is already spoken. Answer in text.';
+  }
+  if (fromIm(session)) {
+    return 'this message came from an IM chat (WeChat, Telegram…), which only carries text. Answer in text.';
+  }
+  return undefined;
 }
 
 export function voiceTool(guidance) {
@@ -148,6 +163,8 @@ export function voiceTool(guidance) {
       render: (_args, value) => [{ type: 'text', text: `Voice message sent (${value.characters} characters). Your turn is over.` }],
     },
     execute: async (args, exec) => {
+      const refusal = turnRefusal(exec?.agent?.session);
+      if (refusal !== undefined) throw new Error(`${TOOL}: ${refusal}`);
       const text = args.text.trim();
       if (!text) throw new Error(`${TOOL}: \`text\` is empty`);
       const characters = [...text].length;

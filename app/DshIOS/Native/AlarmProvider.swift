@@ -296,3 +296,81 @@ extension AlarmProvider {
         }
     }
 }
+
+// MARK: - 活动
+
+/// One of this app's system alarms, as the 活动 tab lists it. The Clock app does not show the alarms
+/// an app sets with AlarmKit, so the tab is where the user finds them.
+struct AppAlarm: Identifiable, Equatable {
+    let id: UUID
+    /// What the agent called it; nil for one set before titles were kept.
+    let title: String?
+    /// The time of day it rings; nil for one set to a fixed moment.
+    let hour: Int?
+    let minute: Int?
+    let date: Date?
+    /// The weekdays it rings on, Monday first; empty when it rings once.
+    let weekdays: [Locale.Weekday]
+    let ringing: Bool
+
+    /// Minutes into the day (or the fixed moment), to list them in order.
+    fileprivate var order: Double {
+        if let hour, let minute { return Double(hour * 60 + minute) }
+        return date?.timeIntervalSince1970 ?? .infinity
+    }
+}
+
+/// The app's alarms, followed for as long as the 活动 tab shows. Reading them never asks for permission:
+/// before the user allowed alarms there are none.
+@MainActor
+@Observable
+final class AppAlarms {
+    private(set) var alarms: [AppAlarm] = []
+
+    func follow() async {
+        guard #available(iOS 26.0, *) else { return }
+        if let current = try? AlarmManager.shared.alarms { alarms = AlarmProvider.listed(current) }
+        for await current in AlarmManager.shared.alarmUpdates {
+            alarms = AlarmProvider.listed(current)
+        }
+    }
+
+    /// Turned off by the user on the 活动 tab; the list follows on the next update.
+    func cancel(_ alarm: AppAlarm) -> Bool {
+        guard #available(iOS 26.0, *) else { return false }
+        do {
+            try AlarmManager.shared.cancel(id: alarm.id)
+            return true
+        } catch {
+            return false
+        }
+    }
+}
+
+@available(iOS 26.0, *)
+extension AlarmProvider {
+    static func listed(_ alarms: [Alarm]) -> [AppAlarm] {
+        alarms.map(appAlarm).sorted { $0.order < $1.order }
+    }
+
+    static func appAlarm(_ alarm: Alarm) -> AppAlarm {
+        var hour: Int?, minute: Int?, date: Date?
+        var days: [Locale.Weekday] = []
+        if let schedule = alarm.schedule {
+            switch schedule {
+            case .relative(let relative):
+                hour = relative.time.hour
+                minute = relative.time.minute
+                if case .weekly(let weekly) = relative.repeats {
+                    days = dshAlarmWeekdays.map(\.day).filter(weekly.contains)
+                }
+            case .fixed(let moment):
+                date = moment
+            @unknown default:
+                break
+            }
+        }
+        return AppAlarm(id: alarm.id, title: AlarmTitleStore.title(for: alarm.id), hour: hour, minute: minute,
+                        date: date, weekdays: days, ringing: alarm.state == .alerting)
+    }
+}

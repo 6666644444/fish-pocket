@@ -6,7 +6,7 @@ struct FishPocketPrivacyNote: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "lock.fill").font(.caption)
-            Text("登录信息只发给 Fish Pocket 服务器，用来识别账号和记录积分。对话、提示词和声音经服务器转给 DeepSeek 模型的服务商和火山引擎，你发出的消息文字还会送腾讯云做内容安全审核。按安全评估的规定，服务器保存你发出的消息文字、生图提示词和访问日志 6 个月；模型的回复、图片、文件和录音不保存。详见隐私政策。")
+            Text("登录信息只发给 Fish Pocket 服务器，用来识别账号和记录积分。对话、提示词和声音经服务器转给所用模型的服务商和火山引擎，你发出的消息文字还会送腾讯云做内容安全审核。按安全评估的规定，服务器保存你发出的消息文字、生图提示词和访问日志 6 个月；模型的回复、图片、文件和录音不保存。详见隐私政策。")
                 .font(.footnote)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -73,7 +73,7 @@ struct FishPocketPage: View {
             VStack(spacing: 24) {
                 if account.signedIn {
                     VStack(spacing: 10) {
-                        FishPocketBalance(balance: account.balance, depleted: topUp, sells: account.canPurchase)
+                        FishPocketBalance(balance: account.balance, expiring: account.expiring, depleted: topUp, sells: account.canPurchase)
                         if !topUp { recordsLink }
                     }
                     // Bought credits and looking for where to use them: everything at once.
@@ -87,16 +87,17 @@ struct FishPocketPage: View {
                     } else {
                         FishPocketNoPurchaseNote()
                     }
+                    if !topUp, let invites = account.invites { FishPocketInviteRow(invites: invites, entersCode: account.canEnterInviteCode) }
                     // Opened to buy more: the switch comes after what is for sale, there for
                     // whoever has just bought and wants the credits used everywhere.
                     if topUp, !FishPocketEverywhere.applied(app) { FishPocketEverywhereCard() }
-                    FishPocketUses(rate: account.tokensPerCredit)
+                    FishPocketUses(models: account.chatRates)
                     FishPocketRules(subscriptions: subscriptionsInPlay)
                     if !topUp { accountCard }
                     if account.canPurchase { subscriptionTerms }
                 } else {
                     FishPocketIntro()
-                    FishPocketUses(rate: account.tokensPerCredit)
+                    FishPocketUses(models: account.chatRates)
                     plans
                     packs
                     FishPocketRules(subscriptions: subscriptionsInPlay)
@@ -122,14 +123,19 @@ struct FishPocketPage: View {
         .modifier(ManageSubscriptions(isPresented: $managingSubscription, group: account.plans.first?.product.subscription?.subscriptionGroupID))
         // Back from the App Store's page: the plan may have changed or been cancelled.
         .onChange(of: managingSubscription) { _, open in
+            account.toastHeld = open
             if !open { Task { await account.refresh() } }
         }
+        .onDisappear { account.toastHeld = false }
         .task { await account.refresh() }
         #if DEBUG
         .task { if UserDefaults.standard.string(forKey: "dshOpen") == "credits", account.signedIn, !topUp { recordsOpen = true } }
         #endif
         .task { if account.packs.isEmpty { await account.loadPacks() } }
-        .task(id: account.signedIn) { if !account.signedIn { await account.loadSignInOptions() } }
+        // Signed out, the ways to sign in; signed in (after signing in too), the invites.
+        .task(id: account.signedIn) {
+            if account.signedIn { await account.loadInvites() } else { await account.loadSignInOptions() }
+        }
         .refreshable { await account.refresh() }
         .sheet(isPresented: $phoneSheet) { PhoneSignInSheet().environment(app) }
         .alert("退出登录", isPresented: $confirmingSignOut) {
@@ -405,6 +411,7 @@ struct FishPocketPage: View {
                 }
                 .buttonStyle(.plain)
             }
+            if account.offersInviteAtSignIn { SignInInviteCode() }
         }
     }
 
@@ -487,7 +494,7 @@ extension View {
     }
 }
 
-private struct CardSurface: ViewModifier {
+struct CardSurface: ViewModifier {
     var selected = false
     @Environment(\.colorScheme) private var colorScheme
 
@@ -496,6 +503,48 @@ private struct CardSurface: ViewModifier {
         content
             .background(colorScheme == .dark ? Palette.field : Palette.background, in: shape)
             .overlay { shape.strokeBorder(selected ? Palette.ink : Palette.stroke.opacity(0.6), lineWidth: selected ? 2 : 1) }
+    }
+}
+
+/// 有邀请码？ under the ways to sign in: a friend's code, optional, entered for the account once
+/// it is in. Folded until asked for, or while a code is already typed.
+struct SignInInviteCode: View {
+    @Environment(AppModel.self) private var app
+    @State private var unfolded = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        @Bindable var account = app.fishPocket
+        if unfolded || !account.signInInviteCode.isEmpty {
+            HStack(spacing: 8) {
+                TextField("邀请码（选填）", text: $account.signInInviteCode)
+                    .font(.system(.body, design: .monospaced).weight(.semibold))
+                    .keyboardType(.asciiCapable)
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .focused($focused)
+                    .onAppear { if unfolded { focused = true } }
+                Button {
+                    account.signInInviteCode = ""
+                    unfolded = false
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.faint)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除")
+            }
+            .padding(.leading, 18)
+            .padding(.trailing, 12)
+            .frame(minHeight: 44)
+            .background(Capsule().strokeBorder(Palette.stroke))
+        } else {
+            Button("有邀请码？") { unfolded = true }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Palette.secondary)
+                .buttonStyle(.plain)
+                .frame(minHeight: 28)
+        }
     }
 }
 
@@ -554,9 +603,15 @@ struct PhoneSignInSheet: View {
     @State private var sending = false
     @State private var signingIn = false
     @State private var failure: String?
+    @State private var inviteUnfolded = false
     @FocusState private var focus: Field?
 
-    enum Field { case phone, code }
+    enum Field { case phone, code, invite }
+
+    /// The optional invite code row: asked for, or a code already typed under the page.
+    private var showsInvite: Bool {
+        app.fishPocket.offersInviteAtSignIn && (inviteUnfolded || !app.fishPocket.signInInviteCode.isEmpty)
+    }
 
     /// E.164 for an 11-digit mainland number, as typed with or without +86.
     private var e164: String? {
@@ -568,6 +623,7 @@ struct PhoneSignInSheet: View {
     private var canSignIn: Bool { e164 != nil && code.count >= 4 }
 
     var body: some View {
+        @Bindable var account = app.fishPocket
         NavigationStack {
             List {
                 Section {
@@ -590,8 +646,28 @@ struct PhoneSignInSheet: View {
                                 .disabled(e164 == nil || sending || wait > 0)
                         }
                     }
+                    // The line under it starts at the row's edge, not at the button's title.
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    if showsInvite {
+                        TextField("邀请码（选填）", text: $account.signInInviteCode)
+                            .keyboardType(.asciiCapable)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .focused($focus, equals: .invite)
+                    }
                 } footer: {
-                    if let failure { Text(failure).foregroundStyle(Palette.removed) } else { Text("目前只支持中国大陆手机号。") }
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let failure { Text(failure).foregroundStyle(Palette.removed) } else { Text("目前只支持中国大陆手机号。") }
+                        if account.offersInviteAtSignIn, !showsInvite {
+                            Button("有邀请码？") {
+                                inviteUnfolded = true
+                                Task { focus = .invite }
+                            }
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(Palette.ink)
+                            .buttonStyle(.plain)
+                        }
+                    }
                 }
                 .groupedRow()
                 Section {
@@ -674,6 +750,8 @@ struct FishPocketIntro: View {
 /// The balance, as the page's heading: the number is what the account holds.
 struct FishPocketBalance: View {
     let balance: Int?
+    /// The part that expires soonest (invite rewards, a subscription month).
+    var expiring: (credits: Int, date: Date)?
     /// The conversation that opened the page ran out.
     var depleted = false
     /// Packs are sold on this page: running out says to buy one.
@@ -692,6 +770,12 @@ struct FishPocketBalance: View {
             .contentTransition(.numericText())
             .lineLimit(1)
             .minimumScaleFactor(0.5)
+            if let expiring, !depleted {
+                Text("其中 \(expiring.credits) 积分将在 \(expiring.date.formatted(date: .abbreviated, time: .omitted)) 过期")
+                    .font(.footnote)
+                    .foregroundStyle(Palette.secondary)
+                    .multilineTextAlignment(.center)
+            }
             if depleted, sells {
                 Text("购买额度后，把刚才的消息重新发送一次。")
                     .font(.footnote)
@@ -709,9 +793,11 @@ struct FishPocketBalance: View {
 
 /// What credits are spent on: chat, images and speech, each with its model and how it is charged.
 /// Speech lists its features: input, reading aloud (when it is set to Volcengine), voice messages, calls.
+/// Chat follows the models the service offers this app: one is named with its rate; several are
+/// summed up in a line (how many, the first two names), not listed model by model.
 struct FishPocketUses: View {
-    /// What one credit buys of chat, once the server has said.
-    var rate: (input: Int, output: Int)?
+    /// The chat models on offer and what one credit buys of each, once the server has said.
+    var models: [FishPocketChatRate] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -720,10 +806,8 @@ struct FishPocketUses: View {
                 .foregroundStyle(Palette.secondary)
                 .padding(.horizontal, 4)
             VStack(spacing: 0) {
-                use(.chat, Text("对话"), model: "DeepSeek-V4.1-Flash") {
-                    note(rate.map {
-                        Text("支持深度思考和工具调用。1 积分约 \($0.input) 个输入 Token 或 \($0.output) 个输出 Token。")
-                    } ?? Text("支持深度思考和工具调用，按 Token 扣积分。"))
+                use(.chat, Text("对话"), model: chatLabel) {
+                    note(chatNote)
                 }
                 Divider().padding(.leading, 64)
                 use(.imageGen, Text("生图"), model: "Seedream 5.5") {
@@ -746,18 +830,42 @@ struct FishPocketUses: View {
         }
     }
 
-    private func use(_ icon: ExploreGlyph.Kind, _ title: Text, model: String, @ViewBuilder _ detail: () -> some View) -> some View {
+    /// Beside 对话: the model's name, or how many there are.
+    private var chatLabel: String? {
+        switch models.count {
+        case 0: nil
+        case 1: models[0].name
+        default: String(localized: "\(models.count) 个模型")
+        }
+    }
+
+    private var chatNote: Text {
+        if models.count == 1, let rate = models.first {
+            return Text("支持深度思考和工具调用。1 积分约 \(rate.inputTokensPerCredit) 个输入 Token 或 \(rate.outputTokensPerCredit) 个输出 Token。")
+        }
+        if models.count == 2 {
+            return Text("\(models[0].name) 和 \(models[1].name) 随时切换，支持深度思考和工具调用，按 Token 扣积分。")
+        }
+        if models.count > 2 {
+            return Text("\(models[0].name)、\(models[1].name) 等模型随时切换，支持深度思考和工具调用，按 Token 扣积分。")
+        }
+        return Text("支持深度思考和工具调用，按 Token 扣积分。")
+    }
+
+    private func use(_ icon: ExploreGlyph.Kind, _ title: Text, model: String?, @ViewBuilder _ detail: () -> some View) -> some View {
         HStack(alignment: .top, spacing: 14) {
             ExploreGlyph(kind: icon, size: 34)
                 .padding(.top, -5)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     title.font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
-                    Text(verbatim: model)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Palette.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                    if let model {
+                        Text(verbatim: model)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Palette.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
                 }
                 detail()
             }
@@ -1000,7 +1108,10 @@ struct FishPocketNotices: View {
                     .padding(.vertical, 10)
                     .background(Palette.ink, in: Capsule())
                     .transition(.move(edge: .top).combined(with: .opacity))
-                    .task(id: toast) {
+                    // Counts down only once nothing covers it: a purchase made on the App Store's
+                    // subscription page is credited while that page is still up.
+                    .task(id: app.fishPocket.toastHeld ? nil : toast) {
+                        guard !app.fishPocket.toastHeld else { return }
                         // Cancelled by a newer toast: leave that one up.
                         do { try await Task.sleep(for: .seconds(3)) } catch { return }
                         withAnimation { app.fishPocket.toast = nil }

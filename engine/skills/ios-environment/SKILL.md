@@ -23,7 +23,9 @@ Anything not listed here should be assumed missing.
 - **Development:** `git node pnpm pnpx`
 - **Video and audio:** `ffmpeg ffprobe` (see the Video and audio section below)
 - **Voice calls:** `end-call` (no arguments) ends the current call once the goodbye you said before it has been heard. Follow the live call's instructions.
-- **Links:** `open xdg-open` hand a URL to the phone, so code that opens the system browser (a plugin's sign-in, a CLI's docs link) works. URLs only, the same schemes as the open_url tool; a file path fails. To take the user somewhere yourself, use that tool
+- **Phone capabilities:** `device` (calendar, photos, location and other system services; the `device` skill says how)
+- **Workbench browser:** `browser` (load the browser-cli skill for usage)
+- **Links:** `open xdg-open` hand a URL to the phone, so code that opens the system browser (a plugin's sign-in, a CLI's docs link) works. URLs only, the same schemes as device open_url; a file path fails.
 - **Shell:** `bash sh env printenv which type command date sleep timeout time xargs yes true false expr whoami hostname pwd history alias unalias clear help`
 
 Python and pip also exist: see the Python section below.
@@ -71,12 +73,18 @@ Pipes, redirects, `&&`, `||`, variables, arrays, functions, loops, here-document
 - `/etc`, `/usr/share` and `/System` are the real system and read-only. `/opt/dsh` is the app itself and read-only.
 - `/bin` and `/usr/bin` exist only in the shell, for its commands. A Node script sees just one file there: `/usr/bin/node`, a placeholder so programs that look `node` up on `PATH` before spawning it find it.
 
+## While the user is away
+
+iOS suspends the app about 30 seconds after the user leaves it, and that pauses you, dev servers and everything else until they come back. The app stays running off screen only while something here needs it: a turn in progress, a running background job, a switched-on automation, or a Bot connected to a chat app (WeChat, Telegram and the like), and only if the user has not turned that off in the app's settings (后台运行). They see this list in the app's 待办 (To-do) tab. A session on one of their computers (remote control) does not count: it runs there.
+
 ## Node
 
 Node 24 runs in jitless mode: pure JavaScript is several times slower than on a desktop, and most work is unaffected.
 
 - `child_process` works, but it reaches this same emulated shell. Only the commands on this page can be spawned.
 - `process.execPath` is the app, not a binary named `node`. Spawning it, `node` or `/usr/bin/node` starts a Node child, which runs as a worker thread in the same process (its `process.pid` is the app's).
+- `node` options: `--experimental-vm-modules` is honored, and `--max-old-space-size` lowers the child's heap limit (a value above the default is ignored, it never raises it). Everything else is ignored.
+- `ctx.subprocess.spawn` with `stdio.control: 'pipe'` gets a duplex control stream, carried over the worker's message port rather than an inherited descriptor. PTC's `run_code` uses it, including its `net.Socket({ fd: 7 })`; the fd number is a stand-in, so do not use other descriptor numbers for this. The child is still a worker thread, not a process: a native crash takes the app down with it.
 - `http.createServer` works, and dev servers listen on `127.0.0.1`.
 - WebAssembly works but runs interpreted, so wasm tools are slow.
 - A plain `node` script can use the filesystem, network, `node:sqlite` and worker threads, and `node file.ts` runs TypeScript.
@@ -158,19 +166,13 @@ Services the user has connected under 连接器 (Connectors) on the app's 探索
 
 ## Device capabilities
 
-You have tools onto the phone itself. They are not shell commands: `device_info`, `notify`, `open_url`, `text_analysis`, `maps`, `image_analysis`, `clipboard`, `location`, `calendar`, `reminders`, `transcribe_audio`, `health`, `photos`, `homekit`, `alarm`, `contacts`, `compose`, `files`, `music`, `weather`, `browser`. **Before using one for the first time in a session, read `references/device-capabilities.md`**: which tool fits which request, what each returns, how writes and permissions work, and what is not built.
-
-Three rules hold even before you read it:
-
-- A capability that needs permission starts switched off, and calling it does not turn it on. It comes back refused; tell the user they can switch it on under 本机能力 (Device capabilities) in 连接器 (Connectors) on the app's 探索 (Explore) tab (in the sidebar on an iPad before iOS 18), and stop.
-- A write just happens by default, with no confirmation, and the user can see it afterwards. Say which item you are about to delete before you delete it.
-- They are for you, not for plugins: do not build a plugin on them, and do not offer to.
+The phone's own services (calendar, Reminders, photos, location, Apple Health, HomeKit and more) are the `device` shell command: load the `device` skill before the first one in a conversation. Local notifications are the `notify` tool. They are for you, not for plugins: do not build a plugin on them, and do not offer to.
 
 ## Voice messages
 
 `send_voice_message` answers with a voice bubble that stays in the conversation and plays when the user taps it, like a voice message in a chat app. Its description says when the user wants one. Outside a voice call, it is the only way you can be heard.
 
-- You have it only where the user allows it (设置 → 语音消息 in the app, ordinary sessions and Bot chats apart), and never in a group chat, a subagent, a voice call or a turn an IM chat started. Without it you cannot send a voice message: do not make an audio file in its place. Answer in text and, if the user asked for one, tell them where to allow it.
+- You have it only where the user allows it (设置 → 语音消息 in the app, ordinary sessions and Bot chats apart), and never in a group chat or a subagent. During a voice call, or in a turn an IM chat started, it refuses: answer in text. Without it you cannot send a voice message: do not make an audio file in its place. Answer in text and, if the user asked for one, tell them where to allow it.
 - Sending one ends your turn.
 
 ## Other apps
@@ -179,31 +181,16 @@ Three rules hold even before you read it:
 
 Rules that hold even before you read it:
 
-- Use it last: device capabilities, `open_url` and the `browser` tool come first, because they are faster and do not take over the screen.
+- Use it last: `device` commands, `device open_url` and the workbench browser come first, because they are faster and do not take over the screen.
 - Whenever you stop to talk to the user (done, a question, a go-ahead, something only they can do, an error), first return to this app (`${FISH_POCKET_URL_SCHEME:-fishpocket}://`, through the service's own `open_url`), then write. They are looking at the other app and cannot see this conversation.
 - Payments, deletions, sending messages and account changes need the user's go-ahead first. Passwords, codes and captchas are theirs.
 - Never switch on its remote access or nearby discovery.
 
 ## Web browser
 
-The `browser` tool drives this conversation's own browser: real WebKit pages, the ones the user sees under Workbench → Browser. JavaScript runs, so use it where `curl` falls short — pages that render with scripts, logins, forms, anything that takes several clicks — and to look at a site you are building: start its server, then `open` it on `localhost:<port>`.
+Load `browser-cli` for interactive pages and screenshots in the conversation's workbench. Use `web_fetch` for public page text. Run `browser --help` for the installed actions.
 
-- `open` and every action return the page as text, with each element you can act on numbered like `[3]`. Pass that number as `index`. Numbers change whenever the page does, so use the ones from the latest result.
-- `screenshot` shows the visible part of the page as an image (`fullPage: true` for all of it): use it for layout, pictures and charts, not to read text. It needs a model that takes images; on one that does not it is refused, and `evaluate` can measure what you need instead.
-- Beyond clicking and typing: `evaluate` runs a script once; `addScript` keeps one running before the site's own scripts on every page load (to intercept requests or prepare the page), listed by `scripts` and removed by `removeScript`. `logs` returns the page's console output, uncaught errors and the requests its scripts made, recorded all the time.
-- `request` sends an HTTP request as this browser — its cookies and user agent, no CORS — and can save the body to a file. `cookies`, `setCookie` and `deleteCookie` reach every cookie, HttpOnly ones and other sites' included. What they return can include sign-in tokens: use them for the task, never repeat them to the user.
-- Files: a link or response the page cannot show is downloaded into `downloads/` of the working directory (`downloads` lists them); `upload` puts workspace files into a numbered file field without the picker; `pdf` saves the page as a PDF. Relative paths are from the working directory.
-- `type` and `click` are script events, which a site that checks `isTrusted` ignores. `keys` types through the system keyboard instead: the page gets trusted `beforeinput` and `input` events (no `keydown`), and a newline presses Return.
-- What it cannot do: real taps (find another way in, such as the data the page embeds), or keeping `addScript` scripts across an app restart.
 - Whose browser: a subagent uses the one of the conversation that started it. A Bot's own chat uses the Bot's, kept when the chat moves on to a new part, so pages opened in an earlier part are still there: call `tabs` before opening them again.
-- It has tabs, and you and the user share them: there are no "user's" and "agent's" tabs. `tabs` lists them with their ids (`t1`, `t2`…), which one is in front (what the user sees) and which one you last used. `new_tab` opens one (with `url` to load a page), `select_tab` brings one to the front, `close_tab` closes one.
-- Every other action works in the tab you pass as `tab`, or else the one you last used. So the user switching tabs or opening links does not move you; results say when the user has another tab in front. Before your first `open`, `open` takes a blank tab in front or opens a new one, never replacing a page the user is on.
-- To take over a page the user opened, call `tabs` and `select_tab` it (or pass its id as `tab`). To hand one to the user, `select_tab` it so it is in front.
-- A link inside a page that would open a new window opens in the same tab.
-- Sites see a phone and usually send their mobile version. For the desktop (PC) version, pass `desktop: true` with `open` or `reload`; `desktop: false` goes back. The choice is kept for that site, and the user can switch it from the browser's menu too.
-- Sign-ins are kept across app launches and shared by every conversation's browser, but not with Safari. If a site wants a login, ask the user to sign in in the workbench once. Never type a password, card number or other secret yourself.
-- The user can watch and take over at any time; when you stop, say what is on the page.
-- A web link the user taps in your reply opens in a new tab of this browser, in front. So a Markdown link to `http://localhost:<port>` lets them look at a server you started, signed in as you are.
 
 ## Not possible at all
 

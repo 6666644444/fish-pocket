@@ -107,7 +107,7 @@ final class BotModel {
     /// The open-source project behind the Bot feature, linked where it is credited.
     static let projectURL = URL(string: "https://github.com/Fei2411/DS-Bot")!
     /// DS Bot's website, linked from the line under each Bot's page.
-    static let websiteURL = URL(string: "https://dsbot.app/")!
+    static let websiteURL = AppLinks.fromApp(URL(string: "https://dsbot.app/")!)
 
     enum Status: Equatable {
         /// Not known yet (the engine or the plugin list is still loading).
@@ -216,6 +216,49 @@ final class BotModel {
         guard !sessionId.isEmpty else { return nil }
         return bots.first { $0.chatSessions.contains(sessionId) }
     }
+
+    /// Make a Bot's chat Session again when the engine has none under its id. DSH writes a new
+    /// Session out with its first event; an engine stopped before then (the app killed just as the
+    /// Bot was made) loses it, while ds-bot has saved the Bot already, and its chat then fails for
+    /// good with `session/not-found`. It held nothing, so it is made again, empty, under the same id
+    /// and where ds-bot makes it (the Bot's folder, or the team workspace), and ds-bot finds it as
+    /// before. The name is its first event: that writes it out, so it does not go the same way.
+    /// Unlike a lost blank conversation (SessionModel.replaceLostBlank) it cannot be another one in
+    /// its place: the Bot's id is its chat's. Once a launch per Session. True when it is back.
+    func restoreChat(_ sessionId: String) async -> Bool {
+        guard let bot = botOwning(sessionId), restoredChats.insert(sessionId).inserted else { return false }
+        var request: [String: JSON] = ["sessionId": .string(sessionId)]
+        if let dir = bot.workDir {
+            request["cwd"] = .string(dir)
+        } else if let workspace = teamWorkspaceId {
+            request["workspaceId"] = .string(workspace)
+            // The workspace still lists the lost id and, taking it as checked already, would not take
+            // the new Session in: its next write drops every member the engine has no Session for, the
+            // new one with them, which then belongs to no workspace. Moving the id is such a write: the
+            // workspace lets go of it, and takes the new Session in as a new member. Refused when it
+            // has let go of it already, which does as well.
+            _ = try? await app.client.call("workspace/insertSessionBefore", ["request": [
+                "workspaceId": .string(workspace), "sessionId": .string(sessionId),
+            ]])
+        } else {
+            return false
+        }
+        do {
+            // ds-bot runs its Bots on the standard preset when there is one.
+            let value: JSON
+            do {
+                value = try await app.client.call("session/create", ["request": .object(request.merging(["agentPreset": "standard"]) { $1 })])
+            } catch let error as EngineError where error.code == "agent-preset/not-found" {
+                value = try await app.client.call("session/create", ["request": .object(request)])
+            }
+            guard value["sessionId"].string == sessionId else { return false }
+            _ = try? await app.client.call("session/rename", ["request": ["sessionId": .string(sessionId), "title": .string(bot.name)]])
+            return true
+        } catch {
+            return false
+        }
+    }
+    @ObservationIgnored private var restoredChats: Set<String> = []
     /// The chat a Session of the team is shown in: its Bot's, or its group's (a member's Session
     /// there included). Nil for a Session the team does not run.
     func route(ofSession sessionId: String) -> BotRoute? {
@@ -480,9 +523,16 @@ final class BotModel {
             if !reachable { reachable = true }
             if value["unchanged"].bool != true, team != value {
                 let gone = value["bots"].isNull ? [] : Set(bots.map(\.id)).subtracting(value["bots"].array.compactMap { $0["id"].string })
+                let roomsNow = value["rooms"].array.map(RoomInfo.init)
+                let goneRooms: Set<String> = value["rooms"].isNull ? [] : Set(rooms.map(\.id)).subtracting(roomsNow.map(\.id))
+                let goneGroupSessions: Set<String> = value["rooms"].isNull ? [] : GroupBrowsers.sessions(of: rooms).subtracting(GroupBrowsers.sessions(of: roomsNow))
                 team = value
                 // A deleted Bot's browser goes with it, however it was deleted.
                 for id in gone where !id.isEmpty { BrowserModel.forget(BrowserOwnership.key(bot: id)) }
+                // So do a deleted group's, and those of members' Sessions no group lists any more.
+                GroupBrowsers.forget(rooms: goneRooms, sessions: goneGroupSessions)
+                // A member's new Session in a group still carries its name: whose it is, kept.
+                GroupBrowsers.learn(in: app)
                 // Which sessions are Bot chats and which belong to groups decides where voice messages go.
                 VoiceMessageSync.shared.sync()
             }

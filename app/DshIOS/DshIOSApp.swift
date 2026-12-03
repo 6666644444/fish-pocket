@@ -92,6 +92,7 @@ struct RootView: View {
     /// A `fishpocket://` link, held here because a widget can launch the app: the main view
     /// is not up until the engine is, and follows it then.
     @State private var link: LinkRequest?
+    @State private var petFile: URL?
     private let connection = EngineConnection.shared
     private let inbox = LinkInbox.shared
 
@@ -99,6 +100,10 @@ struct RootView: View {
         content
             .background(WindowAppearance(style: ThemePreference.style(themePreference)))
             .onOpenURL { url in
+                if url.isFileURL, KuroWorkshop.Kind(rawValue: url.pathExtension.lowercased()) != nil {
+                    petFile = url
+                    return
+                }
                 // The call's own link brings its screen back over whatever is open.
                 if DshLink(url: url) == .call { CallCenter.shared.expand(); return }
                 if let parsed = DshLink(url: url) { follow(LinkRequest(link: parsed)) }
@@ -147,6 +152,15 @@ struct RootView: View {
                 if let app = connection.app {
                     MainView(session: session, link: $link)
                         .environment(app)
+                        .task(id: petFile) {
+                            guard let file = petFile else { return }
+                            defer { if petFile == file { petFile = nil } }
+                            do {
+                                try await DeskPetLibrary.shared.install(KuroWorkshop.asset(at: file))
+                                app.showToast(String(localized: "已安装工坊素材"), tone: .success)
+                            } catch is CancellationError { }
+                            catch { app.showToast(error.localizedDescription, tone: .warning) }
+                        }
                 } else {
                     StartupView(message: String(localized: "正在连接…"))
                 }

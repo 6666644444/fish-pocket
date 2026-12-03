@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 350" role="img" aria-label="本机桥：工具和 open 命令都经过原生 addon，addon 管权限和记录，再调 iOS 系统框架，要界面的交给 App">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 350" role="img" aria-label="本机桥：device、browser、open 命令和常驻的 notify 工具都经过原生 addon，addon 管权限和记录，再调 iOS 系统框架，要界面的交给 App">
 <style>text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei','Segoe UI',Helvetica,Arial,sans-serif;fill:#1f2328}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}</style>
 <defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#59636e"/></marker><marker id="u" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9a6700"/></marker></defs>
 <rect width="900" height="350" fill="#ffffff"/>
@@ -9,12 +9,12 @@
 <path d="M570.0 126.0L600.0 126.0L600.0 68.0L630.0 68.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
 <path d="M570.0 186.0L600.0 186.0L600.0 209.0L630.0 209.0" stroke="#9a6700" stroke-width="1.5" fill="none" stroke-dasharray="5 4" marker-end="url(#u)"/>
 <g class="n"><rect x="40" y="30" width="240" height="76" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
-<text x="160.0" y="55.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">ios-native 插件登记的工具</text>
-<text x="160.0" y="76.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">calendar · health · photos</text>
-<text x="160.0" y="94.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">browser · maps …</text>
+<text x="160.0" y="55.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">ios-native 插件登记的定义</text>
+<text x="160.0" y="76.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">模型只看到常驻的 notify</text>
+<text x="160.0" y="94.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">其余经下面的命令调用</text>
 </g>
 <g class="n"><rect x="40" y="136" width="240" height="60" rx="12" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1.5"/>
-<text x="160.0" y="162.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">open · xdg-open</text>
+<text x="160.0" y="162.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">device · browser · open</text>
 <text x="160.0" y="183.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">just-bash 里的命令</text>
 </g>
 <g class="n"><rect x="40" y="226" width="240" height="60" rx="12" fill="none" stroke="#8c959f" stroke-width="1.5" stroke-dasharray="5 4"/>

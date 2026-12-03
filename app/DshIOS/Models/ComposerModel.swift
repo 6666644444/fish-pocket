@@ -196,7 +196,7 @@ final class ComposerModel {
     private(set) var deskPetInputRevision = 0
 
     func recordDeskPetInput() {
-        if UserDefaults.standard.bool(forKey: PetDefaults.enabled) { deskPetInputRevision &+= 1 }
+        if PetDefaults.isEnabled { deskPetInputRevision &+= 1 }
     }
     @ObservationIgnored private var hardwareStroke: (key: KuroCatKey, time: ContinuousClock.Instant)?
 
@@ -352,16 +352,20 @@ final class ComposerModel {
     }
 
     /// Queued messages, without the ones still showing as this client's transcript echo.
-    var queueRows: [QueueRow] { inboxRows("next-turn") }
+    /// Answers to a question wait there too: they are not these.
+    var queueRows: [QueueRow] { inboxRows("next-turn") { $0 != "user-question-reply" } }
 
-    /// Messages steered into the running turn, waiting for its current step to end (a long
-    /// command can hold them a while). Answers to a question wait there too: they are not these.
-    var steerRows: [QueueRow] { inboxRows("next-step") }
+    /// Messages the user steered into the running turn, waiting for its current step to end (a
+    /// long command can hold them a while). Only the user's own, as the web shows them: the engine
+    /// leaves its notes for the model in this lane too (a permission or working-directory change,
+    /// plan mode), to go with the next message, and those are neither the user's words nor theirs
+    /// to withdraw.
+    var steerRows: [QueueRow] { inboxRows("next-step") { $0 == "user" } }
 
-    private func inboxRows(_ lane: String) -> [QueueRow] {
+    private func inboxRows(_ lane: String, shows: (String?) -> Bool) -> [QueueRow] {
         let inTranscript = Set(pending.filter { $0.placement == .transcript }.map(\.id))
         return projection("inbox")[lane].array.compactMap { item in
-            if item["source"]["kind"].string == "user-question-reply" { return nil }
+            guard shows(item["source"]["kind"].string) else { return nil }
             if let rpc = item["source"]["rpcId"].string, inTranscript.contains(rpc) { return nil }
             let content = item["content"].array
             let texts = content.filter { $0["type"].string == "text" }.compactMap { $0["text"].string }
@@ -534,7 +538,7 @@ final class ComposerModel {
             app.bubbleRises()
         }
         pending.append(submission)
-        session?.clearDeskPetCompletion()
+        if PetDefaults.isEnabled { session?.clearDeskPetCompletion() }
         // Sending the restored text consumes the failures it held.
         if restoredText != nil { failedDrafts.removeAll(); restoredText = nil; restoredQuotes = [] }
         sendSeq += 1
@@ -549,8 +553,12 @@ final class ComposerModel {
                 guard let session else { throw CancellationError() }
                 var content = try Self.content(for: sent)
                 if !trimmed.isEmpty { content.append(["type": "text", "text": .string(trimmed)]) }
-                try await app.deskPetCreation.sendPrompt(content: content, steer: steer, requestId: requestId,
-                                                         session: session, in: app)
+                if app.deskPetCreation.contains(sessionId) {
+                    try await app.deskPetCreation.sendPrompt(content: content, steer: steer, requestId: requestId,
+                                                             session: session, in: app)
+                } else {
+                    try await session.prompt(content: content, steer: steer, requestId: requestId)
+                }
                 ShareSuggestions.didSend(in: sessionId, app: app)
                 mentions = [:]
                 // The Host has the bytes now: the private copies are done with.

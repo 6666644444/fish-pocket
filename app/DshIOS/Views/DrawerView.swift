@@ -29,11 +29,8 @@ struct DrawerView: View {
 
     /// The pages of the 会话 tab's stack (`MainView`).
     enum Route: Hashable {
-        case session(String)
-
-        var session: String? {
-            if case .session(let id) = self { id } else { nil }
-        }
+        /// The conversation `MainView` has open (`pushedSession`): one page for whichever it is.
+        case conversation
     }
 
     @Environment(AppModel.self) private var app
@@ -118,6 +115,8 @@ struct DrawerView: View {
                 BotDrawerEntry()
                     .padding(.top, 4)
                     .plainRow()
+                // As on the tab bar: 活动 after Bot, then what 探索 holds.
+                todoRow
                 modelSettingsRow
                 deskPetRow
                 pluginsRow
@@ -184,9 +183,9 @@ struct DrawerView: View {
             ToolbarItem(placement: .topBarTrailing) { viewMenu(compact: true) }
             ToolbarItem(placement: .topBarTrailing) {
                 newConversationControl {
-                    Image(systemName: "square.and.pencil")
+                    NewSessionIcon(starting: app.startingSession)
                 }
-                .accessibilityLabel("新会话")
+                .accessibilityLabel(app.startingSession ? Text("正在新建会话") : Text("新会话"))
             }
         }
     }
@@ -326,7 +325,7 @@ struct DrawerView: View {
         if remote.signedIn, !remote.devices.isEmpty {
             Menu {
                 Button { startLocalConversation() } label: { Label("在本机", systemImage: "iphone") }
-                    .disabled(app.workspaces.isEmpty)
+                    .disabled(app.workspaces.isEmpty || app.startingSession)
                 Section("在电脑上") {
                     ForEach(remote.devices) { device in
                         Button { app.remoteSessionRequest = RemoteSessionTarget(deviceId: device.id) } label: {
@@ -342,18 +341,19 @@ struct DrawerView: View {
         } else {
             Button(action: startLocalConversation) { label() }
                 .buttonStyle(.plain)
-                .disabled(app.workspaces.isEmpty)
+                .disabled(app.workspaces.isEmpty || app.startingSession)
                 .opacity(app.workspaces.isEmpty ? 0.4 : 1)
         }
     }
 
     private var newConversationLabel: some View {
         HStack(spacing: 8) {
-            Image(systemName: "square.and.pencil")
+            NewSessionIcon(starting: app.startingSession)
             Text("新会话").lineLimit(1).fixedSize()
         }
         .font(.callout.weight(.semibold))
         .foregroundStyle(Palette.onInk)
+        .tint(Palette.onInk)
         .padding(.horizontal, 18)
         .frame(minHeight: 46)
         .background(Palette.ink, in: Capsule())
@@ -415,6 +415,26 @@ struct DrawerView: View {
                 Text("连接器").font(.subheadline).foregroundStyle(Palette.ink)
                 Spacer()
                 Text(connected > 0 ? String(localized: "\(connected) 个已连接") : String(localized: "服务和本机能力")).font(.footnote).foregroundStyle(Palette.secondary)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, 2)
+        .plainRow()
+    }
+
+    /// 活动 (the tab bar's tab): what is under way on this phone; it says how much.
+    private var todoRow: some View {
+        // Alarms need iOS 26, and this row is an iPad's before iOS 18: none to count.
+        let count = app.runningWork.count + app.liveJobs.count + app.armedSchedules.count + app.chatAppLinks.count + app.openBrowsers.count
+        return Button { Haptics.tap(); app.todoRequest = UUID() } label: {
+            HStack(spacing: 12) {
+                Image("fp.todo").font(.callout).foregroundStyle(Palette.ink).frame(width: 22)
+                Text(ActivityPage.title).font(.subheadline).foregroundStyle(Palette.ink)
+                Spacer()
+                Text(count == 0 ? String(localized: "后台运行的事") : String(localized: "\(count) 项")).font(.footnote).foregroundStyle(Palette.secondary)
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 46)
@@ -1530,6 +1550,20 @@ extension View {
             toolbar { DefaultToolbarItem(kind: .search, placement: .bottomBar) }
         } else {
             self
+        }
+    }
+}
+
+/// The 新会话 buttons' icon, a spinner in its place while a new conversation is on its way
+/// (`AppModel.startingSession`): a busy engine shows as a wait, not as a tap that did nothing.
+struct NewSessionIcon: View {
+    let starting: Bool
+
+    var body: some View {
+        // The icon keeps its room, so the bar does not shift as they swap.
+        ZStack {
+            Image(systemName: "square.and.pencil").opacity(starting ? 0 : 1)
+            if starting { ProgressView().controlSize(.small) }
         }
     }
 }

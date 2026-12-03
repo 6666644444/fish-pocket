@@ -21,4 +21,19 @@ local_env_load() {
   else
     echo "Fish Pocket account: off (optional; set FISH_POCKET_API_URL to turn it on)"
   fi
+  local_build_cache
+}
+
+# Lets this checkout's Debug builds reuse what other checkouts on this Mac already compiled
+# (CLAUDE.md, 本地编译缓存). The shared cache is in app/project.yml; a hit needs the same paths,
+# so this maps the checkout's paths to fixed prefixes. Environment variables rather than
+# project settings: they reach the SwiftPM packages too, and builds from Xcode, which have
+# neither, keep real paths for Xcode's debugger. In lldb, `command source app/lldb/lldbinit`
+# maps them back. A value already in the environment (NO) wins.
+local_build_cache() {
+  local key
+  for key in SWIFT_ENABLE_PREFIX_MAPPING SWIFT_ENABLE_PROJECT_PREFIX_MAPPING \
+             CLANG_ENABLE_PREFIX_MAPPING CLANG_ENABLE_PROJECT_PREFIX_MAPPING; do
+    [ -n "${!key:-}" ] || export "$key=YES"
+  done
 }

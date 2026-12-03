@@ -23,6 +23,8 @@ struct ConversationView: View {
     @Environment(\.splitSidebar) private var splitSidebar
     @Environment(\.workbenchInSheet) private var workbenchInSheet
     @State private var model: SessionModel?
+    /// `model` is held in `app.localSessions` while the page is on screen: taken as it appears, given back as it goes.
+    @State private var held = false
     @State private var context = ComposerContext()
     @State private var workbenchOpen = false
     /// The workbench's tab, kept as the last one looked at in any conversation (`WorkbenchTab.last`).
@@ -41,7 +43,7 @@ struct ConversationView: View {
     @State private var headerSheet: SessionHeaderSheet?
     /// 「分享为图片」, from the title's menu (every round) or a reply's (its round).
     @State private var sharing: ShareFocus?
-    @State private var presets = AgentPresetCatalog()
+    private var presets: AgentPresetCatalog { app.agentPresets }
     /// The reader is at the end of the timeline, so it follows new output (C-12).
     @State private var atBottom = true
     @State private var showTurns = false
@@ -76,30 +78,29 @@ struct ConversationView: View {
                 ConversationLoading().background(Palette.background)
             }
         }
+        // Known to the list, it is taken up before the page is first drawn: 新会话 over a
+        // conversation shows the new one in the same page, and it was blank for a moment.
+        .onAppear { if !held, app.sessions[sessionId] != nil { hold() } }
         .task {
-            // A child opens by its parent's address, which the list knows.
-            if app.sessions[sessionId] == nil { await app.refreshSessions() }
-            // Kept from the last time it was open, it shows at once and catches up behind.
-            let app = self.app, sessionId = self.sessionId
-            let session = app.localSessions.acquire(sessionId) {
-                let session = SessionModel(sessionId: sessionId, app: app)
-                session.subagentAddress = app.subagentAddress(for: sessionId)
-                return session
+            if !held {
+                // A child opens by its parent's address, which the list knows.
+                if app.sessions[sessionId] == nil { await app.refreshSessions() }
+                hold()
             }
-            session.modelCatalog = context
-            model = session
-            await context.load(session)
+            if model != nil { await context.load(app: app) }
         }
         .task(id: "\(sessionId)-\(app.generation)") { await jobs.follow(sessionId: sessionId, app: app) }
-        .task(id: app.generation) { await presets.load(app.client) }
+        .task(id: AgentPresetCatalog.revision(app)) { await app.agentPresets.load(app: app) }
         .onDisappear {
-            guard model != nil else { return }
+            guard held else { return }
+            held = false
             app.localSessions.release(sessionId)
         }
         .trackKeyboard($keyboardUp)
-        // A key saved or an account signed in changes what the model picker can offer.
-        .task(id: app.revision("llm/adapters-updated", "settings/document-updated", "credentials/reference-updated", "credentials/record-updated")) {
-            if let model { await context.load(model) }
+        // A key saved, an account signed in or a provider's models changed change what the model
+        // picker can offer (MS-03).
+        .task(id: app.modelCatalogRevision) {
+            if model != nil { await context.load(app: app) }
         }
         #if DEBUG
         .task {
@@ -145,6 +146,19 @@ struct ConversationView: View {
 
     private static let bottomId = "timeline-bottom"
 
+    /// Kept from the last time it was open, it shows at once and catches up behind.
+    private func hold() {
+        let app = self.app, sessionId = self.sessionId
+        let session = app.localSessions.acquire(sessionId) {
+            let session = SessionModel(sessionId: sessionId, app: app)
+            session.subagentAddress = app.subagentAddress(for: sessionId)
+            return session
+        }
+        session.modelCatalog = context
+        model = session
+        held = true
+    }
+
     /// On the next pass, once the new rows have their heights.
     private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
         Task { @MainActor in
@@ -171,7 +185,7 @@ struct ConversationView: View {
                 TimelineRows {
                     TimelineList(model: model)
                         .modifier(LinkOpening())
-                    TimelineFoot(sessionId: sessionId, jobs: jobs, browserShown: browserBeside, chips: !blank && hasTools).id(Self.bottomId)
+                    TimelineFoot(sessionId: sessionId, roomId: roomId, showsJobs: hasTools, jobs: jobs, browserShown: browserBeside, chips: !blank && (hasTools || roomId != nil)).id(Self.bottomId)
                 }
             }
             // Until the first read answers; a conversation known to be blank shows its own start.
@@ -244,10 +258,11 @@ struct ConversationView: View {
             }
             // Opposite the scroll buttons: the agent's page and its background jobs, one tap from the chat.
             .overlay(alignment: .bottomLeading) {
-                if !blank && hasTools {
+                if !blank && (hasTools || roomId != nil) {
                     ConversationActivity(
                         sessionId: sessionId, jobs: jobs,
                         browserShown: browserBeside,
+                        roomId: roomId, showsJobs: hasTools,
                         openBrowser: openBrowser,
                         openJobs: { headerSheet = .jobs }
                     )
@@ -348,9 +363,10 @@ struct ConversationView: View {
                         Haptics.tap()
                         app.newSessionRequest = NewSessionRequest(workspaceId: app.workspace(of: sessionId)?.id)
                     } label: {
-                        Image(systemName: "square.and.pencil")
+                        NewSessionIcon(starting: app.startingSession)
                     }
-                    .accessibilityLabel("新会话")
+                    .disabled(app.startingSession)
+                    .accessibilityLabel(app.startingSession ? Text("正在新建会话") : Text("新会话"))
                 }
             }
             // A Bot's chat has the Bot's own title instead of the session's.
@@ -385,7 +401,9 @@ struct ConversationView: View {
                     // its background jobs float over the chat's foot.
                     if bot == nil { SessionHeaderActions(sessionId: sessionId) { headerSheet = $0 } }
                     if let menu = bot?.menu {
-                        menu(model, hasTools ? BotChatTools(toggleWorkbench: toggleWorkbench, openBrowser: openBrowser) : nil)
+                        // A group chat has no workbench of its own, only its members' browsers and its own.
+                        menu(model, hasTools ? BotChatTools(toggleWorkbench: toggleWorkbench, openBrowser: openBrowser)
+                            : roomId != nil ? BotChatTools(toggleWorkbench: nil, openBrowser: openBrowser) : nil)
                     }
                     // A Bot's chat keeps its bar to the title and its menu: the workbench is in the menu.
                     if bot == nil {
@@ -421,7 +439,7 @@ struct ConversationView: View {
         }
         .fullScreenCover(isPresented: Binding(get: { fullBrowser != nil }, set: { if !$0 { fullBrowser = nil } })) {
             if let fullBrowser {
-                FullScreenBrowser(model: fullBrowser) {
+                FullScreenBrowser(model: fullBrowser, roomId: roomId) {
                     // The chat's picture of the page is taken while the page is still on screen.
                     fullBrowser.thumbnailStale(settle: 0)
                     self.fullBrowser = nil
@@ -484,7 +502,7 @@ struct ConversationView: View {
             Text(model.error ?? "")
         }
         .environment(\.fileLinkScope, FileLinkScope(sessionId: sessionId, root: model.workingDirectory))
-        .modifier(BrowserLinkScope(sessionId: sessionId, beside: browserBeside))
+        .modifier(BrowserLinkScope(sessionId: sessionId, roomId: roomId, beside: browserBeside))
         .environment(\.sessionModel, model)
     }
 
@@ -514,10 +532,19 @@ struct ConversationView: View {
     /// conversations and a Bot's chat, not a group's session.
     private var hasTools: Bool { bot?.tools ?? true }
 
+    /// A group chat: it shows its members' browsers and its own (`GroupBrowsers`).
+    private var roomId: String? { bot?.roomId }
+
     /// From the chat the browser opens full screen, the page alone: the workbench's other tabs are not
     /// what the user came for. A subagent's page is its parent conversation's, a Bot's chat's the Bot's.
+    /// A group chat's opens on the browser its picture shows, the one used last; with none used yet,
+    /// on the group's own.
     private func openBrowser() {
         dismissKeyboard()
+        if let roomId, let latest = GroupBrowsers.latest(GroupBrowsers.list(roomId: roomId, in: app)) {
+            fullBrowser = latest.model
+            return
+        }
         BrowserOwnership.open(sessionId, in: app) { fullBrowser = $0 }
     }
 
@@ -1045,10 +1072,11 @@ private struct RowOrColumn: Layout {
 private struct BrowserLinkScope: ViewModifier {
     @Environment(AppModel.self) private var app
     let sessionId: String
+    let roomId: String?
     let beside: Bool
 
     func body(content: Content) -> some View {
-        content.environment(\.browserLinks, BrowserLinks(sessionId: sessionId, origin: app.client.origin, beside: beside))
+        content.environment(\.browserLinks, BrowserLinks(sessionId: sessionId, origin: app.client.origin, beside: beside, roomId: roomId))
     }
 }
 
@@ -1058,13 +1086,15 @@ private struct BrowserLinkScope: ViewModifier {
 private struct TimelineFoot: View {
     @Environment(AppModel.self) private var app
     let sessionId: String
+    let roomId: String?
+    let showsJobs: Bool
     let jobs: JobsModel
     let browserShown: Bool
     /// The conversation shows chips at all.
     let chips: Bool
 
     var body: some View {
-        Color.clear.frame(height: chips ? max(1, ConversationActivity.room(sessionId: sessionId, jobs: jobs, browserShown: browserShown, in: app)) : 1)
+        Color.clear.frame(height: chips ? max(1, ConversationActivity.room(sessionId: sessionId, roomId: roomId, showsJobs: showsJobs, jobs: jobs, browserShown: browserShown, in: app)) : 1)
     }
 }
 
@@ -1529,7 +1559,7 @@ private struct UserBubble: View {
 /// One assistant turn. Its work (reasoning and tool calls) sits under one grey line
 /// above the answer: what it is doing while it runs (open), and once done its title
 /// with 「已完成，用时…」 (folded, unless it failed, was stopped or was steered: C-32). A Bot's
-/// finished reply has no such line.
+/// finished reply has no such line, and what a Bot said is never folded into it.
 /// A finished turn adds its plan and file cards; its actions are a long press away (`TurnMenu`).
 struct AssistantTurnView: View {
     let blocks: [AssistantBlock]
@@ -1580,6 +1610,10 @@ struct AssistantTurnView: View {
         // wants is drawn in the reply (`BotTurnEvents`), and opened, the line held little else.
         // A reply cut short keeps it, for the 「已停止」「处理失败」 it carries.
         let botReply = bot != nil && !inProgress && !["aborted", "interrupted", "error"].contains(info?.closedKind ?? "")
+        // Everything a Bot said is its reply, as ds-bot draws each step's words: what it said before
+        // a tool call too, in order with what it did between, and never only inside the step line.
+        // A group's own turns are left as they are: its members' replies are drawn from its rounds.
+        let botWords = bot != nil && bot?.room != true && !inProgress
         if tailShown {
             VStack(alignment: .leading, spacing: 8) {
                 if botReply {
@@ -1593,7 +1627,6 @@ struct AssistantTurnView: View {
                             }
                         }
                     }
-                    ForEach(madePictures, id: \.id) { call in ImageGenCard(call: call, live: false) }
                 }
                 // While working the step line always shows (the one loading indicator of the turn);
                 // a streamed answer with no work before it needs none.
@@ -1619,7 +1652,9 @@ struct AssistantTurnView: View {
                     if showWork, finalStart > 0 {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(blocks.prefix(finalStart).enumerated()), id: \.element.id) { index, block in
-                                if bot?.hides(block) != true { BlockView(block: block, live: isLive(index)).equatable() }
+                                if bot?.hides(block) != true, !(botWords && Self.isText(block)) {
+                                    BlockView(block: block, live: isLive(index)).equatable()
+                                }
                             }
                             if let bot, bot.showsThinking, let turn, finished { BotThinkingTime(turn: turn) }
                         }
@@ -1632,9 +1667,22 @@ struct AssistantTurnView: View {
                     ForEach(madePictures, id: \.id) { call in ImageGenCard(call: call, live: false) }
                 }
                 // In a Bot's chat: what it did while working, above its words; a card it ended on, below them.
-                if bot != nil && !quiet { BotTurnEvents(blocks: Array(blocks.prefix(finalStart))) }
+                if bot != nil && !quiet && !botWords { BotTurnEvents(blocks: Array(blocks.prefix(finalStart))) }
                 if tailShown {
                     VStack(alignment: .leading, spacing: 8) {
+                        if botWords {
+                            // Its words before the last ones, each step's followed by what it did, and the
+                            // pictures a finished reply made where it made them. They arrive with the rest.
+                            let pictures: Set<String> = botReply ? Set(madePictures.map(\.id)) : []
+                            ForEach(Array(blocks.prefix(finalStart)), id: \.id) { block in
+                                switch block {
+                                case .text: BlockView(block: block, live: false).equatable()
+                                case .tool(let call) where pictures.contains(call.id): ImageGenCard(call: call, live: false)
+                                case .tool: BotTurnEvents(blocks: [block])
+                                default: EmptyView()
+                                }
+                            }
+                        }
                         ForEach(Array(blocks.enumerated().dropFirst(finalStart)), id: \.element.id) { index, block in
                             if case .tool(let call) = block {
                                 if VoiceMessageBubble.handles(call) { VoiceMessageBubble(call: call, live: isLive(index)) }
@@ -1719,6 +1767,10 @@ struct AssistantTurnView: View {
         }
         while index > 0, Self.isAnswer(blocks[index - 1]) { index -= 1 }
         return index
+    }
+
+    private static func isText(_ block: AssistantBlock) -> Bool {
+        if case .text = block { true } else { false }
     }
 
     /// Words of the reply: text, or a voice message.

@@ -13,6 +13,8 @@ final class DeskPetCreation {
 
     private var requests: [String: Request] = [:]
 
+    func contains(_ sessionId: String) -> Bool { requests[sessionId] != nil }
+
     func register(_ sessionId: String) {
         requests[sessionId] = Request()
     }
@@ -76,7 +78,7 @@ final class DeskPetCreation {
     func inspect(_ session: SessionModel, in app: AppModel) {
         let sessionId = session.sessionId
         guard let request = requests[sessionId], !request.saving else { return }
-        let closed = session.turnInfo.filter { turn, info in
+        let closed = session.deskPetCreationTurns.filter { turn, info in
             info.closedKind != nil && (request.lastTurn.map { turn > $0 } ?? true)
         }
         guard let turn = closed.filter({ $0.value.closedKind == "completed" }).keys.min() else {

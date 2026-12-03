@@ -6,7 +6,7 @@
   const keys = new Map(renderer.KEYCAPS.map(cap => [cap.legend === 'space' ? 'SPACE' : cap.legend, cap]));
   const workKeys = ['F', 'J', 'D', 'K'].map(label => keys.get(label));
   let skin, state, theme, lastTime = 0, motionStart = 0, activity = 'resting';
-  let running = false, frame = 0, queue = [], nextKey = 0, loadRevision = 0;
+  let running = false, frame = 0, idleTimer = null, queue = [], nextKey = 0, loadRevision = 0;
   let drag = null, hopStart = null, hopEnd = 0;
   let leftTapUntil = 0, rightTapUntil = 0;
   let nextWorkTap = 0, workKeyIndex = 0;
@@ -104,11 +104,28 @@
     renderer.drawScene(context, skin, state, { kbTheme: theme, whiteOutline: true });
   }
 
+  function cancelDraw() {
+    if (frame) cancelAnimationFrame(frame);
+    if (idleTimer !== null) clearTimeout(idleTimer);
+    frame = 0;
+    idleTimer = null;
+  }
+
+  function requestDraw() {
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+    if (!frame) frame = requestAnimationFrame(animate);
+  }
+
   function animate(now) {
+    frame = 0;
     if (!running || !skin) return;
-    const dt = Math.min(0.05, (now - (lastTime || now)) / 1000);
+    const clockDelta = Math.min(0.15, (now - (lastTime || now)) / 1000);
+    const dt = Math.min(0.033, clockDelta);
     lastTime = now;
-    state.time += dt;
+    state.time += clockDelta;
     const standby = activity === 'standby' && !drag;
     if (!drag && now >= nextKey && queue.length) {
       tapKey(queue.shift(), now, true);
@@ -149,12 +166,18 @@
     state.dragSwingYTarget *= damping;
     renderer.stepPhysicsExtras(state, skin, drag ? 'drag' : sleeping ? 'sleep' : yawn ? 'yawn' : 'idle', dt, false);
     draw();
-    frame = requestAnimationFrame(animate);
+    const quietPose = activity === 'resting' || (sleeping && elapsed > 2.5);
+    const recentKey = lastKey && now - lastKey.time < 1000;
+    if (quietPose && !drag && !queue.length && !recentKey && hopStart === null && elapsed > 0.8) {
+      idleTimer = setTimeout(requestDraw, 100);
+    } else {
+      requestDraw();
+    }
   }
 
   window.configurePet = async (skinJSON, keyboardJSON) => {
     const revision = ++loadRevision;
-    cancelAnimationFrame(frame);
+    cancelDraw();
     const raw = skinJSON ? JSON.parse(skinJSON) : classic;
     if (['beagle', 'damiao', 'naimi'].includes(raw.renderStyle)) return 'artwork';
     if (!KuroSpec.validateRawSkin(raw).ok) return 'invalid';
@@ -180,7 +203,7 @@
     lastTime = 0;
     motionStart = performance.now();
     draw();
-    if (running) frame = requestAnimationFrame(animate);
+    if (running) requestDraw();
     return 'ok';
   };
 
@@ -235,8 +258,8 @@
       if (!running) {
         lastTime = 0;
         motionStart = now;
-        frame = requestAnimationFrame(animate);
       }
+      requestDraw();
       if (drag && !state.isScruffDragging) {
         hopStart = null;
         state.celebrationLift = 0;
@@ -244,7 +267,7 @@
         draw();
       }
     } else {
-      cancelAnimationFrame(frame);
+      cancelDraw();
       queue = [];
       hopStart = null;
       state = renderer.createDefaultState();
@@ -259,29 +282,6 @@
       draw();
     }
     running = animatePet;
-  };
-
-  // Render a list thumbnail without touching the state of the animated pet.
-  window.workshopThumbnail = async (skinJSON, keyboardJSON, keyboardOnly) => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 320;
-    canvas.height = keyboardOnly ? 168 : 284;
-    const ctx = canvas.getContext('2d');
-    if (keyboardOnly) {
-      renderer.drawKeyboardCardPreview(ctx, JSON.parse(keyboardJSON).colors);
-    } else {
-      const raw = JSON.parse(skinJSON);
-      if (!KuroSpec.validateRawSkin(raw).ok) return null;
-      if (['beagle', 'damiao', 'naimi'].includes(raw.renderStyle)) return null;
-      if ((raw.decorations || []).some(deco => !/^(?:data:image\/png;base64,)?[A-Za-z0-9+/=]+$/.test(deco.png))) return null;
-      const resolved = KuroSpec.resolveSkin(raw);
-      await renderer.preloadDecorations(resolved.decorations);
-      const themeID = keyboardJSON ? 'pocketListPreview' : 'classicMilk';
-      if (keyboardJSON) renderer.registerKeyboardTheme(themeID, JSON.parse(keyboardJSON).colors);
-      const preview = renderer.renderPreviewBase64(resolved, themeID);
-      return preview;
-    }
-    return canvas.toDataURL('image/png').split(',')[1];
   };
 
   window.petThumbnail = () => context.canvas.toDataURL('image/png').split(',')[1];

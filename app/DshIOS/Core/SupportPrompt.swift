@@ -72,13 +72,14 @@ enum SupportPrompt {
 /// The app's links, and the message that passes them on.
 enum AppLinks {
     static let repository = URL(string: "https://github.com/\(UpdateChecker.repository)")!
+    /// DeepSeek Harness, the engine, linked from 关于: the repository `@deepseek-ai/dsh` names.
+    static let harness = URL(string: "https://github.com/deepseek-ai/deepseek-harness")!
     /// The website, which sends each reader on to the App Store or the public beta.
     static let site = URL(string: "https://fish.deepseek1024.com")!
-    /// The app's App Store page, with no storefront so each reader lands in their own. The share
-    /// poster's QR code is a picture of this link: scripts/make-share-qr.swift redraws it.
-    static let appStore = URL(string: "https://apps.apple.com/app/id6830703602")!
+    /// This edition's App Store page; the share poster's QR code points at it too.
+    static let appStore = AppStoreApp.page
     /// The same page with the App Store's review sheet already open.
-    static let appStoreReview = URL(string: "https://apps.apple.com/app/id6830703602?action=write-review")!
+    static let appStoreReview = appStore.appending(queryItems: [URLQueryItem(name: "action", value: "write-review")])
     /// The WeChat group's QR code at the foot of the 探索 tab. It expires every 7 days; the website swaps
     /// the picture at this same path, so the app always shows the current one without an update.
     static let wechatGroupCode = site.appending(path: "wechat-group.png")
@@ -116,6 +117,21 @@ enum AppLinks {
         }
         #endif
         return site.appending(path: "add-to-home/")
+    }
+
+    /// A third party's website, marked as a visit from this app (`utm_source=fishpocket&utm_medium=app`):
+    /// Safari sends no referrer when the app opens a page, so without it the site counts a direct visit.
+    /// The mark is the app's short name, the same in both editions, and nothing about the user.
+    /// Only for projects' own websites: not GitHub (its traffic counts ignore query parameters),
+    /// the App Store, providers' consoles and docs, or our website (`/add-to-home/` reads its query).
+    /// Never for an address the app connects to. The query goes before any `#fragment`.
+    static func fromApp(_ url: URL) -> URL {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        parts.queryItems = (parts.queryItems ?? []) + [
+            URLQueryItem(name: "utm_source", value: "fishpocket"),
+            URLQueryItem(name: "utm_medium", value: "app"),
+        ]
+        return parts.url ?? url
     }
 
     /// What 「链接」 on the share page sends.
