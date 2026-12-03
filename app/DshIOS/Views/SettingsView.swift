@@ -139,8 +139,10 @@ private struct SettingsList: View {
                 NavigationLink { AboutPage(engineVersion: engineVersion) } label: { row("关于", "info.circle", aboutValue) }
             }
 
-            // Out of the sessions list: a tap there is to open a conversation, and an archived one does not open.
+            // What the app keeps, and the sessions taken out of the list: both are about the data
+            // on this phone rather than about running the agent.
             Section {
+                NavigationLink { StoragePage() } label: { row("存储空间", "internaldrive") }
                 NavigationLink { DrawerView.archive() } label: {
                     let count = DrawerView.archivedCount(app)
                     row("已归档会话", "archivebox", count > 0 ? "\(count)" : "")
@@ -262,7 +264,6 @@ private struct AboutPage: View {
     @Environment(AppModel.self) private var app
     @EnvironmentObject private var engine: NodeEngine
     let engineVersion: String?
-    @State private var storage: Int64?
 
     var body: some View {
         List {
@@ -292,12 +293,10 @@ private struct AboutPage: View {
             }
             Section {
                 LabeledContent("连接状态", value: app.connected ? String(localized: "已连接") : String(localized: "重新连接中"))
-                LabeledContent("存储", value: storage.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "…")
             }
         }
         .navigationTitle("关于")
         .navigationBarTitleDisplayMode(.inline)
-        .task { storage = await Self.storageSize() }
     }
 
     private static var appVersion: String {
@@ -307,17 +306,6 @@ private struct AboutPage: View {
         return build.map { "\(version) (\($0))" } ?? version
     }
 
-    /// The engine's data and its workspaces.
-    nonisolated private static func storageSize() async -> Int64 {
-        await Task.detached(priority: .utility) {
-            var total: Int64 = 0
-            guard let walker = FileManager.default.enumerator(at: EnginePaths.data, includingPropertiesForKeys: [.totalFileAllocatedSizeKey]) else { return 0 }
-            while let url = walker.nextObject() as? URL {
-                total += Int64((try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
-            }
-            return total
-        }.value
-    }
 }
 
 /// 全部设置: every settings namespace, by topic.
