@@ -97,7 +97,7 @@ final class LearningAPITests: XCTestCase {
         XCTAssertEqual(sm2.intervalDays, 3)
         XCTAssertEqual(sm2.rating, "good")
 
-        let ankiReply = #"{"ok":true,"result":{"deck":"DeepTutor::数学","count":1,"text":"#separator:tab\nQ\tA\ttag\n"}}"#
+        let ankiReply = ##"{"ok":true,"result":{"deck":"DeepTutor::数学","count":1,"text":"#separator:tab\nQ\tA\ttag\n"}}"##
         let anki = try LearningAPI.decode(AnkiExport.self, data: data(ankiReply), status: 200)
         XCTAssertEqual(anki.count, 1)
     }
