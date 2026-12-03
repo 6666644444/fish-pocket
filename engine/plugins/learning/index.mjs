@@ -22,6 +22,7 @@
 // so an engine start never waits on it or fails because of it; it closes when the plugin
 // is disposed.
 import { LearningError, LearningStore, libraryFile, SCHEMA_VERSION } from './store.mjs';
+import { extractPdfBuffer } from './pdf.mjs';
 import { researchResult } from './research.mjs';
 import { MODES, MODE_IDS, botSections, learnerTextOf, leftSections, memberSections, modeInstructions, noteMessage, noteSections, pickMemories, teacherSections, userTextOf } from './modes.mjs';
 import { TeamIndex, learningOwner, learningTurn, ownerKey, teamFile } from './dsbot.mjs';
@@ -162,10 +163,28 @@ export const METHODS = {
     const queryVectors = [...(Array.isArray(p.queryVectors) ? p.queryVectors : []), ...extra];
     return store.searchKnowledge({ ...p, queryVectors: queryVectors.length ? queryVectors : undefined });
   },
-  // Scanned PDFs need OCR. The interface is defined (the app sends the PDF's bytes as base64
-  // with a file name); no cloud parser is built, so it always answers `unsupported`.
-  'kb.parse.cloud': () => {
-    throw new LearningError('unsupported', 'reading scanned PDFs needs a cloud parser, which is not implemented');
+  // Scanned PDFs: decode base64 PDF bytes via local PDFKit + VisionKit OCR (on iOS) or unpdf.
+  // Returns `unsupported` when bytes are missing or contain no extractable text without OCR.
+  'kb.parse.cloud': async (_ctx, p) => {
+    const raw = typeof p?.data === 'string' ? p.data.trim() : typeof p?.base64 === 'string' ? p.base64.trim() : '';
+    if (!raw) throw new LearningError('unsupported', 'reading scanned PDFs requires non-empty base64 PDF data');
+    try {
+      const buf = Buffer.from(raw, 'base64');
+      const parsed = await extractPdfBuffer(buf, { ocr: true });
+      if (!parsed.text || !parsed.text.trim()) {
+        throw new LearningError('unsupported', 'no text could be extracted from this PDF');
+      }
+      return {
+        text: parsed.text,
+        pageCount: parsed.pageCount,
+        ocrPages: parsed.ocrPages,
+        backend: parsed.backend,
+        title: parsed.title,
+      };
+    } catch (err) {
+      if (err instanceof LearningError) throw err;
+      throw new LearningError('unsupported', err?.message ?? 'failed to extract PDF text');
+    }
   },
   // M4: the question bank and the mistake book. The model saves and grades through the
   // learning_quiz tool; the app lists, redoes and deletes through these routes.
@@ -186,9 +205,13 @@ export const METHODS = {
   'research.get': ({ store }, p) => researchResult(store, p.id),
   'research.claims': ({ store }, p) => store.listClaims({ jobId: store.getResearchJob({ id: p.id, withReport: false }).id }),
   'research.resume': ({ store, runner }, p) => ({ ...runner.start(store.getResearchJob({ id: p.id, withReport: false }).id), job: store.getResearchJob({ id: p.id, withReport: false }) }),
+  'research.confirmClarification': ({ store, runner }, p) => {
+    const job = store.confirmResearchClarification(p);
+    return { ...runner.start(job.id, { clarify: false }), job };
+  },
   'research.confirmOutline': ({ store, runner }, p) => {
     const job = store.confirmResearchOutline(p);
-    return { ...runner.start(job.id), job };
+    return { ...runner.start(job.id, { clarify: false }), job };
   },
   'research.saveToNotebook': ({ store }, p) => {
     const job = store.getResearchJob({ id: p.id, withReport: true });

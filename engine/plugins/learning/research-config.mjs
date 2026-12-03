@@ -12,7 +12,7 @@
 import crypto from 'node:crypto';
 import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import { planNative, parseBing, parseDuckDuckGo } from 'ds-bot/web-search';
-import { LearningError } from './store.mjs';
+import { LearningError, RESEARCH_MODES } from './store.mjs';
 
 const META_KEY = 'research_config';
 const PROFILE_ID_RE = /^[a-z0-9_]{1,32}$/;
@@ -44,6 +44,8 @@ function defaultConfig() {
     activeProfileId: null,
     profiles: [],
     searchMode: 'auto',
+    clarifyBeforeRun: false,
+    defaultMode: 'report',
   };
 }
 
@@ -90,7 +92,9 @@ export function readResearchConfig(store) {
   const activeProfileId = typeof parsed?.activeProfileId === 'string' && profiles.some((p) => p.id === parsed.activeProfileId)
     ? parsed.activeProfileId
     : (profiles[0]?.id ?? null);
-  return { modelMode, appProvider, activeProfileId, profiles, searchMode };
+  const clarifyBeforeRun = typeof parsed?.clarifyBeforeRun === 'boolean' ? parsed.clarifyBeforeRun : false;
+  const defaultMode = RESEARCH_MODES.includes(parsed?.defaultMode) ? parsed.defaultMode : 'report';
+  return { modelMode, appProvider, activeProfileId, profiles, searchMode, clarifyBeforeRun, defaultMode };
 }
 
 export function writeResearchConfig(store, config) {
@@ -170,6 +174,17 @@ export async function updateResearchConfig(store, credentials, patch = {}) {
       throw new LearningError('invalid', `searchMode must be one of ${RESEARCH_SEARCH_MODES.join(', ')}`);
     }
     cfg.searchMode = patch.searchMode;
+  }
+
+  if (patch.clarifyBeforeRun !== undefined) {
+    cfg.clarifyBeforeRun = Boolean(patch.clarifyBeforeRun);
+  }
+
+  if (patch.defaultMode !== undefined) {
+    if (!RESEARCH_MODES.includes(patch.defaultMode)) {
+      throw new LearningError('invalid', `defaultMode must be one of ${RESEARCH_MODES.join(', ')}`);
+    }
+    cfg.defaultMode = patch.defaultMode;
   }
 
   if (patch.upsertProfile) {
@@ -359,9 +374,99 @@ function extractModelIds(body, api) {
 }
 
 // ---------------------------------------------------------------------------
+// Token usage extraction & CNY cost estimation (including DeepSeek off-peak)
+
+/** Rough token estimate when a provider omits `usage` (CJK ~1.4 chars/tok, Latin ~4 chars/tok). */
+export function estimateTokens(text) {
+  const s = String(text ?? '');
+  if (!s) return 0;
+  let cjk = 0;
+  for (const ch of s) if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(ch)) cjk += 1;
+  const rest = s.length - cjk;
+  return Math.max(1, Math.ceil(cjk * 0.75 + rest / 4));
+}
+
+/**
+ * Estimate CNY cost for one LLM call using Beijing time-of-day off-peak discounts for DeepSeek
+ * (00:30–08:30 GMT+8: 50% off chat, 75% off reasoner) and standard per-million-token rates.
+ */
+export function estimateResearchCostCny({ provider = '', model = '', inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, atMs = Date.now() }) {
+  const m = `${provider} ${model}`.toLowerCase();
+  // Beijing time (UTC+8) in minutes since midnight for DeepSeek off-peak pricing (00:30–08:30).
+  const bj = new Date(atMs + 8 * 3600_000);
+  const mins = bj.getUTCHours() * 60 + bj.getUTCMinutes();
+  const deepseekOffPeak = mins >= 30 && mins < 510;
+
+  let inPerM = 2.0;      // CNY per 1M uncached input tokens
+  let cachePerM = 0.5;   // CNY per 1M cache-hit input tokens
+  let outPerM = 8.0;     // CNY per 1M output tokens
+
+  if (m.includes('deepseek') && (m.includes('reasoner') || m.includes('r1'))) {
+    inPerM = deepseekOffPeak ? 1.0 : 4.0;
+    cachePerM = deepseekOffPeak ? 0.25 : 1.0;
+    outPerM = deepseekOffPeak ? 4.0 : 16.0;
+  } else if (m.includes('deepseek')) {
+    inPerM = deepseekOffPeak ? 1.0 : 2.0;
+    cachePerM = deepseekOffPeak ? 0.25 : 0.5;
+    outPerM = deepseekOffPeak ? 4.0 : 8.0;
+  } else if (m.includes('claude') && m.includes('opus')) {
+    inPerM = 108; cachePerM = 10.8; outPerM = 540;
+  } else if (m.includes('claude') && m.includes('haiku')) {
+    inPerM = 5.8; cachePerM = 0.58; outPerM = 29;
+  } else if (m.includes('claude')) {
+    inPerM = 21.6; cachePerM = 2.16; outPerM = 108;
+  } else if (m.includes('gemini') && m.includes('flash')) {
+    inPerM = 1.1; cachePerM = 0.28; outPerM = 4.4;
+  } else if (m.includes('gemini')) {
+    inPerM = 9.0; cachePerM = 2.25; outPerM = 72;
+  } else if (m.includes('gpt-4o-mini') || m.includes('gpt-4.1-mini') || m.includes('gpt-5-mini')) {
+    inPerM = 1.1; cachePerM = 0.28; outPerM = 4.4;
+  } else if (m.includes('gpt-') || m.includes('o1') || m.includes('o3') || m.includes('o4')) {
+    inPerM = 18; cachePerM = 4.5; outPerM = 72;
+  } else if (m.includes('qwen')) {
+    inPerM = 2.0; cachePerM = 0.4; outPerM = 6.0;
+  }
+
+  const cached = Math.min(Math.max(0, Number(cacheReadTokens) || 0), Math.max(0, Number(inputTokens) || 0));
+  const uncached = Math.max(0, (Number(inputTokens) || 0) - cached);
+  const out = Math.max(0, Number(outputTokens) || 0);
+  return (uncached * inPerM + cached * cachePerM + out * outPerM) / 1_000_000;
+}
+
+function extractModelUsage(body, api) {
+  if (!body || typeof body !== 'object') return null;
+  if (api === 'anthropic-messages' && body.usage) {
+    const cacheRead = Number(body.usage.cache_read_input_tokens) || 0;
+    const cacheWrite = Number(body.usage.cache_creation_input_tokens) || 0;
+    const input = (Number(body.usage.input_tokens) || 0) + cacheRead + cacheWrite;
+    const output = Number(body.usage.output_tokens) || 0;
+    if (input || output) return { inputTokens: input, outputTokens: output, cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite, estimated: false };
+  }
+  if (api === 'google-generative-ai' && body.usageMetadata) {
+    const input = Number(body.usageMetadata.promptTokenCount) || 0;
+    const output = Number(body.usageMetadata.candidatesTokenCount) || 0;
+    const cacheRead = Number(body.usageMetadata.cachedContentTokenCount) || 0;
+    if (input || output) return { inputTokens: input, outputTokens: output, cacheReadTokens: cacheRead, cacheWriteTokens: 0, estimated: false };
+  }
+  if (body.usage) {
+    const input = Number(body.usage.prompt_tokens ?? body.usage.input_tokens) || 0;
+    const output = Number(body.usage.completion_tokens ?? body.usage.output_tokens) || 0;
+    const cacheRead = Number(
+      body.usage.prompt_cache_hit_tokens
+      ?? body.usage.prompt_tokens_details?.cached_tokens
+      ?? body.usage.input_tokens_details?.cached_tokens
+      ?? 0,
+    ) || 0;
+    const cacheWrite = Number(body.usage.cache_creation_input_tokens ?? 0) || 0;
+    if (input || output) return { inputTokens: input, outputTokens: output, cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite, estimated: false };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // Direct HTTP model invocation for custom research profiles
 
-export async function callCustomModel(profile, apiKey, { system, user, maxTokens = 1_500 }, signal, fetchImpl = fetch) {
+export async function callCustomModel(profile, apiKey, { system, user, maxTokens = 1_500 }, signal, fetchImpl = fetch, { onUsage } = {}) {
   const cleanBase = cleanHttpUrl(profile.baseURL);
   const model = String(profile.model ?? '').trim();
   if (!model) throw new LearningError('invalid', '请先选择或填写研究模型名称');
@@ -447,6 +552,16 @@ export async function callCustomModel(profile, apiKey, { system, user, maxTokens
   }
   const reply = extractModelReply(body, profile.api);
   if (!reply.trim()) throw Object.assign(new Error('the model returned no text'), { code: 'EMPTY_RESPONSE' });
+  if (typeof onUsage === 'function') {
+    const usage = extractModelUsage(body, profile.api) ?? {
+      inputTokens: estimateTokens(`${system ?? ''}\n${user ?? ''}`),
+      outputTokens: estimateTokens(reply),
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      estimated: true,
+    };
+    onUsage({ provider: `custom:${profile.id ?? profile.name ?? 'custom'}`, model, ...usage });
+  }
   return reply;
 }
 
@@ -712,7 +827,7 @@ async function keylessFallbackSearch(query, maxResults, signal, fetchImpl) {
  * Resolve the active LLM runner + search function for one Deep Research run.
  * Reads the live configuration so switching API/model/search in settings applies immediately.
  */
-export async function resolveResearchRuntime({ store, credentials, get, agent, job, defaultCall, signal, fetchImpl = fetch }) {
+export async function resolveResearchRuntime({ store, credentials, get, agent, job, defaultCall, signal, fetchImpl = fetch, onUsage }) {
   const cfg = readResearchConfig(store);
   const customProfile = cfg.modelMode === 'custom' && cfg.activeProfileId
     ? cfg.profiles.find((p) => p.id === cfg.activeProfileId)
@@ -722,15 +837,19 @@ export async function resolveResearchRuntime({ store, credentials, get, agent, j
   let target;
   let customKey = '';
 
+  const wrapUsage = (meta) => (usage) => {
+    if (typeof onUsage === 'function') onUsage({ ...meta, ...usage });
+  };
+
   if (customProfile) {
     customKey = (await resolveSecret(credentials, profileKeyRef(customProfile.id))) ?? '';
     target = { provider: `custom:${customProfile.id}`, model: customProfile.model };
-    llmCall = (prompt) => callCustomModel(customProfile, customKey, prompt, signal, fetchImpl);
+    llmCall = (prompt, meta = {}) => callCustomModel(customProfile, customKey, prompt, signal, fetchImpl, { onUsage: wrapUsage(meta) });
   } else if (cfg.modelMode === 'app-provider' && cfg.appProvider) {
     const llm = get('llm');
     if (!llm) throw new LearningError('unavailable', 'deep_research: llm service is not available');
     target = { provider: cfg.appProvider.provider, model: cfg.appProvider.model };
-    llmCall = (prompt) => defaultCall(llm, target, prompt, signal);
+    llmCall = (prompt, meta = {}) => defaultCall(llm, target, prompt, signal, { onUsage: wrapUsage(meta) });
   } else {
     // Follow session model (or previously recorded job target on resume).
     const llm = get('llm');
@@ -741,7 +860,7 @@ export async function resolveResearchRuntime({ store, credentials, get, agent, j
     if (!agent && savedProfile) {
       customKey = (await resolveSecret(credentials, profileKeyRef(savedProfile.id))) ?? '';
       target = { provider: `custom:${savedProfile.id}`, model: savedProfile.model };
-      llmCall = (prompt) => callCustomModel(savedProfile, customKey, prompt, signal, fetchImpl);
+      llmCall = (prompt, meta = {}) => callCustomModel(savedProfile, customKey, prompt, signal, fetchImpl, { onUsage: wrapUsage(meta) });
     } else {
       const header = agent?.session?.requestHeader?.()?.config;
       const sessionTarget = (header?.provider && header?.model)
@@ -753,35 +872,81 @@ export async function resolveResearchRuntime({ store, credentials, get, agent, j
       if (!llm || !target) {
         throw new LearningError('unavailable', 'deep_research: no model is available for research; configure one in Settings → 学习 → 深度研究');
       }
-      llmCall = (prompt) => defaultCall(llm, target, prompt, signal);
+      llmCall = (prompt, meta = {}) => defaultCall(llm, target, prompt, signal, { onUsage: wrapUsage(meta) });
     }
   }
+
+  // Pre-resolve configured dedicated search keys so multi-provider fallback works cleanly.
+  const configuredSearchKeys = {};
+  for (const provider of SEARCH_API_PROVIDERS) {
+    const k = await resolveSecret(credentials, searchKeyRef(provider));
+    if (k) configuredSearchKeys[provider] = k;
+  }
+
+  const orderedDedicatedProviders = (query, primary = null) => {
+    const isCjk = CJK_RE.test(query);
+    const base = isCjk ? ['bocha', 'tavily', 'exa', 'brave'] : ['exa', 'tavily', 'brave', 'bocha'];
+    const list = primary ? [primary, ...base.filter((p) => p !== primary)] : base;
+    return list.filter((p) => Boolean(configuredSearchKeys[p]));
+  };
 
   const nativeCache = new Map();
   const web = get('web');
   const search = async (query) => {
     if (SEARCH_API_PROVIDERS.includes(cfg.searchMode)) {
-      const key = await resolveSecret(credentials, searchKeyRef(cfg.searchMode));
-      return { results: await searchDedicatedApi(cfg.searchMode, key, query, 5, signal, fetchImpl) };
+      const primary = cfg.searchMode;
+      const primaryKey = configuredSearchKeys[primary];
+      if (!primaryKey) {
+        // Explicit provider has no key configured: surface clear configuration error.
+        return { results: await searchDedicatedApi(primary, '', query, 5, signal, fetchImpl) };
+      }
+      let firstError = null;
+      for (const provider of orderedDedicatedProviders(query, primary)) {
+        try {
+          const rows = await searchDedicatedApi(provider, configuredSearchKeys[provider], query, 5, signal, fetchImpl);
+          if (rows.length) return { results: rows };
+        } catch (err) {
+          if (signal?.aborted) throw err;
+          firstError ??= err;
+        }
+      }
+      if (web) {
+        try {
+          const result = await web.search({ query, maxResults: 5 }, signal);
+          const rows = (result?.sources ?? []).map((s) => ({ title: s.title ?? s.url, url: s.url, snippet: s.snippet ?? s.summary ?? '' }));
+          if (rows.length) return { results: rows };
+        } catch { /* fall through */ }
+      }
+      if (firstError) throw firstError;
+      return { results: [] };
     }
     if (cfg.searchMode === 'app-web') {
       if (!web) throw new Error('web search service is unavailable');
       const result = await web.search({ query, maxResults: 5 }, signal);
       return { results: (result?.sources ?? []).map((s) => ({ title: s.title ?? s.url, url: s.url, snippet: s.snippet ?? s.summary ?? '' })) };
     }
-    // `auto`: 1) native search on the research custom API profile, if active
+    // `auto`: 1) any configured dedicated search APIs (multi-provider fallback: CJK prefers Bocha, Latin prefers Exa/Tavily)
+    for (const provider of orderedDedicatedProviders(query)) {
+      try {
+        const rows = await searchDedicatedApi(provider, configuredSearchKeys[provider], query, 5, signal, fetchImpl);
+        if (rows.length) return { results: rows };
+      } catch (err) {
+        if (signal?.aborted) throw err;
+      }
+    }
+    // 2) native search on the research custom API profile, if active
     if (customProfile && customKey) {
       const native = await tryNativeSearchOnProfile(customProfile, customKey, query, 5, signal, fetchImpl, nativeCache);
       if (native?.length) return { results: native };
     }
-    // 2) If global search provider is explicitly configured (not ds-bot's `auto`), prefer it
+    // 3) If global search provider is explicitly configured (not ds-bot's `auto`), prefer it
     let globalId;
     try { globalId = web?.selectSearchProvider?.()?.id; } catch { globalId = undefined; }
     if (web && globalId && globalId !== 'auto') {
       const result = await web.search({ query, maxResults: 5 }, signal);
       return { results: (result?.sources ?? []).map((s) => ({ title: s.title ?? s.url, url: s.url, snippet: s.snippet ?? s.summary ?? '' })) };
     }
-    // 3) If running with a live session (not custom profile), try global `auto` native search first,
+    // 4) If running with a live session (not custom profile), try global `auto` native search first,
     //    rejecting unrelated Bing decoy pages before falling through to our improved fallback.
     if (web && !customProfile) {
       try {
@@ -791,9 +956,9 @@ export async function resolveResearchRuntime({ store, credentials, get, agent, j
         if (relevant.length) return { results: relevant };
       } catch { /* fall through to improved keyless fallback */ }
     }
-    // 4) Improved keyless fallback with localized headers + anti-decoy relevance check
+    // 5) Improved keyless fallback with localized headers + anti-decoy relevance check
     return { results: await keylessFallbackSearch(query, 5, signal, fetchImpl) };
   };
 
-  return { target, llmCall, search };
+  return { target, llmCall, search, config: cfg };
 }

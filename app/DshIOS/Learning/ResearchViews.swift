@@ -10,12 +10,31 @@ struct ResearchOutlineItem: Codable, Hashable, Sendable {
     var overview: String
 }
 
+struct ResearchClarification: Codable, Hashable, Sendable {
+    let questions: [String]
+    var answers: String? = nil
+    var refinedTopic: String? = nil
+    var confirmedAt: Double? = nil
+}
+
+struct ResearchUsageSummary: Codable, Hashable, Sendable {
+    let calls: Int
+    let inputTokens: Int
+    let outputTokens: Int
+    let cacheReadTokens: Int
+    let cacheWriteTokens: Int
+    let estimatedCostCny: Double
+    let estimated: Bool
+}
+
 struct ResearchJob: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let sessionId: String?
     let topic: String
     /// "quick", "standard" or "deep".
     let depth: String
+    /// "report", "notes", "comparison" or "learning_path".
+    var mode: String? = nil
     let sources: [String]
     /// "planned", "running", "paused", "done", "failed" or "cancelled".
     let status: String
@@ -29,6 +48,9 @@ struct ResearchJob: Codable, Identifiable, Hashable, Sendable {
     let error: String?
     var outline: [ResearchOutlineItem]? = nil
     var awaitingOutline: Bool? = nil
+    var clarification: ResearchClarification? = nil
+    var awaitingClarification: Bool? = nil
+    var usage: ResearchUsageSummary? = nil
     /// Only in `research.get`.
     let report: String?
     var partialReport: String?
@@ -36,7 +58,7 @@ struct ResearchJob: Codable, Identifiable, Hashable, Sendable {
     let updatedAt: Double
 
     var isActive: Bool { status == "running" || status == "planned" }
-    var canResume: Bool { (status == "paused" || status == "planned" || status == "failed") && awaitingOutline != true }
+    var canResume: Bool { (status == "paused" || status == "planned" || status == "failed") && awaitingOutline != true && awaitingClarification != true }
 }
 
 struct ResearchClaim: Codable, Hashable, Sendable {
@@ -75,6 +97,8 @@ struct ResearchConfig: Codable, Equatable, Sendable {
     var profiles: [ResearchAPIProfile]
     var searchMode: String
     var searchKeys: [String: Bool]
+    var clarifyBeforeRun: Bool? = nil
+    var defaultMode: String? = nil
 
     var activeProfile: ResearchAPIProfile? {
         guard let activeProfileId else { return profiles.first }
@@ -98,6 +122,12 @@ extension LearningClient {
     func researchJob(_ id: Int) async throws -> ResearchJob { try await call("research.get", ["id": .number(Double(id))]) }
     func researchClaims(_ id: Int) async throws -> [ResearchClaim] { try await call("research.claims", ["id": .number(Double(id))]) }
     func resumeResearch(_ id: Int) async throws -> ResearchStarted { try await call("research.resume", ["id": .number(Double(id))]) }
+    func confirmResearchClarification(_ id: Int, answers: String) async throws -> ResearchStarted {
+        try await call("research.confirmClarification", [
+            "id": .number(Double(id)),
+            "answers": .string(answers),
+        ])
+    }
     func confirmResearchOutline(_ id: Int, subtopics: [ResearchOutlineItem]) async throws -> ResearchStarted {
         try await call("research.confirmOutline", [
             "id": .number(Double(id)),
@@ -122,6 +152,7 @@ extension LearningClient {
 
 enum ResearchText {
     static func status(_ job: ResearchJob) -> String {
+        if job.awaitingClarification == true { return String(localized: "等待补充说明") }
         if job.awaitingOutline == true { return String(localized: "等待确认大纲") }
         return switch job.status {
         case "planned": String(localized: "等待开始")
@@ -132,6 +163,21 @@ enum ResearchText {
         case "cancelled": String(localized: "已取消")
         default: job.status
         }
+    }
+
+    static func reportMode(_ mode: String?) -> String {
+        switch mode ?? "report" {
+        case "notes": String(localized: "精炼笔记")
+        case "comparison": String(localized: "横向对比")
+        case "learning_path": String(localized: "学习路径")
+        default: String(localized: "深度报告")
+        }
+    }
+
+    static func usageSummary(_ usage: ResearchUsageSummary) -> String {
+        let est = usage.estimated ? "（估算）" : ""
+        let cachePart = usage.cacheReadTokens > 0 ? "（缓存 \(usage.cacheReadTokens)）" : ""
+        return String(format: "输入 %d%@ / 输出 %d · 约 ¥%.4f%@", usage.inputTokens, cachePart, usage.outputTokens, usage.estimatedCostCny, est)
     }
 
     static func depth(_ depth: String) -> String {
@@ -229,10 +275,25 @@ struct ResearchListPage: View {
                         }
                     }
                 }
+                Picker("默认报告形态", selection: Binding(
+                    get: { config?.defaultMode ?? "report" },
+                    set: { value in Task { await updateResearchOption(["defaultMode": .string(value)]) } }
+                )) {
+                    Text("深度报告").tag("report")
+                    Text("精炼笔记").tag("notes")
+                    Text("横向对比").tag("comparison")
+                    Text("学习路径").tag("learning_path")
+                }
+                .disabled(config == nil)
+                Toggle("开跑前反问澄清", isOn: Binding(
+                    get: { config?.clarifyBeforeRun ?? false },
+                    set: { on in Task { await updateResearchOption(["clarifyBeforeRun": .bool(on)]) } }
+                ))
+                .disabled(config == nil)
             } header: {
                 Text("模型与搜索")
             } footer: {
-                Text("在任意会话里说「帮我深入研究……」即可开始。这里可随时切换深度研究专用的 API、模型和搜索方式，无需重启会话。关掉联网后只查你的知识库。")
+                Text("在任意会话里说「帮我深入研究……」即可开始。已支持网络 PDF 逐页解析与多搜索源自动兜底；开启「反问澄清」后遇到宽泛题目会先提问确认范围再检索。")
             }
             Section {
                 if !loaded {
@@ -278,6 +339,10 @@ struct ResearchListPage: View {
     private func setWeb(_ on: Bool) async {
         do { settings = try await client.setResearchWeb(on) } catch { app.showToast(error.localizedDescription, tone: .warning) }
     }
+
+    private func updateResearchOption(_ patch: [String: JSON]) async {
+        do { config = try await client.updateResearchConfig(patch) } catch { app.showToast(error.localizedDescription, tone: .warning) }
+    }
 }
 
 struct ResearchJobPage: View {
@@ -286,6 +351,8 @@ struct ResearchJobPage: View {
     let jobId: Int
     @State private var job: ResearchJob?
     @State private var claims: [ResearchClaim] = []
+    @State private var clarificationAnswers = ""
+    @State private var confirmingClarification = false
     @State private var outlineDraft: [ResearchOutlineItem] = []
     @State private var confirmingOutline = false
     @State private var savingNote = false
@@ -304,13 +371,24 @@ struct ResearchJobPage: View {
                             else { Text(job.progress).lineLimit(2) }
                         }
                     }
-                    LabeledContent("深度") { Text(ResearchText.depth(job.depth)) }
+                    LabeledContent("深度与形态") { Text("\(ResearchText.depth(job.depth)) · \(ResearchText.reportMode(job.mode))") }
                     LabeledContent("已研究") { Text("\(job.blocksDone)/\(job.blocks) 部分，\(job.citations) 个来源") }
+                    if let usage = job.usage {
+                        LabeledContent("用量与成本") {
+                            Text(verbatim: ResearchText.usageSummary(usage))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
                     if job.phase == "provider-busy", job.status == "paused" {
                         Text("模型服务暂时不可用，已保存研究进度。").font(.footnote)
                     } else if let error = job.error { Text(error).font(.footnote).foregroundStyle(.red) }
                 } header: {
                     Text(job.topic)
+                }
+                if job.awaitingClarification == true {
+                    clarificationSection(job)
                 }
                 if job.awaitingOutline == true {
                     outlineConfirmSection
@@ -369,6 +447,45 @@ struct ResearchJobPage: View {
             }
         }
         .refreshable { await load() }
+    }
+
+    private func clarificationSection(_ job: ResearchJob) -> some View {
+        let questions = job.clarification?.questions ?? []
+        return Section {
+            ForEach(Array(questions.enumerated()), id: \.offset) { idx, q in
+                Text(verbatim: "\(idx + 1). \(q)")
+                    .font(.subheadline)
+            }
+            TextField("补充你的具体要求（如省份、年份、重点维度…）", text: $clarificationAnswers, axis: .vertical)
+                .lineLimit(2...5)
+            Button {
+                Task { await confirmClarification() }
+            } label: {
+                HStack {
+                    Label("提交补充并开始研究", systemImage: "checkmark.circle.fill")
+                    Spacer()
+                    if confirmingClarification { ProgressView() }
+                }
+            }
+            .disabled(confirmingClarification)
+        } header: {
+            Text("Phase 0 · 范围澄清")
+        } footer: {
+            Text("确认研究范围后再拆分检索，也可直接点击跳过补充按原题开跑。")
+        }
+    }
+
+    private func confirmClarification() async {
+        confirmingClarification = true
+        defer { confirmingClarification = false }
+        do {
+            let started = try await client.confirmResearchClarification(jobId, answers: clarificationAnswers.trimmingCharacters(in: .whitespacesAndNewlines))
+            if !started.started, let reason = started.reason { app.showToast(reason, tone: .warning) }
+            Haptics.select()
+            await load()
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
+        }
     }
 
     private var outlineConfirmSection: some View {

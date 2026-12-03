@@ -9,7 +9,7 @@ struct MarkdownView: View {
     var cached = true
     /// A closing message: inline code naming a file the turn produced links to it (C-24).
     var linksFiles = false
-    /// Off in the timeline: there a long press is the reply's menu, which has 「选择文本」.
+    /// Off while streaming or rendering to a snapshot image; on in finished replies for Claude-style inline selection.
     var selectable = true
     @Environment(\.fileMentions) private var fileMentions
     /// A remote session: code spans naming a file on the computer open it, as in its own clients.
@@ -18,20 +18,98 @@ struct MarkdownView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// A formula with colours of its own is drawn for each.
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.drawnAsPicture) private var drawnAsPicture
+    @Environment(\.messageMenuContext) private var menuContext
+    @Environment(\.openURL) private var openURL
+
+    private enum BlockGroup {
+        case text([MarkdownBlock])
+        case custom(MarkdownBlock)
+    }
+
+    private var useInlineUITextView: Bool {
+        selectable && cached && !drawnAsPicture
+    }
 
     var body: some View {
         let blocks = cached ? MarkdownCache.blocks(text) : MarkdownBlock.parse(text)
         let lastIndex = blocks.count - 1
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                view(for: block, useCache: cached || index < lastIndex)
+            if useInlineUITextView {
+                let groups = Self.groupTextBlocks(blocks)
+                ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+                    switch group {
+                    case .text(let run):
+                        selectableTextGroup(run)
+                    case .custom(let block):
+                        view(for: block, useCache: true)
+                    }
+                }
+            } else {
+                ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                    view(for: block, useCache: cached || index < lastIndex)
+                }
             }
         }
         .font(.body)
         .lineSpacing(4)
         .foregroundStyle(Palette.ink)
-        .modifier(TextSelecting(enabled: selectable))
+        .modifier(TextSelecting(enabled: selectable && !useInlineUITextView))
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func selectableTextGroup(_ blocks: [MarkdownBlock]) -> some View {
+        let dark = colorScheme == .dark
+        let isRemote = linkScope?.isRemote == true
+        let attributed = SelectableMarkdownBuilder.build(
+            blocks: blocks,
+            dark: dark,
+            linksFiles: linksFiles,
+            fileMentions: fileMentions,
+            isRemote: isRemote
+        )
+        // Include rendered length + appearance + dynamic type so selection stays stable on unrelated ticks,
+        // yet refreshes when favicons, KaTeX math attachments, color scheme, or font size change.
+        var attachments = 0
+        attributed.enumerateAttribute(.attachment, in: NSRange(location: 0, length: attributed.length)) { val, _, _ in
+            if val != nil { attachments += 1 }
+        }
+        let sig = "\(attributed.string.hashValue)|\(attributed.length)|\(attachments)|\(dark)|\(dynamicTypeSize)|\(linksFiles ? fileMentions.count : 0)|\(isRemote)"
+        var effectiveMenu = menuContext
+        if effectiveMenu.fullText.isEmpty {
+            effectiveMenu.fullText = text
+        }
+        return InlineSelectableTextView(
+            attributedText: attributed,
+            signature: sig,
+            menuContext: effectiveMenu,
+            expandToProposedWidth: true,
+            onOpenURL: { url in openURL(url) }
+        )
+    }
+
+    private static func groupTextBlocks(_ blocks: [MarkdownBlock]) -> [BlockGroup] {
+        var groups: [BlockGroup] = []
+        var buffer: [MarkdownBlock] = []
+        let flush = {
+            if !buffer.isEmpty {
+                groups.append(.text(buffer))
+                buffer.removeAll(keepingCapacity: true)
+            }
+        }
+        for block in blocks {
+            switch block {
+            case .heading, .list, .quote:
+                buffer.append(block)
+            case .paragraph(let text) where MiniAppCard.linkedApp(text) == nil:
+                buffer.append(block)
+            default:
+                flush()
+                groups.append(.custom(block))
+            }
+        }
+        flush()
+        return groups
     }
 
     @ViewBuilder
@@ -118,6 +196,10 @@ struct MarkdownView: View {
 }
 
 extension MarkdownView {
+    static func linkMentionsPublic(_ source: AttributedString, _ mentions: [String: String]) -> AttributedString {
+        linkMentions(source, mentions)
+    }
+
     /// Code spans that name a file on a remote session's computer (`` `out/报告.docx` ``) link to it.
     static func linkRemotePaths(_ source: AttributedString) -> AttributedString {
         var string = source

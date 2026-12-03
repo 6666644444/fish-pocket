@@ -1,0 +1,279 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { LearningStore } from '../plugins/learning/store.mjs';
+import { extractPdfBuffer, renderPdfView } from '../plugins/learning/pdf.mjs';
+import { runResearch, validateReportOutput } from '../plugins/learning/research.mjs';
+import {
+  callCustomModel,
+  estimateResearchCostCny,
+  resolveResearchRuntime,
+  updateResearchConfig,
+} from '../plugins/learning/research-config.mjs';
+import { fetchPage, researchTools } from '../plugins/learning/research-tool.mjs';
+
+/** Build a valid multi-page PDF 1.4 binary (ASCII text objects) readable by PDF.js / unpdf / PDFKit. */
+function makeMinimalPdf(pageTexts) {
+  const objects = [];
+  const addObj = (body) => { objects.push(body); return objects.length; };
+  const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+
+  const catalogId = addObj(''); // placeholder 1
+  const pagesId = addObj('');   // placeholder 2
+  const fontId = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  const pageIds = [];
+
+  for (const text of pageTexts) {
+    const stream = `BT /F1 12 Tf 50 750 Td (${esc(text)}) Tj ET`;
+    const contentId = addObj(`<< /Length ${Buffer.byteLength(stream, 'utf8')} >>\nstream\n${stream}\nendstream`);
+    const pageId = addObj(
+      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R >>`,
+    );
+    pageIds.push(pageId);
+  }
+  objects[catalogId - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
+  objects[pagesId - 1] = `<< /Type /Pages /Count ${pageIds.length} /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] >>`;
+
+  let out = '%PDF-1.4\n';
+  const offsets = [0];
+  for (let i = 0; i < objects.length; i += 1) {
+    offsets.push(Buffer.byteLength(out, 'utf8'));
+    out += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`;
+  }
+  const xrefPos = Buffer.byteLength(out, 'utf8');
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i += 1) {
+    out += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  out += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return Buffer.from(out, 'utf8');
+}
+
+function fakeCredentials(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    resolve: async (ref) => {
+      const key = typeof ref === 'string' ? ref.replace(/^cred:/, '') : String(ref);
+      const val = map.get(key);
+      return val ? { value: val } : null;
+    },
+    describe: async (ref) => {
+      const key = typeof ref === 'string' ? ref.replace(/^cred:/, '') : String(ref);
+      return { configured: map.has(key) };
+    },
+    set: async (ref, value) => {
+      const key = typeof ref === 'string' ? ref.replace(/^cred:/, '') : String(ref);
+      map.set(key, value);
+    },
+    unset: async (ref) => {
+      const key = typeof ref === 'string' ? ref.replace(/^cred:/, '') : String(ref);
+      map.delete(key);
+    },
+  };
+}
+
+test('P0: fetchPage extracts multi-page network PDF via bundled unpdf, supports pageRange/query & caching', async () => {
+  const pdfBuf = makeMinimalPdf([
+    'Guangdong 2026 Score Table Page 1: 428 pts = 1 person, cumulative 1',
+    'Score 350 pts cumulative = 45333 students on page 2',
+    'Final Summary Page 3: total qualified students = 383305',
+  ]);
+
+  const parsed = await extractPdfBuffer(pdfBuf);
+  assert.equal(parsed.pageCount, 3);
+  assert.match(parsed.text, /\[第 1 页\][\s\S]*428/);
+  assert.match(parsed.text, /\[第 2 页\][\s\S]*45333/);
+  assert.match(parsed.text, /\[第 3 页\][\s\S]*383305/);
+
+  let downloads = 0;
+  const fetchImpl = async () => {
+    downloads += 1;
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/pdf' }),
+      arrayBuffer: async () => pdfBuf.buffer.slice(pdfBuf.byteOffset, pdfBuf.byteOffset + pdfBuf.byteLength),
+    };
+  };
+  const web = { fetch: async () => { throw new Error('HTML-only fetch should not be called for valid PDF'); } };
+  const store = new LearningStore(':memory:');
+  try {
+    const tools = researchTools({ web, store, sources: ['web'], fetchImpl });
+    const full = await tools.fetch('https://eea.gd.gov.cn/files/fd2026.pdf');
+    assert.equal(downloads, 1);
+    assert.equal(full.isPdf, true);
+    assert.match(full.text, /383305/);
+    assert.match(full.text, /45333/);
+
+    // Subsequent query and pageRange calls use the in-memory cache (zero extra network calls).
+    const queried = await tools.fetch('https://eea.gd.gov.cn/files/fd2026.pdf', { query: '45333' });
+    assert.equal(downloads, 1);
+    assert.match(queried.text, /\[第 2 页\]/);
+    assert.match(queried.text, /45333/);
+
+    const ranged = await tools.fetch('https://eea.gd.gov.cn/files/fd2026.pdf', { pageRange: '3-3' });
+    assert.equal(downloads, 1);
+    assert.match(ranged.text, /383305/);
+    assert.doesNotMatch(ranged.text, /428 pts/);
+
+    // Long PDF view folds middle pages while preserving head + tail totals.
+    const bigPages = Array.from({ length: 56 }, (_, i) => ({
+      page: i + 1,
+      text: i === 55 ? 'Final total qualified = 383305' : `Page ${i + 1} score rows: ${'x'.repeat(600)}`,
+      ocr: false,
+    }));
+    const folded = renderPdfView({ title: 'fd2026.pdf', pageCount: 56, pages: bigPages, backend: 'unpdf', ocrPages: 0 }, { url: 'https://eea.gd.gov.cn/fd2026.pdf', maxChars: 4000 });
+    assert.match(folded.text, /\[第 1 页\]/);
+    assert.match(folded.text, /383305/);
+    assert.match(folded.text, /pageRange/);
+  } finally {
+    store.close();
+  }
+});
+
+test('P1: auto search falls back cleanly across multiple configured search APIs (Bocha -> Exa)', async () => {
+  const store = new LearningStore(':memory:');
+  const creds = fakeCredentials();
+  try {
+    await updateResearchConfig(store, creds, { searchMode: 'auto', searchApiKey: { provider: 'bocha', apiKey: 'bocha-k' } });
+    await updateResearchConfig(store, creds, { searchApiKey: { provider: 'exa', apiKey: 'exa-k' } });
+
+    const tried = [];
+    const fetchImpl = async (url) => {
+      tried.push(url);
+      if (url.includes('bochaai.com')) {
+        return { ok: false, status: 503, text: async () => '{"error":"busy"}' };
+      }
+      if (url.includes('exa.ai')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            results: [{ title: '广东教育考试院', url: 'https://eea.gd.gov.cn/notice', text: '2026 一分一段表' }],
+          }),
+        };
+      }
+      throw new Error(`unexpected url ${url}`);
+    };
+
+    const runtime = await resolveResearchRuntime({
+      store,
+      credentials: creds,
+      get: () => ({ stream: async function* () {} }),
+      job: { target: { provider: 'deepseek', model: 'deepseek-chat' } },
+      defaultCall: async () => 'ok',
+      fetchImpl,
+    });
+    const res = await runtime.search('广东 2026 春考 一分一段表');
+    assert.equal(tried.length, 2);
+    assert.ok(tried[0].includes('bochaai.com'), 'CJK query tries Bocha first');
+    assert.ok(tried[1].includes('exa.ai'), 'falls back to Exa when Bocha fails');
+    assert.equal(res.results.length, 1);
+    assert.equal(res.results[0].url, 'https://eea.gd.gov.cn/notice');
+  } finally {
+    store.close();
+  }
+});
+
+test('P1 + P2: Phase 0 clarification pauses vague topic, confirms, enforces comparison table, and appends cost footer', async () => {
+  const store = new LearningStore(':memory:');
+  try {
+    const job = store.createResearchJob({ topic: '帮我看看春考', depth: 'quick', mode: 'comparison', sources: ['web'] });
+    let validateFixes = 0;
+
+    const fakeLlm = async (prompt, meta = {}) => {
+      store.recordResearchUsage({
+        jobId: job.id,
+        stepKey: meta.stepKey ?? 'step',
+        phase: meta.phase ?? '',
+        provider: 'deepseek',
+        model: 'deepseek-chat',
+        inputTokens: 1000,
+        outputTokens: 300,
+        cacheReadTokens: 400,
+        estimatedCostCny: 0.004,
+      });
+      if (prompt.system.includes('Phase 0 (Rephrase)')) {
+        return JSON.stringify({ clear: false, questions: ['你关注哪个省份的春季高考？', '要对比哪两所院校或专业组？'] });
+      }
+      if (prompt.system.startsWith('You plan a deep-research')) {
+        return JSON.stringify({ subtopics: [{ title: '两校投档对比', overview: '比较 2026 投档线' }] });
+      }
+      if (prompt.system.startsWith('You research one sub-topic')) {
+        if (prompt.user.includes('(none yet)')) return JSON.stringify({ action: 'search', query: '广东春考 深圳职业技术大学 番禺职业技术学院 投档线' });
+        return JSON.stringify({ action: 'finish', summary: '两校投档数据见 [CIT-block-1-turn-1-search-1]。' });
+      }
+      if (prompt.system.startsWith('From the research summaries')) return JSON.stringify({ claims: [] });
+      if (prompt.system.startsWith('Review a research run for gaps')) return JSON.stringify({ gaps: [] });
+      if (prompt.system.startsWith('Plan a research report')) {
+        return JSON.stringify({ title: '广东春考两校对比', sections: [{ title: '投档对比', intent: '对比', blocks: ['B1'] }] });
+      }
+      if (prompt.system.startsWith('Write section')) {
+        // Deliberately omit Markdown table to trigger validateReportOutput auto-fix!
+        return '## 1. 投档对比\n\n深职大分数高于番职院 [CIT-block-1-turn-1-search-1]。';
+      }
+      if (prompt.system.startsWith('Write the opening summary')) {
+        return '## 摘要\n\n深职大与番职院在投档分数线上存在明显梯度 [CIT-block-1-turn-1-search-1]。';
+      }
+      if (prompt.system.startsWith('Revise the draft below')) {
+        validateFixes += 1;
+        return '## 摘要\n\n| 维度 | 深职大 | 番职院 |\n| --- | --- | --- |\n| 2026 投档线 | 380 分 | 355 分 |\n\n数据来源 [CIT-block-1-turn-1-search-1]。';
+      }
+      throw new Error(`unexpected prompt: ${prompt.system.slice(0, 80)}`);
+    };
+
+    const tools = {
+      search: async () => ({ results: [{ title: '省考试院公告', url: 'https://eea.gd.gov.cn/1', snippet: '深职大 380，番职院 355' }] }),
+    };
+
+    // First run pauses at Phase 0 clarification.
+    const paused = await runResearch(store, job.id, { llm: fakeLlm, tools, clarify: true });
+    assert.equal(paused.status, 'paused');
+    assert.equal(paused.awaitingClarification, true);
+    assert.equal(paused.clarification.questions.length, 2);
+
+    // User answers clarification -> job resumes and completes.
+    store.confirmResearchClarification({ id: job.id, answers: '广东春考，对比深职大和番职院' });
+    const done = await runResearch(store, job.id, { llm: fakeLlm, tools, clarify: false });
+    assert.equal(done.status, 'done');
+    assert.equal(done.mode, 'comparison');
+    assert.equal(validateFixes, 1, 'validateReportOutput triggered 1 targeted fix for missing comparison table');
+    assert.equal(validateReportOutput(done.report, { mode: 'comparison' }).ok, true);
+    assert.match(done.report, /\| 维度 \| 深职大 \| 番职院 \|/);
+    assert.match(done.report, /本次研究（\d+ 次调用）：输入 [\d,]+ token（缓存命中 [\d,]+） \/ 输出 [\d,]+ token \/ 约 ¥[\d.]+ 元/);
+    assert.ok(done.usage && done.usage.calls > 0 && done.usage.inputTokens > 0);
+  } finally {
+    store.close();
+  }
+});
+
+test('P2: estimateResearchCostCny applies DeepSeek off-peak discount and callCustomModel reports usage', async () => {
+  const peakMs = Date.UTC(2026, 5, 1, 6, 0, 0);    // 14:00 Beijing time (peak)
+  const offPeakMs = Date.UTC(2026, 5, 1, 19, 0, 0); // 03:00 Beijing time (off-peak)
+  const peak = estimateResearchCostCny({ provider: 'deepseek', model: 'deepseek-chat', inputTokens: 1_000_000, outputTokens: 1_000_000, atMs: peakMs });
+  const offPeak = estimateResearchCostCny({ provider: 'deepseek', model: 'deepseek-chat', inputTokens: 1_000_000, outputTokens: 1_000_000, atMs: offPeakMs });
+  assert.equal(Number(peak.toFixed(2)), 10.0);
+  assert.equal(Number(offPeak.toFixed(2)), 5.0);
+
+  let recorded = null;
+  const fetchImpl = async () => ({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify({
+      choices: [{ message: { content: 'hello' } }],
+      usage: { prompt_tokens: 120, completion_tokens: 45, prompt_cache_hit_tokens: 30 },
+    }),
+  });
+  const text = await callCustomModel(
+    { id: 'ds', api: 'openai-completions', baseURL: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+    'sk-test',
+    { system: 's', user: 'u' },
+    undefined,
+    fetchImpl,
+    { onUsage: (u) => { recorded = u; } },
+  );
+  assert.equal(text, 'hello');
+  assert.equal(recorded.inputTokens, 120);
+  assert.equal(recorded.outputTokens, 45);
+  assert.equal(recorded.cacheReadTokens, 30);
+  assert.equal(recorded.estimated, false);
+});

@@ -64,4 +64,17 @@ final class ResearchAPITests: XCTestCase {
         XCTAssertTrue(ping.ok)
         XCTAssertEqual(ping.latencyMs, 320)
     }
+
+    func testDecodesModeClarificationAndUsageSummary() throws {
+        let raw = #"{"ok":true,"result":{"id":9,"sessionId":"s","topic":"春考对比","depth":"standard","mode":"comparison","sources":["web"],"status":"paused","phase":"clarification","progress":"waiting for clarification","cancelRequested":false,"callsUsed":1,"blocks":0,"blocksDone":0,"citations":0,"error":null,"awaitingClarification":true,"clarification":{"questions":["哪个省份？","对比哪两所学校？"]},"usage":{"calls":5,"inputTokens":12000,"outputTokens":3200,"cacheReadTokens":4000,"cacheWriteTokens":0,"estimatedCostCny":0.0436,"estimated":false},"report":null,"createdAt":1,"updatedAt":2}}"#
+        let job = try LearningAPI.decode(ResearchJob.self, data: data(raw), status: 200)
+        XCTAssertEqual(job.mode, "comparison")
+        XCTAssertEqual(job.awaitingClarification, true)
+        XCTAssertFalse(job.canResume)
+        XCTAssertEqual(job.clarification?.questions.count, 2)
+        XCTAssertEqual(job.usage?.inputTokens, 12000)
+        XCTAssertEqual(ResearchText.reportMode(job.mode), "横向对比")
+        XCTAssertEqual(ResearchText.status(job), "等待补充说明")
+        XCTAssertTrue(ResearchText.usageSummary(job.usage!).contains("¥0.0436"))
+    }
 }

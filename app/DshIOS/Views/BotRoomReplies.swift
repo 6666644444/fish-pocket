@@ -222,25 +222,19 @@ struct RoomMessage: View {
                     }
                     .disabled(loading)
                 }
-                if let reactionKey { BotReactionChip(key: reactionKey) }
             }
-        }
-        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .contextMenu {
-            if let reactionKey { BotReactionMenu(key: reactionKey) }
-            Button { copyToPasteboard(text) } label: { Label("复制", systemImage: "doc.on.doc") }
-            Button { actions.present(.text(text)) } label: { Label("选择文本", systemImage: "selection.pin.in.out") }
-            if let quote = actions.quote {
-                Button { quote(text) } label: { Label("引用", systemImage: "quote.opening") }
-            }
-            ShareLink(item: text) { Label("分享", systemImage: "square.and.arrow.up") }
-            ShareLink(item: MarkdownFile(name: name, text: text), preview: SharePreview(name)) { Label("存为 Markdown 文件", systemImage: "arrow.down.doc") }
-            Button { ReadAloud.shared.toggle(text, owner: bot.map { .bot($0.id) }) } label: {
-                ReadAloud.shared.speaking ? Label("停止朗读", systemImage: "speaker.slash") : Label("朗读", systemImage: "speaker.wave.2")
-            }
-            if let bot {
-                Button { app.botTeam.openRequest = BotOpenRequest(route: .bot(bot.id), push: true) } label: { Label("打开\(bot.name)的私聊", systemImage: "bubble.left") }
-            }
+            .environment(\.messageMenuContext, MessageMenuContext(
+                fullText: text,
+                allowSelectAll: true,
+                quote: actions.quote,
+                shareText: text.isEmpty ? nil : text,
+                saveMarkdown: text.isEmpty ? nil : .init(name: name, text: text),
+                openBotDM: bot.map { target in
+                    .init(title: String(localized: "打开\(target.name)的私聊")) {
+                        app.botTeam.openRequest = BotOpenRequest(route: .bot(target.id), push: true)
+                    }
+                }
+            ))
         }
     }
 }

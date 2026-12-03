@@ -16,6 +16,8 @@
 #import "root.h"
 #import <Vision/Vision.h>
 #import <ImageIO/ImageIO.h>
+#import <PDFKit/PDFKit.h>
+#import <UIKit/UIKit.h>
 
 static const NSUInteger kMaxItems = 200;
 /// Vision names over a thousand things in any photo. This bounds the reply; it
@@ -189,11 +191,124 @@ static void detect_faces(NSDictionary *args, DshNativeReply reply) {
   });
 }
 
+static NSString *ocr_pdf_page(PDFPage *pdfPage, NSArray<NSString *> *languages) {
+  CGRect bounds = [pdfPage boundsForBox:kPDFDisplayBoxMediaBox];
+  if (bounds.size.width <= 0 || bounds.size.height <= 0) return @"";
+  CGFloat maxDim = MAX(bounds.size.width, bounds.size.height);
+  CGFloat scale = MIN(2.0, 2000.0 / MAX(maxDim, 1.0));
+  CGSize targetSize = CGSizeMake(MAX(1.0, floor(bounds.size.width * scale)),
+                                 MAX(1.0, floor(bounds.size.height * scale)));
+  UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+  fmt.scale = 1.0;
+  fmt.opaque = YES;
+  UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:targetSize format:fmt];
+  UIImage *rendered = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+    [[UIColor whiteColor] setFill];
+    [ctx fillRect:CGRectMake(0, 0, targetSize.width, targetSize.height)];
+    CGContextRef cg = ctx.CGContext;
+    CGContextTranslateCTM(cg, 0, targetSize.height);
+    CGContextScaleCTM(cg, scale, -scale);
+    CGContextTranslateCTM(cg, -bounds.origin.x, -bounds.origin.y);
+    [pdfPage drawWithBox:kPDFDisplayBoxMediaBox toContext:cg];
+  }];
+  CGImageRef cgImage = rendered.CGImage;
+  if (cgImage == NULL) return @"";
+
+  VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
+  request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+  request.recognitionLanguages = languages;
+  request.usesLanguageCorrection = YES;
+
+  VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:cgImage options:@{}];
+  NSError *err = nil;
+  if (![handler performRequests:@[request] error:&err]) return @"";
+
+  NSMutableArray<NSString *> *lines = [NSMutableArray array];
+  for (VNRecognizedTextObservation *obs in request.results) {
+    VNRecognizedText *best = [obs topCandidates:1].firstObject;
+    if (best.string.length > 0) [lines addObject:best.string];
+  }
+  return [lines componentsJoinedByString:@"\n"];
+}
+
+static void extract_pdf(NSDictionary *args, DshNativeReply reply) {
+  NSString *path = args[@"path"];
+  if (![path isKindOfClass:NSString.class] || path.length == 0) {
+    reply(nil, @"this operation needs a 'path' to a PDF file");
+    return;
+  }
+  char real[4096];
+  if (dsh_root_real(path.fileSystemRepresentation, real, sizeof(real)) != 0) {
+    reply(nil, [NSString stringWithFormat:@"'%@' is not a path this app can reach", path]);
+    return;
+  }
+  NSURL *url = [NSURL fileURLWithPath:@(real)];
+  BOOL allowOcr = [args[@"ocr"] isKindOfClass:NSNumber.class] ? [args[@"ocr"] boolValue] : YES;
+  NSInteger maxPages = [args[@"maxPages"] isKindOfClass:NSNumber.class] ? [args[@"maxPages"] integerValue] : 200;
+  if (maxPages < 1) maxPages = 1;
+  if (maxPages > 500) maxPages = 500;
+  NSInteger maxOcrPages = [args[@"maxOcrPages"] isKindOfClass:NSNumber.class] ? [args[@"maxOcrPages"] integerValue] : 40;
+  if (maxOcrPages < 0) maxOcrPages = 0;
+  if (maxOcrPages > 80) maxOcrPages = 80;
+  NSInteger startPage = [args[@"startPage"] isKindOfClass:NSNumber.class] ? [args[@"startPage"] integerValue] : 1;
+  NSInteger endPage = [args[@"endPage"] isKindOfClass:NSNumber.class] ? [args[@"endPage"] integerValue] : 0;
+  NSArray *langArg = args[@"languages"];
+  NSArray<NSString *> *languages = [langArg isKindOfClass:NSArray.class] && langArg.count > 0
+                                   ? langArg : @[@"zh-Hans", @"zh-Hant", @"en-US"];
+
+  dispatch_async(vision_queue(), ^{
+    PDFDocument *doc = [[PDFDocument alloc] initWithURL:url];
+    if (doc == nil) {
+      reply(nil, [NSString stringWithFormat:@"'%@' could not be opened as a PDF", path]);
+      return;
+    }
+    NSInteger total = (NSInteger)doc.pageCount;
+    NSInteger from = MAX(1, startPage);
+    NSInteger to = endPage > 0 ? MIN(total, endPage) : MIN(total, from + maxPages - 1);
+    NSMutableArray<NSDictionary *> *pages = [NSMutableArray array];
+    NSMutableArray<NSString *> *sections = [NSMutableArray array];
+    NSInteger ocrPages = 0;
+
+    for (NSInteger pageNum = from; pageNum <= to; pageNum++) {
+      @autoreleasepool {
+        PDFPage *pdfPage = [doc pageAtIndex:(NSUInteger)(pageNum - 1)];
+        if (pdfPage == nil) continue;
+        NSString *raw = [pdfPage.string stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+        BOOL usedOcr = NO;
+        if (allowOcr && raw.length < 24 && ocrPages < maxOcrPages) {
+          NSString *ocrText = [ocr_pdf_page(pdfPage, languages) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+          if (ocrText.length > raw.length) {
+            raw = ocrText;
+            usedOcr = YES;
+            ocrPages++;
+          }
+        }
+        [pages addObject:@{@"page": @(pageNum), @"text": raw, @"ocr": @(usedOcr)}];
+        if (raw.length > 0) {
+          [sections addObject:[NSString stringWithFormat:@"[第 %ld 页]\n%@", (long)pageNum, raw]];
+        }
+      }
+    }
+
+    NSString *title = nil;
+    NSDictionary *attrs = doc.documentAttributes;
+    if ([attrs[PDFDocumentTitleAttribute] isKindOfClass:NSString.class]) {
+      title = [attrs[PDFDocumentTitleAttribute] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    }
+    reply(@{@"pageCount": @(total),
+            @"title": title.length > 0 ? title : @"",
+            @"pages": pages,
+            @"ocrPages": @(ocrPages),
+            @"text": [sections componentsJoinedByString:@"\n\n"]}, nil);
+  });
+}
+
 void dsh_native_vision(NSString *op, NSDictionary *args, DshNativeReply reply) {
   if ([op isEqualToString:@"text"]) { recognize_text(args, reply); return; }
   if ([op isEqualToString:@"barcodes"]) { detect_barcodes(args, reply); return; }
   if ([op isEqualToString:@"classify"]) { classify(args, reply); return; }
   if ([op isEqualToString:@"faces"]) { detect_faces(args, reply); return; }
+  if ([op isEqualToString:@"pdf"]) { extract_pdf(args, reply); return; }
   // Unreachable: the dispatcher checked `op` against the table first.
   reply(nil, [NSString stringWithFormat:@"vision has no operation '%@'", op]);
 }

@@ -80,20 +80,44 @@ struct QuoteRail: View {
 struct QuotedText: View {
     let text: String
     var lineLimit: Int?
+    var selectable = false
+    var menuContext = MessageMenuContext()
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.userBubbleTint) private var bubbleTint
 
     var body: some View {
         let segments = MessageQuotes.segments(text)
         if segments.count == 1, case .text(let only) = segments[0] {
-            Text(only).lineLimit(lineLimit)
+            textRun(only)
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                     switch segment {
                     case .quote(let quote): QuotePreview(text: quote)
-                    case .text(let text): Text(text).lineLimit(lineLimit)
+                    case .text(let text): textRun(text)
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func textRun(_ value: String) -> some View {
+        if selectable {
+            let uiColor = bubbleTint.map { UIColor($0.text) } ?? (UIColor(named: "Ink") ?? .label)
+            let attr = SelectableMarkdownBuilder.plain(value, lineSpacing: 3, color: uiColor)
+            let sig = "\(value.hashValue)|\(value.count)|\(lineLimit ?? -1)|\(colorScheme == .dark)|\(dynamicTypeSize)|\(bubbleTint != nil)"
+            InlineSelectableTextView(
+                attributedText: attr,
+                signature: sig,
+                menuContext: menuContext,
+                expandToProposedWidth: false,
+                lineLimit: lineLimit,
+                selectionTint: uiColor
+            )
+        } else {
+            Text(value).lineLimit(lineLimit)
         }
     }
 }

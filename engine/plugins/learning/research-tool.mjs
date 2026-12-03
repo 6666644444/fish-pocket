@@ -30,15 +30,16 @@ async function runPythonSnippet(code, signal) {
   return { output: out.slice(0, 4_000) || '(no output)' };
 }
 import { appleQueryVectors } from './embed.mjs';
-import { LearningError } from './store.mjs';
-import { readResearchConfig, resolveResearchRuntime } from './research-config.mjs';
+import { extractPdfBuffer, isPdfBytes, isPdfUrl, MAX_PDF_BYTES, renderPdfView } from './pdf.mjs';
+import { LearningError, RESEARCH_MODES } from './store.mjs';
+import { estimateResearchCostCny, estimateTokens, readResearchConfig, resolveResearchRuntime } from './research-config.mjs';
 import { plain } from './wire.mjs';
 import { fetchLegacy, htmlTitle, htmlToText, legacyCharset, metaCharset, refusedCharset } from './webtext.mjs';
 
 export const TOOL = 'deep_research';
 
 /** Text of a model reply; throws on an error, a cut-off, or an abort. */
-export async function callModel(llm, target, { system, user, maxTokens }, signal) {
+export async function callModel(llm, target, { system, user, maxTokens }, signal, { onUsage } = {}) {
   const assembler = new BlockAssembler();
   const options = {
     provider: target.provider,
@@ -49,9 +50,14 @@ export async function callModel(llm, target, { system, user, maxTokens }, signal
     ...(signal ? { signal } : {}),
   };
   let finish;
+  let usageChunk = null;
   for await (const chunk of llm.stream(options)) {
     assembler.push(chunk);
-    if (chunk.type === 'finish') finish = chunk.reason;
+    if (chunk.type === 'usage' || chunk.usage) usageChunk = chunk.usage ?? chunk;
+    if (chunk.type === 'finish') {
+      finish = chunk.reason;
+      if (chunk.usage) usageChunk = chunk.usage;
+    }
   }
   if (!finish) throw Object.assign(new Error('the model connection closed before the response finished'), { code: 'TRANSPORT' });
   if (finish.kind === 'error' || finish.kind === 'aborted') {
@@ -59,6 +65,23 @@ export async function callModel(llm, target, { system, user, maxTokens }, signal
   }
   const text = assembler.blocks().filter((block) => block.type === 'text').map((block) => block.text).join('');
   if (!text.trim()) throw Object.assign(new Error('the model returned no text'), { code: 'EMPTY_RESPONSE' });
+  if (typeof onUsage === 'function') {
+    const raw = usageChunk ?? finish?.usage ?? null;
+    const inputTokens = Number(raw?.inputTokens ?? raw?.input_tokens ?? raw?.prompt_tokens ?? raw?.input ?? 0) || 0;
+    const outputTokens = Number(raw?.outputTokens ?? raw?.output_tokens ?? raw?.completion_tokens ?? raw?.output ?? 0) || 0;
+    const cacheReadTokens = Number(raw?.cacheReadTokens ?? raw?.cache_read_tokens ?? raw?.cacheRead ?? raw?.prompt_cache_hit_tokens ?? 0) || 0;
+    const cacheWriteTokens = Number(raw?.cacheWriteTokens ?? raw?.cache_write_tokens ?? raw?.cacheWrite ?? 0) || 0;
+    const hasActual = inputTokens > 0 || outputTokens > 0;
+    onUsage({
+      provider: target.provider,
+      model: target.model,
+      inputTokens: hasActual ? inputTokens : estimateTokens(`${system ?? ''}\n${user ?? ''}`),
+      outputTokens: hasActual ? outputTokens : estimateTokens(text),
+      cacheReadTokens: hasActual ? cacheReadTokens : 0,
+      cacheWriteTokens: hasActual ? cacheWriteTokens : 0,
+      estimated: !hasActual,
+    });
+  }
   return text;
 }
 
@@ -72,21 +95,96 @@ export function sessionTarget(agent) {
 }
 
 /**
- * One page as research reads it: DSH's fetch, then, for a page in a Chinese legacy charset
- * DSH refused or read as UTF-8, a second read decoded properly (webtext.mjs).
+ * Download raw PDF bytes following up to 5 safe http(s) redirects.
+ * Returns `null` if the response is not a valid `%PDF-` binary so HTML/error paths stay intact.
  */
-export async function fetchPage(web, url, signal, { fetchImpl } = {}) {
+async function fetchPdfBinary(url, { signal, fetchImpl = fetch } = {}) {
+  let current = url;
+  for (let hop = 0; hop < 5; hop += 1) {
+    const res = await fetchImpl(current, {
+      redirect: 'manual',
+      headers: {
+        'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15',
+        accept: 'application/pdf,*/*;q=0.8',
+      },
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers?.get?.('location');
+      if (!loc) return null;
+      const next = new URL(loc, current);
+      if (next.protocol !== 'http:' && next.protocol !== 'https:') return null;
+      // Refuse redirecting to localhost/private IPs from a public host.
+      if (/^(localhost|127\.|10\.|192\.168\.|0\.0\.0\.0|\[::1\])/i.test(next.hostname)) return null;
+      current = next.toString();
+      continue;
+    }
+    if (!res.ok) return null;
+    const lenHeader = Number(res.headers?.get?.('content-length') ?? 0);
+    if (lenHeader > MAX_PDF_BYTES) throw new Error('PDF exceeds 20 MB limit');
+    const arr = res.arrayBuffer ? await res.arrayBuffer() : await new Response(res.body).arrayBuffer();
+    const buf = Buffer.from(arr);
+    if (buf.length > MAX_PDF_BYTES) throw new Error('PDF exceeds 20 MB limit');
+    if (!isPdfBytes(buf)) return null;
+    return { url: current, buffer: buf };
+  }
+  return null;
+}
+
+/**
+ * One page as research reads it: PDF (via iOS PDFKit+VisionKit OCR / pure-JS unpdf / pypdf),
+ * or HTML via DSH's fetch with Chinese legacy charset fallback (webtext.mjs).
+ */
+export async function fetchPage(web, url, signal, { fetchImpl, pageRange, query, pdfCache } = {}) {
   if (!/^https?:\/\//i.test(url)) throw new Error('only http(s) pages can be read');
+
+  // 0. Cached PDF hit (instant pageRange / query slicing on long 56-page PDFs).
+  if (pdfCache?.has(url)) {
+    return renderPdfView(pdfCache.get(url), { url, pageRange, query });
+  }
+
+  const tryPdf = async () => {
+    const dl = await fetchPdfBinary(url, { signal, fetchImpl: fetchImpl ?? fetch }).catch(() => null);
+    if (!dl) return null;
+    const parsed = await extractPdfBuffer(dl.buffer, { signal });
+    if (pdfCache) {
+      if (pdfCache.size >= 12) pdfCache.delete(pdfCache.keys().next().value);
+      pdfCache.set(url, parsed);
+      if (dl.url !== url) pdfCache.set(dl.url, parsed);
+    }
+    return renderPdfView(parsed, { url: dl.url, pageRange, query });
+  };
+
+  // 1. Direct PDF URL: download binary and extract before DSH's HTML-only web.fetch rejects it.
+  if (isPdfUrl(url)) {
+    const pdfView = await tryPdf();
+    if (pdfView) return pdfView;
+  }
+
   let result;
   try {
     result = await web.fetch({ url }, signal);
   } catch (error) {
     const charset = refusedCharset(error);
-    const again = charset ? await fetchLegacy(url, charset, { signal, ...(fetchImpl ? { fetchImpl } : {}) }) : null;
-    if (!again) throw error;
-    return page(again.url, again.content, again.html);
+    if (charset) {
+      const again = await fetchLegacy(url, charset, { signal, ...(fetchImpl ? { fetchImpl } : {}) });
+      if (again) return page(again.url, again.content, again.html);
+      throw error;
+    }
+    // Some government download links lack `.pdf` in the URL; retry as PDF if DSH rejected binary/type.
+    const msg = String(error?.message ?? '');
+    if (!isPdfUrl(url) && (/pdf|binary|octet-stream|content-type/i.test(msg))) {
+      const pdfView = await tryPdf();
+      if (pdfView) return pdfView;
+    }
+    throw error;
   }
   const body = String(result?.body?.content ?? '');
+  const contentType = String(result?.headers?.['content-type'] ?? result?.contentType ?? '').toLowerCase();
+  if (contentType.includes('application/pdf') || body.startsWith('%PDF-')) {
+    const pdfView = await tryPdf();
+    if (pdfView) return pdfView;
+  }
   const html = result?.body?.kind !== 'text';
   const named = html ? legacyCharset(metaCharset(body)) : undefined;
   // Named only in <meta>: DSH decoded it as UTF-8, so the Chinese came out as U+FFFD.
@@ -105,12 +203,20 @@ function page(url, content, html) {
 /** The research sources for a job: web through ctx.web (or configured search), the knowledge base through the library. */
 export function researchTools({ web, store, embedder, sources, signal, fetchImpl, search }) {
   const tools = {};
+  const pdfCache = new Map();
   if (sources.includes('web') && (search || web)) {
     tools.search = search ?? (async (query) => {
       const result = await web.search({ query, maxResults: 5 }, signal);
       return { results: (result?.sources ?? []).map((s) => ({ title: s.title ?? s.url, url: s.url, snippet: s.snippet ?? s.summary ?? '' })) };
     });
-    if (web) tools.fetch = (url) => fetchPage(web, url, signal, { fetchImpl });
+    if (web || fetchImpl) {
+      tools.fetch = (url, opts = {}) => fetchPage(web, url, signal, {
+        fetchImpl,
+        pageRange: opts?.pageRange,
+        query: opts?.query,
+        pdfCache,
+      });
+    }
     tools.paper_search = (query) => searchArxiv(query, { maxResults: 5, ...(fetchImpl ? { fetchImpl } : {}), signal });
   }
   if (sources.includes('kb') && store.listDocuments().length) {
@@ -143,6 +249,13 @@ export function jobOutcome(final) {
 export function finalLine(jobId, final) {
   if (final.status === 'done') return `Research #${jobId} finished. Read the report with ${TOOL} action "report", id ${jobId}.\n`;
   if (final.status === 'paused') {
+    if (final.awaitingClarification || final.phase === 'clarification') {
+      const qs = (final.clarification?.questions ?? []).map((q, i) => `${i + 1}. ${q}`).join('\n');
+      return `Research #${jobId} needs clarification before searching. Ask the user these questions, then call ${TOOL} action "confirm_clarification", id ${jobId}, answers "..." :\n${qs}\n`;
+    }
+    if (final.awaitingOutline || final.phase === 'outline-review') {
+      return `Research #${jobId} paused for outline review. Show the planned sub-topics to the user and call ${TOOL} action "confirm_outline", id ${jobId} once approved.\n`;
+    }
     if (final.phase === 'provider-busy') return `Research #${jobId} paused because the model service is temporarily unavailable. Progress is saved. Tell the user they can resume it.\n`;
     return `Research #${jobId} was stopped before it finished and is paused. Do not resume it on your own: `
       + 'tell the user, who can continue it if they want.\n';
@@ -191,7 +304,7 @@ export class ResearchRunner {
   }
 
   /** Start or resume job `jobId` for a session's agent; returns at once. */
-  start(jobId, { agent, toolCall, confirmOutline = false } = {}) {
+  start(jobId, { agent, toolCall, confirmOutline = false, clarify } = {}) {
     if (this.running.has(jobId)) return { started: false, reason: 'already running' };
     const store = this.open();
     const job = store.getResearchJob({ id: jobId, withReport: false });
@@ -225,6 +338,7 @@ export class ResearchRunner {
     }
     if (job.status === 'failed') store.reopenFailedResearch(jobId);
     if (!job.target || job.target.provider !== target.provider || job.target.model !== target.model) store.setResearchTarget({ id: jobId, target });
+    const shouldClarify = typeof clarify === 'boolean' ? clarify : Boolean(cfg.clarifyBeforeRun);
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, this.stopped.signal]);
     const run = async (progress) => {
@@ -237,6 +351,30 @@ export class ResearchRunner {
         defaultCall: this.call,
         signal,
         ...(this.fetchImpl ? { fetchImpl: this.fetchImpl } : {}),
+        onUsage: (u) => {
+          try {
+            const cost = estimateResearchCostCny({
+              provider: u.provider,
+              model: u.model,
+              inputTokens: u.inputTokens,
+              outputTokens: u.outputTokens,
+              cacheReadTokens: u.cacheReadTokens,
+            });
+            store.recordResearchUsage({
+              jobId,
+              stepKey: u.stepKey ?? '',
+              phase: u.phase ?? '',
+              provider: u.provider ?? '',
+              model: u.model ?? '',
+              inputTokens: u.inputTokens,
+              outputTokens: u.outputTokens,
+              cacheReadTokens: u.cacheReadTokens,
+              cacheWriteTokens: u.cacheWriteTokens,
+              estimatedCostCny: cost,
+              estimated: Boolean(u.estimated),
+            });
+          } catch { /* accounting must never abort research */ }
+        },
       });
       return runResearch(store, jobId, {
         llm: runtime.llmCall,
@@ -246,10 +384,12 @@ export class ResearchRunner {
           embedder: this.embedder,
           sources: job.sources,
           signal,
+          fetchImpl: this.fetchImpl,
           search: runtime.search,
         }),
         concurrency: 2,
         confirmOutline,
+        clarify: shouldClarify,
         signal,
         onProgress: progress,
       });
@@ -318,11 +458,15 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
     name: TOOL,
     description: DESCRIPTION,
     parameters: {
-      action: { type: 'string', enum: ['start', 'confirm_outline', 'status', 'report', 'resume', 'cancel', 'list', 'save_to_notebook'], required: true, description: 'what to do' },
+      action: { type: 'string', enum: ['start', 'confirm_clarification', 'confirm_outline', 'status', 'report', 'resume', 'cancel', 'list', 'save_to_notebook'], required: true, description: 'what to do' },
       topic: { type: 'string', description: 'start: the research question, specific and self-contained' },
       depth: { type: 'string', enum: ['quick', 'standard', 'deep'], description: 'start: quick (2 parts), standard (4, default) or deep (6)' },
+      mode: { type: 'string', enum: RESEARCH_MODES, description: 'start: output format — report (full report, default), notes (concise structured notes), comparison (side-by-side comparison table), or learning_path (ordered study roadmap)' },
       sources: { type: 'array', items: { type: 'string', enum: ['web', 'kb'] }, description: 'start: web and/or kb (the learner\'s knowledge base); default both' },
+      clarify: { type: 'boolean', description: 'start: true to run Phase 0 clarification when topic is broad/ambiguous, false to skip directly to planning' },
       confirmOutline: { type: 'boolean', description: 'start: true to pause after planning sub-topics so the user can review/edit the outline before searching' },
+      answers: { type: 'string', description: 'confirm_clarification: user answers to the clarification questions' },
+      refinedTopic: { type: 'string', description: 'confirm_clarification: optional refined self-contained research question' },
       subtopics: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { title: { type: 'string' }, overview: { type: 'string' } } }, description: 'confirm_outline: optional edited sub-topic list' },
       notebookId: { type: 'number', description: 'save_to_notebook: target notebook id (creates a Research notebook if omitted)' },
       id: { type: 'number', description: 'the job id, for every action except start and list' },
@@ -359,13 +503,19 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
         let sources = Array.isArray(args.sources) && args.sources.length ? args.sources : ['web', 'kb'];
         if (!allowWeb) sources = sources.filter((s) => s !== 'web');
         if (!sources.length) throw new Error(`${TOOL}: web search for research is turned off in Settings → Learning, and no other source was chosen`);
-        const job = store.createResearchJob({ topic: args.topic ?? '', depth: args.depth ?? 'standard', sources, sessionId: typeof sessionId === 'string' ? sessionId : undefined });
-        return { ...runner.start(job.id, { agent, toolCall: exec?.toolCall, confirmOutline: args.confirmOutline === true }), job };
+        const cfg = readResearchConfig(store);
+        const mode = RESEARCH_MODES.includes(args.mode) ? args.mode : (cfg.defaultMode || 'report');
+        const job = store.createResearchJob({ topic: args.topic ?? '', depth: args.depth ?? 'standard', mode, sources, sessionId: typeof sessionId === 'string' ? sessionId : undefined });
+        return { ...runner.start(job.id, { agent, toolCall: exec?.toolCall, confirmOutline: args.confirmOutline === true, ...(typeof args.clarify === 'boolean' ? { clarify: args.clarify } : {}) }), job };
       }
       if (!Number.isInteger(args.id)) throw new Error(`${TOOL}: ${args.action} needs the job id`);
+      if (args.action === 'confirm_clarification') {
+        const confirmed = store.confirmResearchClarification({ id: args.id, answers: args.answers ?? '', refinedTopic: args.refinedTopic ?? '' });
+        return { ...runner.start(confirmed.id, { agent, toolCall: exec?.toolCall, clarify: false }), job: confirmed };
+      }
       if (args.action === 'confirm_outline') {
         const confirmed = store.confirmResearchOutline({ id: args.id, subtopics: args.subtopics });
-        return { ...runner.start(confirmed.id, { agent, toolCall: exec?.toolCall }), job: confirmed };
+        return { ...runner.start(confirmed.id, { agent, toolCall: exec?.toolCall, clarify: false }), job: confirmed };
       }
       if (args.action === 'save_to_notebook') {
         const job = store.getResearchJob({ id: args.id, withReport: true });

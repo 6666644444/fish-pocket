@@ -1,0 +1,492 @@
+import SwiftUI
+import UIKit
+
+/// Context actions shown inside the native iOS 26 Liquid Glass `UIEditMenuInteraction`
+/// when the reader long-presses text in a chat message.
+struct MessageMenuContext {
+    struct MarkdownExport {
+        let name: String
+        let text: String
+    }
+
+    struct UsageItem {
+        let timeLabel: String
+        let label: String
+        let open: () -> Void
+    }
+
+    struct BotDMItem {
+        let title: String
+        let action: () -> Void
+    }
+
+    var fullText: String = ""
+    var allowSelectAll: Bool = true
+    var quote: ((String) -> Void)?
+    var regenerate: (() -> Void)?
+    var shareText: String?
+    var saveMarkdown: MarkdownExport?
+    var shareImage: (() -> Void)?
+    var fork: (() -> Void)?
+    var openBotDM: BotDMItem?
+    var usage: UsageItem?
+}
+
+extension EnvironmentValues {
+    @Entry var messageMenuContext = MessageMenuContext()
+}
+
+/// Non-scrolling, auto-sizing read-only `UITextView` that provides Claude-style inline
+/// drag-handle text selection directly inside chat messages and a clean, filtered native
+/// iOS 26 Liquid Glass `UIEditMenuInteraction` (`复制 | 全选 | 引用 | ... >`).
+struct InlineSelectableTextView: UIViewRepresentable {
+    let attributedText: NSAttributedString
+    let signature: String
+    let menuContext: MessageMenuContext
+    var expandToProposedWidth: Bool = true
+    var lineLimit: Int? = nil
+    var selectionTint: UIColor? = nil
+    var onOpenURL: ((URL) -> Void)?
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(menuContext: menuContext, onOpenURL: onOpenURL)
+    }
+
+    func makeUIView(context: Context) -> SizingTextView {
+        let view = SizingTextView()
+        view.delegate = context.coordinator
+        view.isEditable = false
+        view.isSelectable = true
+        view.isScrollEnabled = false
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.textContainer.maximumNumberOfLines = lineLimit ?? 0
+        view.textContainer.lineBreakMode = lineLimit != nil ? .byTruncatingTail : .byWordWrapping
+        view.dataDetectorTypes = []
+        view.adjustsFontForContentSizeCategory = true
+        view.linkTextAttributes = [
+            .foregroundColor: UIColor.link,
+        ]
+        view.tintColor = selectionTint ?? (UIColor(named: "Ink") ?? .label)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentHuggingPriority(.required, for: .vertical)
+        view.attributedText = attributedText
+        context.coordinator.lastSignature = signature
+        return view
+    }
+
+    func updateUIView(_ view: SizingTextView, context: Context) {
+        context.coordinator.menuContext = menuContext
+        context.coordinator.onOpenURL = onOpenURL
+        view.tintColor = selectionTint ?? (UIColor(named: "Ink") ?? .label)
+        let targetLines = lineLimit ?? 0
+        if view.textContainer.maximumNumberOfLines != targetLines {
+            view.textContainer.maximumNumberOfLines = targetLines
+            view.textContainer.lineBreakMode = lineLimit != nil ? .byTruncatingTail : .byWordWrapping
+            view.invalidateIntrinsicContentSize()
+        }
+        // Only rewrite `attributedText` when the rendered content or appearance actually changed,
+        // so active selection handles and the Liquid Glass edit menu never reset mid-drag.
+        if context.coordinator.lastSignature != signature {
+            context.coordinator.lastSignature = signature
+            view.attributedText = attributedText
+            view.invalidateIntrinsicContentSize()
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: SizingTextView, context: Context) -> CGSize? {
+        let maxWidth = proposal.width ?? uiView.bounds.width
+        guard maxWidth > 0, maxWidth.isFinite else {
+            let fitted = uiView.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+            return CGSize(width: ceil(fitted.width), height: ceil(fitted.height))
+        }
+        let fitted = uiView.sizeThatFits(CGSize(width: maxWidth, height: CGFloat.greatestFiniteMagnitude))
+        let width = expandToProposedWidth ? maxWidth : min(ceil(fitted.width), maxWidth)
+        return CGSize(width: width, height: ceil(fitted.height))
+    }
+
+    final class SizingTextView: UITextView {
+        override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+            // Keep copy/select/selectAll enabled so UIKit surfaces native selection & selectAll,
+            // while disallowing editing/lookup/translate/speak selectors even from shortcuts.
+            if action == #selector(UIResponderStandardEditActions.copy(_:))
+                || action == #selector(UIResponderStandardEditActions.select(_:))
+                || action == #selector(UIResponderStandardEditActions.selectAll(_:)) {
+                return super.canPerformAction(action, withSender: sender)
+            }
+            return false
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var menuContext: MessageMenuContext
+        var onOpenURL: ((URL) -> Void)?
+        var lastSignature: String = ""
+
+        init(menuContext: MessageMenuContext, onOpenURL: ((URL) -> Void)?) {
+            self.menuContext = menuContext
+            self.onOpenURL = onOpenURL
+        }
+
+        func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
+            if case .link(let url) = textItem.content, let onOpenURL {
+                return UIAction { _ in onOpenURL(url) }
+            }
+            return defaultAction
+        }
+
+        func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+            let nsText = (textView.attributedText?.string ?? textView.text ?? "") as NSString
+            let safeRange = NSIntersectionRange(range, NSRange(location: 0, length: nsText.length))
+            let selected = safeRange.length > 0 ? nsText.substring(with: safeRange) : ""
+            let trimmedSelected = selected.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            // 1. 「复制」 (replaces system 「拷贝」) + 「全选」
+            let copyPayload = trimmedSelected.isEmpty
+                ? (menuContext.fullText.isEmpty ? (nsText as String) : menuContext.fullText)
+                : selected
+            let copyAction = UIAction(title: String(localized: "复制"), image: UIImage(systemName: "doc.on.doc")) { _ in
+                copyToPasteboard(copyPayload)
+            }
+            var editItems: [UIMenuElement] = [copyAction]
+            if menuContext.allowSelectAll {
+                if let nativeSelectAll = Self.findSelectAll(in: suggestedActions) {
+                    editItems.append(nativeSelectAll)
+                } else if safeRange.length < nsText.length {
+                    editItems.append(UIAction(title: String(localized: "全选"), image: UIImage(systemName: "selection.pin.in.out")) { [weak textView] _ in
+                        textView?.selectAll(nil)
+                    })
+                }
+            }
+            let standardGroup = UIMenu(title: "", image: nil, identifier: .standardEdit, options: .displayInline, children: editItems)
+
+            // 2. Existing Firefly message actions (no 查询/翻译/搜索网页/学习/朗读/表情回应)
+            var messageItems: [UIMenuElement] = []
+            if let quote = menuContext.quote {
+                let quotePayload = trimmedSelected.isEmpty ? menuContext.fullText : selected
+                if !quotePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    messageItems.append(UIAction(title: String(localized: "引用"), image: UIImage(systemName: "quote.opening")) { _ in
+                        quote(quotePayload)
+                    })
+                }
+            }
+            if let regenerate = menuContext.regenerate {
+                messageItems.append(UIAction(title: String(localized: "重新生成"), image: UIImage(systemName: "arrow.clockwise")) { _ in
+                    regenerate()
+                })
+            }
+            if let shareText = menuContext.shareText {
+                messageItems.append(UIAction(title: String(localized: "分享"), image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                    presentShareSheet([shareText])
+                })
+            }
+            if let md = menuContext.saveMarkdown {
+                messageItems.append(UIAction(title: String(localized: "存为 Markdown 文件"), image: UIImage(systemName: "arrow.down.doc")) { _ in
+                    let safe = md.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+                    let url = FileManager.default.temporaryDirectory
+                        .appendingPathComponent(safe.isEmpty ? "reply" : safe)
+                        .appendingPathExtension("md")
+                    if (try? md.text.write(to: url, atomically: true, encoding: .utf8)) != nil {
+                        presentShareSheet([url])
+                    }
+                })
+            }
+            if let shareImage = menuContext.shareImage {
+                messageItems.append(UIAction(title: String(localized: "分享为图片"), image: UIImage(systemName: "photo.on.rectangle")) { _ in
+                    shareImage()
+                })
+            }
+            if let fork = menuContext.fork {
+                messageItems.append(UIAction(title: String(localized: "从这里分叉"), image: UIImage(systemName: "arrow.triangle.branch")) { _ in
+                    fork()
+                })
+            }
+            if let openBot = menuContext.openBotDM {
+                messageItems.append(UIAction(title: openBot.title, image: UIImage(systemName: "bubble.left")) { _ in
+                    openBot.action()
+                })
+            }
+
+            var sections: [UIMenuElement] = [standardGroup]
+            if !messageItems.isEmpty {
+                sections.append(UIMenu(title: "", options: .displayInline, children: messageItems))
+            }
+            if let usage = menuContext.usage {
+                let usageAction = UIAction(title: usage.label, image: UIImage(systemName: "chart.bar")) { _ in
+                    usage.open()
+                }
+                sections.append(UIMenu(title: usage.timeLabel, options: .displayInline, children: [usageAction]))
+            }
+            return UIMenu(children: sections)
+        }
+
+        private static func findSelectAll(in elements: [UIMenuElement]) -> UIMenuElement? {
+            for el in elements {
+                if let cmd = el as? UICommand, cmd.action == #selector(UIResponderStandardEditActions.selectAll(_:)) {
+                    return cmd
+                }
+                if let menu = el as? UIMenu, let hit = findSelectAll(in: menu.children) {
+                    return hit
+                }
+            }
+            return nil
+        }
+    }
+}
+
+/// Builds a rich `NSAttributedString` from consecutive text-based `MarkdownBlock` items
+/// (headings, paragraphs, lists, blockquotes) so the reader can drag selection handles
+/// seamlessly across multiple paragraphs of a reply, just like Claude iOS.
+@MainActor
+enum SelectableMarkdownBuilder {
+    static func build(
+        blocks: [MarkdownBlock],
+        dark: Bool,
+        linksFiles: Bool,
+        fileMentions: [String: String],
+        isRemote: Bool
+    ) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        let ink = UIColor(named: "Ink") ?? .label
+        let secondary = UIColor(named: "TextSecondary") ?? .secondaryLabel
+        let bubble = UIColor(named: "Bubble") ?? .secondarySystemFill
+
+        for (blockIndex, block) in blocks.enumerated() {
+            if blockIndex > 0 {
+                out.append(NSAttributedString(string: "\n"))
+            }
+            switch block {
+            case .heading(let level, let text):
+                let style: UIFont.TextStyle = level == 1 ? .title2 : level == 2 ? .title3 : .headline
+                let baseFont = boldFont(for: style)
+                let para = NSMutableParagraphStyle()
+                para.lineSpacing = 4
+                para.paragraphSpacingBefore = blockIndex > 0 ? 4 : 0
+                para.paragraphSpacing = blockIndex < blocks.count - 1 ? 10 : 0
+                out.append(renderInline(
+                    text,
+                    baseFont: baseFont,
+                    textColor: ink,
+                    codeBg: bubble,
+                    paragraph: para,
+                    dark: dark,
+                    linksFiles: linksFiles,
+                    fileMentions: fileMentions,
+                    isRemote: isRemote
+                ))
+
+            case .paragraph(let text):
+                let baseFont = UIFont.preferredFont(forTextStyle: .body)
+                let para = NSMutableParagraphStyle()
+                para.lineSpacing = 4
+                para.paragraphSpacing = blockIndex < blocks.count - 1 ? 10 : 0
+                out.append(renderInline(
+                    text,
+                    baseFont: baseFont,
+                    textColor: ink,
+                    codeBg: bubble,
+                    paragraph: para,
+                    dark: dark,
+                    linksFiles: linksFiles,
+                    fileMentions: fileMentions,
+                    isRemote: isRemote
+                ))
+
+            case .list(let items, let ordered):
+                let baseFont = UIFont.preferredFont(forTextStyle: .body)
+                let markerFont = UIFont.monospacedDigitSystemFont(ofSize: baseFont.pointSize, weight: .regular)
+                for (itemIdx, item) in items.enumerated() {
+                    if itemIdx > 0 {
+                        out.append(NSAttributedString(string: "\n"))
+                    }
+                    let indent = CGFloat(item.indent) * 14
+                    let marker = item.checked.map { $0 ? "☑︎ " : "☐ " } ?? (ordered ? "\(item.number ?? itemIdx + 1). " : "• ")
+                    let para = NSMutableParagraphStyle()
+                    para.lineSpacing = 4
+                    para.firstLineHeadIndent = indent
+                    para.headIndent = indent + 16
+                    para.paragraphSpacing = itemIdx < items.count - 1 ? 4 : (blockIndex < blocks.count - 1 ? 10 : 0)
+
+                    out.append(NSAttributedString(string: marker, attributes: [
+                        .font: markerFont,
+                        .foregroundColor: secondary,
+                        .paragraphStyle: para,
+                    ]))
+                    out.append(renderInline(
+                        item.text,
+                        baseFont: baseFont,
+                        textColor: ink,
+                        codeBg: bubble,
+                        paragraph: para,
+                        dark: dark,
+                        linksFiles: linksFiles,
+                        fileMentions: fileMentions,
+                        isRemote: isRemote
+                    ))
+                }
+
+            case .quote(let text):
+                let baseFont = UIFont.preferredFont(forTextStyle: .body)
+                let para = NSMutableParagraphStyle()
+                para.lineSpacing = 4
+                para.firstLineHeadIndent = 10
+                para.headIndent = 10
+                para.paragraphSpacing = blockIndex < blocks.count - 1 ? 10 : 0
+                out.append(NSAttributedString(string: "▎ ", attributes: [
+                    .font: baseFont,
+                    .foregroundColor: UIColor(named: "Stroke") ?? .separator,
+                    .paragraphStyle: para,
+                ]))
+                out.append(renderInline(
+                    text,
+                    baseFont: baseFont,
+                    textColor: secondary,
+                    codeBg: bubble,
+                    paragraph: para,
+                    dark: dark,
+                    linksFiles: linksFiles,
+                    fileMentions: fileMentions,
+                    isRemote: isRemote
+                ))
+
+            default:
+                break
+            }
+        }
+        return out
+    }
+
+    static func plain(
+        _ text: String,
+        monospaced: Bool = false,
+        lineSpacing: CGFloat = 3,
+        color: UIColor? = nil
+    ) -> NSAttributedString {
+        let baseSize = UIFont.preferredFont(forTextStyle: .body).pointSize
+        let font = monospaced
+            ? UIFont.monospacedSystemFont(ofSize: baseSize, weight: .regular)
+            : UIFont.preferredFont(forTextStyle: .body)
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = lineSpacing
+        return NSAttributedString(string: text, attributes: [
+            .font: font,
+            .foregroundColor: color ?? (UIColor(named: "Ink") ?? .label),
+            .paragraphStyle: para,
+        ])
+    }
+
+    private static func boldFont(for style: UIFont.TextStyle) -> UIFont {
+        let base = UIFont.preferredFont(forTextStyle: style)
+        if let desc = base.fontDescriptor.withSymbolicTraits(.traitBold) {
+            return UIFont(descriptor: desc, size: base.pointSize)
+        }
+        return base
+    }
+
+    private static func fontWithTraits(_ base: UIFont, bold: Bool, italic: Bool, code: Bool) -> UIFont {
+        if code {
+            let size = UIFont.preferredFont(forTextStyle: .callout).pointSize
+            return UIFont.monospacedSystemFont(ofSize: size, weight: bold ? .semibold : .regular)
+        }
+        var traits = base.fontDescriptor.symbolicTraits
+        if bold { traits.insert(.traitBold) }
+        if italic { traits.insert(.traitItalic) }
+        if let desc = base.fontDescriptor.withSymbolicTraits(traits) {
+            return UIFont(descriptor: desc, size: base.pointSize)
+        }
+        return base
+    }
+
+    private static func renderInline(
+        _ text: String,
+        baseFont: UIFont,
+        textColor: UIColor,
+        codeBg: UIColor,
+        paragraph: NSParagraphStyle,
+        dark: Bool,
+        linksFiles: Bool,
+        fileMentions: [String: String],
+        isRemote: Bool
+    ) -> NSAttributedString {
+        var source = MarkdownCache.inline(text)
+        if linksFiles && !fileMentions.isEmpty { source = MarkdownView.linkMentionsPublic(source, fileMentions) }
+        if isRemote { source = MarkdownView.linkRemotePaths(source) }
+
+        let result = NSMutableAttributedString()
+        var previousLink: URL?
+        let size = baseFont.pointSize
+
+        for run in source.runs {
+            let runText = String(source[run.range].characters)
+            if let link = run.link, link != previousLink,
+               (link.scheme == "http" || link.scheme == "https"),
+               let iconAttachment = linkIconAttachment(for: link, size: size, paragraph: paragraph) {
+                result.append(iconAttachment)
+            }
+            previousLink = run.link
+
+            if let formula = run[MathFormulaKey.self] {
+                for _ in runText {
+                    if let math = MathTypesetter.typeset(formula, size: size) {
+                        for (idx, piece) in math.picture(dark: dark).parts.enumerated() {
+                            if idx > 0 {
+                                result.append(NSAttributedString(string: "\u{200B}", attributes: [.font: baseFont, .paragraphStyle: paragraph]))
+                            }
+                            let rendered = math.tinted ? piece.withTintColor(textColor, renderingMode: .alwaysOriginal) : piece
+                            let att = NSTextAttachment()
+                            att.image = rendered
+                            att.bounds = CGRect(x: 0, y: -math.descent, width: piece.size.width, height: piece.size.height)
+                            let attStr = NSMutableAttributedString(attachment: att)
+                            attStr.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: attStr.length))
+                            result.append(attStr)
+                        }
+                    } else {
+                        result.append(NSAttributedString(string: formula.source, attributes: [
+                            .font: UIFont.monospacedSystemFont(ofSize: size * 0.9, weight: .regular),
+                            .foregroundColor: textColor,
+                            .paragraphStyle: paragraph,
+                        ]))
+                    }
+                }
+                continue
+            }
+
+            let intent = run.inlinePresentationIntent ?? []
+            let isCode = intent.contains(.code) && run.link == nil
+            let isBold = intent.contains(.stronglyEmphasized)
+            let isItalic = intent.contains(.emphasized)
+            let isStrike = intent.contains(.strikethrough)
+
+            var attrs: [NSAttributedString.Key: Any] = [
+                .font: fontWithTraits(baseFont, bold: isBold, italic: isItalic, code: isCode),
+                .foregroundColor: run.link != nil ? UIColor.link : textColor,
+                .paragraphStyle: paragraph,
+            ]
+            if isCode {
+                attrs[.backgroundColor] = codeBg
+            }
+            if isStrike {
+                attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+            }
+            if let link = run.link {
+                attrs[.link] = link
+            }
+            result.append(NSAttributedString(string: runText, attributes: attrs))
+        }
+        return result
+    }
+
+    private static func linkIconAttachment(for url: URL, size: CGFloat, paragraph: NSParagraphStyle) -> NSAttributedString? {
+        guard let tile = LinkIcons.shared.tile(for: url) else { return nil }
+        let side = round(size * 0.95)
+        let att = NSTextAttachment()
+        att.image = tile
+        att.bounds = CGRect(x: 0, y: -round(size * 0.14), width: side, height: side)
+        let out = NSMutableAttributedString(attachment: att)
+        out.append(NSAttributedString(string: "\u{2009}", attributes: [.paragraphStyle: paragraph]))
+        out.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: out.length))
+        return out
+    }
+}

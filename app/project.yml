@@ -108,8 +108,9 @@ targets:
       - sdk: NaturalLanguage.framework
       # native/ios-native 的 maps：搜地点、算路线和到达时间，不读用户位置。
       - sdk: MapKit.framework
-      # native/ios-native 的 vision：OCR、条码、图像分类、人脸框，全在本机算。
+      # native/ios-native 的 vision：OCR、条码、图像分类、人脸框与 PDF 逐页抽字/扫描 OCR，全在本机算。
       - sdk: Vision.framework
+      - sdk: PDFKit.framework
       # native/ios-native 的 location：取一次位置、地址与坐标互转。
       - sdk: CoreLocation.framework
       # native/ios-native 的 transcribe：把录音文件转成文字。只读文件，不录音。

@@ -87,7 +87,7 @@ static const dsh_capability CAPABILITIES[] = {
   // Vision reads an image the caller already has — no camera, no photo library.
   // Its one risky argument is the path, and that goes through the engine's own
   // filesystem view, so it reaches nothing `fs` could not already open.
-  {"vision",   dsh_native_vision,   {"text", "barcodes", "classify", "faces", NULL}, NULL, {NULL}, false},
+  {"vision",   dsh_native_vision,   {"text", "barcodes", "classify", "faces", "pdf", NULL}, NULL, {NULL}, false},
   // iOS asks for no up-front grant to read the clipboard, but it raises a
   // banner on every read, and what someone copied last is often the most
   // sensitive thing on their phone. So it is gated like the rest: the user

@@ -1545,6 +1545,8 @@ private struct UserBubble: View {
     @State private var foldedHeight: CGFloat = 0
     @Environment(\.conversationActions) private var actions
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.userBubbleTint) private var bubbleTint
 
     private static let foldedLines = 8
 
@@ -1571,11 +1573,30 @@ private struct UserBubble: View {
                     .frame(maxWidth: 280, alignment: .trailing)
             }
             if !text.isEmpty {
+                let effectiveLimit = open || !measureFold ? nil : Self.foldedLines
+                let userMenu = MessageMenuContext(
+                    fullText: text,
+                    allowSelectAll: masked == nil || revealed,
+                    quote: (masked == nil || revealed) ? actions.quote : nil
+                )
                 Group {
                     if let masked, !revealed {
-                        Text(masked).monospaced().lineLimit(open || !measureFold ? nil : Self.foldedLines)
+                        let uiColor = bubbleTint.map { UIColor($0.text) } ?? (UIColor(named: "Ink") ?? .label)
+                        InlineSelectableTextView(
+                            attributedText: SelectableMarkdownBuilder.plain(masked, monospaced: true, lineSpacing: 3, color: uiColor),
+                            signature: "masked|\(masked.hashValue)|\(effectiveLimit ?? -1)|\(colorScheme == .dark)|\(dynamicTypeSize)|\(bubbleTint != nil)",
+                            menuContext: userMenu,
+                            expandToProposedWidth: false,
+                            lineLimit: effectiveLimit,
+                            selectionTint: uiColor
+                        )
                     } else {
-                        QuotedText(text: text, lineLimit: open || !measureFold ? nil : Self.foldedLines)
+                        QuotedText(
+                            text: text,
+                            lineLimit: effectiveLimit,
+                            selectable: true,
+                            menuContext: userMenu
+                        )
                     }
                 }
                 .modifier(UserBubbleFoldMeasure(active: measureFold, open: open, text: text, foldedHeight: $foldedHeight, fullHeight: $fullHeight))
@@ -1584,16 +1605,6 @@ private struct UserBubble: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .userBubble()
-                .contextMenu {
-                    Button { copyToPasteboard(text) } label: { Label("复制", systemImage: "doc.on.doc") }
-                    // Masked text stays masked until the reader asks: this would show it whole.
-                    if masked == nil || revealed {
-                        Button { actions.present(.text(text)) } label: { Label("选择文本", systemImage: "selection.pin.in.out") }
-                        if let quote = actions.quote {
-                            Button { quote(text) } label: { Label("引用", systemImage: "quote.opening") }
-                        }
-                    }
-                }
                 if open || more {
                     Button { withAnimation(.snappy) { open.toggle() } } label: {
                         Text(open ? "收起" : "全文").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink).padding(.trailing, 6)
@@ -1799,11 +1810,45 @@ struct AssistantTurnView: View {
                     if let turn, let session = bot?.sessionId ?? linkScope?.sessionId {
                         PhoneRecordingCards(session: session, turn: turn)
                     }
-                    if let bot, let turn { BotReactionChip(key: BotReactions.key(session: bot.sessionId, turn: turn)) }
                 }
             }
-            .modifier(TurnMenu(enabled: finished, turn: turn, info: info, fallbackText: (finished && info?.closingText.isEmpty != false) ? answerText : "", regeneratePrompt: regeneratePrompt))
+            .environment(\.messageMenuContext, turnMenuContext(finished: finished))
         }
+    }
+
+    private static let cutShortKinds: Set<String> = ["aborted", "interrupted", "error"]
+
+    private func turnMenuContext(finished: Bool) -> MessageMenuContext {
+        guard finished else { return MessageMenuContext() }
+        let closing = info?.closingText.isEmpty == false ? (info?.closingText ?? "") : answerText
+        let usage = info?.usageBroken == true ? nil : info?.usage
+        let regenAction: (() -> Void)? = if botChat == nil, let prompt = regeneratePrompt {
+            { actions.regenerate(prompt) }
+        } else { nil }
+        let shareImageAction: (() -> Void)? = if botChat == nil, let turn, let share = actions.shareImage {
+            { share(turn) }
+        } else { nil }
+        let forkAction: (() -> Void)? = if botChat == nil, let turn {
+            { actions.fork(turn) }
+        } else { nil }
+        return MessageMenuContext(
+            fullText: closing,
+            allowSelectAll: true,
+            quote: (!closing.isEmpty && !Self.cutShortKinds.contains(info?.closedKind ?? "")) ? actions.quote : nil,
+            regenerate: regenAction,
+            shareText: (botChat != nil && !closing.isEmpty) ? closing : nil,
+            saveMarkdown: (botChat != nil && !closing.isEmpty) ? .init(name: String(closing.prefix(24)), text: closing) : nil,
+            shareImage: shareImageAction,
+            fork: forkAction,
+            openBotDM: nil,
+            usage: usage.map { u in
+                .init(
+                    timeLabel: info?.closingTime.map { TimelineFormat.clock($0) } ?? "",
+                    label: String(localized: "用量 \(TimelineFormat.compact(u.total))"),
+                    open: { actions.present(.usage(u)) }
+                )
+            }
+        )
     }
 
     private var mentions: [String: String] {
@@ -1948,7 +1993,7 @@ private struct BlockView: View, Equatable {
         case .reasoning(let id, let text):
             ReasoningView(id: id, text: text, live: live)
         case .text(_, let text):
-            MarkdownView(text: text, cached: !live, linksFiles: closing, selectable: false)
+            MarkdownView(text: text, cached: !live, linksFiles: closing, selectable: !live)
         case .tool(let call):
             if ImageGenCard.handles(call) {
                 VStack(alignment: .leading, spacing: 4) {

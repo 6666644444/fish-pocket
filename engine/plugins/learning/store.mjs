@@ -569,6 +569,31 @@ export const MIGRATIONS = [
       ALTER TABLE research_jobs ADD COLUMN awaiting_outline INTEGER NOT NULL DEFAULT 0;
     `);
   },
+  // 13 (Deep Research parity): 4 report modes (report / notes / comparison / learning_path),
+  // Phase 0 clarification (Rephrase) state, and per-call token/cost accounting (`research_usage`).
+  (db) => {
+    db.exec(`
+      ALTER TABLE research_jobs ADD COLUMN mode TEXT NOT NULL DEFAULT 'report';
+      ALTER TABLE research_jobs ADD COLUMN clarification_json TEXT;
+      ALTER TABLE research_jobs ADD COLUMN awaiting_clarification INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE research_usage (
+        id INTEGER PRIMARY KEY,
+        job_id INTEGER NOT NULL REFERENCES research_jobs(id) ON DELETE CASCADE,
+        step_key TEXT NOT NULL,
+        phase TEXT NOT NULL DEFAULT '',
+        provider TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL DEFAULT '',
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+        estimated_cost_cny REAL NOT NULL DEFAULT 0,
+        estimated INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX research_usage_by_job ON research_usage(job_id, created_at);
+    `);
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -1657,19 +1682,21 @@ export class LearningStore {
 
   // Deep Research (M5)
 
-  createResearchJob({ topic, depth = 'standard', sources = ['web', 'kb'], sessionId, language }) {
+  createResearchJob({ topic, depth = 'standard', sources = ['web', 'kb'], sessionId, language, mode = 'report' }) {
     const subject = text(topic, 'topic', 2_000).trim();
     if (!subject) throw new LearningError('invalid', 'topic is empty');
     if (!RESEARCH_DEPTHS.includes(depth)) throw new LearningError('invalid', `depth must be one of ${RESEARCH_DEPTHS.join(', ')}`);
+    const reportMode = mode ?? 'report';
+    if (!RESEARCH_MODES.includes(reportMode)) throw new LearningError('invalid', `mode must be one of ${RESEARCH_MODES.join(', ')}`);
     if (!Array.isArray(sources) || !sources.length || sources.some((s) => !['web', 'kb'].includes(s))) {
       throw new LearningError('invalid', "sources must be a non-empty list of 'web' and 'kb'");
     }
     if (language !== undefined) text(language, 'language', 50);
     const now = this.now();
     const { lastInsertRowid } = this.db.prepare(`
-      INSERT INTO research_jobs(session_id, topic, depth, sources, language, status, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, 'planned', ?, ?)
-    `).run(sessionId === undefined ? null : sessionKey(sessionId), subject, depth, JSON.stringify([...new Set(sources)]), language ?? null, now, now);
+      INSERT INTO research_jobs(session_id, topic, depth, mode, sources, language, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'planned', ?, ?)
+    `).run(sessionId === undefined ? null : sessionKey(sessionId), subject, depth, reportMode, JSON.stringify([...new Set(sources)]), language ?? null, now, now);
     return this.getResearchJob({ id: Number(lastInsertRowid) });
   }
 
@@ -1681,7 +1708,8 @@ export class LearningStore {
       FROM research_jobs j WHERE j.id = ?
     `).get(id(jobId));
     if (!row) throw new LearningError('not-found', `no research job ${jobId}`);
-    return researchRow(row, withReport);
+    const usage = this.getResearchUsageSummary({ jobId: row.id });
+    return researchRow(row, withReport, usage);
   }
 
   listResearchJobs({ limit = 50 } = {}) {
@@ -1690,7 +1718,7 @@ export class LearningStore {
         (SELECT count(*) FROM research_blocks b WHERE b.job_id = j.id AND b.status = 'done') AS blocks_done,
         (SELECT count(*) FROM research_citations c WHERE c.job_id = j.id) AS citations
       FROM research_jobs j ORDER BY j.updated_at DESC, j.id DESC LIMIT ?
-    `).all(Math.min(Math.max(1, Number(limit) || 50), LIMITS.page)).map((row) => researchRow(row, false));
+    `).all(Math.min(Math.max(1, Number(limit) || 50), LIMITS.page)).map((row) => researchRow(row, false, this.getResearchUsageSummary({ jobId: row.id })));
   }
 
   reopenFailedResearch(jobId) {
@@ -1855,6 +1883,88 @@ export class LearningStore {
       });
       return this.getResearchJob({ id: job.id, withReport: false });
     });
+  }
+
+  setResearchClarification({ id: jobId, questions, awaiting = true }) {
+    const clean = (Array.isArray(questions) ? questions : [])
+      .map((q) => String(q ?? '').trim())
+      .filter(Boolean)
+      .slice(0, 4);
+    const payload = { questions: clean };
+    this.db.prepare('UPDATE research_jobs SET clarification_json = ?, awaiting_clarification = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify(payload), awaiting ? 1 : 0, this.now(), id(jobId));
+    return this.getResearchJob({ id: jobId, withReport: false });
+  }
+
+  confirmResearchClarification({ id: jobId, answers = '', refinedTopic = '' }) {
+    const job = this.getResearchJob({ id: jobId, withReport: false });
+    const prev = job.clarification ?? { questions: [] };
+    const cleanAnswers = String(answers ?? '').trim().slice(0, 2_000);
+    const cleanRefined = String(refinedTopic ?? '').trim().slice(0, 2_000);
+    const nextTopic = cleanRefined
+      || (cleanAnswers ? `${job.topic}\n\n补充说明：${cleanAnswers}`.slice(0, 2_000) : job.topic);
+    const nextPayload = {
+      questions: Array.isArray(prev.questions) ? prev.questions : [],
+      answers: cleanAnswers,
+      refinedTopic: nextTopic,
+      confirmedAt: this.now(),
+    };
+    this.db.prepare(`
+      UPDATE research_jobs
+      SET topic = ?, clarification_json = ?, awaiting_clarification = 0, status = 'paused', phase = 'clarified', updated_at = ?
+      WHERE id = ?
+    `).run(nextTopic, JSON.stringify(nextPayload), this.now(), job.id);
+    return this.getResearchJob({ id: job.id, withReport: false });
+  }
+
+  recordResearchUsage({
+    jobId, stepKey = '', phase = '', provider = '', model = '',
+    inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0,
+    estimatedCostCny = 0, estimated = false,
+  }) {
+    this.db.prepare(`
+      INSERT INTO research_usage(
+        job_id, step_key, phase, provider, model,
+        input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+        estimated_cost_cny, estimated, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id(jobId, 'jobId'),
+      String(stepKey).slice(0, 200),
+      String(phase).slice(0, 60),
+      String(provider).slice(0, 100),
+      String(model).slice(0, 200),
+      Math.max(0, Math.round(Number(inputTokens) || 0)),
+      Math.max(0, Math.round(Number(outputTokens) || 0)),
+      Math.max(0, Math.round(Number(cacheReadTokens) || 0)),
+      Math.max(0, Math.round(Number(cacheWriteTokens) || 0)),
+      Math.max(0, Number(estimatedCostCny) || 0),
+      estimated ? 1 : 0,
+      this.now(),
+    );
+  }
+
+  getResearchUsageSummary({ jobId }) {
+    const row = this.db.prepare(`
+      SELECT count(*) AS calls,
+        coalesce(sum(input_tokens), 0) AS input_tokens,
+        coalesce(sum(output_tokens), 0) AS output_tokens,
+        coalesce(sum(cache_read_tokens), 0) AS cache_read_tokens,
+        coalesce(sum(cache_write_tokens), 0) AS cache_write_tokens,
+        coalesce(sum(estimated_cost_cny), 0) AS cost_cny,
+        coalesce(max(estimated), 0) AS has_estimated
+      FROM research_usage WHERE job_id = ?
+    `).get(id(jobId, 'jobId'));
+    if (!row || !row.calls) return null;
+    return {
+      calls: Number(row.calls),
+      inputTokens: Number(row.input_tokens),
+      outputTokens: Number(row.output_tokens),
+      cacheReadTokens: Number(row.cache_read_tokens),
+      cacheWriteTokens: Number(row.cache_write_tokens),
+      estimatedCostCny: Number(Number(row.cost_cny).toFixed(4)),
+      estimated: Boolean(row.has_estimated),
+    };
   }
 
   // Mastery Paths (DeepTutor mastery_path DAG)
@@ -2035,14 +2145,18 @@ export class LearningStore {
 
 /** Research depths; the table's CHECK holds the same list. */
 export const RESEARCH_DEPTHS = ['quick', 'standard', 'deep'];
+export const RESEARCH_MODES = ['report', 'notes', 'comparison', 'learning_path'];
 
-const researchRow = (row, withReport) => row && ({
-  id: row.id, sessionId: row.session_id ?? null, topic: row.topic, depth: row.depth, sources: JSON.parse(row.sources),
+const researchRow = (row, withReport, usage = null) => row && ({
+  id: row.id, sessionId: row.session_id ?? null, topic: row.topic, depth: row.depth, mode: row.mode || 'report', sources: JSON.parse(row.sources),
   language: row.language ?? null, target: row.model_target ? JSON.parse(row.model_target) : null, status: row.status, phase: row.phase, progress: row.progress,
   cancelRequested: Boolean(row.cancel_requested), callsUsed: row.calls_used, blocks: row.blocks ?? 0,
   blocksDone: row.blocks_done ?? 0, citations: row.citations ?? 0, error: row.error ?? null,
   ...(row.outline_json ? { outline: JSON.parse(row.outline_json) } : {}),
   ...(row.awaiting_outline ? { awaitingOutline: true } : {}),
+  ...(row.clarification_json ? { clarification: JSON.parse(row.clarification_json) } : {}),
+  ...(row.awaiting_clarification ? { awaitingClarification: true } : {}),
+  ...(usage ? { usage } : {}),
   ...(withReport ? { report: row.report ?? null } : {}), createdAt: row.created_at, updatedAt: row.updated_at,
 });
 
