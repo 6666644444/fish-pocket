@@ -116,7 +116,7 @@ targetTemplates:
       - path: ../native/image
       # The iOS frameworks the agent may reach, behind N-API: linked binding `dsh_ios_native`.
       - path: ../native/ios-native
-      # The engine's filesystem view, for the Node entry points libc cannot reach: linked binding `dsh_root`.
+      # The engine's filesystem view, for the Node entry points libc cannot reach, and dup(): linked binding `dsh_root`.
       - path: ../native/root/binding.c
       # Python for the engine: embedded CPython, one subinterpreter per process: linked binding `dsh_python`.
       - path: ../native/python
