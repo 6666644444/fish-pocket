@@ -25,6 +25,15 @@ final class KuroWorkshopPage: NSObject, WKNavigationDelegate {
         view.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
     }
 
+    /// The page only ever shows the bundled renderer. It is handed the keys being typed, so it may
+    /// not go anywhere else: the CSP stops its requests, and this stops it leaving the folder.
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        let folder = Bundle.main.url(forResource: "KuroWorkshopRenderer", withExtension: nil)?.resolvingSymlinksInPath().path
+        guard let folder, let url = action.request.url, url.isFileURL,
+              url.resolvingSymlinksInPath().path.hasPrefix(folder + "/") else { return decisionHandler(.cancel) }
+        decisionHandler(.allow)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { ready = true }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { ready = false }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { ready = false }
