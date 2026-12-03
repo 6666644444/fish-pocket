@@ -1,11 +1,14 @@
 import UIKit
 
-/// Watches only new local conversations explicitly opened from the pet picker.
+/// Watches local conversations explicitly used to create or revise a pet.
 @MainActor
 final class DeskPetCreation {
     private struct Request {
         let id = UUID()
         var lastTurn: Int?
+        var isRevision = false
+        var revisionRequestIDs: Set<String> = []
+        var revisionTurns: Set<Int> = []
         var pendingAdmissions: Set<String> = []
         var following = false
         var saving = false
@@ -19,6 +22,11 @@ final class DeskPetCreation {
         requests[sessionId] = Request()
     }
 
+    func revise(_ origin: StoredDeskPet.CreationOrigin) {
+        guard requests[origin.sessionId] == nil else { return }
+        requests[origin.sessionId] = Request(lastTurn: origin.turn, isRevision: true)
+    }
+
     func sendPrompt(content: [JSON], steer: Bool, requestId: String, session: SessionModel, in app: AppModel) async throws {
         let sessionId = session.sessionId
         guard let request = requests[sessionId] else {
@@ -28,6 +36,9 @@ final class DeskPetCreation {
 
         // Each send has its own temporary hold. A refusal releases it even if the page closed
         // during the RPC, without releasing an active turn's hold or another send's hold.
+        if request.isRevision {
+            requests[sessionId]?.revisionRequestIDs.insert(requestId)
+        }
         requests[sessionId]?.pendingAdmissions.insert(requestId)
         _ = app.localSessions.acquire(sessionId) { session }
         defer { app.localSessions.release(sessionId) }
@@ -36,6 +47,7 @@ final class DeskPetCreation {
         } catch {
             if requests[sessionId]?.id == request.id {
                 requests[sessionId]?.pendingAdmissions.remove(requestId)
+                requests[sessionId]?.revisionRequestIDs.remove(requestId)
                 inspect(session, in: app)
             }
             throw error
@@ -75,14 +87,46 @@ final class DeskPetCreation {
         }
     }
 
+    func observeRevisionMessages(_ events: [JSON], sessionId: String) {
+        guard requests[sessionId]?.revisionRequestIDs.isEmpty == false else { return }
+        var turn: Int?
+        for event in events {
+            let data = event["data"]
+            switch event["type"].string {
+            case "turn/start": turn = data["turn"].int
+            case "turn/end": turn = nil
+            case "user/message" where event["surfaceOp"].isNull || event["surfaceOp"].string == "append":
+                observeRevisionMessage(data, turn: turn, sessionId: sessionId)
+            default: break
+            }
+        }
+    }
+
+    func observeRevisionMessage(_ message: JSON, turn: Int?, sessionId: String) {
+        let source = message["source"]
+        guard let turn, let id = source["rpcId"].string ?? source["requestId"].string,
+              requests[sessionId]?.revisionRequestIDs.remove(id) != nil else { return }
+        requests[sessionId]?.revisionTurns.insert(turn)
+    }
+
     func inspect(_ session: SessionModel, in app: AppModel) {
         let sessionId = session.sessionId
         guard let request = requests[sessionId], !request.saving else { return }
+        if request.isRevision && request.revisionRequestIDs.isEmpty && request.revisionTurns.isEmpty {
+            stopFollowing(sessionId, in: app)
+            return
+        }
         let closed = session.deskPetCreationTurns.filter { turn, info in
-            info.closedKind != nil && (request.lastTurn.map { turn > $0 } ?? true)
+            guard info.closedKind != nil, request.lastTurn.map({ turn > $0 }) ?? true else { return false }
+            return !request.isRevision || request.revisionTurns.contains(turn)
         }
         guard let turn = closed.filter({ $0.value.closedKind == "completed" }).keys.min() else {
-            if let last = closed.keys.max() { requests[sessionId]?.lastTurn = last }
+            if let last = closed.keys.max() {
+                requests[sessionId]?.lastTurn = last
+                if closed[last]?.closedKind != "aborted" {
+                    app.showToast(String(localized: "宠物生成未完成。可在此会话重试。"), tone: .warning)
+                }
+            }
             if session.hasDeskPetCreationWork || !request.pendingAdmissions.isEmpty {
                 follow(session, in: app)
             } else {
@@ -99,12 +143,24 @@ final class DeskPetCreation {
         }
         Task { [weak app] in
             guard let app else { return }
-            let saved = await collect(blocks, from: session, id: request.id)
+            let origin = StoredDeskPet.CreationOrigin(sessionId: sessionId, turn: turn)
+            let result = await collect(blocks, from: session, id: request.id, origin: origin)
             guard requests[sessionId]?.id == request.id else { return }
-            if saved, let pet = DeskPetLibrary.shared.pets.first(where: { $0.id == request.id }) {
+            if result.saved, let pet = DeskPetLibrary.shared.pets.first(where: { $0.id == request.id }) {
                 stopFollowing(sessionId, in: app)
                 requests[sessionId] = nil
-                app.showToast(String(localized: "宠物已加入桌宠外观"), tone: .success, actions: [
+                let message: String
+                switch (result.staticFallback, result.animation) {
+                case (false, _):
+                    message = String(localized: "宠物已加入桌宠外观")
+                case (true, .unsupported):
+                    message = String(localized: "动画格式版本暂不支持，已保存为静态桌宠。")
+                case (true, .invalid):
+                    message = String(localized: "动画素材读取失败，已保存为静态桌宠。")
+                default:
+                    message = String(localized: "已保存为静态桌宠。可在原会话继续生成动画版本。")
+                }
+                app.showToast(message, tone: .success, actions: [
                     .init(label: String(localized: "预览宠物")) { DeskPetLibrary.shared.preview = pet },
                     .init(label: String(localized: "立即使用")) {
                         guard DeskPetLibrary.shared.pets.contains(where: { $0.id == pet.id }) else { return }
@@ -114,7 +170,13 @@ final class DeskPetCreation {
                 ], duration: 10)
             } else {
                 requests[sessionId]?.saving = false
-                app.showToast(String(localized: "未收到可用的宠物素材。可在此会话重试。"), tone: .warning)
+                let message: String
+                switch result.animation {
+                case .unsupported: message = String(localized: "动画桌宠的格式版本暂不支持。可在此会话重试。")
+                case .invalid: message = String(localized: "动画桌宠的素材不完整或读取失败。可在此会话重试。")
+                default: message = String(localized: "未收到可用的宠物素材。可在此会话重试。")
+                }
+                app.showToast(message, tone: .warning)
                 inspect(session, in: app)
             }
         }
@@ -126,7 +188,19 @@ final class DeskPetCreation {
         app.localSessions.release(sessionId)
     }
 
-    private func collect(_ blocks: [AssistantBlock], from session: SessionModel, id: UUID) async -> Bool {
+    private enum AnimationResult { case absent, invalid, unsupported, saved }
+
+    private struct CreationResult {
+        let animation: AnimationResult
+        var staticFallback = false
+        var saved: Bool { animation == .saved || staticFallback }
+    }
+
+    private func collect(_ blocks: [AssistantBlock], from session: SessionModel, id: UUID,
+                         origin: StoredDeskPet.CreationOrigin) async -> CreationResult {
+        let animation = await importSkin(from: blocks, id: id, origin: origin)
+        let result = CreationResult(animation: animation)
+        guard !result.saved, !Task.isCancelled else { return result }
         for block in blocks.reversed() {
             let images: [Attachment]
             switch block {
@@ -137,26 +211,65 @@ final class DeskPetCreation {
             }
             for image in images where image.ref != nil && (image.bytes ?? 0) <= 16 << 20 {
                 guard let data = await session.loadAttachment(image) else { continue }
-                if save(data, name: image.name.map { ($0 as NSString).deletingPathExtension }, id: id) { return true }
+                if save(data, name: image.name.map { ($0 as NSString).deletingPathExtension }, id: id, origin: origin) {
+                    return CreationResult(animation: animation, staticFallback: true)
+                }
             }
         }
         for block in blocks.reversed() {
             guard case .text(_, let text) = block, let result = DeskPetPixels.decode(text) else { continue }
-            if save(result.image, name: result.name, id: id) { return true }
+            if save(result.image, name: result.name, id: id, origin: origin) {
+                return CreationResult(animation: animation, staticFallback: true)
+            }
         }
-        return false
+        return result
     }
 
-    private func save(_ data: Data, name: String?, id: UUID) -> Bool {
+    private func importSkin(from blocks: [AssistantBlock], id: UUID,
+                            origin: StoredDeskPet.CreationOrigin) async -> AnimationResult {
+        var result = AnimationResult.absent
+        var remaining = 4
+        for block in blocks.reversed() {
+            guard case .text(_, let text) = block else { continue }
+            var cursor = text.startIndex
+            while remaining > 0, let opening = text.range(of: #"(?m)^```kurocat[ \t]*\r?$"#, options: .regularExpression,
+                                                          range: cursor..<text.endIndex) {
+                if result == .absent { result = .invalid }
+                guard let closing = text.range(of: #"(?m)^```[ \t]*\r?$"#, options: .regularExpression,
+                                               range: opening.upperBound..<text.endIndex) else { break }
+                cursor = closing.upperBound
+                remaining -= 1
+                let json = text[opening.upperBound..<closing.lowerBound]
+                guard json.utf8.prefix(32_769).count <= 32_768 else { continue }
+                do {
+                    let asset = try KuroWorkshop.Asset(kind: .cat, data: Data(json.utf8),
+                                                       name: String(localized: "AI 桌宠"),
+                                                       slug: id.uuidString, source: .creation)
+                    try await DeskPetLibrary.shared.installGeneratedSkin(asset, id: id, creation: origin)
+                    return .saved
+                } catch KuroWorkshop.AssetError.unsupportedVersion {
+                    result = .unsupported
+                } catch is CancellationError {
+                    return result
+                } catch {
+                    continue
+                }
+            }
+            if remaining == 0 { break }
+        }
+        return result
+    }
+
+    private func save(_ data: Data, name: String?, id: UUID, origin: StoredDeskPet.CreationOrigin) -> Bool {
         do {
-            try DeskPetLibrary.shared.add(data, name: name ?? String(localized: "AI 桌宠"), id: id)
+            try DeskPetLibrary.shared.add(data, name: name ?? String(localized: "AI 桌宠"), id: id, creation: origin)
             return true
         } catch {
             return false
         }
     }
 
-    static let draft = String(localized: "请为我创建一只原创桌宠。优先使用可用的生图工具，生成一张主体居中、背景透明的图片。如果没有生图工具，请在最终回复中用一个 dsh-pet 代码块提供像素画 JSON：name 为宠物名称，palette 为单个 ASCII 字符到 #RRGGBB 颜色的字典，rows 为等宽字符串数组。用 . 表示透明，宽和高各为 8 至 32 像素。")
+    static let draft = String(localized: "请为我创建一只原创桌宠。优先在最终回复中用一个 kurocat 代码块提供可安装的 JSON。示例：{\"formatVersion\":1,\"name\":\"暮色猫\",\"palette\":{\"body\":\"#58476E\",\"earInner\":\"#D397AE\",\"iris\":\"#F3CB77\"}}。请为新宠物设计不同的名称和配色，body 为必填颜色，颜色用 #RRGGBB。App 会用 KuroCat 的动作渲染这份外观。如果更适合静态宠物，也可以用生图工具生成主体居中、背景透明的图片，或用 dsh-pet 代码块提供像素画 JSON，其中 name 为名称，palette 将单个 ASCII 字符映射为 #RRGGBB 颜色，rows 为等宽字符串数组，. 表示透明，宽高各为 8 至 32 像素。")
 }
 
 /// Plain data fallback for models without an image tool.

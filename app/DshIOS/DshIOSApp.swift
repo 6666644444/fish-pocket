@@ -156,8 +156,11 @@ struct RootView: View {
                             guard let file = petFile else { return }
                             defer { if petFile == file { petFile = nil } }
                             do {
-                                try await DeskPetLibrary.shared.install(KuroWorkshop.asset(at: file))
-                                app.showToast(String(localized: "已安装工坊素材"), tone: .success)
+                                let asset = try await KuroWorkshop.asset(at: file)
+                                let library = DeskPetLibrary.shared
+                                let preview = try await library.prepareImport(asset)
+                                try Task.checkCancellation()
+                                library.importPreview = preview
                             } catch is CancellationError { }
                             catch { app.showToast(error.localizedDescription, tone: .warning) }
                         }

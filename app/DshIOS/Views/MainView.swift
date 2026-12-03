@@ -636,7 +636,10 @@ struct MainView: View {
             }
         }
         .sheet(item: Binding(get: { DeskPetLibrary.shared.preview }, set: { DeskPetLibrary.shared.preview = $0 })) { pet in
-            SheetStack { DeskPetPreview(pet: pet) }
+            SheetStack { DeskPetPreview(pet: pet, onRevise: reviseDeskPet) }.sheetNotices()
+        }
+        .sheet(item: Binding(get: { DeskPetLibrary.shared.importPreview }, set: { DeskPetLibrary.shared.importPreview = $0 })) { preview in
+            SheetStack { DeskPetImportPreview(preview: preview) }.sheetNotices()
         }
         .sheet(item: $whatsNew) { WhatsNewSheet(release: $0) }
         .modifier(ShellDialogs())
@@ -909,6 +912,17 @@ struct MainView: View {
         setDrawer(false)
     }
 
+    private func reviseDeskPet(_ origin: StoredDeskPet.CreationOrigin) {
+        guard app.sessions[origin.sessionId] != nil else {
+            app.showToast(String(localized: "原会话已不可用。可从桌宠设置重新创建。"), tone: .warning)
+            return
+        }
+        app.deskPetCreation.revise(origin)
+        DeskPetLibrary.shared.preview = nil
+        app.pendingFocus.insert(origin.sessionId)
+        open(session: origin.sessionId)
+    }
+
     /// A row of the 活动 tab: the conversation, or the Bot's chat or the group it belongs to.
     private func openWork(_ place: RunningWork.Place) {
         switch place {
@@ -988,7 +1002,7 @@ struct MainView: View {
                 tabLabel(Text(ActivityPage.title), "fp.todo", custom: true)
             }
             Tab(value: HomeTab.explore) {
-                ExploreTabView(path: $explorePath).tabBarEdgeForNotices()
+                ExploreTabView(path: $explorePath, onReviseDeskPet: reviseDeskPet).tabBarEdgeForNotices()
             } label: {
                 tabLabel(Text("探索"), "square.grid.2x2")
             }
@@ -1023,7 +1037,7 @@ struct MainView: View {
                 .tabBarEdgeForNotices()
                 .tabItem { tabLabel(Text(ActivityPage.title), "fp.todo", custom: true) }
                 .tag(HomeTab.todo)
-            ExploreTabView(path: $explorePath)
+            ExploreTabView(path: $explorePath, onReviseDeskPet: reviseDeskPet)
                 .tabBarEdgeForNotices()
                 .tabItem { tabLabel(Text("探索"), "square.grid.2x2") }
                 .tag(HomeTab.explore)

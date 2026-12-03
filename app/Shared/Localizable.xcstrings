@@ -1,6 +1,414 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "宠物生成未完成。可在此会话重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pet creation did not finish. You can retry in this conversation."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La creación de la mascota no se completó. Puedes reintentarlo en esta conversación."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペットの作成が完了しませんでした。この会話で再試行できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "반려동물 만들기가 완료되지 않았습니다. 이 대화에서 다시 시도할 수 있습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "寵物生成未完成。可在此對話重試。"
+          }
+        }
+      }
+    },
+    "已保存为静态桌宠。可在原会话继续生成动画版本。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved as a static pet. Continue in the original conversation to generate an animated version."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se guardó como mascota estática. Continúa en la conversación original para generar una versión animada."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "静止画のペットとして保存しました。元の会話でアニメーション版を作成できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "정적 반려동물로 저장했습니다. 원래 대화에서 애니메이션 버전을 만들 수 있습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已儲存為靜態桌寵。可在原對話繼續生成動畫版本。"
+          }
+        }
+      }
+    },
+    "动画格式版本暂不支持，已保存为静态桌宠。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This animation format version is unsupported. Saved as a static pet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versión del formato de animación no es compatible. Se guardó como mascota estática."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "対応していないアニメーション形式のため、静止画のペットとして保存しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지원되지 않는 애니메이션 형식 버전이라 정적 반려동물로 저장했습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "動畫格式版本目前不受支援，已儲存為靜態桌寵。"
+          }
+        }
+      }
+    },
+    "动画素材读取失败，已保存为静态桌宠。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The animation could not be read. Saved as a static pet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo leer la animación. Se guardó como mascota estática."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アニメーションを読み込めなかったため、静止画のペットとして保存しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "애니메이션을 읽지 못해 정적 반려동물로 저장했습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "動畫素材讀取失敗，已儲存為靜態桌寵。"
+          }
+        }
+      }
+    },
+    "动画桌宠的格式版本暂不支持。可在此会话重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This animated pet format version is unsupported. You can retry in this conversation."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versión del formato de mascota animada no es compatible. Puedes reintentarlo en esta conversación."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このアニメーションペットの形式バージョンには対応していません。この会話で再試行できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지원되지 않는 애니메이션 반려동물 형식 버전입니다. 이 대화에서 다시 시도할 수 있습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "動畫桌寵的格式版本目前不受支援。可在此對話重試。"
+          }
+        }
+      }
+    },
+    "动画桌宠的素材不完整或读取失败。可在此会话重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The animated pet data was incomplete or unreadable. You can retry in this conversation."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los datos de la mascota animada estaban incompletos o no se pudieron leer. Puedes reintentarlo en esta conversación."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アニメーションペットのデータが不完全か、読み込めませんでした。この会話で再試行できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "애니메이션 반려동물 데이터가 불완전하거나 읽을 수 없습니다. 이 대화에서 다시 시도할 수 있습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "動畫桌寵的素材不完整或讀取失敗。可在此對話重試。"
+          }
+        }
+      }
+    },
+    "暂时读不到工坊的作品名称和署名，请稍后重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Workshop item title and credits are temporarily unavailable. Try again later."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El título y los créditos del elemento del taller no están disponibles por ahora. Inténtalo más tarde."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工房の作品名と作者情報を現在取得できません。しばらくしてから再試行してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "워크숍 작품의 이름과 제작자 정보를 일시적으로 불러올 수 없습니다. 나중에 다시 시도하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暫時讀不到工坊的作品名稱和署名，請稍後重試。"
+          }
+        }
+      }
+    },
+    "原会话已不可用。可从桌宠设置重新创建。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The original conversation is unavailable. Create a new pet in Desk Pet settings."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La conversación original no está disponible. Crea otra mascota en los ajustes de Mascota de escritorio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元の会話を利用できません。デスクペットの設定から新しく作成できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "원래 대화를 사용할 수 없습니다. 데스크톱 반려동물 설정에서 새로 만들 수 있습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原對話已無法使用。可從桌寵設定重新建立。"
+          }
+        }
+      }
+    },
+    "继续修改" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep editing"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seguir editando"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編集を続ける"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계속 수정"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "繼續修改"
+          }
+        }
+      }
+    },
+    "播放动作" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Play animation"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reproducir animación"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アニメーションを再生"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "동작 재생"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放動作"
+          }
+        }
+      }
+    },
+    "安装并使用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install and use"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instalar y usar"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストールして使う"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설치 후 사용"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝並使用"
+          }
+        }
+      }
+    },
+    "预览" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preview"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vista previa"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビュー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미리보기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預覽"
+          }
+        }
+      }
+    },
     "从作品链接安装" : {
       "localizations" : {
         "en" : {
@@ -1191,36 +1599,36 @@
         }
       }
     },
-    "请为我创建一只原创桌宠。优先使用可用的生图工具，生成一张主体居中、背景透明的图片。如果没有生图工具，请在最终回复中用一个 dsh-pet 代码块提供像素画 JSON：name 为宠物名称，palette 为单个 ASCII 字符到 #RRGGBB 颜色的字典，rows 为等宽字符串数组。用 . 表示透明，宽和高各为 8 至 32 像素。" : {
+    "请为我创建一只原创桌宠。优先在最终回复中用一个 kurocat 代码块提供可安装的 JSON。示例：{\"formatVersion\":1,\"name\":\"暮色猫\",\"palette\":{\"body\":\"#58476E\",\"earInner\":\"#D397AE\",\"iris\":\"#F3CB77\"}}。请为新宠物设计不同的名称和配色，body 为必填颜色，颜色用 #RRGGBB。App 会用 KuroCat 的动作渲染这份外观。如果更适合静态宠物，也可以用生图工具生成主体居中、背景透明的图片，或用 dsh-pet 代码块提供像素画 JSON，其中 name 为名称，palette 将单个 ASCII 字符映射为 #RRGGBB 颜色，rows 为等宽字符串数组，. 表示透明，宽高各为 8 至 32 像素。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Create an original desk pet for me. If an image generation tool is available, use it to make a centered subject on a transparent background. Otherwise, include pixel-art JSON in a dsh-pet code block in your final reply: name is the pet name, palette maps single ASCII characters to #RRGGBB colors, and rows is an array of equal-width strings. Use . for transparency. Width and height must each be 8 to 32 pixels."
+            "value" : "Create an original desk pet for me. Prefer to include installable JSON in one kurocat code block in your final reply. Example: {\"formatVersion\":1,\"name\":\"Twilight Cat\",\"palette\":{\"body\":\"#58476E\",\"earInner\":\"#D397AE\",\"iris\":\"#F3CB77\"}}. Give the new pet its own name and colors. The body color is required, and colors use #RRGGBB. The app animates the appearance with KuroCat motions. For a static pet, you can use an image tool to place the subject in the center on a transparent background, or use a dsh-pet code block with pixel-art JSON. Use name for the name, palette to map single ASCII characters to #RRGGBB colors, rows for equal-width strings, and . for transparency. Set width and height to 8–32 pixels each."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crea una mascota de escritorio original. Si hay una herramienta para generar imágenes, úsala para centrar la mascota sobre un fondo transparente. Si no, incluye JSON de arte píxel en un bloque de código dsh-pet en tu respuesta final: name es el nombre de la mascota, palette asocia caracteres ASCII individuales con colores #RRGGBB y rows es una lista de cadenas de igual longitud. Usa . para la transparencia. El ancho y el alto deben ser de 8 a 32 píxeles cada uno."
+            "value" : "Crea una mascota de escritorio original. Si es posible, incluye un JSON instalable en un único bloque de código kurocat en tu respuesta final. Ejemplo: {\"formatVersion\":1,\"name\":\"Gato del crepúsculo\",\"palette\":{\"body\":\"#58476E\",\"earInner\":\"#D397AE\",\"iris\":\"#F3CB77\"}}. Elige un nombre y colores propios para la mascota. El color body es obligatorio y los colores se indican en formato #RRGGBB. La app anima el aspecto con los movimientos de KuroCat. Para una mascota estática, puedes generar una imagen centrada sobre un fondo transparente o incluir JSON de arte píxel en un bloque dsh-pet. Usa name para el nombre, palette para asociar cada carácter ASCII con un color #RRGGBB, rows para las filas de igual longitud y . para la transparencia. El ancho y el alto deben ser de 8 a 32 píxeles cada uno."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "オリジナルのデスクペットを作ってください。画像生成ツールが使える場合は、透明な背景の中央にペットを配置してください。使えない場合は、最終回答の dsh-pet コードブロックにピクセルアートのJSONを入れてください。name はペット名、palette はASCII一文字から #RRGGBB 色への辞書、rows は同じ幅の文字列の配列です。透明部分は . で表し、縦横はそれぞれ8〜32ピクセルにしてください。"
+            "value" : "オリジナルのデスクペットを作ってください。最終回答では、できればインストールできる JSON を一つの kurocat コードブロックに入れてください。例：{\"formatVersion\":1,\"name\":\"黄昏の猫\",\"palette\":{\"body\":\"#58476E\",\"earInner\":\"#D397AE\",\"iris\":\"#F3CB77\"}}。新しいペットには独自の名前と配色を考えてください。body の色は必須で、色は #RRGGBB で指定します。アプリは KuroCat の動きでこの外見をアニメーション表示します。静止画のペットにする場合は、画像生成ツールで透明な背景の中央にペットを置いた画像を作成するか、dsh-pet コードブロックにピクセルアートの JSON を入れてください。name は名前、palette は ASCII 一文字と #RRGGBB 色の対応、rows は同じ幅の文字列の配列です。. は透明を表し、縦横はそれぞれ 8〜32 ピクセルにします。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "나만의 데스크 펫을 만들어 주세요. 이미지 생성 도구가 있으면 투명한 배경 한가운데에 펫을 배치해 주세요. 도구가 없다면 최종 답변의 dsh-pet 코드 블록에 픽셀 아트 JSON을 넣어 주세요. name은 펫 이름, palette는 한 글자 ASCII를 #RRGGBB 색상에 연결하는 사전, rows는 길이가 같은 문자열 배열입니다. 투명 부분은 .으로 표시하고 너비와 높이는 각각 8~32픽셀로 지정하세요."
+            "value" : "나만의 데스크 펫을 만들어 주세요. 최종 답변에서 가급적 설치 가능한 JSON을 하나의 kurocat 코드 블록에 담아 주세요. 예: {\"formatVersion\":1,\"name\":\"황혼 고양이\",\"palette\":{\"body\":\"#58476E\",\"earInner\":\"#D397AE\",\"iris\":\"#F3CB77\"}}. 새 펫의 이름과 배색을 직접 정해 주세요. body 색상은 필수이며 색상 형식은 #RRGGBB입니다. 앱에서 KuroCat 동작을 적용해 이 외형을 움직여 표시합니다. 정적인 펫에는 이미지 생성 도구로 투명한 배경 가운데에 펫을 배치하거나, dsh-pet 코드 블록에 픽셀 아트 JSON을 담아도 됩니다. name은 이름, palette는 한 글자 ASCII와 #RRGGBB 색상의 대응, rows는 길이가 같은 문자열 배열입니다. 투명 부분은 .으로 표시하며 너비와 높이는 각각 8~32픽셀로 지정하세요."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "請為我建立一隻原創桌寵。優先使用可用的圖片生成工具，製作一張主體置中、背景透明的圖片。如果沒有圖片生成工具，請在最終回覆中用一個 dsh-pet 程式碼區塊提供像素畫 JSON：name 為寵物名稱，palette 為單個 ASCII 字元到 #RRGGBB 色彩的字典，rows 為等寬字串陣列。用 . 表示透明，寬高各為 8 至 32 像素。"
+            "value" : "請為我建立一隻原創桌寵。優先在最終回覆中用一個 kurocat 程式碼區塊提供可安裝的 JSON。範例：{\"formatVersion\":1,\"name\":\"暮色貓\",\"palette\":{\"body\":\"#58476E\",\"earInner\":\"#D397AE\",\"iris\":\"#F3CB77\"}}。請為新寵物設計不同的名稱和配色。body 為必填色彩，色彩用 #RRGGBB。App 會用 KuroCat 的動作呈現這個外觀。如果更適合靜態寵物，也可以用圖片生成工具製作主體置中、背景透明的圖片，或用 dsh-pet 程式碼區塊提供像素畫 JSON。name 是名稱，palette 將單一 ASCII 字元對應到 #RRGGBB 色彩，rows 是等寬字串陣列，. 表示透明，寬高各為 8 至 32 像素。"
           }
         }
       }

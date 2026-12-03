@@ -66,7 +66,7 @@ enum DeskPetStyle: Equatable {
     var usesKuroCat: Bool {
         switch self {
         case .kuroCat: true
-        case .custom(let pet): pet.workshop != nil
+        case .custom(let pet): pet.hasSkin
         }
     }
 
@@ -106,7 +106,7 @@ enum DeskPetStyle: Equatable {
                 KuroCatSprite(activity: activity, stroke: stroke).transition(.identity)
             }
         case .custom(let pet):
-            if pet.workshop != nil, let skin = DeskPetLibrary.shared.skinJSON(for: pet) {
+            if pet.hasSkin, let skin = DeskPetLibrary.shared.skinJSON(for: pet) {
                 KuroWorkshopScene(skin: skin, keyboard: DeskPetLibrary.shared.keyboard,
                                   activity: activity.workshopName, stroke: stroke, dragPosition: dragPosition)
                     .id(pet.id).transition(.identity)
@@ -399,14 +399,11 @@ private struct ActiveDeskPet: View {
 }
 
 struct DeskPetSettingsPage: View {
-    private let onCreate: (() -> Void)?
+    var onRevise: ((StoredDeskPet.CreationOrigin) -> Void)?
     @Environment(AppModel.self) private var app
-
-    init(onCreate: (() -> Void)? = nil) {
-        self.onCreate = onCreate
-    }
     @State private var choosingFile = false
     @State private var importing = false
+    @State private var importPreview: DeskPetLibrary.ImportPreview?
     @State private var pastingLink = false
     @State private var workLink = ""
     @AppStorage(PetDefaults.standby) private var standbyEnabled = true
@@ -426,7 +423,7 @@ struct DeskPetSettingsPage: View {
             }
             .groupedRow()
             Section("桌宠外观") {
-                DeskPetGallery(style: $style, enabled: $enabled)
+                DeskPetGallery(style: $style, enabled: $enabled, onRevise: onRevise)
             }
             .groupedRow()
             Section {
@@ -442,7 +439,6 @@ struct DeskPetSettingsPage: View {
                 }
                 .disabled(importing)
                 Button {
-                    onCreate?()
                     app.newSessionRequest = NewSessionRequest(draft: DeskPetCreation.draft, createsDeskPet: true)
                 } label: {
                     actionLabel("用 AI 创建宠物", icon: "sparkles", enabled: !app.workspaces.isEmpty)
@@ -504,11 +500,12 @@ struct DeskPetSettingsPage: View {
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
             Button("取消", role: .cancel) {}
-            Button("安装") {
+            Button("预览") {
                 let link = workLink
                 runImport {
-                    try await DeskPetLibrary.shared.install(KuroWorkshop.asset(from: link))
-                    app.showToast(String(localized: "已安装工坊素材"), tone: .success)
+                    let asset = try await KuroWorkshop.asset(from: link)
+                    let library = DeskPetLibrary.shared
+                    importPreview = try await library.prepareImport(asset)
                 }
             }
             .disabled(workLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -517,13 +514,16 @@ struct DeskPetSettingsPage: View {
             runImport {
                 let file = try result.get()
                 if KuroWorkshop.Kind(rawValue: file.pathExtension.lowercased()) != nil {
-                    try await DeskPetLibrary.shared.install(KuroWorkshop.asset(at: file))
-                    app.showToast(String(localized: "已安装工坊素材"), tone: .success)
+                    let asset = try await KuroWorkshop.asset(at: file)
+                    importPreview = try await DeskPetLibrary.shared.prepareImport(asset)
                 } else {
                     try await DeskPetLibrary.shared.importFile(file)
                     app.showToast(String(localized: "宠物已加入桌宠外观"))
                 }
             }
+        }
+        .sheet(item: $importPreview) { preview in
+            SheetStack { DeskPetImportPreview(preview: preview) }.sheetNotices()
         }
     }
 
@@ -565,7 +565,7 @@ private struct CustomDeskPet: View {
                 }
             }
         }
-        .task(id: pet.id) {
+        .task(id: pet.imageRevision ?? pet.id) {
             let url = DeskPetLibrary.shared.imageURL(for: pet)
             let preview = thumbnail
             let picture = await Task.detached(priority: .userInitiated) {

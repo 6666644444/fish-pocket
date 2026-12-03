@@ -247,6 +247,7 @@ final class SessionModel {
                 creationInboxCounts = ["next-turn": inbox["next-turn"].array.count,
                                        "next-step": inbox["next-step"].array.count]
                 app.deskPetCreation.observeAdmissions(in: events, inbox: inbox, sessionId: sessionId)
+                app.deskPetCreation.observeRevisionMessages(events, sessionId: sessionId)
                 app.deskPetCreation.inspect(self, in: app)
             }
         case "event":
@@ -318,6 +319,9 @@ final class SessionModel {
             app.deskPetCreation.observeAdmissions(inserted, sessionId: sessionId)
         case "user/message":
             app.deskPetCreation.observeAdmissions([data], sessionId: sessionId)
+            if event["surfaceOp"].isNull || event["surfaceOp"].string == "append" {
+                app.deskPetCreation.observeRevisionMessage(data, turn: timeline.activeTurn, sessionId: sessionId)
+            }
         case "turn/start", "turn/end":
             break
         default:

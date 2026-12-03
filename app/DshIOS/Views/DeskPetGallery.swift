@@ -4,8 +4,10 @@ import UniformTypeIdentifiers
 struct DeskPetGallery: View {
     @Binding var style: String
     @Binding var enabled: Bool
+    var onRevise: ((StoredDeskPet.CreationOrigin) -> Void)?
     @Environment(AppModel.self) private var app
     @State private var renameTarget: StoredDeskPet?
+    @State private var previewTarget: StoredDeskPet?
     @State private var deleteTarget: StoredDeskPet?
     @State private var name = ""
     @State private var exporting = false
@@ -34,6 +36,14 @@ struct DeskPetGallery: View {
             }
         } message: { option in
             Text(verbatim: option.name)
+        }
+        .sheet(item: $previewTarget) { pet in
+            SheetStack {
+                DeskPetPreview(pet: pet) { origin in
+                    previewTarget = nil
+                    onRevise?(origin)
+                }
+            }.sheetNotices()
         }
         .fileExporter(isPresented: $exporting, document: document, contentType: document?.type ?? .png, defaultFilename: filename) { result in
             if case .failure(let error) = result { report(error) }
@@ -93,6 +103,7 @@ struct DeskPetGallery: View {
     }
 
     @ViewBuilder private func actions(_ pet: StoredDeskPet) -> some View {
+        Button { previewTarget = pet } label: { Label("预览宠物", systemImage: "eye") }
         Button { beginRename(pet) } label: { Label("重命名", systemImage: "pencil") }
         if pet.workshop == nil {
             Button {
@@ -119,7 +130,7 @@ struct DeskPetGallery: View {
 }
 
 private struct PetExport: FileDocument {
-    static let readableContentTypes: [UTType] = [.png, .jpeg, .gif, .webP]
+    static let readableContentTypes: [UTType] = [.png, .jpeg, .gif, .webP, KuroWorkshop.Kind.cat.type]
     let data: Data
     let type: UTType
 
@@ -134,6 +145,7 @@ private struct PetExport: FileDocument {
 
 struct DeskPetPreview: View {
     let pet: StoredDeskPet
+    var onRevise: ((StoredDeskPet.CreationOrigin) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @AppStorage(PetDefaults.style) private var style = PetDefaults.initialStyle
     @AppStorage(PetDefaults.enabled) private var enabled = false
@@ -152,6 +164,10 @@ struct DeskPetPreview: View {
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)
+                if let origin = pet.creation, let onRevise {
+                    Button("继续修改") { onRevise(origin) }
+                        .buttonStyle(.bordered)
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(20)
@@ -159,5 +175,55 @@ struct DeskPetPreview: View {
         .background(Palette.background)
         .navigationTitle("预览宠物")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct DeskPetImportPreview: View {
+    let preview: DeskPetLibrary.ImportPreview
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var activity = PetActivity.resting
+    @State private var animation = 0
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                KuroWorkshopScene(skin: skin, keyboard: preview.keyboard, activity: activity.workshopName)
+                    .id(animation)
+                    .frame(maxWidth: 280)
+                    .frame(height: 220)
+                    .accessibilityHidden(true)
+                Text(verbatim: preview.asset.credit.title).font(.headline)
+                if !preview.asset.isGenerated { WorkshopAuthor(credit: preview.asset.credit) }
+                Button("播放动作") {
+                    activity = .celebrating
+                    animation += 1
+                }
+                .buttonStyle(.bordered)
+                Button("安装并使用") {
+                    do {
+                        try DeskPetLibrary.shared.install(preview)
+                        dismiss()
+                        app.showToast(String(localized: "已安装工坊素材"), tone: .success)
+                    } catch {
+                        app.showToast(error.localizedDescription, tone: .warning)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(20)
+        }
+        .background(Palette.background)
+        .navigationTitle("预览")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+        }
+    }
+
+    private var skin: String? {
+        guard preview.asset.kind == .cat else { return nil }
+        return String(data: preview.asset.data, encoding: .utf8)
     }
 }

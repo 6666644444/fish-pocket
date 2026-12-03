@@ -13,6 +13,7 @@ struct ExploreTabView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @Binding var path: [Route]
+    var onReviseDeskPet: ((StoredDeskPet.CreationOrigin) -> Void)?
     @State private var phoneControl = PhoneControlService()
     @State private var watch = WatchPairing.current
     @State private var miniApps = MiniAppStore.shared
@@ -103,7 +104,7 @@ struct ExploreTabView: View {
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .modelSettings: ModelSettingsPage()
-                case .deskPet: DeskPetSettingsPage()
+                case .deskPet: DeskPetSettingsPage(onRevise: onReviseDeskPet)
                 case .miniApps: MiniAppsPage()
                 case .plugins: PluginStoreView()
                 case .connectors: BotConnectorsPage().settingsStyle()

@@ -24,7 +24,7 @@ enum KuroWorkshop {
     static var importTypes: [UTType] { [Kind.cat.type, Kind.keyboard.type] }
 
     enum AssetError: LocalizedError {
-        case invalid, artwork, unsupportedVersion, invalidLink
+        case invalid, artwork, unsupportedVersion, invalidLink, workMetadataUnavailable
 
         var errorDescription: String? {
             switch self {
@@ -32,37 +32,78 @@ enum KuroWorkshop {
             case .artwork: String(localized: "这款外观依赖独立插画，暂不支持安装。")
             case .unsupportedVersion: String(localized: "暂不支持此工坊文件的格式版本。")
             case .invalidLink: String(localized: "请粘贴 KuroCat 工坊的作品链接。")
+            case .workMetadataUnavailable: String(localized: "暂时读不到工坊的作品名称和署名，请稍后重试。")
             }
         }
     }
 
-    struct Asset: Sendable {
+    private struct GeneratedSkin: Codable {
+        let formatVersion: Int
+        let name: String
+        let palette: [String: String]
+        var fishPocketGenerated: Bool?
+
+        static func canonicalData(_ data: Data) throws -> Data {
+            let limit = 32 * 1024
+            guard data.count <= limit,
+                  var skin = try? JSONDecoder().decode(Self.self, from: data) else { throw AssetError.invalid }
+            guard skin.formatVersion == 1 else { throw AssetError.unsupportedVersion }
+            guard !skin.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  skin.name.utf16.count <= 40,
+                  skin.palette["body"] != nil,
+                  skin.palette.values.allSatisfy({ $0.utf8.count == 7 && WorkshopKeyboard.isColor($0) }) else {
+                throw AssetError.invalid
+            }
+            skin.fishPocketGenerated = true
+            let result = try JSONEncoder().encode(skin)
+            guard result.count <= limit else { throw AssetError.invalid }
+            return result
+        }
+    }
+
+    struct WorkMetadata: Decodable, Sendable {
+        let title: String
+        let author: String
+        let authorUrl: String?
+    }
+
+    struct Asset: Identifiable, Sendable {
+        let id = UUID()
         let kind: Kind
         let data: Data
         let credit: WorkshopCredit
+        let isGenerated: Bool
 
-        init(kind: Kind, data: Data, name: String, slug: String) throws {
+        enum Source: Equatable { case workshop, file, creation }
+
+        init(kind: Kind, data: Data, name: String, slug: String, source: Source = .workshop,
+             metadata: WorkMetadata? = nil) throws {
             struct Header: Decodable {
                 let formatVersion: Int?
                 let name: String?
                 let author: String?
                 let authorUrl: String?
+                let fishPocketGenerated: Bool?
             }
             guard !data.isEmpty, data.count <= kind.limit,
                   let header = try? JSONDecoder().decode(Header.self, from: data) else { throw AssetError.invalid }
-            guard let version = header.formatVersion,
-                  (1...(kind == .cat ? 2 : 1)).contains(version) else { throw AssetError.unsupportedVersion }
+            guard let version = header.formatVersion else { throw AssetError.invalid }
+            guard (1...(kind == .cat ? 2 : 1)).contains(version) else { throw AssetError.unsupportedVersion }
             func label(_ value: String?, fallback: String) -> String {
                 guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return fallback }
                 return String(value.prefix(80))
             }
-            let authorURL = header.authorUrl.flatMap { URL(string: $0) }.flatMap { url in
-                url.scheme == "https" && url.host != nil ? url : nil
+            // Choose a single credit source so a work never inherits a template author's link.
+            let authorLink = metadata == nil ? header.authorUrl : metadata?.authorUrl
+            let authorURL = authorLink.flatMap { URL(string: $0) }.flatMap { url in
+                url.scheme == "https" && url.host != nil && url.user == nil && url.password == nil ? url : nil
             }
+            let generated = kind == .cat && (source == .creation || (source == .file && header.fishPocketGenerated == true))
             self.kind = kind
-            self.data = data
-            self.credit = WorkshopCredit(slug: slug, title: label(header.name, fallback: name),
-                                         author: label(header.author, fallback: "KuroCat"), authorURL: authorURL)
+            self.isGenerated = generated
+            self.data = generated ? try GeneratedSkin.canonicalData(data) : data
+            self.credit = WorkshopCredit(slug: slug, title: label(metadata?.title ?? header.name, fallback: name),
+                                         author: label(metadata?.author ?? header.author, fallback: "KuroCat"), authorURL: authorURL)
         }
     }
 
@@ -75,7 +116,7 @@ enum KuroWorkshop {
             defer { try? handle.close() }
             let data = try handle.read(upToCount: kind.limit + 1) ?? Data()
             return try Asset(kind: kind, data: data, name: file.deletingPathExtension().lastPathComponent,
-                             slug: UUID().uuidString)
+                             slug: UUID().uuidString, source: .file)
         }.value
     }
 
@@ -111,15 +152,39 @@ enum KuroWorkshop {
         configuration.httpShouldSetCookies = false
         let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
+        // Fetch only the selected work's public sidecar, not the workshop catalog.
+        let metadataURL = url.deletingLastPathComponent().appending(path: "meta.json")
+        async let metadata = workMetadata(from: metadataURL, session: session)
+        let data = try await download(url, limit: kind.limit, session: session)
+        let credit = try await metadata
+        return try Asset(kind: kind, data: data, name: slug, slug: slug, metadata: credit)
+    }
+
+    private static func workMetadata(from url: URL, session: URLSession) async throws -> WorkMetadata {
+        do {
+            let data = try await download(url, limit: 16 << 10, session: session)
+            let metadata = try JSONDecoder().decode(WorkMetadata.self, from: data)
+            guard !metadata.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !metadata.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw AssetError.workMetadataUnavailable
+            }
+            return metadata
+        } catch {
+            try Task.checkCancellation()
+            throw AssetError.workMetadataUnavailable
+        }
+    }
+
+    private static func download(_ url: URL, limit: Int, session: URLSession) async throws -> Data {
         let (bytes, response) = try await session.bytes(from: url)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.expectedContentLength <= Int64(kind.limit) else { throw AssetError.invalid }
+              http.expectedContentLength <= Int64(limit) else { throw AssetError.invalid }
         var data = Data()
         for try await byte in bytes {
-            guard data.count < kind.limit else { throw AssetError.invalid }
+            guard data.count < limit else { throw AssetError.invalid }
             data.append(byte)
         }
-        return try Asset(kind: kind, data: data, name: slug, slug: slug)
+        return data
     }
 
     private final class NoRedirects: NSObject, URLSessionTaskDelegate {
