@@ -626,7 +626,6 @@ struct TimelineBuilder {
     /// Older pages exist, so a `todo_write` without a recorded list has an unknown baseline.
     var historyComplete = true
     private var toolIndex: [String: (item: Int, block: Int)] = [:]
-    var activeTurn: Int? { running ? currentTurn : nil }
     private var currentTurn: Int?
     private var turnStartSeq: Int?
     /// Last recorded `todo/write` list.

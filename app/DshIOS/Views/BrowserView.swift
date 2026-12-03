@@ -78,6 +78,8 @@ final class BrowserPage: NSObject {
         configuration.applicationNameForUserAgent = Self.safariMobileSuffix
         // 我的应用, so the agent can look at an app it made: `fishapp://<id>/`.
         configuration.setURLSchemeHandler(MiniAppServer.preview, forURLScheme: MiniAppServer.scheme)
+        // A desk pet the agent is making, drawn as the app draws it: `fishpet://preview/`.
+        configuration.setURLSchemeHandler(DeskPetPreviewServer.shared, forURLScheme: DeskPetPreviewServer.scheme)
         configuration.userContentController.add(
             BrowserPresence.Listener(presence), contentWorld: Self.agentWorld, name: BrowserPresence.Listener.name)
         webView = WKWebView(frame: .zero, configuration: configuration)
@@ -355,6 +357,10 @@ final class BrowserPage: NSObject {
         guard let scheme = url.scheme?.lowercased() else { return .failure(.unsupportedScheme) }
         if scheme == MiniAppServer.scheme {
             guard let host = url.host(), MiniApp.validId(host) else { return .failure(.invalid) }
+            return .success(url)
+        }
+        if scheme == DeskPetPreviewServer.scheme {
+            guard url.host() == DeskPetPreviewServer.host else { return .failure(.invalid) }
             return .success(url)
         }
         guard scheme == "http" || scheme == "https" else { return .failure(.unsupportedScheme) }

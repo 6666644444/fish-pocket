@@ -446,6 +446,7 @@ struct NativeCapability: Identifiable {
         case "weather": return String(localized: "天气")
         case "browser": return String(localized: "浏览器")
         case "call": return String(localized: "挂断通话")
+        case "deskpet": return String(localized: "桌宠")
         case "calendar": return String(localized: "日历")
         case "reminders": return String(localized: "提醒事项")
         default: return id
@@ -474,6 +475,7 @@ struct NativeCapability: Identifiable {
         case "weather": return String(localized: "查某个地点的实时天气和预报，数据来自 Apple 天气。不读你的位置")
         case "browser": return String(localized: "在会话工作台的浏览器里打开网页、读内容、截图、点按钮和填表，还能带着登录状态发请求、读写 Cookie、下载和上传文件、给网页加常驻脚本，你可以在工作台里看着它操作。登录过的网站会一直记住，和 Safari 分开；智能体读得到这些网站的登录凭据")
         case "call": return String(localized: "语音通话里，智能体说完道别后挂断电话")
+        case "deskpet": return String(localized: "按你说的做猫咪外观和键盘，加进桌宠里、帮你换上。猫咪外观只改得了它自己做的那些")
         case "calendar": return String(localized: "查看你的日程，并按你设的写入方式增删改")
         case "reminders": return String(localized: "查看「提醒事项」里的待办，并按你设的写入方式增删改")
         default: return ops.joined(separator: " · ")
@@ -503,6 +505,7 @@ struct NativeCapability: Identifiable {
         case "weather": return "cloud.sun"
         case "browser": return "safari"
         case "call": return "phone.down"
+        case "deskpet": return "cat"
         case "calendar": return "calendar"
         case "reminders": return "checklist"
         default: return "square.grid.2x2"
