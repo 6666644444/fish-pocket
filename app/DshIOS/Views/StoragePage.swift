@@ -90,7 +90,10 @@ struct StoragePage: View {
                 let width = proxy.size.width
                 HStack(spacing: 0) {
                     if usage.measured {
-                        Rectangle().fill(Palette.ink).frame(width: width * fraction(usage.app))
+                        // At least the bar's rounded end: the app is usually well under 1% of the
+                        // phone, which drew under a point and the legend's first colour was nowhere.
+                        Rectangle().fill(Palette.ink)
+                            .frame(width: usage.app > 0 ? max(6, width * fraction(usage.app)) : 0)
                         Rectangle().fill(Palette.secondary).frame(width: width * fraction(usage.deviceOther))
                     }
                     Rectangle().fill(Palette.control)

@@ -51,7 +51,7 @@ browser screenshot
 - The pet goes through its motions: typing, thinking, a hop, sleeping. Add `&pose=resting` to hold one for a screenshot; the others are `coding`, `thinking`, `searching`, `playing`, `celebrating`, `waiting` and `standby`.
 - It is the renderer the app draws desk pets with, so what it shows is what the user will get. When it cannot draw a file, the page says why instead (`browser read`): fix the file and `browser reload`.
 - After every change, `browser reload` and look again. Compare it with what the user asked for: colors, where the markings sit, whether the keys can be read.
-- The user can watch the same page under Workbench → Browser; tell them it is there. A screenshot needs a model that takes images; without one, ask the user how it looks.
+- The user can watch the same page in the workbench's browser tab; tell them it is there, by the names the app shows in their language (工作台 → 浏览器 in Chinese). A screenshot needs a model that takes images; without one, ask the user how it looks.
 
 ## The command
 
