@@ -73,7 +73,8 @@ struct DeskPetGallery: View {
                     }
                 }
                 .padding(.bottom, 4)
-                option.title.font(.subheadline.weight(selected ? .semibold : .regular)).lineLimit(1)
+                // Shrinks a little before it cuts: at the grid's narrowest (Duo open) 「KuroCat 小黑猫」 lost its end.
+                option.title.font(.subheadline.weight(selected ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.8)
                 Text(verbatim: pet?.workshop?.author ?? " ")
                     .font(.caption)
                     .foregroundStyle(Palette.secondary)
