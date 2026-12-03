@@ -21,8 +21,8 @@ struct ModelPicker: View {
         .accessibilityLabel(Text("模型：\(context.modelName(model))") + Text(verbatim: detail.map { ", \($0)" } ?? ""))
         .sheet(isPresented: $choosing) { ModelSearchSheet(model: model, context: context) }
         // MS-03: a provider's key or adapter changed; the catalog the list shows follows.
-        .onChange(of: app.revision("llm/adapters-updated", "settings/document-updated", "credentials/record-updated", "credentials/reference-updated")) {
-            Task { await context.loadCatalog(model) }
+        .onChange(of: app.modelCatalogRevision) {
+            Task { await context.loadCatalog(app: app) }
         }
     }
 
@@ -159,6 +159,7 @@ struct ComposerView: View {
                 .animation(voice.holding ? nil : .snappy(duration: 0.18), value: voice.phase)
                 .animation(.snappy(duration: 0.18), value: voice.cancelArmed)
                 .composerSurface()
+                .deskPetObstacle()
         }
         .task(id: pendingDraft) {
             guard let pendingDraft else { return }
@@ -267,6 +268,7 @@ struct ComposerView: View {
         .permissionConfirmation($confirmingPermission, confirm: applyPermission)
         // A popover has no `onDismiss`. A picker presented before its dismissal ends never shows.
         .onChange(of: showTray) { _, open in
+            if open { warmCommands() }
             guard !open, sizeClass == .regular else { return }
             Task {
                 try? await Task.sleep(for: .milliseconds(450))
@@ -280,6 +282,7 @@ struct ComposerView: View {
         .onChange(of: focused) { _, now in
             // Anything that brings the keyboard back (a prompt placed, a tray choice) shows the text.
             if now { voice.mode = false }
+            if now { warmCommands() }
             focusChanged(now)
         }
         // A call or the app leaving the foreground ends the hold without a touch-up: throw it away.
@@ -296,9 +299,10 @@ struct ComposerView: View {
             }
         }
         // C-99 / C-110 / C-141: catalogs and the preference follow their engine events.
-        .onChange(of: app.revision("commands/change", "agent-preset/selected")) { Task { await context.loadCommands(model) } }
-        .onChange(of: app.revision("permission-presets/catalog-changed")) { Task { await context.loadPermissions(model) } }
-        .onChange(of: app.revision("settings/document-updated")) { Task { await context.loadSettings(model) } }
+        // Once read, the `/` catalog follows its events; before that it waits to be wanted.
+        .onChange(of: app.commandsRevision) { if context.commandsLoaded { Task { await context.loadCommands(model, app: app) } } }
+        .onChange(of: app.revision("permission-presets/catalog-changed")) { Task { await context.loadPermissions(app: app) } }
+        .onChange(of: app.settingsRevision) { Task { await context.loadSettings(app: app) } }
     }
 
     /// The `/` or `@` token being typed. It needs the keyboard: hiding it folds the panel.
@@ -356,7 +360,7 @@ struct ComposerView: View {
     private var input: some View {
         // Between three lines and four, whatever the text size.
         let threeLines = UIFont.preferredFont(forTextStyle: .body).lineHeight * 3.5
-        return TextField(placeholder, text: Bindable(composer).text, axis: .vertical)
+        return TextField(placeholder, text: composerDraftBinding(composer), axis: .vertical)
             .font(.body)
             .lineLimit(1...5)
             .focused($focused)
@@ -670,12 +674,26 @@ struct ComposerView: View {
 
     // MARK: Sending
 
-    private func send(_ gesture: ComposerModel.Gesture) {
+    /// The `/` catalog is read when the composer is first used (focus, the tray), not with the page.
+    private func warmCommands() {
+        guard !context.commandsLoaded else { return }
+        Task { await context.loadCommands(model, app: app) }
+    }
+
+    private func send(_ gesture: ComposerModel.Gesture, commandsRead: Bool = false) {
         let trimmed = composer.text.trimmingCharacters(in: .whitespacesAndNewlines)
         // The client's own commands, typed bare.
         if composer.attachments.isEmpty, trimmed == "/model" || trimmed == "/file" {
             composer.text = ""
             if trimmed == "/model" { showModels = true } else { showFiles = true }
+            return
+        }
+        // A `/` line sent before the catalog came: it is read first, so the command runs as one.
+        if trimmed.hasPrefix("/"), !context.commandsLoaded, !commandsRead {
+            Task {
+                await context.loadCommands(model, app: app)
+                send(gesture, commandsRead: true)
+            }
             return
         }
         // Bare `/permission` picks from the list, as the web's popup does (with an argument it executes).
@@ -874,6 +892,10 @@ struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 
+private func composerDraftBinding(_ composer: ComposerModel) -> Binding<String> {
+    Binding(get: { composer.text }, set: { composer.editDraft($0) })
+}
+
 /// The draft on a page of its own, for text too long for the input.
 private struct DraftEditor: View {
     @Bindable var composer: ComposerModel
@@ -887,7 +909,8 @@ private struct DraftEditor: View {
                 QuoteRail(quotes: composer.quotes) { composer.removeQuote(at: $0) }
                     .padding(.horizontal, 17)
                     .padding(.top, composer.quotes.isEmpty ? 0 : 8)
-                TextEditor(text: $composer.text)
+                DraftDeskPet(composer: composer)
+                TextEditor(text: composerDraftBinding(composer))
                     .font(.body)
                     .inkTint()
                     .focused($focused)
@@ -895,6 +918,7 @@ private struct DraftEditor: View {
                     .padding(.horizontal, 12)
                     .scrollContentBackground(.hidden)
             }
+                .modifier(DeskPetTouchTracking())
                 .background(Palette.background)
                 .navigationTitle("编辑消息")
                 .navigationBarTitleDisplayMode(.inline)

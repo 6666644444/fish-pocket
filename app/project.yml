@@ -52,6 +52,24 @@ settings:
     # (`scheme=dsh`), Shortcuts, NFC automations, links in old chats. The app never makes one.
     # A side-by-side test build sets it empty, or it takes `dsh://` links from the installed app.
     DSH_LEGACY_URL_SCHEME: dsh
+    # Keeps the build machine's home directory out of __FILE__ in the C sources (native/git,
+    # WebRTC's RTC_CHECK) of the builds that leave this Mac.
+    DSH_MACRO_PREFIX_MAP: -fmacro-prefix-map=$(SRCROOT:dir:standardizepath)=.
+  configs:
+    # Debug builds share one compilation cache, Xcode's own default one. Release (Xcode Cloud's
+    # archives) compiles without it.
+    Debug:
+      COMPILATION_CACHE_ENABLE_CACHING: YES
+      COMPILATION_CACHE_CAS_PATH: $(HOME)/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
+      COMPILATION_CACHE_LIMIT_SIZE: 20G
+      # A worktree hits what another one compiled only when paths are mapped to fixed prefixes:
+      # /^src for app/ (Xcode's own), and these two. scripts/local-env.sh turns the mapping on
+      # for command-line builds (CLAUDE.md, 本地编译缓存); without it these do nothing.
+      SWIFT_OTHER_PREFIX_MAPPINGS: ["$(PROJECT_DIR:dir:standardizepath)/native=/^native", "$(PROJECT_DIR:dir:standardizepath)/vendor=/^vendor"]
+      CLANG_OTHER_PREFIX_MAPPINGS: ["$(PROJECT_DIR:dir:standardizepath)/native=/^native", "$(PROJECT_DIR:dir:standardizepath)/vendor=/^vendor"]
+      # The absolute path in it would make every checkout's key differ; mapped builds write
+      # /^native into __FILE__ instead, and Debug builds stay on this Mac and its devices.
+      DSH_MACRO_PREFIX_MAP: ""
 # The international edition, App Store app「Fish Pocket Global」: the same app under another bundle ID.
 # Its own App Group and link scheme, since both editions can be installed side by side; no legacy
 # `dsh` scheme, which stays with the mainland app that old icons and shortcuts point at.
@@ -77,6 +95,10 @@ targetTemplates:
       - path: DshIOS
         excludes:
           - "MiniApps/MiniAppExamples/**"
+          - "KuroWorkshopRenderer/**"
+      - path: DshIOS/KuroWorkshopRenderer
+        type: folder
+        buildPhase: resources
       # 我的应用's examples, each a folder as the agent would write one (MiniAppExamples.swift).
       - path: DshIOS/MiniApps/MiniAppExamples
         type: folder
@@ -94,7 +116,7 @@ targetTemplates:
       - path: ../native/image
       # The iOS frameworks the agent may reach, behind N-API: linked binding `dsh_ios_native`.
       - path: ../native/ios-native
-      # The engine's filesystem view, for the Node entry points libc cannot reach: linked binding `dsh_root`.
+      # The engine's filesystem view, for the Node entry points libc cannot reach, and dup(): linked binding `dsh_root`.
       - path: ../native/root/binding.c
       # Python for the engine: embedded CPython, one subinterpreter per process: linked binding `dsh_python`.
       - path: ../native/python
@@ -251,7 +273,8 @@ targetTemplates:
           NSAllowsLocalNetworking: true
           # The workbench browser previews what the agent serves, plain http included.
           NSAllowsArbitraryLoadsInWebContent: true
-        # BackgroundKeeper: silent audio when 设置 → 后台运行 →「静音音频」 is on (the default),
+        # BackgroundKeeper: silent audio when 后台保活 →「静音音频」 is on (the default; with「仅在有未完成任务或计划时」,
+        # also the default, only while the 活动 tab lists work),
         # and continued-processing tasks while sessions run when「任务续跑」 is on (iOS 26, off by default).
         UIBackgroundModes: [audio]
         BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).task.*"]
@@ -265,6 +288,22 @@ targetTemplates:
             UTTypeConformsTo: [public.json, public.data]
             UTTypeTagSpecification:
               public.filename-extension: [fishpocket]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: cc.kurocat.kurocat
+            UTTypeDescription: KuroCat Skin
+            UTTypeConformsTo: [public.json, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [kurocat]
+          - UTTypeIdentifier: cc.kurocat.kurokb
+            UTTypeDescription: KuroCat Keyboard Theme
+            UTTypeConformsTo: [public.json, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [kurokb]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: KuroCat Workshop Asset
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [cc.kurocat.kurocat, cc.kurocat.kurokb]
         # fishpocket://session/<id>, fishpocket://new and the rest (Shared/DshLink.swift); `dsh` only
         # for old links. An empty legacy scheme (a test build) registers nothing.
         CFBundleURLTypes:
@@ -310,7 +349,7 @@ targetTemplates:
         SWIFT_OBJC_BRIDGING_HEADER: "$(SRCROOT)/DshIOS/DshIOS-Bridging-Header.h"
         GCC_PREPROCESSOR_DEFINITIONS: ["$(inherited)", "DSH_GIT_LINKED=1", "DSH_IMAGE_LINKED=1", "DSH_IOS_NATIVE_LINKED=1"]
         # __FILE__ in native/git must not carry the build machine's home directory into the binary.
-        OTHER_CFLAGS: ["$(inherited)", "-fmacro-prefix-map=$(SRCROOT:dir:standardizepath)=."]
+        OTHER_CFLAGS: ["$(inherited)", "$(DSH_MACRO_PREFIX_MAP)"]
   # The widget extension: the Live Activity (the app starts and updates it) and the
   # home and lock screen widgets (they draw the snapshot the app writes).
   LiveActivity:
@@ -484,7 +523,7 @@ targets:
         GCC_OPTIMIZATION_LEVEL: "2"
         GCC_WARN_INHIBIT_ALL_WARNINGS: YES
         # RTC_CHECK puts __FILE__ into the binary: not the build machine's home directory.
-        OTHER_CFLAGS: ["$(inherited)", "-fmacro-prefix-map=$(SRCROOT:dir:standardizepath)=."]
+        OTHER_CFLAGS: ["$(inherited)", "$(DSH_MACRO_PREFIX_MAP)"]
         SKIP_INSTALL: YES
 schemes:
   # The app with a local App Store (StoreKit/FishPocket.storekit): the Fish Pocket packs and

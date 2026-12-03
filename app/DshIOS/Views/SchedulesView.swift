@@ -60,11 +60,18 @@ struct SchedulesView: View {
     @Environment(AppModel.self) private var app
     @AppStorage("dsh.currentWorkspace") private var workspaceId = ""
     @State private var catalog = ScheduleCatalog()
-    @State private var filter = StatusFilter.all
+    @State private var filter: StatusFilter
     @State private var query = ""
     @State private var confirming: JSON?
     @State private var creating = false
     @State private var leaving = false
+
+    /// `filter`: the status shown first (活动 opens on the switched-on ones).
+    init(sessionId: String? = nil, filter: StatusFilter = .all, openSession: ((String) -> Void)? = nil) {
+        self.sessionId = sessionId
+        self.openSession = openSession
+        _filter = State(initialValue: filter)
+    }
 
     private var scoped: [JSON] {
         catalog.records.filter { sessionId == nil || $0["target"]["sessionId"].string == sessionId }

@@ -5,6 +5,9 @@
 # Run scripts/run-sim.sh (or the vendor scripts and build-engine.sh) once first.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# Built like run-sim.sh's, so the two keep sharing build/DerivedData (and the compilation cache).
+source "$root/scripts/local-env.sh"
+local_build_cache
 cd "$root/app"
 xcodegen generate --quiet
 xcodebuild -project DshIOS.xcodeproj -scheme DshIOS -destination "generic/platform=iOS Simulator" \

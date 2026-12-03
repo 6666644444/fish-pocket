@@ -30,14 +30,23 @@ final class AgentPresetCatalog {
 
     func name(of id: String) -> String { options.first { $0.id == id }?.name ?? id }
 
-    func load(_ client: EngineClient) async {
+    /// The roster changes with the settings document (presets defined there) and with plugins
+    /// (presets they ship).
+    static func revision(_ app: AppModel) -> Int { app.revision("settings/document-updated", "plugin-manager/changed") }
+
+    /// One roster for every conversation (`app.agentPresets`), read again when it may have changed.
+    func load(app: AppModel) async {
+        let client = app.client
         // An engine without the registry answers `gateway/invocation-unavailable`: an empty roster.
-        guard let value = try? await client.call("agentPresets/list") else { return }
-        let presets = value["presets"].array
-        options = presets.filter { $0["broken"].isNull }.map(Option.init)
-        fallback = presets.first { $0["isDefault"].bool == true }?["id"].string ?? presets.first?["id"].string ?? ""
-        if let describe = try? await client.call("settings/describe"),
-           let enabled = describe["namespaces"].array.first(where: { $0["ns"].string == "ui-settings" })?["value"]["enabled"].bool {
+        if let value = await app.catalogs.roster.value(at: Self.revision(app), read: { try? await client.call("agentPresets/list") }) {
+            let presets = value["presets"].array
+            let next = presets.filter { $0["broken"].isNull }.map(Option.init)
+            if next != options { options = next }
+            let first = presets.first { $0["isDefault"].bool == true }?["id"].string ?? presets.first?["id"].string ?? ""
+            if first != fallback { fallback = first }
+        }
+        await app.settings.refresh(revision: app.settingsRevision)
+        if let enabled = app.settings.namespace("ui-settings")?["value"]["enabled"].bool, enabled != codingTools {
             codingTools = enabled
         }
     }
@@ -51,6 +60,11 @@ final class AgentPresetCatalog {
         default: nil
         }
     }
+}
+
+extension AppModel {
+    /// The connection's one Agent preset roster.
+    var agentPresets: AgentPresetCatalog { sharedModel(&SharedModelKey.agentPresets) { AgentPresetCatalog() } }
 }
 
 /// The preset chip beside the workspace chip on a new session (`AgentPresetSeat`); the
@@ -88,7 +102,7 @@ struct AgentPresetChip: View {
         }
         .sheet(isPresented: $choosing) { AgentPresetSheet(catalog: catalog, chosen: chosen, select: select) }
         .task(id: "\(sessionId)-\(app.revision("agent-preset/selected", "settings/document-updated"))") {
-            await catalog.load(app.client)
+            await catalog.load(app: app)
             await readCurrent()
         }
     }

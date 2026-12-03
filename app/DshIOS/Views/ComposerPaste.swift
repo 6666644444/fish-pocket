@@ -20,6 +20,8 @@ private struct ImagePasteModifier: ViewModifier {
     let focused: Bool
     let composer: ComposerModel
     @Environment(AppModel.self) private var app
+    @AppStorage(PetDefaults.enabled) private var deskPetEnabled = PetDefaults.initiallyEnabled
+    @State private var petInput: UITextView?
 
     func body(content: Content) -> some View {
         content.onChange(of: focused, initial: true) { _, now in
@@ -38,6 +40,22 @@ private struct ImagePasteModifier: ViewModifier {
                 }
             }
         }
+        .task(id: focused && deskPetEnabled) {
+            detachPetInput()
+            guard focused && deskPetEnabled else { return }
+            // The text view becomes first responder after the SwiftUI focus update.
+            await Task.yield()
+            guard !Task.isCancelled, let view = UIResponder.focusedTextView else { return }
+            ReturnKey.attach(to: view, composer: composer)
+            petInput = view
+        }
+        .onDisappear { detachPetInput() }
+    }
+
+    private func detachPetInput() {
+        guard let petInput else { return }
+        ReturnKey.detachPetInput(from: petInput, composer: composer)
+        self.petInput = nil
     }
 }
 
@@ -153,6 +171,24 @@ enum ImagePaste {
     }
 }
 
+private extension UIKey {
+    @MainActor var kuroCatKey: KuroCatKey? {
+        guard modifierFlags.intersection([.command, .control, .alternate]).isEmpty else { return nil }
+        switch keyCode {
+        case .keyboardReturnOrEnter, .keypadEnter: return KuroCatKey(legend: "↵")
+        case .keyboardDeleteOrBackspace: return KuroCatKey(legend: "⌫")
+        case .keyboardEscape: return KuroCatKey(legend: "ESC")
+        case .keyboardUpArrow: return KuroCatKey(legend: "↑")
+        case .keyboardDownArrow: return KuroCatKey(legend: "↓")
+        case .keyboardLeftArrow: return KuroCatKey(legend: "←")
+        case .keyboardRightArrow: return KuroCatKey(legend: "→")
+        default:
+            guard charactersIgnoringModifiers.count == 1, let character = charactersIgnoringModifiers.first else { return nil }
+            return KuroCatKey(character: character)
+        }
+    }
+}
+
 /// A hardware keyboard's Return sends, as it does on the web: Shift- or Option-Return adds a
 /// line, and a Return that ends an input method's composition (pinyin's letters, kana) stays
 /// the input method's. The on-screen keyboard's return key types a line break as before: it
@@ -192,28 +228,113 @@ enum ReturnKey {
         var run: () -> Void = {}
     }
 
-    private final class Target {
-        let action: Action
+    @MainActor private final class Target: NSObject {
+        var action: Action?
+        weak var composer: ComposerModel?
+        var composition = KuroCatComposition()
+        var lastMarkedText: String?
+        weak var input: UITextView?
+        private var pendingTextKey: KuroCatKey?
+        private var editRevision = 0
+
+        func reportMarkedText(_ text: String?) {
+            if lastMarkedText != text {
+                lastMarkedText = text
+                composer?.recordDeskPetInput()
+            }
+            guard PetDefaults.kuroCatEnabled, let composer else {
+                composition = KuroCatComposition()
+                return
+            }
+            let keys = composition.update(text)
+            if !keys.isEmpty { composer.showKuroCatCompositionKeys(keys) }
+        }
+
+        @objc func textStorageDidEdit(_ notification: Notification) {
+            guard let storage = notification.object as? NSTextStorage,
+                  storage.editedMask.contains(.editedCharacters) else { return }
+            pendingTextKey = nil
+            guard PetDefaults.kuroCatEnabled, let view = input, view.isFirstResponder, composer != nil,
+                  let key = KuroCatKey.edited(in: storage.mutableString, range: storage.editedRange,
+                                               changeInLength: storage.changeInLength) else { return }
+            pendingTextKey = key
+            editRevision &+= 1
+            let revision = editRevision
+            // A storage-only update expires unless UIKit reports a user edit.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.editRevision == revision else { return }
+                self.pendingTextKey = nil
+            }
+        }
+
+        @objc func textDidChange(_ notification: Notification) {
+            let key = pendingTextKey
+            pendingTextKey = nil
+            guard PetDefaults.kuroCatEnabled, let view = notification.object as? UITextView,
+                  view.isFirstResponder else { return }
+            let wasComposing = lastMarkedText != nil
+            let marked = view.markedTextRange.flatMap { view.text(in: $0) }
+            reportMarkedText(marked)
+            if !wasComposing, marked == nil, let key { composer?.showKuroCatTextKey(key) }
+        }
+
+        @objc func editingDidEnd(_ notification: Notification) { resetPetInput() }
+
+        func resetPetInput() {
+            pendingTextKey = nil
+            lastMarkedText = nil
+            composition = KuroCatComposition()
+        }
         /// Presses whose start went to the action: their end is not the text view's either.
         var taken: Set<ObjectIdentifier> = []
         /// Presses that ended a composition: their end goes where their start went.
         var composing: Set<ObjectIdentifier> = []
-        init(action: Action) { self.action = action }
     }
 
     nonisolated(unsafe) private static var targetKey: UInt8 = 0
     nonisolated(unsafe) private static var patched: Set<ObjectIdentifier> = []
 
     @MainActor
-    static func attach(to view: UITextView, action: Action) {
-        objc_setAssociatedObject(view, &targetKey, Target(action: action), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    static func detachPetInput(from view: UITextView, composer: ComposerModel) {
+        guard let target = objc_getAssociatedObject(view, &targetKey) as? Target,
+              target.composer === composer else { return }
+        NotificationCenter.default.removeObserver(target)
+        target.resetPetInput()
+        target.composer = nil
+        target.input = nil
+    }
+
+    @MainActor
+    static func attach(to view: UITextView, action: Action? = nil, composer: ComposerModel? = nil) {
+        let target = objc_getAssociatedObject(view, &targetKey) as? Target ?? Target()
+        if let action { target.action = action }
+        if let composer {
+            if target.input == nil {
+                target.input = view
+                let center = NotificationCenter.default
+                center.addObserver(target, selector: #selector(Target.textStorageDidEdit(_:)),
+                                   name: NSTextStorage.didProcessEditingNotification, object: view.textStorage)
+                center.addObserver(target, selector: #selector(Target.textDidChange(_:)),
+                                   name: UITextView.textDidChangeNotification, object: view)
+                center.addObserver(target, selector: #selector(Target.editingDidEnd(_:)),
+                                   name: UITextView.textDidEndEditingNotification, object: view)
+            }
+            target.composer = composer
+        }
+        objc_setAssociatedObject(view, &targetKey, target, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         let cls: AnyClass? = object_getClass(view)
         guard let cls, patched.insert(ObjectIdentifier(cls)).inserted else { return }
         patch(cls, #selector(UIResponder.pressesBegan(_:with:))) { this, presses, plain in
             guard let target = objc_getAssociatedObject(this, &targetKey) as? Target,
-                  let textView = this as? UITextView,
+                  let textView = this as? UITextView, textView.isFirstResponder,
                   presses.count == 1, let press = presses.anyObject() as? UIPress,
-                  let key = press.key, key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter else { return false }
+                  let key = press.key else { return false }
+            if PetDefaults.isEnabled, let composer = target.composer {
+                if let keycap = key.kuroCatKey { composer.showKuroCatKey(keycap) }
+                else { composer.recordDeskPetInput() }
+            }
+            guard let action = target.action,
+                  key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter else { return false }
             if textView.markedTextRange != nil {
                 // Return during a composition is the input method's: pinyin puts the letters in,
                 // as on a Mac. SwiftUI's own handling would take it as a submit, end editing and
@@ -224,7 +345,7 @@ enum ReturnKey {
             }
             let held = key.modifierFlags.intersection([.shift, .alternate, .command, .control])
             if held.isEmpty {
-                target.action.run()
+                action.run()
             } else if held.isSubset(of: [.shift, .alternate]) {
                 // What the on-screen return key does.
                 textView.insertText("\n")

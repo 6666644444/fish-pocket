@@ -4,15 +4,18 @@ import SwiftUI
 /// piece that says what the entry does: the part being plugged in, the node that is lit, the
 /// phone in front of the computer. Drawn here rather than taken from SF Symbols, so the page has
 /// a look of its own, and in one color for all of them, so the page stays black and white.
-/// The Fish Pocket account page draws what credits are spent on with the same pen.
+/// The Fish Pocket account page draws what credits are spent on with the same pen, and the 活动
+/// page whether the app stays awake when it is left.
 ///
 /// Every icon is drawn on a 38-point grid and scaled to `size`.
 struct ExploreGlyph: View {
     enum Kind {
-        case models, miniApps, plugins, connectors, phoneControl, remote, watch, shortcuts, web, share, settings, shop
+        case models, deskPet, miniApps, plugins, connectors, phoneControl, remote, watch, shortcuts, web, share, settings, shop
         case rate, site, feedback, wechat, discord, follow
         /// What Fish Pocket credits are spent on.
         case chat, imageGen, voice
+        /// 活动: nothing to keep running; kept running; work to do, but the switch is off.
+        case asleep, awake, paused
     }
 
     let kind: Kind
@@ -24,6 +27,7 @@ struct ExploreGlyph: View {
             var pen = Pen(context: context)
             switch kind {
             case .models: pen.models()
+            case .deskPet: pen.deskPet()
             case .miniApps: pen.miniApps()
             case .plugins: pen.plugins()
             case .connectors: pen.connectors()
@@ -44,6 +48,9 @@ struct ExploreGlyph: View {
             case .chat: pen.chat()
             case .imageGen: pen.imageGen()
             case .voice: pen.voice()
+            case .asleep: pen.asleep()
+            case .awake: pen.awake()
+            case .paused: pen.paused()
             }
         }
         .frame(width: size, height: size)
@@ -75,6 +82,22 @@ private struct Pen {
                 path.addLines(run.map { CGPoint(x: $0.0, y: $0.1) })
             }
         }
+    }
+
+    mutating func deskPet() {
+        stroke(dot(8, 17, 3.2))
+        stroke(dot(14.5, 10, 3.2))
+        stroke(dot(23.5, 10, 3.2))
+        stroke(dot(30, 17, 3.2))
+        fill(Path { path in
+            path.move(to: CGPoint(x: 19, y: 18))
+            path.addQuadCurve(to: CGPoint(x: 9.5, y: 28), control: CGPoint(x: 14.5, y: 18))
+            path.addQuadCurve(to: CGPoint(x: 14, y: 32), control: CGPoint(x: 8, y: 32))
+            path.addQuadCurve(to: CGPoint(x: 24, y: 32), control: CGPoint(x: 19, y: 29))
+            path.addQuadCurve(to: CGPoint(x: 28.5, y: 28), control: CGPoint(x: 30, y: 32))
+            path.addQuadCurve(to: CGPoint(x: 19, y: 18), control: CGPoint(x: 23.5, y: 18))
+            path.closeSubpath()
+        })
     }
 
     /// A square on a circle, as the Mini Apps tab's symbol was: something made, set on a round.
@@ -302,5 +325,34 @@ private struct Pen {
     mutating func voice() {
         stroke(lines([(7, 16), (7, 22)], [(13, 12), (13, 26)], [(25, 12), (25, 26)], [(31, 16), (31, 22)]))
         fill(box(16.8, 6, 4.4, 26, 2.2))
+    }
+
+    /// A crescent moon, and the stars it is out with: the system may put the app to sleep.
+    mutating func asleep() {
+        moon()
+        fill(dot(29, 8.5, 2.2))
+        fill(dot(33, 15.5, 1.4))
+    }
+
+    /// The sun up, its rays out: the app keeps going when it is left.
+    mutating func awake() {
+        fill(dot(19, 19, 6.5))
+        stroke(Path { path in
+            for ray in 0..<8 {
+                let angle = Double(ray) * .pi / 4
+                path.move(to: CGPoint(x: 19 + cos(angle) * 11, y: 19 + sin(angle) * 11))
+                path.addLine(to: CGPoint(x: 19 + cos(angle) * 15, y: 19 + sin(angle) * 15))
+            }
+        })
+    }
+
+    /// The moon, and something it is keeping waiting: work to do that may be put to sleep.
+    mutating func paused() {
+        moon()
+        context.fill(dot(29.5, 9, 3.4), with: .color(Palette.waiting))
+    }
+
+    private func moon() {
+        stroke(dot(17, 21, 11).subtracting(dot(24, 14.5, 9.5)))
     }
 }

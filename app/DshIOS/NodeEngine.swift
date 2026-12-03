@@ -115,6 +115,8 @@ final class NodeEngine: ObservableObject {
         setenv("DSH_IOS_DOCUMENTS", EnginePaths.documents, 1)
         // The gateway of the `fish-pocket` model route (engine/plugins/fish-pocket); unset hides the route.
         if let url = FishPocketAPI.baseURL { setenv("FISH_POCKET_API_URL", url.absoluteString, 1) }
+        // Which app the route's requests name (`x-client-bundle`): the service offers each edition its own models.
+        setenv("FISH_POCKET_CLIENT_BUNDLE", FishPocketAPI.clientBundle, 1)
         // The agent ends an iCTRL task by opening this app's own link (references/phone-control.md).
         // Not DSH_-prefixed: dsh keeps those to itself and strips them from every command's
         // environment (dsh-subprocess `scrubbedParentEnv`), so the agent would never see it.
