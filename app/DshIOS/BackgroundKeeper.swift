@@ -9,8 +9,7 @@ import UIKit
 ///
 /// - Always: a UIKit background task gives in-flight turns the usual ~30 s grace, ended early
 ///   once nothing is running.
-/// - The 后台保活 →「静音音频」switch (on by default; 设置 and the foot of the 活动 tab,
-///   `KeepAliveSection`): silent, mixable audio keeps the process alive (the `audio` background
+/// - The 后台保活 →「静音音频」switch (on by default; in 设置, `KeepAliveSection`): silent, mixable audio keeps the process alive (the `audio` background
 ///   mode). With「仅在有未完成任务或计划时」on (the default), only while the 活动 tab lists work
 ///   that needs this engine (a running session, a background job, a switched-on automation, a
 ///   connected chat app; `AppModel.keepsAppAlive`): once that list stays empty for `linger`, the
