@@ -27,6 +27,11 @@ final class DeskPetCreation {
         requests[origin.sessionId] = Request(lastTurn: origin.turn, isRevision: true)
     }
 
+    func isContinuation(after seq: Int, in session: SessionModel) -> Bool {
+        guard let request = requests[session.sessionId], let turn = request.lastTurn else { return false }
+        return (!request.isRevision || request.revisionTurns.contains(turn)) && session.forkBoundary(turn: turn) == seq
+    }
+
     func sendPrompt(content: [JSON], steer: Bool, requestId: String, session: SessionModel, in app: AppModel) async throws {
         let sessionId = session.sessionId
         guard let request = requests[sessionId] else {

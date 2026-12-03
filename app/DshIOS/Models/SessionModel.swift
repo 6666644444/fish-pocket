@@ -624,9 +624,16 @@ final class SessionModel {
     }
 
     /// 继续生成: a prompt with no content, which the Host records as a retry of that turn.
-    func continueGeneration() async {
+    func continueGeneration(after seq: Int) async {
+        guard canContinue(after: seq) else { return }
+        let requestId = UUID().uuidString.lowercased()
         do {
-            try await prompt(content: [], steer: false, requestId: UUID().uuidString.lowercased())
+            if app.deskPetCreation.isContinuation(after: seq, in: self) {
+                // The Host gives empty retries a durable user/message with the same request ID.
+                try await app.deskPetCreation.sendPrompt(content: [], steer: false, requestId: requestId, session: self, in: app)
+            } else {
+                try await prompt(content: [], steer: false, requestId: requestId)
+            }
         } catch {
             self.error = error.localizedDescription
         }
