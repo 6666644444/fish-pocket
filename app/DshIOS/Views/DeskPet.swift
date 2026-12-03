@@ -399,6 +399,7 @@ private struct ActiveDeskPet: View {
 }
 
 struct DeskPetSettingsPage: View {
+    var onCreate: (() -> Void)?
     var onRevise: ((StoredDeskPet.CreationOrigin) -> Void)?
     @Environment(AppModel.self) private var app
     @State private var choosingFile = false
@@ -439,6 +440,7 @@ struct DeskPetSettingsPage: View {
                 }
                 .disabled(importing)
                 Button {
+                    onCreate?()
                     app.newSessionRequest = NewSessionRequest(draft: DeskPetCreation.draft, createsDeskPet: true)
                 } label: {
                     actionLabel("用 AI 创建宠物", icon: "sparkles", enabled: !app.workspaces.isEmpty)

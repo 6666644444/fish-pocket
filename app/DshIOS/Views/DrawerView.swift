@@ -53,6 +53,7 @@ struct DrawerView: View {
     /// Open a session in a window of its own, where the system has windows.
     var openInWindow: ((String) -> Void)?
     var style = Style.sidebar
+    var onReviseDeskPet: ((StoredDeskPet.CreationOrigin) -> Void)?
 
     @AppStorage("dsh.drawer.groupBy") private var groupBy = GroupBy.workspace
     /// Groups the user opened or closed, as JSON `{workspaceId: Bool}`.
@@ -105,7 +106,12 @@ struct DrawerView: View {
         }
         .sheet(isPresented: $showNewWorkspace) { NewWorkspaceView() }
         .sheet(isPresented: $showDeskPet) {
-            SheetStack { DeskPetSettingsPage { showDeskPet = false } }
+            SheetStack {
+                DeskPetSettingsPage(onCreate: { showDeskPet = false }, onRevise: { origin in
+                    showDeskPet = false
+                    onReviseDeskPet?(origin)
+                })
+            }.sheetNotices()
         }
     }
 

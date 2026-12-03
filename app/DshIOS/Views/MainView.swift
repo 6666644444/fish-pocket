@@ -972,7 +972,8 @@ struct MainView: View {
             openSignIn: { sheet = .signIn },
             searchRequest: searchRequest,
             openInWindow: supportsMultipleWindows ? { openWindow(id: DshIOSApp.window, value: SessionWindow(session: $0)) } : nil,
-            style: style
+            style: style,
+            onReviseDeskPet: reviseDeskPet
         )
     }
 
