@@ -81,6 +81,9 @@ final class BrowserModel {
     /// The chat shows its small picture of the page (`BrowserPreviewSetting`). Closing it leaves the
     /// tabs as they are, and the agent goes on in them.
     private(set) var previewShown = true
+    /// When the agent or a link the user tapped last came here: a group chat shows the browser used
+    /// last in front (`GroupBrowsers`).
+    private(set) var lastUsed: Date?
 
     func showPreview(_ shown: Bool) {
         previewShown = shown
@@ -169,6 +172,7 @@ final class BrowserModel {
 
     /// A link the user tapped: always a tab of its own, so no page is replaced; a blank tab in front takes it.
     func openLink(_ url: String) {
+        lastUsed = Date()
         if let tab = selected, !tab.started, let page = tab.page {
             page.go(url)
         } else {
@@ -332,6 +336,7 @@ final class BrowserModel {
     func agentUses(_ tab: Tab) {
         agentTabId = tab.id
         tab.used = Date()
+        lastUsed = tab.used
     }
 
     func forgetAgentTab() { agentTabId = nil }

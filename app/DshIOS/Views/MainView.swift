@@ -10,9 +10,9 @@ import SwiftUI
 /// narrow a drawer that slides in from the left.
 struct MainView: View {
     /// The phone's tabs.
-    enum HomeTab: Hashable { case sessions, bot, explore }
+    enum HomeTab: Hashable { case sessions, bot, todo, explore }
 
-    enum Sheet: String, Identifiable { case settings, modelSettings, plugins, store, schedules, signIn, cordis, share, watch, capabilities, connectors, phoneControl, remote, fishPocket, deepSeekAccount, miniApps, imageGen, shortcuts, callDial, dataExport; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case settings, modelSettings, plugins, store, schedules, signIn, cordis, share, watch, capabilities, connectors, phoneControl, remote, fishPocket, deepSeekAccount, miniApps, imageGen, shortcuts, callDial, dataExport, todo; var id: String { rawValue } }
 
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -42,6 +42,8 @@ struct MainView: View {
     @State private var tab = HomeTab.sessions
     /// The 会话 tab's stack: the conversation on screen (`selection`) on top of the list.
     @State private var sessionsPath: [DrawerView.Route]
+    /// What the page pushed there shows. Left as it is when the page goes, as it slides off.
+    @State private var pushedSession: String?
     /// The 探索 tab's stack: the plugin store is pushed on it when something asks for it.
     @State private var explorePath: [ExploreTabView.Route] = []
     /// The 会话 tab's own split view, where it is wide: the list can make way for the workbench.
@@ -54,7 +56,10 @@ struct MainView: View {
     @State private var rowFrames = DrawerRowFrames()
     /// The tab bar's badges, as `HomeBadgeCounter` counts them.
     @State private var badges = HomeBadges()
-    @State private var creating = false
+    /// Moves on whenever the person goes somewhere (another conversation, back to the list, another
+    /// tab, the Bot pages) or asks for another new conversation (`beginNavigation`): a new
+    /// conversation still being made then leaves them where they went, or gives way to the newer one.
+    @State private var navigationMark = 0
     @State private var onboarding: Onboarding?
     /// 「添加 API Key」 was chosen in the sign-in sheet: its key editor follows once that sheet is gone.
     @State private var keyEditorRef: String?
@@ -73,6 +78,10 @@ struct MainView: View {
     /// The launch has gone back to the page the app was last on (`place`); from then on the page
     /// in front is kept for the next launch. A window opened on a session stays on it.
     @State private var placeRestored: Bool
+    /// The launch's blank conversation (`launched`) is not made yet: the engine restarting as it was
+    /// asked for (the first launch of an update installs its plugins and restarts twice) cut the
+    /// request, and it is asked for again once the engine is back.
+    @State private var launchConversationOwed = false
     /// The launch went back to a Bot page: the blank conversation made under it does not take its place.
     @State private var launchedUnderBot = false
 
@@ -82,7 +91,8 @@ struct MainView: View {
     /// `session`: the one this window opened on, when it opened on one.
     init(session: String? = nil, link: Binding<LinkRequest?> = .constant(nil)) {
         _selection = State(initialValue: session)
-        _sessionsPath = State(initialValue: session.map { [.session($0)] } ?? [])
+        _sessionsPath = State(initialValue: session == nil ? [] : [.conversation])
+        _pushedSession = State(initialValue: session)
         _placeRestored = State(initialValue: session != nil)
         _link = link
     }
@@ -284,15 +294,19 @@ struct MainView: View {
         // tab is not on screen: what finishes there meanwhile is marked unread, and the watch told.
         .onChange(of: tab) { _, tab in
             guard usesTabs else { return }
+            navigationMark += 1
             botOpen = tab == .bot
             app.currentSession = shownSession
         }
-        .onChange(of: botOpen) { _, open in if usesTabs, open { tab = .bot } }
+        .onChange(of: botOpen) { _, open in
+            if open { navigationMark += 1 }
+            if usesTabs, open { tab = .bot }
+        }
         // Back to the list on the 会话 tab: no conversation on screen any more.
         .onChange(of: sessionsPath) { _, path in
-            guard usesTabs else { return }
-            let top = path.last?.session
-            if top != selection { selection = top }
+            guard usesTabs, path.isEmpty, selection != nil else { return }
+            navigationMark += 1
+            selection = nil
         }
     }
 
@@ -310,6 +324,12 @@ struct MainView: View {
         }
         // Which store this copy came from: only an App Store install is asked for a rating.
         .task { await AppDistribution.refresh() }
+        // The sidebar's 活动 row; on the tab bar the page is a tab.
+        .onChange(of: app.todoRequest) { _, token in
+            guard token != nil, scenePhase != .background else { return }
+            app.todoRequest = nil
+            if usesTabs { sheet = nil; tab = .todo } else { sheet = .todo }
+        }
         // The sidebar's Mini Apps row; with the tab bar the page is a row of 探索.
         .onChange(of: app.miniAppsRequest) { _, token in
             guard token != nil, scenePhase != .background else { return }
@@ -363,7 +383,9 @@ struct MainView: View {
         .onChange(of: onScreen, initial: true) { _, session in ReadAloud.shared.scope = session }
         .onChange(of: shownBotChat, initial: true) { _, chat in app.botTeam.visibleChat = chat }
         .onChange(of: selection) { _, id in
+            navigationMark += 1
             app.currentSession = shownSession
+            if id != nil { launchConversationOwed = false }
             if usesTabs {
                 showInTabs(id)
                 return
@@ -378,6 +400,13 @@ struct MainView: View {
         // An archived current session leaves the main view (here, the drawer, a follow push).
         .onChange(of: app.archived) { _, archived in
             if let selection, archived.contains(selection) { self.selection = nil }
+        }
+        // A blank conversation lost to an engine restart: its successor takes its place, the page
+        // staying where it is (no sheet closed, no tab changed).
+        .onReceive(NotificationCenter.default.publisher(for: .blankConversationReplaced)) { note in
+            guard let lost = note.userInfo?["lost"] as? String, let made = note.userInfo?["made"] as? String else { return }
+            if selection == lost { selection = made }
+            if pushedSession == lost { pushedSession = made }
         }
         // `app.open(session:)`: toasts, the subagent catalog, schedules…
         .onChange(of: app.openRequest?.token) { _, token in
@@ -400,16 +429,18 @@ struct MainView: View {
             botOpen = false
             launchedUnderBot = false
             setDrawer(false)
+            let mark = beginNavigation()
             Task {
+                // The button turns into a spinner from the tap, the wait for the engine included.
+                app.sessionStarts += 1
+                defer { app.sessionStarts -= 1 }
                 // As a link does: a request made as the app comes up (one typed in the Mini Apps bar)
-                // waits for the workspaces and the launch's own blank conversation, not dropped.
-                let deadline = ContinuousClock.now + .seconds(10)
-                while app.workspaces.isEmpty || creating, ContinuousClock.now < deadline {
-                    try? await Task.sleep(for: .milliseconds(100))
-                }
+                // waits for the workspaces, not dropped.
+                guard await engineReady() else { return }
                 let target = request.workspaceId.flatMap { id in app.workspaces.first { $0.id == id } } ?? workspace
-                if let target { workspaceId = target.id }
-                newConversation(in: target, agentPreset: request.agentPreset, draft: request.draft, prompt: request.prompt)
+                guard let target else { return }
+                workspaceId = target.id
+                await startConversation(in: target, mark: mark, agentPreset: request.agentPreset, draft: request.draft, prompt: request.prompt, createsDeskPet: request.createsDeskPet)
             }
         }
         .onChange(of: app.credentialRequest?.token) { _, token in
@@ -431,9 +462,17 @@ struct MainView: View {
             restorePlace()
             // On the tab bar someone with no conversation yet has nothing to see in the list: the
             // new conversation page is where they start. Back from it is the (empty) list.
-            if usesTabs, selection == nil, tab == .sessions, !hasConversations { newConversation(in: workspace) }
+            launchConversationOwed = usesTabs && selection == nil && tab == .sessions && !hasConversations
         }
-        if selection == nil, !usesTabs { newConversation(in: workspace) }
+        // Asked for again with each engine that comes up (a new `AppModel`, so new workspaces here)
+        // until it is made, while the list is still where they are; quietly: the failure is the
+        // restart's, not theirs. Not while one is being made: it is shown when it is, and this one
+        // would only follow it.
+        if launchConversationOwed, !app.startingSession {
+            if selection == nil, tab == .sessions, !hasConversations { newConversation(in: workspace, quietly: true) }
+            else { launchConversationOwed = false }
+        }
+        if selection == nil, !usesTabs, !app.startingSession { newConversation(in: workspace, quietly: true) }
     }
 
     /// Any conversation of the user's, archived ones and those on a computer included; the Bots' are not.
@@ -487,23 +526,17 @@ struct MainView: View {
         remember(workspaceOf: id)
         launchedUnderBot = false
         tab = .sessions
-        guard sessionsPath.last != .session(id) else { return }
-        guard !sessionsPath.isEmpty else {
-            sessionsPath = [.session(id)]
-            return
-        }
-        // Over a conversation (新会话 in its bar), swapping the stack's one page for another in place
-        // leaves the old page on screen on a device: the new one showed only when something else
-        // redrew, half a minute later. A push always shows, so push it, then drop what is under it.
-        sessionsPath.append(.session(id))
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(700))
-            if sessionsPath.last == .session(id), sessionsPath.count > 1 { sessionsPath = [.session(id)] }
-        }
+        // Over a conversation (新会话 in its bar), the page stays and shows the other one. The stack
+        // is not touched: a page of each conversation, swapped for another in place, left the old
+        // one on screen on a device until something else redrew; pushed over it and the old one
+        // dropped after, it played a pop (the new page slid off and came back), and unanimated
+        // it rebuilt the page, blank for a moment.
+        pushedSession = id
+        if sessionsPath.isEmpty { sessionsPath = [.conversation] }
     }
 
     #if DEBUG
-    /// Screenshots and UI checks: `simctl launch … -dshOpen drawer|workbench|approval|question|timeline|settings|modelsettings|imagegen|plugins|store|schedules|signin|support|share|watch|connectors|whatsnew|capabilities|phonecontrol|shortcuts|remote|start|fishpocket|credits|topup|miniapps|miniapp|export`.
+    /// Screenshots and UI checks: `simctl launch … -dshOpen drawer|workbench|approval|question|timeline|settings|modelsettings|imagegen|plugins|store|schedules|signin|support|share|watch|connectors|whatsnew|capabilities|phonecontrol|shortcuts|remote|start|fishpocket|credits|topup|miniapps|miniapp|export|todo|deskpet|deskpetworkshop`.
     /// `miniapp` opens the tool `-dshApp <id>` names.
     /// The conversation takes `workbench|filesearch|approval|question|timeline` itself; `filesearch` is the workbench's
     /// file search, with `-dshQuery <text>` to start it on a search.
@@ -525,6 +558,8 @@ struct MainView: View {
         case "capabilities": sheet = .capabilities
         case "phonecontrol": sheet = .phoneControl
         case "shortcuts": if usesTabs { tab = .explore; explorePath = [.shortcuts] } else { sheet = .shortcuts }
+        // 探索 → 桌宠, and its 从工坊添加 page (`deskpetworkshop`), on the tabs only.
+        case "deskpet", "deskpetworkshop": if usesTabs { tab = .explore; explorePath = [.deskPet] }
         case "remote": sheet = .remote
         case "start": Task { await openCredentials(.start) }
         // `credits` goes on to 积分明细 (FishPocketPage pushes it when it sees the argument).
@@ -533,6 +568,7 @@ struct MainView: View {
         case "export": sheet = .dataExport
         case "topup": app.fishPocket.quotaPrompt = true
         case "miniapps": openMiniApps()
+        case "todo": if usesTabs { tab = .todo } else { sheet = .todo }
         case "miniapp": MiniAppPresenter.open(UserDefaults.standard.string(forKey: "dshApp") ?? "")
         // The call screen over whatever is open, without a conversation behind it (`call` is a real one).
         case "callscreen":
@@ -577,6 +613,8 @@ struct MainView: View {
         // 探索 → 模型设置 → DeepSeek 账号, opened from Shortcuts' 查看余额.
         case .deepSeekAccount: SheetStack { AccountPage() }.settingsStyle()
         case .miniApps: SheetStack { MiniAppsPage() }
+        // 活动 from the sidebar (an iPad before iOS 18); elsewhere it is a tab.
+        case .todo: SheetStack { ActivityPage(open: openWork) }
         // 探索 → 模型设置 → 生图, opened straight from a failed image in a conversation.
         case .imageGen: SheetStack { ImageGenSettingsPage() }.settingsStyle()
         case .shortcuts: SheetStack { ShortcutsGuidePage() }
@@ -598,6 +636,12 @@ struct MainView: View {
             case .key(let ref):
                 OnboardingKeySheet(ref: ref) { onboarding = nil }
             }
+        }
+        .sheet(item: Binding(get: { DeskPetLibrary.shared.preview }, set: { DeskPetLibrary.shared.preview = $0 })) { pet in
+            SheetStack { DeskPetPreview(pet: pet, onRevise: reviseDeskPet) }.sheetNotices()
+        }
+        .sheet(item: Binding(get: { DeskPetLibrary.shared.importPreview }, set: { DeskPetLibrary.shared.importPreview = $0 })) { preview in
+            SheetStack { DeskPetImportPreview(preview: preview) }.sheetNotices()
         }
         .sheet(item: $whatsNew) { WhatsNewSheet(release: $0) }
         .modifier(ShellDialogs())
@@ -870,6 +914,26 @@ struct MainView: View {
         setDrawer(false)
     }
 
+    private func reviseDeskPet(_ origin: StoredDeskPet.CreationOrigin) {
+        guard app.sessions[origin.sessionId] != nil else {
+            app.showToast(String(localized: "原会话已不可用。可从桌宠设置重新创建。"), tone: .warning)
+            return
+        }
+        app.deskPetCreation.revise(origin)
+        DeskPetLibrary.shared.preview = nil
+        app.pendingFocus.insert(origin.sessionId)
+        open(session: origin.sessionId)
+    }
+
+    /// A row of the 活动 tab: the conversation, or the Bot's chat or the group it belongs to.
+    private func openWork(_ place: RunningWork.Place) {
+        switch place {
+        case .session(let id): open(session: id)
+        case .bot(let id): sheet = nil; openBots([.bot(id)])
+        case .room(let id): sheet = nil; openBots([.room(id)])
+        }
+    }
+
     /// 插件, from the sidebar or the new conversation page.
     private func openPlugins() {
         setDrawer(false)
@@ -910,7 +974,8 @@ struct MainView: View {
             openSignIn: { sheet = .signIn },
             searchRequest: searchRequest,
             openInWindow: supportsMultipleWindows ? { openWindow(id: DshIOSApp.window, value: SessionWindow(session: $0)) } : nil,
-            style: style
+            style: style,
+            onReviseDeskPet: reviseDeskPet
         )
     }
 
@@ -933,14 +998,21 @@ struct MainView: View {
                 tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true)
             }
             .badge(badges.botPending)
+            // 活动: what keeps the app running off screen, and why (BackgroundWork.swift).
+            Tab(value: HomeTab.todo) {
+                NavigationStack { ActivityPage(asTab: true, open: openWork) }.tabBarEdgeForNotices()
+            } label: {
+                tabLabel(Text(ActivityPage.title), "fp.todo", custom: true)
+            }
             Tab(value: HomeTab.explore) {
-                ExploreTabView(path: $explorePath).tabBarEdgeForNotices()
+                ExploreTabView(path: $explorePath, onReviseDeskPet: reviseDeskPet).tabBarEdgeForNotices()
             } label: {
                 tabLabel(Text("探索"), "square.grid.2x2")
             }
         }
         .tabViewStyle(.sidebarAdaptable)
         .background(TabBarAppearanceFollower())
+        .background(SidebarFocusFill())
         // iPhone Duo open keeps a column at its trailing edge for the bar buttons and the tab bar. The
         // system settles what goes there when the tab view is made: made folded, then opened, the
         // buttons of the conversation beside the list never show. Made again at each fold, it holds
@@ -964,7 +1036,11 @@ struct MainView: View {
                 .tabItem { tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true) }
                 .tag(HomeTab.bot)
                 .badge(badges.botPending)
-            ExploreTabView(path: $explorePath)
+            NavigationStack { ActivityPage(asTab: true, open: openWork) }
+                .tabBarEdgeForNotices()
+                .tabItem { tabLabel(Text(ActivityPage.title), "fp.todo", custom: true) }
+                .tag(HomeTab.todo)
+            ExploreTabView(path: $explorePath, onReviseDeskPet: reviseDeskPet)
                 .tabBarEdgeForNotices()
                 .tabItem { tabLabel(Text("探索"), "square.grid.2x2") }
                 .tag(HomeTab.explore)
@@ -977,7 +1053,7 @@ struct MainView: View {
             drawer(.sessions)
                 .navigationDestination(for: DrawerView.Route.self) { route in
                     switch route {
-                    case .session(let id): pushedConversation(id)
+                    case .conversation: if let pushedSession { pushedConversation(pushedSession) }
                     }
                 }
         }
@@ -1227,10 +1303,7 @@ struct MainView: View {
             selection = id
             if usesTabs { showInTabs(id) }
         case .new(let workspaceId, let preset, let draft):
-            let deadline = ContinuousClock.now + .seconds(10)
-            while app.workspaces.isEmpty || creating, ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
+            guard await engineReady() else { return }
             let target = workspaceId.flatMap { id in app.workspaces.first { $0.id == id } } ?? workspace
             if let target { self.workspaceId = target.id }
             newConversation(in: target, agentPreset: preset, draft: draft, focus: true)
@@ -1313,9 +1386,9 @@ struct MainView: View {
             }
             app.showToast(String(localized: "找不到这个群聊了，内容放进了新对话"), tone: .warning)
         }
-        let deadline = ContinuousClock.now + .seconds(10)
-        while app.workspaces.isEmpty || creating, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(100))
+        guard await engineReady() else {
+            if let files { try? FileManager.default.removeItem(at: files.folder) }
+            return
         }
         launchedUnderBot = false
         botOpen = false
@@ -1329,30 +1402,70 @@ struct MainView: View {
         app.pendingFocus.insert(id)
     }
 
+    /// Until the engine is up to make a conversation: its workspaces known. One asked for as the
+    /// app comes up (a link, a share, the Mini Apps bar) waits for them. False, with a word to the
+    /// reader, when the engine is not up in time: nothing seen to happen reads as a dead button.
+    private func engineReady() async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while app.workspaces.isEmpty, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard app.workspaces.isEmpty else { return true }
+        app.showToast(String(localized: "引擎还没准备好，请稍后再试"), tone: .warning, duration: 5)
+        return false
+    }
+
     /// Open a blank conversation in `workspace` (the engine reuses a blank one there).
-    private func newConversation(in workspace: Workspace?, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false) {
-        guard let workspace, !creating else { return }
-        creating = true
+    /// `quietly`: one the app makes by itself (at launch), which a failure leaves unsaid.
+    private func newConversation(in workspace: Workspace?, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false, quietly: Bool = false) {
+        guard let workspace else { return }
+        // One the app makes by itself never takes the place of one the person asked for.
+        let mark = quietly ? navigationMark : beginNavigation()
         Task {
-            defer { creating = false }
-            do {
-                let id = try await app.createSession(in: workspace, agentPreset: agentPreset)
-                if let draft { app.pendingDrafts[id] = draft }
-                if let files { app.pendingFiles[id] = files }
-                if let prompt { app.pendingPrompts[id] = prompt }
-                if focus { app.pendingFocus.insert(id) }
-                // iOS 17 drops a push made in the update that brings the new blank conversation into
-                // the session list (`createSession` refreshes it): the path holds the conversation and
-                // the list stays on screen, so 新对话 seemed to do nothing. A turn later it is shown.
-                if #unavailable(iOS 18) { try? await Task.sleep(for: .milliseconds(30)) }
-                selection = id
-                // The engine may hand back the blank conversation already selected: shown all the same.
-                if usesTabs { showInTabs(id) }
-            }
-            catch {
+            app.sessionStarts += 1
+            defer { app.sessionStarts -= 1 }
+            await startConversation(in: workspace, mark: mark, agentPreset: agentPreset, draft: draft, files: files, prompt: prompt, focus: focus, quietly: quietly)
+        }
+    }
+
+    /// The web's `beginNavigation`: a new conversation asked for from now on is the one to show,
+    /// and any still on its way gives way to it.
+    private func beginNavigation() -> Int {
+        navigationMark += 1
+        return navigationMark
+    }
+
+    /// `mark`: the navigation this conversation is for (`beginNavigation`).
+    private func startConversation(in workspace: Workspace, mark: Int, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false, quietly: Bool = false, createsDeskPet: Bool = false) async {
+        do {
+            // A second ask for the same workspace and preset while one is out joins it
+            // (`createSession`): both get the same conversation, and the newer one shows it.
+            let id = try await app.createSession(in: workspace, agentPreset: agentPreset, reuseBlank: !createsDeskPet)
+            // Gone somewhere else meanwhile, or a newer new conversation asked for: that stands.
+            // The session is made all the same (blank, out of the list), and the next 新会话
+            // there hands it back.
+            guard navigationMark == mark || selection == id else {
                 if let files { try? FileManager.default.removeItem(at: files.folder) }
-                app.showToast(String(localized: "新建会话失败：\(error.localizedDescription)"), tone: .warning, duration: 6)
+                return
             }
+            if createsDeskPet, !id.isEmpty { app.deskPetCreation.register(id) }
+            if let draft { app.pendingDrafts[id] = draft }
+            if let files { app.pendingFiles[id] = files }
+            if let prompt { app.pendingPrompts[id] = prompt }
+            if focus { app.pendingFocus.insert(id) }
+            // iOS 17 drops a push made in the update that brings the new blank conversation into
+            // the session list (`createSession` adds it): the path holds the conversation and the
+            // list stays on screen, so 新对话 seemed to do nothing. A turn later it is shown.
+            if #unavailable(iOS 18) { try? await Task.sleep(for: .milliseconds(30)) }
+            selection = id
+            // The engine may hand back the blank conversation already selected: shown all the same.
+            if usesTabs { showInTabs(id) }
+        }
+        catch {
+            if let files { try? FileManager.default.removeItem(at: files.folder) }
+            // Somewhere else by now, or a newer one asked for: this one is no longer what they want.
+            guard navigationMark == mark, !quietly else { return }
+            app.showToast(String(localized: "新建会话失败：\(error.localizedDescription)"), tone: .warning, duration: 6)
         }
     }
 }
@@ -1430,6 +1543,129 @@ private struct TabBarAppearanceFollower: UIViewRepresentable {
             bar.layoutIfNeeded()
             bar.overrideUserInterfaceStyle = .unspecified
             bar.layoutIfNeeded()
+        }
+    }
+}
+
+/// The tab bar's sidebar (an iPad) fills the row the keyboard focus is on with the accent colour,
+/// as a hardware keyboard or a trackpad brings about, and draws on it in colours meant for a mid
+/// colour like the system's blue. The accent is the ink, near white or near black: iPadOS 27 draws
+/// the selected row's title, icon and count white, a white capsule with nothing to read in dark mode;
+/// iPadOS 26 draws a row the focus passes over in the label colour, black on black in light mode,
+/// white on white in dark mode. Where the sidebar fills a row with the ink, it is a mid grey instead
+/// (the same in both appearances, which white and black both read on); the rest is the system's.
+/// SwiftUI has no say in the sidebar's rows, so this stands in for its delegate, passes it
+/// everything, and only sets the fill.
+///
+/// The sidebar does not ask its delegate again when a row's state changes (selected, focused):
+/// it applies the configuration it last got to the new state. So what is set is the same in every
+/// state, and only turns the ink into grey; colours set for the state at hand stayed on the row
+/// after it moved on (the title of a row no longer selected went dark on the dark sidebar).
+///
+/// The simulator gives the sidebar no focus. Check it on an iPad with a keyboard, in both
+/// appearances: open the sidebar, select a row, press the arrow keys.
+@available(iOS 18.0, *)
+private struct SidebarFocusFill: UIViewRepresentable {
+    func makeUIView(context: Context) -> Installer { Installer() }
+    func updateUIView(_ view: Installer, context: Context) { view.install() }
+
+    final class Installer: UIView {
+        private let rows = Rows()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("not used from a nib") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            // The tab view's controller is set up after this view is in the window.
+            DispatchQueue.main.async { [weak self] in self?.install() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            install()
+        }
+
+        /// In front of SwiftUI's delegate, again if SwiftUI has set its own since. The rows the
+        /// sidebar has already made are made again, through it.
+        func install() {
+            guard let tabs = controller, let current = tabs.sidebar.delegate, current !== rows else { return }
+            rows.inner = current
+            tabs.sidebar.delegate = rows
+            for tab in tabs.tabs { tabs.sidebar.reconfigureItem(for: tab) }
+        }
+
+        /// The tab bar controller of this window: the tab view's controller is beside this view.
+        private var controller: UITabBarController? {
+            var pending = [window?.rootViewController].compactMap { $0 }
+            while let next = pending.popLast() {
+                if let tabs = next as? UITabBarController { return tabs }
+                pending.append(contentsOf: next.children)
+            }
+            return nil
+        }
+    }
+
+    /// The sidebar's delegate: SwiftUI's, with the rows' fill added.
+    final class Rows: NSObject, UITabBarController.Sidebar.Delegate {
+        /// SwiftUI's delegate. Everything this one does not answer goes to it.
+        weak var inner: UITabBarController.Sidebar.Delegate?
+
+        override func responds(to selector: Selector!) -> Bool {
+            super.responds(to: selector) || inner?.responds(to: selector) == true
+        }
+
+        override func forwardingTarget(for selector: Selector!) -> Any? {
+            inner?.responds(to: selector) == true ? inner : super.forwardingTarget(for: selector)
+        }
+
+        /// A row the sidebar makes. Asked again only when a tab changes (`update`), not when the
+        /// row's state does, so the fill goes in here as well.
+        func tabBarController(_ tabBarController: UITabBarController, sidebar: UITabBarController.Sidebar, itemFor request: UITabSidebarItem.Request) -> UITabSidebarItem {
+            let item = inner?.tabBarController?(tabBarController, sidebar: sidebar, itemFor: request) ?? UITabSidebarItem(request: request)
+            Self.fillGrey(item)
+            return item
+        }
+
+        func tabBarController(_ tabBarController: UITabBarController, sidebar: UITabBarController.Sidebar, update item: UITabSidebarItem) {
+            inner?.tabBarController?(tabBarController, sidebar: sidebar, update: item)
+            Self.fillGrey(item)
+        }
+
+        private static func fillGrey(_ item: UITabSidebarItem) {
+            var background = item.backgroundConfiguration
+            background.backgroundColorTransformer = fill
+            item.backgroundConfiguration = background
+        }
+
+        /// The ink, as the sidebar fills a row with it, made grey; any other colour as it is. The
+        /// sidebar hands over its tint already resolved, so the ink is told apart by its value.
+        private static let fill = UIConfigurationColorTransformer { color in
+            UIColor { traits in
+                let resolved = color.resolvedColor(with: traits)
+                return inks.contains { same(resolved, $0) } ? grey : resolved
+            }
+        }
+
+        private static let inks = [UIUserInterfaceStyle.light, .dark].compactMap {
+            UIColor(named: "AccentColor")?.resolvedColor(with: UITraitCollection(userInterfaceStyle: $0))
+        }
+
+        /// #767676: white reads on it at 4.54:1 and black at 4.62:1, both past the 4.5 that text needs.
+        private static let grey = UIColor(red: 0x76 / 255.0, green: 0x76 / 255.0, blue: 0x76 / 255.0, alpha: 1)
+
+        private static func same(_ color: UIColor, _ other: UIColor) -> Bool {
+            var a: (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+            var b = a
+            guard color.getRed(&a.0, green: &a.1, blue: &a.2, alpha: &a.3),
+                  other.getRed(&b.0, green: &b.1, blue: &b.2, alpha: &b.3) else { return false }
+            let near = { (x: CGFloat, y: CGFloat) in abs(x - y) < 0.5 / 255 }
+            return near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3)
         }
     }
 }

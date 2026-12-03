@@ -44,8 +44,9 @@ final class RemoteStore {
 
     /// Agents Anywhere's own places, for what this app leaves to it.
     enum Links {
-        static let site = URL(string: "https://www.agents-anywhere.com")!
-        static let download = URL(string: "https://www.agents-anywhere.com/download")!
+        static let site = AppLinks.fromApp(URL(string: "https://www.agents-anywhere.com")!)
+        static let download = AppLinks.fromApp(URL(string: "https://www.agents-anywhere.com/download")!)
+        /// The server the app connects to, filled in as the default: never marked with `AppLinks.fromApp`.
         static let cloud = URL(string: "https://web.agents-anywhere.com")!
         static let repository = URL(string: "https://github.com/anywhere-labs/Agents-Anywhere")!
         static let app = URL(string: "https://apps.apple.com/app/agents-anywhere/id6787125178")!
@@ -115,7 +116,7 @@ final class RemoteStore {
     func listed(archived: Bool = false) -> [RemoteSession] { archived ? archivedSessions : active }
 
     /// Followed sessions that wait on the user or are at work, the waiting ones first: what the
-    /// lock screen, the widgets and the background keeper report beside the phone's own sessions.
+    /// lock screen and the widgets report beside the phone's own sessions.
     /// It holds what was last heard: a lost connection reads as still at work, not as finished.
     var attention: [RemoteSession] {
         active.filter(\.needsAttention).sorted { ($0.waiting ? 0 : 1) < ($1.waiting ? 0 : 1) }

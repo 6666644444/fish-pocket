@@ -43,6 +43,13 @@ enum AssistantBlock: Identifiable, Hashable {
         case .tool(let call): return "tool-\(call.id)"
         }
     }
+
+    /// A thinking block's id while it streams and after its message is kept, so an open
+    /// sheet stays on it: `<turn>:<step>-<index>`, the step key the web uses. Nil without a step.
+    static func reasoningId(turn: Int?, step: Int?, index: Int) -> String? {
+        guard let turn, let step else { return nil }
+        return "\(turn):\(step)-\(index)"
+    }
 }
 
 /// An image or file block: `{type, attachment: {attachmentId, mediaType, bytes, width, height, name?, originalDimensions?}}`.
@@ -619,6 +626,7 @@ struct TimelineBuilder {
     /// Older pages exist, so a `todo_write` without a recorded list has an unknown baseline.
     var historyComplete = true
     private var toolIndex: [String: (item: Int, block: Int)] = [:]
+    var activeTurn: Int? { running ? currentTurn : nil }
     private var currentTurn: Int?
     private var turnStartSeq: Int?
     /// Last recorded `todo/write` list.
@@ -630,6 +638,9 @@ struct TimelineBuilder {
     private var moderatedTexts: Set<String> = []
     /// `/compact` runs replaced by their compaction card; their `command/done` adds nothing.
     private var replacedCommands: Set<String> = []
+    /// `/permission` runs, which have no line of their own: the mode shows in the composer, and the
+    /// web leaves them out too. Only a failure is told, by its `command/done`.
+    private var quietCommands: Set<String> = []
     private var commandOutcomes: [String: String] = [:]
     private var nextTurnInbox = InboxState()
     private var nextStepInbox = InboxState()
@@ -719,6 +730,10 @@ struct TimelineBuilder {
             return settleRetries(turn: data["turn"].int)
         case "command/run":
             let id = data["commandId"].string ?? "\(seq)"
+            if data["name"].string == "permission" {
+                quietCommands.insert(id)
+                return false
+            }
             items.append(.command(CommandRun(id: id, name: data["name"].string ?? String(localized: "指令"))))
             return true
         case "command/done":
@@ -824,7 +839,10 @@ struct TimelineBuilder {
             let id = "\(seq)-\(index)"
             switch part["type"].string {
             case "reasoning":
-                if let text = part["text"].string, !text.isEmpty { blocks.append(.reasoning(id: id, text: text)) }
+                if let text = part["text"].string, !text.isEmpty {
+                    let stepId = AssistantBlock.reasoningId(turn: data["turn"].int, step: data["step"].int, index: index)
+                    blocks.append(.reasoning(id: stepId ?? id, text: text))
+                }
             case "text":
                 if let text = part["text"].string, !text.isEmpty {
                     blocks.append(.text(id: id, text: text))
@@ -1059,6 +1077,11 @@ struct TimelineBuilder {
         let failed = data["kind"].string == "error"
         let text = data["text"].string
         if let text { commandOutcomes[id] = text }
+        if quietCommands.contains(id) {
+            guard failed else { return false }
+            items.append(.notice(seq: seq, text: text ?? String(localized: "指令执行失败"), isError: true))
+            return true
+        }
         if replacedCommands.contains(id) {
             guard let index = items.lastIndex(where: { if case .compaction = $0 { return true }; return false }),
                   case .compaction(var card) = items[index], card.outcome == nil, let text else { return false }

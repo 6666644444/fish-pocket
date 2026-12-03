@@ -123,8 +123,8 @@ extension AppModel {
 
     /// `session/rename`; throws so the dialog can show the engine's message.
     func rename(session id: String, to title: String) async throws {
-        try await client.call("session/rename", ["request": ["sessionId": .string(id), "title": .string(title)]])
-        await refreshSessions()
+        let value = try await client.call("session/rename", ["request": ["sessionId": .string(id), "title": .string(title)]])
+        noteRenamed(id, to: value["title"].string ?? title)
     }
 
     func renameWorkspace(_ id: String, to title: String) async throws {
@@ -212,10 +212,14 @@ extension AppModel {
             showToast(String(localized: "分叉失败，请重试"), tone: .warning)
             return nil
         }
+        // In the list at once, as the web puts it there; the engine's summary fills in the rest.
+        notePlaceholder(child, cwd: sessions[id]?.cwd)
         if let sourceTitle {
-            _ = try? await client.call("session/rename", ["request": ["sessionId": .string(child), "title": .string(Self.increasedForkTitle(sourceTitle))]])
+            let title = Self.increasedForkTitle(sourceTitle)
+            if let value = try? await client.call("session/rename", ["request": ["sessionId": .string(child), "title": .string(title)]]) {
+                noteRenamed(child, to: value["title"].string ?? title)
+            }
         }
-        await refreshSessions()
         switch origin {
         case .menu: break
         case .turn: open(session: child)

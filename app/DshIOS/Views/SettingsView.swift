@@ -2,7 +2,7 @@ import SafariServices
 import SwiftUI
 import WatchConnectivity
 
-/// Settings: only what people come here for (插件, 自动化, 后台运行: 静音音频, 任务续跑, 小组件), then
+/// Settings: only what people come here for (插件, 自动化, 后台保活 (`KeepAliveSection`), 小组件), then
 /// the rarely touched 外观, App 图标 and 语言. The accounts, models, voice, 生图 and the default
 /// access mode are 模型设置, a page of their own (`ModelSettingsPage`). Developer pages sit behind 高级, versions and
 /// engine status behind 关于, and 已归档会话 on its own below them. 本机能力 (under 连接器) and 远程控制 are on the 探索 tab (in the sidebar on an iPad before iOS 18), not here.
@@ -53,11 +53,8 @@ private struct SettingsList: View {
     @Environment(\.openSession) private var openSession
     @State private var pluginCount: Int?
     @State private var engineVersion: String?
-    @AppStorage(BackgroundKeeper.enabledKey) private var keepAlive = true
-    @State private var confirmingKeepAliveOff = false
     @State private var languageChoice = AppLanguage.chosen ?? "system"
     @State private var languageChanged = false
-    @AppStorage(BackgroundKeeper.continuedKey) private var continuedProcessing = false
     @AppStorage(WidgetSnapshotWriter.showTitlesKey) private var widgetTitles = true
     /// Pushed from the 探索 tab rather than the root of the sheet (`SettingsView.pushed`).
     let pushed: Bool
@@ -95,30 +92,7 @@ private struct SettingsList: View {
                 }
             }
 
-            Section {
-                // Turning it off asks first: without it the system may end the engine in the background.
-                Toggle(isOn: Binding(get: { keepAlive }, set: { on in
-                    if on { keepAlive = true } else { confirmingKeepAliveOff = true }
-                })) {
-                    Label("静音音频", systemImage: "speaker.slash")
-                }
-                // The system's continued-processing task exists from iOS 26 only.
-                if #available(iOS 26.0, *) {
-                    Toggle(isOn: $continuedProcessing) { Label("任务续跑", systemImage: "hourglass") }
-                }
-            } header: {
-                Text("后台运行")
-            } footer: {
-                Text(backgroundFooter)
-            }
-            .onChange(of: keepAlive) { BackgroundKeeper.shared.settingsChanged() }
-            .onChange(of: continuedProcessing) { BackgroundKeeper.shared.settingsChanged() }
-            .alert("关闭静音音频？", isPresented: $confirmingKeepAliveOff) {
-                Button("取消", role: .cancel) {}
-                Button("关闭", role: .destructive) { keepAlive = false }
-            } message: {
-                Text("离开 App 时\(turnsOffScreen)，之后引擎可能被系统暂停，自动化和开发服务器会中断。")
-            }
+            KeepAliveSection()
 
             Section {
                 Toggle(isOn: $widgetTitles) { Label("显示会话标题", systemImage: "eye") }
@@ -202,26 +176,6 @@ private struct SettingsList: View {
         } label: {
             Label(title, systemImage: icon)
         }
-    }
-
-    /// 任务续跑 is on and available (BackgroundKeeper's continued task needs iOS 26).
-    private var continuesTurns: Bool {
-        guard #available(iOS 26.0, *) else { return false }
-        return continuedProcessing
-    }
-
-    /// What happens to in-flight turns without silent audio.
-    private var turnsOffScreen: String {
-        continuesTurns
-            ? String(localized: "进行中的任务会继续跑完（系统显示进度，可随时停止）")
-            : String(localized: "进行中的任务最多再跑约 30 秒")
-    }
-
-    private var backgroundFooter: String {
-        guard keepAlive else { return String(localized: "离开 App 后，\(turnsOffScreen)，之后引擎可能被系统暂停。") }
-        return continuesTurns
-            ? String(localized: "离开 App 后播放无声音频，任务、自动化和开发服务器都不停，会多耗一些电。音频被来电等打断时，进行中的任务仍会继续跑完。")
-            : String(localized: "离开 App 后播放无声音频，任务、自动化和开发服务器都不停。会多耗一些电。")
     }
 
     private func load() async {
@@ -315,7 +269,10 @@ private struct AboutPage: View {
         List {
             Section { EngineCard() }
             Section {
-                LabeledContent("引擎", value: "DeepSeek Harness")
+                Link(destination: AppLinks.harness) {
+                    LabeledContent("引擎", value: "DeepSeek Harness")
+                }
+                .foregroundStyle(Palette.ink)
                 if let engineVersion { LabeledContent("引擎版本", value: engineVersion) }
                 if let bot = app.botTeam.installedPackage {
                     Link(destination: BotModel.projectURL) {

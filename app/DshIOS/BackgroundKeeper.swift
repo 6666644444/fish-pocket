@@ -3,30 +3,41 @@ import BackgroundTasks
 import SwiftUI
 import UIKit
 
-/// Keeps the engine running while the app is off screen. iOS suspends the whole
-/// process shortly after the app leaves the screen, and with it Node: agent
-/// turns, automations and dev servers all freeze until the app comes back.
+/// Keeps the engine running while the app is off screen and something needs it. iOS suspends
+/// the whole process shortly after the app leaves the screen, and with it Node: agent turns,
+/// automations and dev servers all freeze until the app comes back.
 ///
-/// - Always: a UIKit background task gives in-flight turns the usual ~30 s
-///   grace, ended early once nothing is running.
-/// - The 设置 → 后台运行 →「静音音频」switch (on by default): silent, mixable audio keeps the
-///   process alive for as long as it stays in the background (the `audio`
-///   background mode), so automations and dev servers keep going too. It is an
-///   indirect means, hence the user-facing switch.
-/// - The 设置 → 后台运行 →「任务续跑」switch (iOS 26+, off by default): a
-///   `BGContinuedProcessingTask` when the app leaves the screen with sessions
-///   running, so a turn can finish off screen; the system shows its progress and
-///   the user can stop it there. Not submitted for work the user watches to the end.
+/// - Always: a UIKit background task gives in-flight turns the usual ~30 s grace, ended early
+///   once nothing is running.
+/// - The 后台保活 →「静音音频」switch (on by default; 设置 and the foot of the 活动 tab,
+///   `KeepAliveSection`): silent, mixable audio keeps the process alive (the `audio` background
+///   mode). With「仅在有未完成任务或计划时」on (the default), only while the 活动 tab lists work
+///   that needs this engine (a running session, a background job, a switched-on automation, a
+///   connected chat app; `AppModel.keepsAppAlive`): once that list stays empty for `linger`, the
+///   audio stops and the system suspends the app as it would any other; nothing wakes it until the
+///   user is back. With it off, the audio plays the whole time the app is off screen.
+/// - The 后台保活 →「任务续跑」switch (iOS 26+, off by default): a
+///   `BGContinuedProcessingTask` when the app leaves the screen with sessions running, so a turn
+///   can finish off screen; the system shows its progress and the user can stop it there. Not
+///   submitted for work the user watches to the end.
 @MainActor
 final class BackgroundKeeper {
     static let shared = BackgroundKeeper()
+    /// 静音音频: the setting the app has had from the start, so a switch turned off stays off.
     static let enabledKey = "backgroundKeepAlive"
+    /// 仅在有未完成任务或计划时.
+    static let onDemandKey = "backgroundKeepAliveOnDemand"
     static let continuedKey = "continuedProcessing"
     /// Matches `BGTaskSchedulerPermittedIdentifiers` in project.yml.
     private static let taskPrefix = (Bundle.main.bundleIdentifier ?? "com.wsw.dsh-ios") + ".task"
+    /// How long the audio outlasts the work: a group's members answer one after another, a
+    /// subagent hands back, an agent starts its next round, each after a short gap.
+    private static let linger: Duration = .seconds(75)
 
-    /// Silent audio.
+    /// Keep running with silent audio.
     var enabled: Bool { UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true }
+    /// Only while there is work.
+    var onDemand: Bool { UserDefaults.standard.object(forKey: Self.onDemandKey) as? Bool ?? true }
     /// Continued-processing tasks.
     var continuedEnabled: Bool { UserDefaults.standard.bool(forKey: Self.continuedKey) }
 
@@ -35,11 +46,41 @@ final class BackgroundKeeper {
     private var callActive = false
     /// Between losing focus and going to the background: the last moment a continued task can be submitted.
     private var leaving = false
+    /// Titles of the places with sessions at work (the continued task's subtitle).
     private var running: [String] = []
+    /// The 活动 tab lists work that needs the engine: sessions, jobs, automations, chat apps (`update`).
+    private var listed = false
+    /// What the keeper goes by: the 活动 tab's verdict, or in a debug build the probe's.
+    private var busy: Bool {
+        #if DEBUG
+        if let probe = Self.probe {
+            guard inBackground, let leftAt else { return false }
+            let away = Date().timeIntervalSince(leftAt)
+            return away >= probe.after && away < probe.after + probe.length
+        }
+        #endif
+        return listed
+    }
+    /// The app is to be kept running now, the switches and a call aside.
+    private var wanted: Bool { !onDemand || busy }
+    #if DEBUG
+    /// `-dshKeepAliveProbe "<after>,<for>"` (debug builds, for a phone, where the system really
+    /// suspends the app): stands in for the 活动 tab with work that turns up `after` seconds after
+    /// the app leaves the screen and lasts `for` seconds, to watch the keeper in
+    /// keepalive-diagnostics.log without making real work. `0,0` is never any work.
+    private static let probe: (after: Double, length: Double)? = {
+        let parts = (UserDefaults.standard.string(forKey: "dshKeepAliveProbe") ?? "").split(separator: ",").compactMap { Double($0) }
+        return parts.count == 2 ? (parts[0], parts[1]) : nil
+    }()
+    /// When the app last left the screen (the probe's clock).
+    private var leftAt: Date?
+    #endif
     /// Re-reads the session list; set by the current engine connection.
     private var refresh: (() async -> Void)?
     private var grace: UIBackgroundTaskIdentifier = .invalid
     private var pollTask: Task<Void, Never>?
+    /// The wait before the audio stops once the work has run out.
+    private var lingerTask: Task<Void, Never>?
     /// The live `BGContinuedProcessingTask` (typed loosely: the deployment target is iOS 17).
     private var continued: AnyObject?
     private var submitted: String?
@@ -48,23 +89,40 @@ final class BackgroundKeeper {
     private var halted = false
     private let audio = SilentAudio()
 
-    private init() {}
+    private init() {
+        #if DEBUG
+        // Which process each later line comes from, when the log spans several launches.
+        KeepAliveDiagnostics.note("launched pid=\(ProcessInfo.processInfo.processIdentifier) probe=\(Self.probe.map { "\(Int($0.after)),\(Int($0.length))" } ?? "none")")
+        #endif
+    }
 
     func attach(refresh: @escaping () async -> Void) {
         self.refresh = refresh
     }
 
-    /// The titles of running sessions, after every session-list refresh. Each
-    /// refresh follows engine activity, so while busy it also counts as progress.
-    func update(running titles: [String]) {
+    /// After every change to what the 活动 tab lists: the places with sessions at work, and
+    /// whether anything at all needs the engine. Each refresh follows engine activity, so while
+    /// busy it also counts as progress.
+    func update(running titles: [String], keepAlive: Bool) {
         running = titles
+        if keepAlive != listed { KeepAliveDiagnostics.note("work \(keepAlive ? "listed" : "none") background=\(inBackground)") }
+        listed = keepAlive
         if titles.isEmpty {
             finishContinued()
-            if inBackground && !enabled { endGrace() }
-            return
+        } else {
+            if leaving { startContinued() }
+            tick()
         }
-        if leaving { startContinued() }
-        tick()
+        guard inBackground else { return }
+        if !enabled {
+            if titles.isEmpty { endGrace() }
+        } else if wanted {
+            lingerTask?.cancel()
+            lingerTask = nil
+            if !callActive { audio.start() }
+        } else if audio.playing {
+            settle()
+        }
     }
 
     /// A switch changed; while off screen it takes effect at once. Turning 任务续跑
@@ -73,31 +131,44 @@ final class BackgroundKeeper {
     func settingsChanged() {
         if !continuedEnabled { finishContinued() }
         guard inBackground else { return }
-        if enabled && !callActive { audio.start() } else { audio.stop() }
+        if shouldPlay { audio.start() } else { stopKeeping() }
     }
 
     /// A voice call keeps the app running with its own audio session, which the silent audio's
-    /// would replace: none while it lasts, and back once it ends off screen.
+    /// would replace: none while it lasts. Once it ends off screen, the silent audio is back only
+    /// if it is still wanted (the 活动 tab still lists work, or 仅在有未完成任务或计划时 is off);
+    /// otherwise the system may suspend the app as usual.
     func setCallActive(_ active: Bool) {
         callActive = active
+        KeepAliveDiagnostics.note("call \(active ? "on" : "off") busy=\(busy)")
         guard inBackground else { return }
-        if active { audio.stop() } else if enabled { audio.start() }
+        if active { stopKeeping() } else if shouldPlay { audio.start() }
     }
+
+    /// Off screen, the silent audio plays only while all of these hold.
+    private var shouldPlay: Bool { enabled && wanted && !callActive }
 
     func scenePhaseChanged(to phase: ScenePhase) {
         switch phase {
         case .active:
+            if inBackground { KeepAliveDiagnostics.note("foreground") }
             leaving = false
             inBackground = false
             pollTask?.cancel()
-            audio.stop()
+            stopKeeping()
             endGrace()
         case .background:
             leaving = false
             guard !inBackground else { return }
             inBackground = true
+            #if DEBUG
+            leftAt = Date()
+            #endif
             beginGrace()
-            if enabled && !callActive { audio.start() }
+            KeepAliveDiagnostics.note("background busy=\(busy) enabled=\(enabled) onDemand=\(onDemand) call=\(callActive)")
+            // Nothing to keep: the grace lets the engine finish what it is writing, then the
+            // system suspends the app. Work that turns up within it still starts the audio.
+            if shouldPlay { audio.start() }
             poll()
         default:
             // Still in the foreground: submit for what is running, and refresh for
@@ -108,12 +179,39 @@ final class BackgroundKeeper {
         }
     }
 
+    // MARK: Keeping alive
+
+    /// The work ran out while the audio plays: after `linger`, one more look, then let go.
+    private func settle() {
+        guard lingerTask == nil else { return }
+        lingerTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.linger)
+            guard !Task.isCancelled else { return }
+            await self?.refresh?()
+            guard let self, !Task.isCancelled else { return }
+            self.lingerTask = nil
+            guard self.inBackground, !self.wanted else { return }
+            KeepAliveDiagnostics.note("nothing left to run; letting the system suspend the app")
+            self.stopKeeping()
+            self.endGrace()
+        }
+    }
+
+    private func stopKeeping() {
+        lingerTask?.cancel()
+        lingerTask = nil
+        audio.stop()
+    }
+
     // MARK: Grace period
 
     private func beginGrace() {
         guard grace == .invalid else { return }
         grace = UIApplication.shared.beginBackgroundTask(withName: "dsh-engine") { [weak self] in
-            MainActor.assumeIsolated { self?.endGrace() }
+            MainActor.assumeIsolated {
+                KeepAliveDiagnostics.note("grace expired")
+                self?.endGrace()
+            }
         }
     }
 
@@ -129,6 +227,8 @@ final class BackgroundKeeper {
         pollTask = Task {
             while !Task.isCancelled {
                 await refresh?()
+                // A gap between these lines is time the app spent suspended.
+                KeepAliveDiagnostics.note("awake busy=\(busy) audio=\(audio.playing)")
                 try? await Task.sleep(for: .seconds(10))
             }
         }
@@ -212,6 +312,8 @@ private final class SilentAudio {
     private var engine: AVAudioEngine?
     private var observers: [NSObjectProtocol] = []
 
+    var playing: Bool { engine != nil }
+
     func start() {
         guard engine == nil else { return }
         do {
@@ -226,11 +328,18 @@ private final class SilentAudio {
             engine.attach(player)
             engine.connect(player, to: engine.mainMixerNode, format: format)
             try engine.start()
+            // Started off screen, the engine can stop again at once (the session interrupted or
+            // reconfigured), and `play()` on a stopped engine raises, which no `catch` here sees.
+            guard engine.isRunning else {
+                KeepAliveDiagnostics.note("silent audio failed: the engine stopped as it started")
+                return
+            }
             player.scheduleBuffer(buffer, at: nil, options: .loops)
             player.play()
             self.engine = engine
+            KeepAliveDiagnostics.note("silent audio on")
         } catch {
-            print("[keepalive] silent audio failed: \(error)")
+            KeepAliveDiagnostics.note("silent audio failed: \(error)")
             return
         }
         // A call or another app's non-mixable audio stops the engine; resume after it.
@@ -252,6 +361,7 @@ private final class SilentAudio {
         guard let engine else { return }
         engine.stop()
         self.engine = nil
+        KeepAliveDiagnostics.note("silent audio off")
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
@@ -259,5 +369,45 @@ private final class SilentAudio {
         guard engine != nil else { return }
         stop()
         start()
+    }
+}
+
+/// What keeps the app alive off screen, step by step: `[keepalive]` lines on the console and,
+/// in a debug build, `keepalive-diagnostics.log` in the app's documents, to read from a phone
+/// (`devicectl device copy from --domain-type appDataContainer`) after leaving the app for a
+/// while. Off screen an `awake` line comes every 10 s; a longer gap is time spent suspended.
+enum KeepAliveDiagnostics {
+    #if DEBUG
+    private static let queue = DispatchQueue(label: "keepalive.diagnostics")
+    private static let formatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withTime, .withFractionalSeconds, .withColonSeparatorInTime]
+        return formatter
+    }()
+    private static let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+        .appendingPathComponent("keepalive-diagnostics.log")
+    #endif
+
+    static func note(_ line: @autoclosure () -> String) {
+        let line = line()
+        print("[keepalive] \(line)")
+        #if DEBUG
+        let text = "\(formatter.string(from: Date())) \(line)\n"
+        queue.async {
+            guard let file else { return }
+            if let handle = try? FileHandle(forWritingTo: file) {
+                defer { try? handle.close() }
+                if (try? handle.seekToEnd()) ?? 0 > 200_000 {
+                    // Keep the newer half.
+                    let data = (try? Data(contentsOf: file)) ?? Data()
+                    try? (data.suffix(100_000) + Data(text.utf8)).write(to: file)
+                    return
+                }
+                handle.write(Data(text.utf8))
+            } else {
+                try? Data(text.utf8).write(to: file)
+            }
+        }
+        #endif
     }
 }

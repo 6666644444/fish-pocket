@@ -4,6 +4,8 @@
 // - Bot's character, `fp.bot` and `fp.bot.fill`: the outline of the default Bot (`gumdrop` in
 //   BotCharacter.swift) with its two eyes, so the tab looks like the Bots it opens. SF Symbols has no
 //   robot, and the smiley it had said nothing about Bots.
+// - 待办's box with a check, `fp.todo` and `fp.todo.fill`: as round and as big as the other two, so
+//   the bar reads as one set. The system's clipboard was taller than its neighbours and busy inside.
 //
 //   swift scripts/draw-tab-symbols.swift app/DshIOS/Assets.xcassets/Symbols
 //
@@ -84,11 +86,36 @@ func botEyes(stroke: Double) -> CGPath {
   return p
 }
 
-struct Design { let name: String; let skeleton: () -> CGMutablePath; let eyes: ((Double) -> CGPath)?; let lift: Double }
+// A soft square, as wide as the gumdrop looks (a square carries more ink than a round top, so it is
+// drawn a little narrower than the Bot's 86), with corners nearly as round.
+func todoBox() -> CGMutablePath {
+  let side = 84.0, corner = 34.0
+  let p = CGMutablePath()
+  p.addRoundedRect(in: CGRect(x: -side / 2, y: -side / 2, width: side, height: side), cornerWidth: corner, cornerHeight: corner)
+  return p
+}
+// The check in it, an open line stroked like the outline.
+func todoCheck() -> CGPath {
+  let p = CGMutablePath()
+  p.move(to: CGPoint(x: -17.25, y: 0.15))
+  p.addLine(to: CGPoint(x: -5.2, y: -11.9))
+  p.addLine(to: CGPoint(x: 18.4, y: 12.8))
+  return p
+}
+
+struct Design {
+  let name: String
+  let skeleton: () -> CGMutablePath
+  var eyes: ((Double) -> CGPath)? = nil
+  /// Open lines inside, stroked at the outline's weight.
+  var marks: (() -> CGPath)? = nil
+  let lift: Double
+}
 let designs = [
   // The bubble's tail hangs below, so its ink sits a little above the cap height's middle.
-  Design(name: "fp.message", skeleton: bubble, eyes: nil, lift: 2.0),
+  Design(name: "fp.message", skeleton: bubble, lift: 2.0),
   Design(name: "fp.bot", skeleton: bot, eyes: botEyes, lift: 0),
+  Design(name: "fp.todo", skeleton: todoBox, marks: todoCheck, lift: 0),
 ]
 
 func svgPath(_ path: CGPath, dx: Double, dy: Double) -> String {
@@ -108,14 +135,17 @@ func svgPath(_ path: CGPath, dx: Double, dy: Double) -> String {
   return d
 }
 
-// Eyes, where a design has them, are solid in the outline and cut out of the filled form.
+// Eyes and marks, where a design has them, are solid in the outline and cut out of the filled form.
 func glyph(_ design: Design, fill: Bool, weight w: Int, scale s: String) -> CGPath {
   let k = scaleOf[s]! * growth[w]
   var t = CGAffineTransform(scaleX: k, y: k)
   let sk = design.skeleton().copy(using: &t)!
   let width = strokes[s]![w]
   let stroked = sk.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .round, miterLimit: 4)
-  let shape = fill ? sk.union(stroked, using: .winding) : stroked.normalized(using: .winding)
+  var shape = fill ? sk.union(stroked, using: .winding) : stroked.normalized(using: .winding)
+  if let marks = design.marks?().copy(using: &t)?.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .round, miterLimit: 4) {
+    shape = fill ? shape.subtracting(marks, using: .winding) : shape.union(marks, using: .winding)
+  }
   guard let eyes = design.eyes?(width / scaleOf[s]!).copy(using: &t) else { return shape }
   return fill ? shape.subtracting(eyes, using: .winding) : shape.union(eyes, using: .winding)
 }
