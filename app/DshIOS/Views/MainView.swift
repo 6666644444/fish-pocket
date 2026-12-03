@@ -1930,6 +1930,10 @@ private struct PastTheFold: ViewModifier {
     func body(content: Content) -> some View {
         content
             .padding(.leading, inset)
+            // The width the column gives, whatever the content asks for: measured on content that
+            // grows with the inset, the fold moves with it and the inset never settles (a group
+            // chat with history, half open).
+            .frame(minWidth: 0, maxWidth: .infinity)
             .background(Palette.background)
             .onGeometryChange(for: CGFloat.self) { proxy in
                 guard let fold = proxy.fold, fold.height > fold.width, fold.midX < proxy.size.width / 2 else { return 0 }
