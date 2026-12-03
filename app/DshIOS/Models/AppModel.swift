@@ -93,6 +93,7 @@ struct NewSessionRequest: Equatable {
     var draft: String?
     /// A question written for the reader (询问 AI): sent as the conversation's first message.
     var prompt: String?
+    var createsDeskPet = false
 }
 
 /// A rename dialog for a session (the system alert) or a workspace (a sheet).
@@ -119,6 +120,8 @@ final class AppModel {
     /// This engine's conversations opened in this run (DSH's own, a Bot's chat, a group's), kept
     /// between visits as remote ones are. A new engine generation starts with none.
     @ObservationIgnored private(set) lazy var localSessions = SessionKeeper<SessionModel>()
+
+    let deskPetCreation = DeskPetCreation()
 
     private(set) var workspaces: [Workspace] = []
     private(set) var pinned: [String] = []
@@ -979,7 +982,8 @@ final class AppModel {
     /// second ask for the same workspace and preset while the first is out waits for it instead of
     /// making another (`connecting` in the web's navigation). A busy engine answers late or not at
     /// all; past `createDeadline` it is an error to show, not a tap that did nothing.
-    func createSession(in workspace: Workspace, agentPreset: String? = nil) async throws -> String {
+    func createSession(in workspace: Workspace, agentPreset: String? = nil, reuseBlank: Bool = true) async throws -> String {
+        if !reuseBlank { return try await makeSession(in: workspace, agentPreset: agentPreset, reuseBlank: false) }
         if let pending = creating[workspace.id], pending.agentPreset == agentPreset {
             return try await pending.task.value
         }
@@ -993,7 +997,7 @@ final class AppModel {
     /// New conversations on their way, by workspace.
     @ObservationIgnored private var creating: [String: (token: UUID, agentPreset: String?, task: Task<String, Error>)] = [:]
 
-    private func makeSession(in workspace: Workspace, agentPreset: String?) async throws -> String {
+    private func makeSession(in workspace: Workspace, agentPreset: String?, reuseBlank: Bool = true) async throws -> String {
         var request: [String: JSON] = ["workspaceId": .string(workspace.id)]
         // The web's choice of a blank one to hand the engine: in this workspace, at its folder, not
         // archived, and on the preset asked for when the list knows the one it is on.
@@ -1003,7 +1007,7 @@ final class AppModel {
             guard let agentPreset, let listed = presetId(of: id) else { return true }
             return listed == agentPreset
         }
-        if let reusable { request["sessionId"] = .string(reusable) }
+        if reuseBlank, let reusable { request["sessionId"] = .string(reusable) }
         if let agentPreset { request["agentPreset"] = .string(agentPreset) }
         let client = self.client, arguments: JSON = ["request": .object(request)]
         let value = try await withThrowingTaskGroup(of: JSON.self) { group in
@@ -1026,7 +1030,7 @@ final class AppModel {
         notePlaceholder(id, cwd: workspace.path)
         // The engine would not take the blank one named: the list thought it blank, and it is not
         // (it has been written to since). Its projections say what it is now (the web's `createNamed`).
-        if let reusable, reusable != id {
+        if reuseBlank, let reusable, reusable != id {
             Task {
                 guard await refreshProjections(of: reusable) else { return }
                 let values = projectionCache[reusable] ?? .null

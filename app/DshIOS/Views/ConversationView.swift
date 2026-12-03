@@ -289,9 +289,9 @@ struct ConversationView: View {
         .conversationDock {
             VStack(alignment: .leading, spacing: 0) {
                 if blank && !composerFocused && model.composer.isEmpty {
-                    suggestions(model).padding(.bottom, 10)
+                    suggestions(model).deskPetObstacle().padding(.bottom, 10)
                 }
-                if let accessory = bot?.accessory { accessory.padding(.bottom, 8) }
+                if let accessory = bot?.accessory { accessory.deskPetObstacle().padding(.bottom, 8) }
                 ComposerStatusBar(
                     model: model, keyboardUp: keyboardUp,
                     waiting: waitingInteraction(model).map { $0.isApproval ? String(localized: "等你允许") : String(localized: "等你回答") },
@@ -299,6 +299,7 @@ struct ConversationView: View {
                     interactionArrived: interactions(model).contains { !deferred.contains($0.id) },
                     sheetUp: $inputSheetUp
                 )
+                .deskPetObstacle()
                 if let notice = model.subagentReadOnly(parentAvailable: parentAvailable(model)) {
                     SubagentReadOnlyNotice(title: notice.title, detail: notice.detail)
                 } else {
@@ -327,6 +328,13 @@ struct ConversationView: View {
             // in landscape. Cut at the sides only.
             .mask { Rectangle().padding(.vertical, -200) }
         }
+        .overlayPreferenceValue(DeskPetObstacles.self) { obstacles in
+            if presentedInteractionId(model) == nil {
+                DeskPetLayer(model: model, obstacles: obstacles, covered: inputSheetUp)
+                    .id(sessionId)
+            }
+        }
+        .modifier(DeskPetTouchTracking())
         .modifier(ComposerDrop(composer: model.composer, enabled: model.subagentReadOnly(parentAvailable: parentAvailable(model)) == nil))
         // Under the toolbar: what is inside an inspector's main view does not reach the navigation bar.
         .modifier(WorkbenchBeside(model: model, open: $workbenchOpen, tab: $workbenchTab, regular: workbenchBeside, inspector: !workbenchInSheet && !ThisDevice.isDuo))
@@ -1327,7 +1335,7 @@ private struct TimelineRow: View, Equatable {
                     .foregroundStyle(isError ? Palette.removed : Palette.secondary)
                 // The web's send button turns into 继续生成 here; on a phone that button is the microphone.
                 if isError, model.canContinue(after: seq) {
-                    Button("继续生成") { Haptics.tap(); Task { await model.continueGeneration() } }
+                    Button("继续生成") { Haptics.tap(); Task { await model.continueGeneration(after: seq) } }
                         .buttonStyle(.capsule(.outline, height: 44, fill: false))
                 }
             }

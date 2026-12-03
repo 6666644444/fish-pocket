@@ -192,6 +192,38 @@ final class ComposerModel {
     @ObservationIgnored let app: AppModel
 
     var text: String { didSet { if text != oldValue { persistDraft() } } }
+    private(set) var kuroCatStroke = KuroCatStroke()
+    private(set) var deskPetInputRevision = 0
+
+    func recordDeskPetInput() {
+        if PetDefaults.isEnabled { deskPetInputRevision &+= 1 }
+    }
+    @ObservationIgnored private var hardwareStroke: (key: KuroCatKey, time: ContinuousClock.Instant)?
+
+    func showKuroCatKey(_ key: KuroCatKey) {
+        recordDeskPetInput()
+        guard PetDefaults.kuroCatEnabled else { return }
+        hardwareStroke = (key, .now)
+        kuroCatStroke.append(key)
+    }
+
+    func showKuroCatCompositionKeys(_ keys: [KuroCatKey]) {
+        for key in keys { showKuroCatTextKey(key) }
+    }
+
+    func showKuroCatTextKey(_ key: KuroCatKey) {
+        guard PetDefaults.kuroCatEnabled else { return }
+        let stroke = hardwareStroke
+        hardwareStroke = nil
+        if let stroke, stroke.key == key, stroke.time.duration(to: .now) < .milliseconds(80) { return }
+        kuroCatStroke.append(key)
+    }
+
+    func editDraft(_ value: String) {
+        guard value != text else { return }
+        text = value
+        recordDeskPetInput()
+    }
     /// Text quoted from the conversation, in the order added. Each is sent as a blockquote ahead of
     /// the text (`MessageQuotes.compose`) and kept with the draft (C-92).
     private(set) var quotes: [String] = [] { didSet { if quotes != oldValue { persistDraft() } } }
@@ -506,6 +538,7 @@ final class ComposerModel {
             app.bubbleRises()
         }
         pending.append(submission)
+        if PetDefaults.isEnabled { session?.clearDeskPetCompletion() }
         // Sending the restored text consumes the failures it held.
         if restoredText != nil { failedDrafts.removeAll(); restoredText = nil; restoredQuotes = [] }
         sendSeq += 1
@@ -520,7 +553,12 @@ final class ComposerModel {
                 guard let session else { throw CancellationError() }
                 var content = try Self.content(for: sent)
                 if !trimmed.isEmpty { content.append(["type": "text", "text": .string(trimmed)]) }
-                try await session.prompt(content: content, steer: steer, requestId: requestId)
+                if app.deskPetCreation.contains(sessionId) {
+                    try await app.deskPetCreation.sendPrompt(content: content, steer: steer, requestId: requestId,
+                                                             session: session, in: app)
+                } else {
+                    try await session.prompt(content: content, steer: steer, requestId: requestId)
+                }
                 ShareSuggestions.didSend(in: sessionId, app: app)
                 mentions = [:]
                 // The Host has the bytes now: the private copies are done with.

@@ -95,6 +95,10 @@ targetTemplates:
       - path: DshIOS
         excludes:
           - "MiniApps/MiniAppExamples/**"
+          - "KuroWorkshopRenderer/**"
+      - path: DshIOS/KuroWorkshopRenderer
+        type: folder
+        buildPhase: resources
       # 我的应用's examples, each a folder as the agent would write one (MiniAppExamples.swift).
       - path: DshIOS/MiniApps/MiniAppExamples
         type: folder
@@ -284,6 +288,22 @@ targetTemplates:
             UTTypeConformsTo: [public.json, public.data]
             UTTypeTagSpecification:
               public.filename-extension: [fishpocket]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: cc.kurocat.kurocat
+            UTTypeDescription: KuroCat Skin
+            UTTypeConformsTo: [public.json, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [kurocat]
+          - UTTypeIdentifier: cc.kurocat.kurokb
+            UTTypeDescription: KuroCat Keyboard Theme
+            UTTypeConformsTo: [public.json, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [kurokb]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: KuroCat Workshop Asset
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [cc.kurocat.kurocat, cc.kurocat.kurokb]
         # fishpocket://session/<id>, fishpocket://new and the rest (Shared/DshLink.swift); `dsh` only
         # for old links. An empty legacy scheme (a test build) registers nothing.
         CFBundleURLTypes:

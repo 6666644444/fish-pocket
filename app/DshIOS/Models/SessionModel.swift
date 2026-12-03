@@ -16,6 +16,32 @@ final class SessionModel {
     private(set) var hasItems = false
     private(set) var live: [AssistantBlock] = []
     private(set) var running = false
+    private(set) var deskPetCompletion: Int?
+    private(set) var deskPetLiveAfter = -1
+    @ObservationIgnored private var seenDeskPetCompletion = -1
+    // Seed from the follow snapshot and fold splices in stream order. The queue shown in
+    // the composer comes from a separate projection read and can lag a turn boundary.
+    @ObservationIgnored private var creationInboxCounts = ["next-turn": 0, "next-step": 0]
+
+    var hasDeskPetCreationWork: Bool {
+        timeline.running || creationInboxCounts.values.contains(where: { $0 > 0 })
+    }
+
+    var deskPetCreationTurns: [Int: TurnInfo] { timeline.turnInfo }
+
+    func consumeDeskPetCompletion(_ seq: Int) -> Bool {
+        guard seq > seenDeskPetCompletion else { return false }
+        seenDeskPetCompletion = seq
+        return true
+    }
+
+    var deskPetWorking: Bool {
+        running || !queued.isEmpty || !composer.pending.isEmpty
+    }
+
+    func clearDeskPetCompletion() {
+        if deskPetCompletion != nil { deskPetCompletion = nil }
+    }
     private(set) var title: String?
     private(set) var todos: [TodoItem] = []
     /// Rows of the `userQuestions` projection that continued unanswered.
@@ -207,12 +233,23 @@ final class SessionModel {
             // A long turn's start can lie before the window: the session list still knows it runs.
             refold(running: app.sessions[sessionId]?.running ?? false)
             cursor = frame["cursor"].int ?? -1
-            applyProjections(frame["projections"]["values"])
+            deskPetLiveAfter = cursor
+            if PetDefaults.isEnabled { clearDeskPetCompletion() }
+            let projections = frame["projections"]["values"]
+            applyProjections(projections)
             resetLive()
             snapshotThrough = timeline.items.reduce(0) { last, item in if case .user(let seq, _, _, _) = item { max(last, seq) } else { last } }
             publishTimeline()
             loaded = true
             error = nil
+            if app.deskPetCreation.contains(sessionId) {
+                let inbox = projections["inbox"]
+                creationInboxCounts = ["next-turn": inbox["next-turn"].array.count,
+                                       "next-step": inbox["next-step"].array.count]
+                app.deskPetCreation.observeAdmissions(in: events, inbox: inbox, sessionId: sessionId)
+                app.deskPetCreation.observeRevisionMessages(events, sessionId: sessionId)
+                app.deskPetCreation.inspect(self, in: app)
+            }
         case "event":
             let event = frame["event"]
             guard let seq = event["seq"].int, seq > cursor else { return }
@@ -220,6 +257,15 @@ final class SessionModel {
             composer.observe(event)
             events.append(event)
             if timeline.apply(event) { publishTimeline() } else { publishTimelineState() }
+            if PetDefaults.isEnabled {
+                switch event["type"].string {
+                case "turn/start", "agent/inbox/spliced": clearDeskPetCompletion()
+                case "turn/end":
+                    deskPetCompletion = event["data"]["reason"]["kind"].string == "completed" ? seq : nil
+                default: break
+                }
+            }
+            if app.deskPetCreation.contains(sessionId) { inspectDeskPetCreation(event) }
             // Live only: recording what the agent does in other apps starts and stops with its turn.
             if subagentAddress == nil {
                 PhoneRecorder.shared.observe(event, session: sessionId, request: items.lastUserText)
@@ -262,10 +308,33 @@ final class SessionModel {
         }
     }
 
+    private func inspectDeskPetCreation(_ event: JSON) {
+        let data = event["data"]
+        switch event["type"].string {
+        case "agent/inbox/spliced":
+            let inserted = data["inserted"].array
+            if let lane = data["target"].string, let previous = creationInboxCounts[lane] {
+                creationInboxCounts[lane] = max(0, previous - (data["removedCount"].int ?? 0)) + inserted.count
+            }
+            app.deskPetCreation.observeAdmissions(inserted, sessionId: sessionId)
+        case "user/message":
+            app.deskPetCreation.observeAdmissions([data], sessionId: sessionId)
+            if event["surfaceOp"].isNull || event["surfaceOp"].string == "append" {
+                app.deskPetCreation.observeRevisionMessage(data, turn: timeline.activeTurn, sessionId: sessionId)
+            }
+        case "turn/start", "turn/end":
+            break
+        default:
+            return
+        }
+        app.deskPetCreation.inspect(self, in: app)
+    }
+
     /// Live assistant output between attempt start and its durable `assistant/message`.
     private func applyStream(_ frame: JSON) {
         switch frame["type"].string {
         case "start":
+            if PetDefaults.isEnabled { clearDeskPetCompletion() }
             resetLive()
             liveAttempt = frame["attemptId"].string
             liveStep = (frame["turn"].int, frame["step"].int)
@@ -555,9 +624,16 @@ final class SessionModel {
     }
 
     /// 继续生成: a prompt with no content, which the Host records as a retry of that turn.
-    func continueGeneration() async {
+    func continueGeneration(after seq: Int) async {
+        guard canContinue(after: seq) else { return }
+        let requestId = UUID().uuidString.lowercased()
         do {
-            try await prompt(content: [], steer: false, requestId: UUID().uuidString.lowercased())
+            if app.deskPetCreation.isContinuation(after: seq, in: self) {
+                // The Host gives empty retries a durable user/message with the same request ID.
+                try await app.deskPetCreation.sendPrompt(content: [], steer: false, requestId: requestId, session: self, in: app)
+            } else {
+                try await prompt(content: [], steer: false, requestId: requestId)
+            }
         } catch {
             self.error = error.localizedDescription
         }
