@@ -127,11 +127,25 @@ final class TerminalConnection {
         init(outbox: AsyncStream<JSON>.Continuation) { self.outbox = outbox }
     }
 
+    /// This App's open connections to each terminal, oldest first.
+    ///
+    /// Attaching takes input from every other view, and a view that goes away gives it to no one. When
+    /// the workbench moves (beside the conversation ⇄ a sheet, an iPhone Duo folding), the view going away
+    /// and the one taking its place are both open for a moment, and the one going away can attach last:
+    /// the one that stays was left read-only. So a view that goes away holding input, or still attaching
+    /// (it may yet take it), hands input to the latest view left (`reclaim`).
+    private static var open: [String: [Open]] = [:]
+    private struct Open { weak var connection: TerminalConnection? }
+    /// Until when this view takes input back if it finds itself read-only: an attachment begun by the
+    /// view that handed it over can still land after this one's.
+    @ObservationIgnored private var reclaimUntil: Date?
+
     init(mux: StreamMux, client: EngineClient, sessionId: String, terminalId: String) {
         self.mux = mux
         self.client = client
         self.sessionId = sessionId
         self.terminalId = terminalId
+        Self.open[terminalId, default: []].append(Open(connection: self))
         connect()
     }
 
@@ -144,11 +158,21 @@ final class TerminalConnection {
     }
 
     func close() {
+        let heldInput = writable || phase == .connecting
         detach()
         retainTask?.cancel()
         retainTask = nil
         if let controlReset { NotificationCenter.default.removeObserver(controlReset) }
         controlReset = nil
+        let left = (Self.open[terminalId] ?? []).filter { $0.connection != nil && $0.connection !== self }
+        Self.open[terminalId] = left.isEmpty ? nil : left
+        if heldInput { left.last?.connection?.reclaim() }
+    }
+
+    /// Another of this App's views of the terminal went away with input, or about to take it.
+    private func reclaim() {
+        reclaimUntil = Date().addingTimeInterval(2)
+        if phase == .connected, !writable, !exited { connect() }
     }
 
     private func detach() {
@@ -272,6 +296,11 @@ final class TerminalConnection {
         self.info = info
         phase = .connected
         self.writable = info["state"].string == "running" && writable
+        if let reclaimUntil, !self.writable, info["state"].string == "running" {
+            self.reclaimUntil = nil
+            // Not from inside this attachment's own frame loop, which `connect` cancels.
+            if Date() < reclaimUntil { Task { @MainActor [weak self] in self?.connect() } }
+        }
     }
 
     private func render(_ frame: JSON) {

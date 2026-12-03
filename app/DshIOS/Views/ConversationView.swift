@@ -22,6 +22,7 @@ struct ConversationView: View {
     /// (in a Bot's chat, which is pushed and has no drawer button of its own) the sidebar's button.
     @Environment(\.splitSidebar) private var splitSidebar
     @Environment(\.workbenchInSheet) private var workbenchInSheet
+    @Environment(\.openWorkbenches) private var openWorkbenches
     @State private var model: SessionModel?
     /// `model` is held in `app.localSessions` while the page is on screen: taken as it appears, given back as it goes.
     @State private var held = false
@@ -455,10 +456,21 @@ struct ConversationView: View {
         // (`WorkbenchRoom`). Said by the conversation on screen only: one pushed over another (a
         // Bot's chat over a group) speaks for the list while it is on top, and the one under it
         // says again as it comes back.
-        .onChange(of: workbenchOpen) { shareRoom() }
+        .onChange(of: workbenchOpen) { _, open in
+            shareRoom()
+            if inFront { open ? openWorkbenches?.opened(sessionId) : openWorkbenches?.closed(sessionId) }
+        }
         .onChange(of: splitSidebar.roomCheck) { shareRoom() }
-        .onAppear { inFront = true; shareRoom() }
-        .onDisappear { inFront = false }
+        .onAppear {
+            inFront = true
+            // iPhone Duo: open again what the fold closed by making the page again (`OpenWorkbenches`).
+            if workbenchOpen { openWorkbenches?.opened(sessionId) } else if openWorkbenches?.takeBack(sessionId) == true { workbenchOpen = true }
+            shareRoom()
+        }
+        .onDisappear {
+            inFront = false
+            if workbenchOpen { openWorkbenches?.closed(sessionId) }
+        }
         .onChange(of: splitSidebar.listBack) { if inFront, workbenchOpen, workbenchBeside { workbenchOpen = false } }
         .onChange(of: workbenchTab) { _, tab in WorkbenchTab.last = tab }
         .focusedSceneValue(\.workbenchCommands, WorkbenchCommands(workbenchCommandsBox, available: !blank && hasTools, toggle: toggleWorkbench, open: openWorkbench))
@@ -911,9 +923,38 @@ extension EnvironmentValues {
     /// push from showing at all (the path takes it, the list stays on screen, a link to it reports
     /// no destination); the workbench beside it, with stacks of its own, takes the page away too.
     @Entry var workbenchInSheet = false
+    /// iPhone Duo: the conversations with the workbench open, kept above the tab view a fold makes
+    /// again (`OpenWorkbenches`). Nil elsewhere.
+    @Entry var openWorkbenches: OpenWorkbenches?
     @Entry var timelineScroll = TimelineScroll()
     /// The user's own messages in a Bot's chat, in the Bot's colour; nil keeps the plain bubble.
     @Entry var userBubbleTint: BubbleTint?
+}
+
+/// iPhone Duo folded or opened makes its tab view again (`MainView.tabLayout`), and every page in
+/// it: the workbench, open or not as a state of the conversation's page, was closed by the fold.
+/// What is open on screen is counted here, outside the tab view, and the page the fold makes again
+/// opens its workbench again: as a sheet folded, beside the conversation open, the way an iPad
+/// window narrowed and widened keeps it.
+@MainActor final class OpenWorkbenches {
+    /// Pages on screen with the workbench open, by conversation. Counted: the page made again can
+    /// open it before the one it takes the place of has gone.
+    private var open: [String: Int] = [:]
+    /// Open as the fold came: the page of each, made again, opens it once.
+    private var carried: Set<String> = []
+
+    func opened(_ sessionId: String) { open[sessionId, default: 0] += 1 }
+
+    func closed(_ sessionId: String) {
+        guard let count = open[sessionId] else { return }
+        open[sessionId] = count > 1 ? count - 1 : nil
+    }
+
+    /// The fold is about to make the pages again.
+    func carry() { carried = Set(open.keys) }
+
+    /// A page come on screen: whether its workbench was open as the fold came.
+    func takeBack(_ sessionId: String) -> Bool { carried.remove(sessionId) != nil }
 }
 
 /// A bubble's fill and the text that reads on it.

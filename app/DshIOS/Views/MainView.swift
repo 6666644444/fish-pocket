@@ -197,6 +197,8 @@ struct MainView: View {
     /// out of sight, and whatever a page had presented (a file's preview) would be gone, or on a
     /// device be left standing empty.
     @State private var settledWidth: UserInterfaceSizeClass?
+    /// iPhone Duo: the workbenches open as a fold makes the tab view again, open again after it.
+    @State private var openWorkbenches = OpenWorkbenches()
     @State private var windowCommandsBox = WindowCommands.Box()
     @State private var openSessionBox = OpenSessionAction.Box()
     private var layoutWidth: UserInterfaceSizeClass? { settledWidth ?? sizeClass }
@@ -521,6 +523,8 @@ struct MainView: View {
     /// The window's width changed on screen (an iPad window resized, iPhone Duo folded or opened).
     private func settle(_ size: UserInterfaceSizeClass?) {
         guard size != layoutWidth else { return }
+        // iPhone Duo: this makes the tab view again (`tabLayout`); what has its workbench open opens it again.
+        if ThisDevice.isDuo { openWorkbenches.carry() }
         settledWidth = size
         // On an iPad before iOS 18, a window narrowed past the sidebar has no place beside it for the store.
         // The tab bar keeps its tabs in every width.
@@ -533,7 +537,8 @@ struct MainView: View {
         if usesTabs, size == .regular {
             sessionsColumns = .all
             botColumns = .all
-            // Made again, with no workbench open.
+            // Made again, the list in its place: a workbench opened again (`OpenWorkbenches`)
+            // asks for its room anew.
             sessionsList.lent = false
             botList.lent = false
         }
@@ -749,9 +754,10 @@ struct MainView: View {
     private var split: some View {
         NavigationSplitView(columnVisibility: sidebarOnScreen) {
             // A width that follows the fold hangs the split view, on the one layout pass where
-            // the window has turned and the width has not. These fit every pose.
-            drawer.navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 360)
-                .modifier(ListWidth { rooms.sidebar.list = $0 })
+            // the window has turned and the width has not. These fit every pose. The width
+            // measured inside them (`ListWidth`).
+            drawer.modifier(ListWidth { rooms.sidebar.list = $0 })
+                .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 360)
                 .toolbar(.hidden, for: .navigationBar)
                 .modifier(SidebarToggle(system: systemSidebarButton))
         } detail: {
@@ -1095,8 +1101,10 @@ struct MainView: View {
         // iPhone Duo open keeps a column at its trailing edge for the bar buttons and the tab bar. The
         // system settles what goes there when the tab view is made: made folded, then opened, the
         // buttons of the conversation beside the list never show. Made again at each fold, it holds
-        // everything that counts outside it (the tab, each tab's path, the conversation).
+        // everything that counts outside it (the tab, each tab's path, the conversation, which
+        // workbenches are open).
         .id(ThisDevice.isDuo ? layoutWidth : nil)
+        .environment(\.openWorkbenches, ThisDevice.isDuo ? openWorkbenches : nil)
     }
 
     /// The iPhone's layout before iOS 18: the same tabs, on the tab bar of that time. Its `Tab`
@@ -1146,9 +1154,10 @@ struct MainView: View {
             // way back (#284), and a stack of the column's own put the system's sidebar button in
             // the list's bar for good on iPadOS 18. 「已归档」 is in 设置 for that.
             drawer(.sessions)
-            // Widths as the split view's (`split`): a width that follows the fold hangs it.
-            .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 360)
+            // Widths as the split view's (`split`): a width that follows the fold hangs it. The
+            // width measured inside them (`ListWidth`).
             .modifier(ListWidth { rooms.sessions.list = $0 })
+            .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 360)
             .modifier(SidebarToggle(system: systemSidebarButton))
             .modifier(BelowFloatingTabBar())
         } detail: {
@@ -1283,9 +1292,10 @@ struct MainView: View {
     private var botSplit: some View {
         NavigationSplitView(columnVisibility: $botColumns) {
             BotHomeView(openDrawer: nil, selection: Binding(get: { botPath.first }, set: { route in botPath = route.map { [$0] } ?? [] }), open: { botPath = [$0] })
-                // Widths as the split view's (`split`): a width that follows the fold hangs it.
-                .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 360)
+                // Widths as the split view's (`split`): a width that follows the fold hangs it. The
+                // width measured inside them (`ListWidth`).
                 .modifier(ListWidth { rooms.bots.list = $0 })
+                .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 360)
                 .modifier(SidebarToggle(system: systemSidebarButton))
                 .modifier(BelowFloatingTabBar())
         } detail: {
@@ -1826,6 +1836,10 @@ private struct BelowFloatingTabBar: ViewModifier {
 /// moved down again and stay under the tab bar until the list is hidden and shown. A tab picked
 /// in that sidebar and shown for the first time comes up the same. A column found there has its
 /// page work its safe area out again too, which moves the bars back down.
+///
+/// iPadOS 26 floats the list's column as a panel that starts below the tab bar, and gives it the
+/// tab bar's height in its safe area as well: the list's title stood a row below the
+/// conversation's. That room is taken off the column again (`unpad`).
 @available(iOS 18.0, *)
 private struct SplitBelowTabBar: UIViewRepresentable {
     func makeUIView(context: Context) -> Adjuster { Adjuster() }
@@ -1882,6 +1896,7 @@ private struct SplitBelowTabBar: UIViewRepresentable {
                 while let parent = page.parent, parent !== tabs { page = parent }
                 guard page.parent === tabs else { return }
                 if #available(iOS 27.0, *) { settle(page, in: tabs) }
+                unpad(split)
                 uncover(split, on: page, in: tabs)
                 return
             }
@@ -1916,12 +1931,43 @@ private struct SplitBelowTabBar: UIViewRepresentable {
         }
 
         /// The tab bar floats over this view's column: its height is neither in the page's safe
-        /// area nor in the column's own.
+        /// area nor in the column's own, and the column does not start below the bar anyway.
         private func covered(_ split: UISplitViewController, on page: UIViewController, in tabs: UITabBarController) -> Bool {
             guard window != nil, !tabs.isTabBarHidden, tabs.sidebar.isHidden, tabs.traitCollection.horizontalSizeClass == .regular,
                   page.view.safeAreaInsets.top <= tabs.view.safeAreaInsets.top,
-                  let column = split.children.first(where: { isDescendant(of: $0.view) }) else { return false }
+                  let column = split.children.first(where: { isDescendant(of: $0.view) }), !clear(column, in: split) else { return false }
             return column.view.safeAreaInsets.top <= split.view.safeAreaInsets.top
+        }
+
+        /// iPadOS 26 floats the list's column as a panel that starts below the tab bar, and still
+        /// gives it the tab bar's height in its safe area: the list's title stood a row below the
+        /// conversation's, under an empty band (seen on iPadOS 26.5, upright and sideways; iPadOS
+        /// 27's list is not a panel and starts under the tab bar like the conversation). A column
+        /// that starts where the other columns' bars start, or below, needs no room at its top, so
+        /// what it was given is taken away; and given back once the column starts above that again.
+        private func unpad(_ split: UISplitViewController) {
+            guard window != nil, let column = split.children.first(where: { isDescendant(of: $0.view) }) else { return }
+            let inset = column.additionalSafeAreaInsets.top
+            if clear(column, in: split) {
+                let room = column.view.safeAreaInsets.top
+                if room > 0 { column.additionalSafeAreaInsets.top = inset - room }
+            } else if inset < 0 {
+                column.additionalSafeAreaInsets.top = 0
+            }
+        }
+
+        /// The column starts no higher than where another column's bars were moved down to, below
+        /// the tab bar: it is clear of the tab bar already. Only a column whose bars were moved down
+        /// tells where that is (one whose bars are under the tab bar, or that starts below it, does
+        /// not), so with none such, or alone in the split view, the column is not clear.
+        private func clear(_ column: UIViewController, in split: UISplitViewController) -> Bool {
+            let floor = split.view.safeAreaInsets.top
+            let bars = split.children
+                .filter { $0 !== column && $0.viewIfLoaded?.window != nil && $0.view.safeAreaInsets.top > floor }
+                .map { $0.view.convert(CGPoint.zero, to: nil).y + $0.view.safeAreaInsets.top }
+                .min()
+            guard let bars else { return false }
+            return column.view.convert(CGPoint.zero, to: nil).y >= bars - 0.5
         }
 
         /// A safe area changed and put back is what makes a page work its own out again.
@@ -2015,6 +2061,9 @@ private struct SplitRooms: Equatable {
 /// `navigationSplitViewColumnWidth`) is one in passing and not taken: as the split view is built
 /// the list passes through a narrower one, and on iPadOS 18 through the whole split view's width,
 /// which then stayed once the list made way, as if the list took all the room.
+///
+/// Inside `navigationSplitViewColumnWidth`, never outside: put around it, it kept the widths from
+/// the split view, which then chose its own (on an iPhone Duo half open, the list out to the fold).
 private struct ListWidth: ViewModifier {
     let measured: (CGFloat) -> Void
 
