@@ -101,6 +101,26 @@ struct ChatHeartbeatSettings: View {
         .disabled(busy)
     }
 
+    private func rulePill(_ title: LocalizedStringKey, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: active ? "checkmark.circle.fill" : "circle")
+                    .font(.caption)
+                Text(title)
+                    .font(.footnote.weight(.medium))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .foregroundStyle(active ? Color.green : .secondary)
+            .background(
+                (active ? Color.green.opacity(0.14) : Color.secondary.opacity(0.10)),
+                in: Capsule()
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+    }
+
     private var botBindingsSection: some View {
         let bots = app.botTeam.bots.filter { !$0.hidden }
         return Section {
@@ -110,7 +130,7 @@ struct ChatHeartbeatSettings: View {
                 ForEach(bots) { bot in
                     let rule = app.heartbeatBindings.rules[bot.id]
                     let active = rule != nil
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 10) {
                         Toggle(bot.name, isOn: Binding(
                             get: { active },
                             set: { on in
@@ -119,27 +139,20 @@ struct ChatHeartbeatSettings: View {
                             }
                         ))
                         if let rule {
-                            HStack(spacing: 16) {
-                                Toggle("主动开口", isOn: Binding(
-                                    get: { rule.deliver },
-                                    set: { v in
-                                        var copy = rule; copy.deliver = v
-                                        Task { await setBotRule(copy, for: bot.id) }
-                                    }
-                                ))
-                                .font(.footnote)
-                                Toggle("观察画像", isOn: Binding(
-                                    get: { rule.observe },
-                                    set: { v in
-                                        var copy = rule; copy.observe = v
-                                        Task { await setBotRule(copy, for: bot.id) }
-                                    }
-                                ))
-                                .font(.footnote)
+                            HStack(spacing: 10) {
+                                rulePill("主动开口", active: rule.deliver) {
+                                    var copy = rule; copy.deliver.toggle()
+                                    Task { await setBotRule(copy, for: bot.id) }
+                                }
+                                rulePill("观察画像", active: rule.observe) {
+                                    var copy = rule; copy.observe.toggle()
+                                    Task { await setBotRule(copy, for: bot.id) }
+                                }
                             }
+                            .padding(.top, 2)
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, 4)
                 }
             }
             if !bindings.isEmpty {

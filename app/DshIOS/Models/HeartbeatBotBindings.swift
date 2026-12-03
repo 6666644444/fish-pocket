@@ -37,8 +37,11 @@ extension EngineClient {
     }
 
     /// Call an HTTP endpoint on `@ssamurias/dsh-fish`'s `/dsh-fish/*` webServer routes.
+    /// Note: several upstream read endpoints (such as `/bili/state` when not signed in) legitimately
+    /// answer HTTP 200 with `{ "ok": false, "state": "none", "note": "..." }`; only treat non-2xx
+    /// responses as transport errors unless `requireOK` is true.
     func fishRequest(
-        _ path: String, query: [URLQueryItem] = [], method: String? = nil, body: JSON? = nil
+        _ path: String, query: [URLQueryItem] = [], method: String? = nil, body: JSON? = nil, requireOK: Bool = false
     ) async throws -> JSON {
         let trimmed = path.hasPrefix("/") ? String(path.dropFirst()) : path
         let endpoint = origin.appendingPathComponent("dsh-fish/\(trimmed)")
@@ -59,8 +62,8 @@ extension EngineClient {
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let parsed = (try? JSON.parse(data)) ?? .null
-        guard (200..<300).contains(status), parsed["ok"].bool != false else {
-            let msg = parsed["error"].string ?? parsed["why"].string ?? String(localized: "大肥鱼插件请求失败（HTTP \(status)）")
+        guard (200..<300).contains(status), (!requireOK || parsed["ok"].bool != false) else {
+            let msg = parsed["error"].string ?? parsed["why"].string ?? parsed["note"].string ?? String(localized: "大肥鱼插件请求失败（HTTP \(status)）")
             throw EngineError(code: "HTTP_\(status)", message: msg, detail: parsed)
         }
         return parsed

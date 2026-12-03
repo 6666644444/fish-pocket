@@ -1,4 +1,3 @@
-import CoreImage
 import SwiftUI
 import WebKit
 
@@ -7,7 +6,7 @@ import WebKit
 /// zero persona sliders, zero favorability gauges, zero direct personality edits.
 struct ChatFishSettings: View {
     @Environment(AppModel.self) private var app
-    @State private var status: JSON?
+    @State private var stateData: JSON?
     @State private var config: JSON?
     @State private var bili: JSON?
     @State private var homeSessionId: String?
@@ -97,13 +96,14 @@ struct ChatFishSettings: View {
     }
 
     private var growthSection: some View {
-        let day = status?["day"].int ?? status?["growthDay"].int ?? 1
-        let stage = status?["stageName"].string ?? status?["stage"].string ?? "成长中"
-        let turns = status?["home"]["turns"].int ?? status?["turns"].int ?? 0
+        let day = stateData?["day"].int ?? stateData?["growthDays"].int ?? 1
+        let stage = stateData?["stageName"].string ?? stateData?["stage"].string ?? "成长中"
+        let beliefs = stateData?["beliefCount"].int ?? 0
+        let eventsTotal = stateData?["counts"]["total"].int ?? 0
         return Section("成长观测") {
             LabeledContent("相处天数", value: "第 \(day) 天")
             LabeledContent("当前阶段", value: stage)
-            LabeledContent("当前房间轮数", value: "\(turns) 轮")
+            LabeledContent("成长记录", value: "\(eventsTotal) 条事件 · \(beliefs) 条信念")
             NavigationLink { FishDetailListPage(kind: .beliefs) } label: {
                 Label("她的信念与立场", systemImage: "lightbulb")
             }
@@ -121,8 +121,9 @@ struct ChatFishSettings: View {
     }
 
     private var bilibiliSection: some View {
-        let loggedIn = bili?["loggedIn"].bool == true || bili?["ok"].bool == true && (bili?["nick"].string?.isEmpty == false)
-        let nick = bili?["nick"].string ?? bili?["uname"].string ?? ""
+        let loggedIn = bili?["ok"].bool == true && bili?["state"].string == "ok"
+        let nick = bili?["name"].string ?? bili?["nick"].string ?? ""
+        let note = bili?["note"].string ?? ""
         return Section {
             Button { showingBiliQR = true } label: {
                 LabeledContent {
@@ -132,6 +133,9 @@ struct ChatFishSettings: View {
                     Label("B 站扫码登录（她自己刷 B 站）", systemImage: "play.rectangle")
                         .foregroundStyle(.primary)
                 }
+            }
+            if !loggedIn && !note.isEmpty {
+                Text(verbatim: note).font(.caption).foregroundStyle(.secondary)
             }
             Toggle("允许她日常逛 B 站", isOn: $browseEnabled)
             Toggle("允许抽帧看 B 站视频画面（内置 FFmpeg）", isOn: $videoEnabled)
@@ -177,15 +181,17 @@ struct ChatFishSettings: View {
         defer { busy = false; loading = false }
         error = nil
         do {
-            async let st = app.client.fishRequest("status")
+            async let st = app.client.fishRequest("state")
             async let cfg = app.client.fishRequest("config")
             async let hm = app.client.fishRequest("home")
-            async let bl = app.client.fishRequest("bili/state")
-            let (stv, cfgv, hmv, blv) = try await (st, cfg, hm, bl)
-            status = stv
+            let (stv, cfgv, hmv) = try await (st, cfg, hm)
+            let blv = try? await app.client.fishRequest("bili/state")
+            stateData = stv
             config = cfgv["config"].isNull ? cfgv : cfgv["config"]
             bili = blv
-            homeSessionId = hmv["sessionId"].string ?? hmv["home"]["sessionId"].string ?? stv["home"]["sessionId"].string
+            homeSessionId = hmv["session"]["id"].string
+                ?? stv["home"]["sessionId"].string
+                ?? hmv["sessionId"].string
             if let c = config { applyConfig(c) }
         } catch {
             self.error = error.localizedDescription
@@ -233,7 +239,7 @@ struct ChatFishSettings: View {
                 "tools": ["allow": .array(allow.map(JSON.string))],
             ]
             if !allowMemeTool { patch["allowShrink"] = .string("confirm") }
-            _ = try await app.client.fishRequest("config", method: "POST", body: .object(patch))
+            _ = try await app.client.fishRequest("config", method: "POST", body: .object(patch), requireOK: true)
             app.showToast("大肥鱼环境设置已保存")
             await load()
         } catch {
@@ -265,6 +271,7 @@ private struct FishDetailListPage: View {
     @Environment(AppModel.self) private var app
     let kind: Kind
     @State private var items: [String] = []
+    @State private var noteText: String?
     @State private var loading = true
 
     private var title: String {
@@ -281,7 +288,9 @@ private struct FishDetailListPage: View {
             if loading {
                 ProgressView().frame(maxWidth: .infinity)
             } else if items.isEmpty {
-                Text("还没有记录，继续和她自然相处就会慢慢长出来。").font(.footnote).foregroundStyle(.secondary)
+                Text(verbatim: noteText ?? "还没有记录，继续和她自然相处就会慢慢长出来。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             } else {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, line in
                     Text(verbatim: line).font(.subheadline).textSelection(.enabled)
@@ -299,15 +308,30 @@ private struct FishDetailListPage: View {
             switch kind {
             case .beliefs:
                 let res = try await app.client.fishRequest("beliefs")
-                items = res["beliefs"].array.compactMap { $0["text"].string ?? $0["content"].string ?? $0.string }
-                    + res["stances"].array.compactMap { "[立场] " + ($0["text"].string ?? $0["statement"].string ?? "") }
+                let active = res["active"].array.compactMap { $0["text"].string ?? $0.string }
+                let refusals = res["refusals"].array.compactMap {
+                    let t = $0["text"].string ?? $0.string ?? ""
+                    return t.isEmpty ? nil : "[拒绝边界] \(t)"
+                }
+                items = active + refusals
             case .rules:
                 let res = try await app.client.fishRequest("rules")
-                items = res["selfRules"].array.compactMap { $0["text"].string ?? $0.string }
-                    + res["rules"].array.compactMap { $0["text"].string ?? $0["rule"].string }
+                var lines: [String] = []
+                for (_, layer) in res["layers"].object {
+                    for item in layer.array {
+                        let t = item["title"].string ?? item["text"].string ?? item["id"].string ?? ""
+                        let d = item["summary"].string ?? item["desc"].string ?? ""
+                        if !t.isEmpty { lines.append(d.isEmpty ? t : "\(t)\n\(d)") }
+                    }
+                }
+                if lines.isEmpty {
+                    lines = res["history"].array.compactMap { $0["text"].string ?? $0["rule"].string }
+                }
+                items = lines
             case .diary:
                 let res = try await app.client.fishRequest("diary")
-                items = res["entries"].array.compactMap {
+                noteText = res["note"].string
+                items = res["items"].array.compactMap {
                     let day = $0["date"].string ?? ""
                     let body = $0["text"].string ?? $0["content"].string ?? ""
                     return body.isEmpty ? nil : "\(day)\n\(body)"
@@ -315,8 +339,14 @@ private struct FishDetailListPage: View {
             case .works:
                 let works = try? await app.client.fishRequest("works")
                 let dreams = try? await app.client.fishRequest("dream")
-                let w = (works?["works"].array ?? []).compactMap { "[作品] " + ($0["title"].string ?? $0["name"].string ?? "") }
-                let d = (dreams?["dreams"].array ?? []).compactMap { "[梦境] " + ($0["text"].string ?? $0["summary"].string ?? "") }
+                let w = (works?["items"].array ?? []).compactMap {
+                    let t = $0["title"].string ?? $0["name"].string ?? ""
+                    return t.isEmpty ? nil : "[作品] \(t)"
+                }
+                let d = (dreams?["items"].array ?? []).compactMap {
+                    let t = $0["text"].string ?? ""
+                    return t.isEmpty ? nil : "[梦境] \(t)"
+                }
                 items = w + d
             }
         } catch {
@@ -328,55 +358,80 @@ private struct FishDetailListPage: View {
 private struct FishBiliQRSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
-    @State private var qrImage: UIImage?
+    @State private var qrSVG: String?
+    @State private var qrKey: String?
+    @State private var confirmedName: String?
+    @State private var saving = false
     @State private var statusText = "正在生成 B 站登录二维码…"
 
     var body: some View {
         VStack(spacing: 18) {
-            if let qrImage {
-                Image(uiImage: qrImage)
-                    .interpolation(.none)
-                    .resizable()
-                    .scaledToFit()
+            if let qrSVG, !qrSVG.isEmpty {
+                FishQRSVGView(svg: qrSVG)
                     .frame(width: 220, height: 220)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             } else {
                 ProgressView().frame(width: 220, height: 220)
             }
             Text(statusText).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Text("用手机 B 站扫码后，她就可以自己刷首页、看字幕和看视频画面。").font(.footnote).foregroundStyle(.tertiary)
+            if let confirmedName {
+                Button {
+                    Task { await saveConfirmed() }
+                } label: {
+                    Text(saving ? "正在保存…" : "确认保存「\(confirmedName)」的 B 站登录")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(saving)
+            }
+            Text("用手机 B 站扫码后，她就可以自己刷首页、看字幕和看视频画面。")
+                .font(.footnote)
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
         }
         .padding()
         .navigationTitle("大肥鱼 B 站登录")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("关闭") { dismiss() }
+            }
+        }
         .task { await startAndPoll() }
+        .onDisappear {
+            if let key = qrKey, confirmedName == nil {
+                Task { _ = try? await app.client.fishRequest("bili/qr/drop", method: "POST", body: ["key": .string(key)]) }
+            }
+        }
     }
 
     private func startAndPoll() async {
         do {
-            let res = try await app.client.fishRequest("bili/qr", method: "POST", body: [:])
-            if let svgOrData = res["qr"].string ?? res["dataUrl"].string ?? res["png"].string,
-               let comma = svgOrData.firstIndex(of: ","),
-               let bytes = Data(base64Encoded: String(svgOrData[svgOrData.index(after: comma)...])),
-               let img = UIImage(data: bytes) {
-                qrImage = img
-            } else if let urlStr = res["url"].string, let generated = generateQRImage(from: urlStr) {
-                qrImage = generated
+            let res = try await app.client.fishRequest("bili/qr", method: "POST", body: [:], requireOK: true)
+            qrSVG = res["svg"].string
+            qrKey = res["key"].string
+            guard let key = qrKey, !key.isEmpty else {
+                statusText = res["why"].string ?? "未能获取二维码"
+                return
             }
             statusText = "等待 B 站扫码确认…"
             while !Task.isCancelled {
-                try await Task.sleep(for: .seconds(2.5))
-                let poll = try await app.client.fishRequest("bili/qr")
-                let st = poll["state"].string ?? poll["status"].string ?? ""
-                if st == "done" || st == "ok" || poll["loggedIn"].bool == true {
-                    statusText = "登录成功！"
+                try await Task.sleep(for: .seconds(2))
+                let poll = try await app.client.fishRequest("bili/qr/status", query: [URLQueryItem(name: "key", value: key)])
+                let st = poll["state"].string ?? ""
+                if st == "confirmed" {
+                    let name = poll["account"]["name"].string ?? "B 站账号"
+                    confirmedName = name
+                    statusText = "已扫码确认（\(name)），点下方按钮保存登录。"
+                    return
+                } else if st == "saved" {
+                    statusText = "登录已保存！"
                     app.showToast("大肥鱼 B 站已登录")
-                    try? await Task.sleep(for: .milliseconds(600))
+                    try? await Task.sleep(for: .milliseconds(500))
                     dismiss()
                     return
-                } else if st == "expired" || st == "error" {
-                    statusText = poll["error"].string ?? "二维码已过期，请重新打开"
+                } else if st == "expired" || st == "gone" || st == "error" {
+                    statusText = poll["why"].string ?? "二维码已过期，请关闭后重新打开"
                     return
                 } else if st == "scanned" {
                     statusText = "已扫码，请在 B 站 App 点击确认"
@@ -388,17 +443,38 @@ private struct FishBiliQRSheet: View {
         }
     }
 
-    private func generateQRImage(from text: String) -> UIImage? {
-        guard let data = text.data(using: .utf8),
-              let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
-        filter.setValue(data, forKey: "inputMessage")
-        filter.setValue("M", forKey: "inputCorrectionLevel")
-        guard let output = filter.outputImage else { return nil }
-        let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
-        let ctx = CIContext()
-        guard let cg = ctx.createCGImage(scaled, from: scaled.extent) else { return nil }
-        return UIImage(cgImage: cg)
+    private func saveConfirmed() async {
+        guard let key = qrKey, !saving else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            _ = try await app.client.fishRequest("bili/qr/save", method: "POST", body: ["key": .string(key)], requireOK: true)
+            app.showToast("大肥鱼 B 站登录已保存")
+            dismiss()
+        } catch {
+            statusText = error.localizedDescription
+        }
     }
+}
+
+private struct FishQRSVGView: UIViewRepresentable {
+    let svg: String
+
+    func makeUIView(context: Context) -> WKWebView {
+        let view = WKWebView(frame: .zero)
+        view.isOpaque = false
+        view.backgroundColor = .white
+        view.scrollView.isScrollEnabled = false
+        let html = """
+        <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>html,body{margin:0;padding:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#fff}svg{width:100%;height:100%}</style>
+        </head><body>\(svg)</body></html>
+        """
+        view.loadHTMLString(html, baseURL: nil)
+        return view
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
 private struct FishWebView: UIViewRepresentable {

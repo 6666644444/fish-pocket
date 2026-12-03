@@ -1638,9 +1638,11 @@ private struct CompactChatHost<Root: View, Destination: View>: UIViewControllerR
         context.coordinator.nav = nav
 
         if !path.isEmpty {
+            context.coordinator.isSyncing = true
             let initial = path.map { ChatHostingController(route: $0, rootView: destination($0)) }
             nav.setViewControllers([rootVC] + initial, animated: false)
             nav.setNavigationBarHidden(false, animated: false)
+            context.coordinator.isSyncing = false
         } else {
             nav.setNavigationBarHidden(true, animated: false)
         }
@@ -1648,8 +1650,18 @@ private struct CompactChatHost<Root: View, Destination: View>: UIViewControllerR
     }
 
     func updateUIViewController(_ nav: UINavigationController, context: Context) {
+        context.coordinator.isUpdatingFromSwiftUI = true
+        defer { context.coordinator.isUpdatingFromSwiftUI = false }
         context.coordinator.parent = self
-        context.coordinator.rootController?.rootView = root
+        // Avoid re-evaluating the covered root TabView hierarchy while a pushed chat is active on top;
+        // refresh immediately whenever the root TabView is actually visible (including while a pop
+        // transition finishes clearing `path`).
+        if nav.viewControllers.count <= 1 {
+            context.coordinator.rootNeedsRefresh = false
+            context.coordinator.rootController?.rootView = root
+        } else {
+            context.coordinator.rootNeedsRefresh = true
+        }
         context.coordinator.syncStack(in: nav)
     }
 
@@ -1677,11 +1689,18 @@ private struct CompactChatHost<Root: View, Destination: View>: UIViewControllerR
         var parent: CompactChatHost
         weak var nav: UINavigationController?
         var rootController: UIHostingController<Root>?
-        private var isSyncing = false
+        var rootNeedsRefresh = false
+        var isSyncing = false
+        var isUpdatingFromSwiftUI = false
         private var pendingSync = false
+        /// Last `parent.path` value already consumed from SwiftUI. Prevents a SwiftUI re-render
+        /// (e.g. tapping 探索 right after returning from a Bot chat) from re-pushing a route that
+        /// UIKit already popped before `path` finished clearing back to `[]`.
+        private var lastSyncedPath: [CompactChatRoute]
 
         init(parent: CompactChatHost) {
             self.parent = parent
+            self.lastSyncedPath = parent.path
         }
 
         private func currentRoutes(in nav: UINavigationController) -> [CompactChatRoute] {
@@ -1690,6 +1709,8 @@ private struct CompactChatHost<Root: View, Destination: View>: UIViewControllerR
 
         func syncStack(in nav: UINavigationController) {
             guard let rootController else { return }
+            let desired = parent.path
+            guard desired != lastSyncedPath else { return }
             if let coordinator = nav.transitionCoordinator {
                 if !pendingSync {
                     pendingSync = true
@@ -1702,7 +1723,7 @@ private struct CompactChatHost<Root: View, Destination: View>: UIViewControllerR
                 return
             }
 
-            let desired = parent.path
+            lastSyncedPath = desired
             let current = currentRoutes(in: nav)
             guard desired != current else { return }
 
@@ -1736,9 +1757,46 @@ private struct CompactChatHost<Root: View, Destination: View>: UIViewControllerR
             nav.setViewControllers([rootController] + targetVCs, animated: !sameTop)
         }
 
+        private func commitUIKitPopIfNeeded(in nav: UINavigationController) {
+            guard !isSyncing else { return }
+            let actual = currentRoutes(in: nav)
+            // If SwiftUI already asked for a brand-new route while the pop was in flight,
+            // don't overwrite `parent.path`; just advance `lastSyncedPath` so `pendingSync` pushes it.
+            guard !pendingSync, parent.path == lastSyncedPath else {
+                lastSyncedPath = actual
+                return
+            }
+            guard actual != parent.path else {
+                lastSyncedPath = actual
+                return
+            }
+            if isUpdatingFromSwiftUI {
+                DispatchQueue.main.async { [weak self, weak nav] in
+                    guard let self, let nav, !self.isSyncing, !self.pendingSync,
+                          self.parent.path == self.lastSyncedPath else { return }
+                    let latest = self.currentRoutes(in: nav)
+                    self.lastSyncedPath = latest
+                    if self.parent.path != latest { self.parent.path = latest }
+                }
+            } else {
+                lastSyncedPath = actual
+                parent.path = actual
+            }
+        }
+
         func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
             let isRoot = viewController === rootController
+            if isRoot && rootNeedsRefresh {
+                rootNeedsRefresh = false
+                rootController?.rootView = parent.root
+            }
             navigationController.setNavigationBarHidden(isRoot, animated: animated)
+            if let tc = navigationController.transitionCoordinator {
+                tc.animate(alongsideTransition: nil) { [weak self, weak navigationController] ctx in
+                    guard let self, let nav = navigationController, !ctx.isCancelled else { return }
+                    self.commitUIKitPopIfNeeded(in: nav)
+                }
+            }
         }
 
         func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
@@ -1746,14 +1804,7 @@ private struct CompactChatHost<Root: View, Destination: View>: UIViewControllerR
             if navigationController.isNavigationBarHidden != isRoot {
                 navigationController.setNavigationBarHidden(isRoot, animated: false)
             }
-            guard !isSyncing else { return }
-            let actual = currentRoutes(in: navigationController)
-            guard actual != parent.path else { return }
-            DispatchQueue.main.async { [weak self, weak navigationController] in
-                guard let self, let nav = navigationController, !self.isSyncing else { return }
-                let latest = self.currentRoutes(in: nav)
-                if self.parent.path != latest { self.parent.path = latest }
-            }
+            commitUIKitPopIfNeeded(in: navigationController)
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

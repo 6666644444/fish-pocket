@@ -43,16 +43,16 @@ struct ConversationView: View {
     /// 「分享为图片」, from the title's menu (every round) or a reply's (its round).
     @State private var sharing: ShareFocus?
     @State private var presets = AgentPresetCatalog()
-    /// The reader is at the end of the timeline, so it follows new output (C-12).
-    @State private var atBottom = true
+    /// Isolated scroll state & UIKit collection-view controller: scrolling across the bottom
+    /// threshold updates only the floating buttons, never redrawing `ConversationView`.
+    @State private var scrollState = TimelineScrollState()
+    @State private var scrollController = TimelineScrollController()
     @State private var showTurns = false
-    @State private var timelineTop: CGFloat = 0
     @State private var timelineSize: CGSize = .zero
     /// What a timeline row opened. Up here, not on the row: a turn that closes folds its rows
     /// and would take the sheet along, and an approval arriving must be able to take over.
     @State private var detail: TimelineDetail?
     @State private var actionsBox = ConversationActions.Box()
-    @State private var scrollBox = TimelineScroll.Box()
     @State private var workbenchCommandsBox = WorkbenchCommands.Box()
     /// Approvals seen since none were waiting, for the 「1/3」 of the sheet.
     @State private var approvalBatch: Set<String> = []
@@ -149,19 +149,6 @@ struct ConversationView: View {
         #endif
     }
 
-    private static let bottomId = "timeline-bottom"
-
-    /// On the next pass, once the new rows have their heights.
-    private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
-        Task { @MainActor in
-            if animated {
-                withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
-            } else {
-                proxy.scrollTo(Self.bottomId, anchor: .bottom)
-            }
-        }
-    }
-
     private func isBlank(_ model: SessionModel) -> Bool {
         bot == nil && model.subagentAddress == nil && model.loaded && !model.hasItems && model.live.isEmpty && !model.running
             && model.composer.bubbles.isEmpty
@@ -172,107 +159,78 @@ struct ConversationView: View {
         let blank = isBlank(model)
         // A conversation that has started: the bar carries its title menu, not the model picker.
         let started = !blank && model.subagentAddress == nil && !(!model.loaded && app.sessions[sessionId]?.blank == true)
-        ScrollViewReader { proxy in
-            ScrollView {
-                TimelineRows {
-                    TimelineList(model: model)
-                        .modifier(LinkOpening())
-                    TimelineFoot(sessionId: sessionId, jobs: jobs, browserShown: browserBeside, chips: !blank && hasTools).id(Self.bottomId)
+        ZStack {
+            TimelineList(
+                model: model,
+                sessionId: sessionId,
+                jobs: jobs,
+                browserShown: browserBeside,
+                chips: !blank && hasTools,
+                isKeyboardUp: keyboardUp,
+                scrollState: scrollState,
+                scrollController: scrollController
+            )
+            .modifier(LinkOpening())
+        }
+        // Until the first read answers; a conversation known to be blank shows its own start.
+        // The fade is the overlay's alone: animating the timeline's arrival would carry it past
+        // the bottom anchor, and the page would open above the last message.
+        .overlay {
+            ZStack {
+                if !model.loaded && app.sessions[sessionId]?.blank != true {
+                    ConversationLoading().transition(.opacity)
                 }
             }
-            // Until the first read answers; a conversation known to be blank shows its own start.
-            // The fade is the overlay's alone: animating the timeline's arrival would carry it past
-            // the bottom anchor, and the page would open above the last message.
-            .overlay {
-                ZStack {
-                    if !model.loaded && app.sessions[sessionId]?.blank != true {
-                        ConversationLoading().transition(.opacity)
-                    }
-                }
-                .animation(.easeOut(duration: 0.2), value: model.loaded)
+            .animation(.easeOut(duration: 0.2), value: model.loaded)
+        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { timelineSize = $0 }
+        // Follow the user's own message and the start of a turn without redrawing ConversationView.
+        .background {
+            TimelineFollow(model: model) {
+                scrollController.scrollToBottom(animated: true)
+            } turnStarted: {
+                if scrollState.atBottom { scrollController.scrollToBottom(animated: true) }
             }
-            // The first read in: open at the last message.
-            .onChange(of: model.loaded) { _, loaded in
-                if loaded { atBottom = true; scrollToBottom(proxy, animated: false) }
-            }
-            .environment(\.timelineScroll, TimelineScroll(scrollBox, top: timelineTop) { id in
-                Task { @MainActor in
-                    // The rows above have to be laid out before their height can be kept.
-                    try? await Task.sleep(for: .milliseconds(60))
-                    proxy.scrollTo(id, anchor: .top)
-                }
-            })
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { timelineTop = $0 }
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { timelineSize = $0 }
-            .modifier(TimelineAnchor())
-            .modifier(BottomFollow(atBottom: $atBottom) { scrollToBottom(proxy, animated: $0) })
-            // Any drag on the timeline hides the keyboard (`.interactively` only does when the finger reaches it),
-            // even when the timeline is too short to scroll; so does a tap outside the composer.
-            .scrollDismissesKeyboard(.immediately)
-            .scrollBounceBehavior(.always)
-            // A moment later, not at once: the keyboard going moves the rows, and a link under the
-            // finger would lose the tap; it opens first, and the keyboard goes after.
-            // Only active while the keyboard is up so normal taps never pay extra gesture overhead.
-            .simultaneousGesture(TapGesture().onEnded {
-                guard keyboardUp else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { dismissKeyboard() }
-            }, including: keyboardUp ? .all : .subviews)
-            // The bottom anchor only holds for the first layout; follow the user's own message and the start of a turn.
-            .background {
-                TimelineFollow(model: model) {
-                    atBottom = true
-                    scrollToBottom(proxy)
-                } turnStarted: {
-                    if atBottom { scrollToBottom(proxy) }
+        }
+        // A group round's replies are rows of the group's book (ds-bot 0.3.8), not events of this
+        // session, whose own turn ends at once: follow them in an isolated observer.
+        .background {
+            if botTimeline?.room == true {
+                GroupRelayFollow {
+                    if scrollState.atBottom { scrollController.scrollToBottom(animated: true) }
                 }
             }
-            // A group round's replies are rows of the group's book (ds-bot 0.3.8), not events of this
-            // session, whose own turn ends at once: follow them as a running turn is followed.
-            .onChange(of: botTimeline?.room == true ? app.botTeam.relayRowCount : 0) { _, _ in if atBottom { scrollToBottom(proxy) } }
-            .overlay { if blank { hero(model) } }
-            .overlay(alignment: .bottomTrailing) {
-                // Animated here, not on the scroll view: its rows must not animate with the buttons.
-                VStack(spacing: 8) {
-                    if !atBottom && !blank {
-                        VStack(spacing: 8) {
-                            // The web's turn rail needs a wide window; here it is a list one tap away.
-                            // A Bot's chat or a group is a chat, not turns to jump between: ds-bot's window has none.
-                            if botTimeline == nil, model.turnOutline.count >= 2 {
-                                FloatingIcon(systemName: "list.bullet", label: "跳转到轮次") { showTurns = true }
-                            }
-                            FloatingIcon(systemName: "chevron.down", label: "回到底部") {
-                                atBottom = true
-                                scrollToBottom(proxy)
-                            }
-                        }
-                        .transition(.opacity.combined(with: .scale(scale: 0.8)))
-                    }
-                }
-                .padding(.trailing, 16)
+        }
+        .overlay { if blank { hero(model) } }
+        .overlay(alignment: .bottomTrailing) {
+            TimelineScrollButtons(
+                scrollState: scrollState,
+                blank: blank,
+                canJumpTurns: botTimeline == nil && model.turnOutline.count >= 2,
+                openTurns: { showTurns = true },
+                scrollToBottom: { scrollController.scrollToBottom(animated: true) }
+            )
+        }
+        // Opposite the scroll buttons: the agent's page and its background jobs, one tap from the chat.
+        .overlay(alignment: .bottomLeading) {
+            if !blank && hasTools {
+                ConversationActivity(
+                    sessionId: sessionId, jobs: jobs,
+                    browserShown: browserBeside,
+                    openBrowser: openBrowser,
+                    openJobs: { headerSheet = .jobs }
+                )
+                .padding(.leading, 16)
                 .padding(.bottom, 12)
-                .animation(.snappy(duration: 0.18), value: atBottom)
             }
-            // Opposite the scroll buttons: the agent's page and its background jobs, one tap from the chat.
-            .overlay(alignment: .bottomLeading) {
-                if !blank && hasTools {
-                    ConversationActivity(
-                        sessionId: sessionId, jobs: jobs,
-                        browserShown: browserBeside,
-                        openBrowser: openBrowser,
-                        openJobs: { headerSheet = .jobs }
-                    )
-                    .padding(.leading, 16)
-                    .padding(.bottom, 12)
-                }
-            }
-            .sheet(isPresented: $showTurns) {
-                TurnJumpSheet(outline: model.turnOutline) { entry in
-                    showTurns = false
-                    Task {
-                        if let anchor = await model.anchor(of: entry) {
-                            try? await Task.sleep(for: .milliseconds(120))
-                            proxy.scrollTo(anchor, anchor: .top)
-                        }
+        }
+        .sheet(isPresented: $showTurns) {
+            TurnJumpSheet(outline: model.turnOutline) { entry in
+                showTurns = false
+                Task {
+                    if let anchor = await model.anchor(of: entry) {
+                        try? await Task.sleep(for: .milliseconds(80))
+                        scrollController.scrollToItem(id: anchor, at: .top, animated: true)
                     }
                 }
             }
@@ -1134,88 +1092,221 @@ private struct TimelineFollow: View {
     }
 }
 
-/// The timeline. Its own view so that projection and session-list updates, which
-/// redraw `ConversationView`, do not re-diff every row.
+/// Isolated observer for group relay row growth so `ConversationView` never redraws on relay ticks.
+private struct GroupRelayFollow: View {
+    @Environment(AppModel.self) private var app
+    let onRelayRow: () -> Void
+
+    var body: some View {
+        Color.clear
+            .onChange(of: app.botTeam.relayRowCount) { _, _ in onRelayRow() }
+    }
+}
+
+/// Floating scroll-to-bottom and turn-jump buttons in their own view so flipping `scrollState.atBottom`
+/// never re-evaluates `ConversationView` or its timeline.
+private struct TimelineScrollButtons: View {
+    let scrollState: TimelineScrollState
+    let blank: Bool
+    let canJumpTurns: Bool
+    let openTurns: () -> Void
+    let scrollToBottom: () -> Void
+
+    var body: some View {
+        let atBottom = scrollState.atBottom
+        VStack(spacing: 8) {
+            if !atBottom && !blank {
+                VStack(spacing: 8) {
+                    if canJumpTurns {
+                        FloatingIcon(systemName: "list.bullet", label: "跳转到轮次", action: openTurns)
+                    }
+                    FloatingIcon(systemName: "chevron.down", label: "回到底部", action: scrollToBottom)
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            }
+        }
+        .padding(.trailing, 16)
+        .padding(.bottom, 12)
+        .animation(.snappy(duration: 0.18), value: atBottom)
+    }
+}
+
+/// The timeline backed by UIKit `UICollectionView` + `UIHostingConfiguration` for true cell
+/// recycling, 120Hz ProMotion scrolling, and pixel-exact upward pagination.
 private struct TimelineList: View {
     let model: SessionModel
+    let sessionId: String
+    let jobs: JobsModel
+    let browserShown: Bool
+    let chips: Bool
+    let isKeyboardUp: Bool
+    let scrollState: TimelineScrollState
+    let scrollController: TimelineScrollController
+
     @Environment(AppModel.self) private var app
     @Environment(\.botTimeline) private var bot
     @Environment(\.botComposer) private var botChat
+    @Environment(\.conversationActions) private var conversationActions
+    @Environment(\.fileLinkScope) private var fileLinkScope
+    @Environment(\.browserLinks) private var browserLinks
+    @Environment(\.userBubbleTint) private var userBubbleTint
+    @Environment(\.openURL) private var openURL
+    @Environment(\.openSession) private var openSession
+
+    private enum RowPayload: Equatable {
+        case loadOlder
+        case earlierParts(String)
+        case roomRelay(relay: RoomRelay, running: Bool)
+        case roomPost(TurnTrigger)
+        case moderated
+        case activeTurn(turn: Int, blocks: [AssistantBlock], startedAt: Date?)
+        case timeline(item: TimelineItem, isLast: Bool, prompt: String?, info: TurnInfo?, arrives: Bool)
+        case live(unseen: Bool)
+        case activity(botId: String?, runningSince: Date?, unseen: Bool)
+        case queued
+        case foot(chips: Bool, browserShown: Bool)
+    }
 
     var body: some View {
+        let entries = buildEntries()
+        let bridge = TimelineEnvironmentBridge(
+            app: app,
+            sessionModel: model,
+            conversationActions: conversationActions,
+            botTimeline: bot,
+            botComposer: botChat,
+            fileLinkScope: fileLinkScope,
+            browserLinks: browserLinks,
+            userBubbleTint: userBubbleTint,
+            openURL: openURL,
+            openSession: openSession
+        )
+        TimelineCollectionView(
+            entries: entries,
+            loaded: model.loaded,
+            hasMoreHistory: model.hasMoreHistory,
+            isLoadingOlder: model.loadingOlder,
+            isKeyboardUp: isKeyboardUp,
+            scrollState: scrollState,
+            controller: scrollController,
+            environment: bridge,
+            onLoadOlder: { Task { await model.loadOlder() } },
+            onDismissKeyboard: { dismissKeyboard() }
+        ) { entry in
+            rowView(for: entry.payload)
+        }
+        .ignoresSafeArea(.container, edges: .vertical)
+    }
+
+    private func buildEntries() -> [TimelineCollectionEntry<RowPayload>] {
         // A Bot's chat leaves out the turns that answered another Bot (ds-bot draws none of them).
         let items = bot.map { bot in model.items.filter { !bot.hides($0) } } ?? model.items
         // A message just sent comes last, in the row its durable message takes over (`SessionModel.rowId`).
         let bubbles = model.composer.bubbles.map { TimelineItem.user(seq: .max, text: $0.text, attachments: $0.stored ?? [], requestId: $0.id) }
-        let rows = (items + bubbles).enumerated().map { Row(id: model.rowId($0.element), index: $0.offset, item: $0.element) }
+        let allItems = items + bubbles
         let lastAssistant = items.last { if case .assistant = $0 { true } else { false } }?.id
-        // The turn being worked on: the streamed attempt joins it, under one step line (as the web does).
-        // A turn that has ended is not it: right after a send the session already runs while the new
-        // message is still on its way, and the last reply would open up as if it were being written.
         let activeTurn: String? = if model.running, case .assistant(_, _, _, nil)? = items.last { items.last?.id } else { nil }
-        // In a group, the user's message whose round a member refused is hidden (`FishPocketModeration`).
         let refusedInRoom = bot?.room == true ? Self.refusedMessages(in: items, relays: app.botTeam.moderatedRelays) : []
-        // Not lazy: a lazy stack estimates the heights of rows it has not laid out, and when a long
-        // timeline grows the estimate leaves the bottom-anchored viewport past the real end (a blank page
-        // after sending). The snapshot holds only the recent history and rows skip unchanged redraws.
-        VStack(alignment: .leading, spacing: 20) {
-            if model.hasMoreHistory { LoadOlderTrigger(model: model) }
-            // A Bot's chat moves to a fresh part when it grows long; the earlier parts come from ds-bot.
-            if !model.hasMoreHistory, model.loaded, let from = bot?.earlierFrom { BotEarlierParts(sessionId: from) }
-            ForEach(rows) { row in
-                let item = row.item
-                if bot?.room == true, case .assistant(_, let blocks, _, _) = item, let relay = RoomRelay(blocks: blocks) {
-                    // A group round: its members' replies, under their names.
-                    if !relay.empty { RoomRelayView(relay: relay, running: item.id == activeTurn).id(item.id) }
-                } else if bot?.room == true, case .trigger(let trigger) = item, trigger.post {
-                    // A Bot's post into the group: a message of the group, unless its round shows it already.
-                    if !trigger.postShown { RoomPostView(trigger: trigger).id(item.id) }
-                } else if refusedInRoom.contains(item.id) {
-                    ModeratedNotice().id(row.id)
-                } else if item.id == activeTurn, case .assistant(let turn, let blocks, let started, _) = item {
-                    ActiveTurn(model: model, turn: turn, blocks: blocks, startedAt: started)
-                } else {
-                    let isLast = item.id == lastAssistant
-                    TimelineRow(
-                        item: item,
-                        model: model,
-                        isLast: isLast,
-                        inProgress: false,
-                        prompt: isLast ? Self.prompt(before: row.index, in: items) : nil,
-                        info: Self.turn(of: item).flatMap { model.turnInfo[$0] },
-                        arrives: arrives(item)
-                    )
-                    .equatable()
-                    .id(row.id)
-                }
-            }
-            // A message just sent comes first, then the lines saying the reply is on its way: until the
-            // engine's copy of the message is in, they wait unseen. They hold their room from the send
-            // on, so the message rises once, to where it stays: with the room made only as the turn
-            // starts, the message settled and was then pushed up a second time.
-            let sending = model.composer.pending.contains { $0.placement == .transcript }
-            if (model.running || sending) && activeTurn == nil && bot?.room != true {
-                LiveSection(model: model).modifier(Awaited(unseen: sending))
-            }
-            // A group round says who is speaking in its own place; a Bot's own chat shows the Bot at work.
-            if (model.running || sending) && bot?.room != true {
-                Group {
-                    if case .bot(let id)? = botChat {
-                        // Made again as it shows: its mark grows out of a point then, not while unseen.
-                        BotActivityLine(botId: id, model: model).id(sending)
-                    } else {
-                        RunningIndicator(since: model.runningSince)
-                    }
-                }
-                .modifier(Awaited(unseen: sending))
-            }
-            // Messages waiting for the next turn, each with 「插话」: a view of its own, the queue being a projection.
-            QueuedMessages(model: model)
+
+        var entries: [TimelineCollectionEntry<RowPayload>] = []
+        entries.reserveCapacity(allItems.count + 6)
+
+        if model.hasMoreHistory {
+            entries.append(.init(id: "__loadOlder__", payload: .loadOlder, isContentRow: false))
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 20)
-        .padding(.bottom, 12)
-        .readableWidth()
+        if !model.hasMoreHistory, model.loaded, let from = bot?.earlierFrom {
+            entries.append(.init(id: "__earlier__:\(from)", payload: .earlierParts(from), isContentRow: false))
+        }
+
+        for (index, item) in allItems.enumerated() {
+            let rowId = model.rowId(item)
+            if bot?.room == true, case .assistant(_, let blocks, _, _) = item, let relay = RoomRelay(blocks: blocks) {
+                if !relay.empty {
+                    entries.append(.init(id: item.id, payload: .roomRelay(relay: relay, running: item.id == activeTurn), isContentRow: true))
+                }
+            } else if bot?.room == true, case .trigger(let trigger) = item, trigger.post {
+                if !trigger.postShown {
+                    entries.append(.init(id: item.id, payload: .roomPost(trigger), isContentRow: true))
+                }
+            } else if refusedInRoom.contains(item.id) {
+                entries.append(.init(id: rowId, payload: .moderated, isContentRow: true))
+            } else if item.id == activeTurn, case .assistant(let turn, let blocks, let started, _) = item {
+                entries.append(.init(id: rowId, payload: .activeTurn(turn: turn, blocks: blocks, startedAt: started), isContentRow: true))
+            } else {
+                let isLast = item.id == lastAssistant
+                let prompt = isLast ? Self.prompt(before: index, in: items) : nil
+                let info = Self.turn(of: item).flatMap { model.turnInfo[$0] }
+                entries.append(.init(
+                    id: rowId,
+                    payload: .timeline(item: item, isLast: isLast, prompt: prompt, info: info, arrives: arrives(item)),
+                    isContentRow: true
+                ))
+            }
+        }
+
+        let sending = model.composer.pending.contains { $0.placement == .transcript }
+        if (model.running || sending) && activeTurn == nil && bot?.room != true {
+            entries.append(.init(id: "__live__", payload: .live(unseen: sending), isContentRow: false))
+        }
+        if (model.running || sending) && bot?.room != true {
+            let botId: String? = if case .bot(let id)? = botChat { id } else { nil }
+            entries.append(.init(id: "__activity__", payload: .activity(botId: botId, runningSince: model.runningSince, unseen: sending), isContentRow: false))
+        }
+        let hasQueued = !model.composer.queueRows.isEmpty
+            || !model.composer.steerRows.isEmpty
+            || model.composer.visiblePending.contains { $0.placement != .transcript }
+        if hasQueued {
+            entries.append(.init(id: "__queued__", payload: .queued, isContentRow: false))
+        }
+        entries.append(.init(id: "__foot__", payload: .foot(chips: chips, browserShown: browserShown), isContentRow: false))
+        return entries
+    }
+
+    @ViewBuilder
+    private func rowView(for payload: RowPayload) -> some View {
+        switch payload {
+        case .loadOlder:
+            ProgressView()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .accessibilityLabel("正在加载更早的消息")
+        case .earlierParts(let from):
+            BotEarlierParts(sessionId: from)
+        case .roomRelay(let relay, let running):
+            RoomRelayView(relay: relay, running: running)
+        case .roomPost(let trigger):
+            RoomPostView(trigger: trigger)
+        case .moderated:
+            ModeratedNotice()
+        case .activeTurn(let turn, let blocks, let started):
+            ActiveTurn(model: model, turn: turn, blocks: blocks, startedAt: started)
+        case .timeline(let item, let isLast, let prompt, let info, let arrives):
+            TimelineRow(
+                item: item,
+                model: model,
+                isLast: isLast,
+                inProgress: false,
+                prompt: prompt,
+                info: info,
+                arrives: arrives
+            )
+            .equatable()
+        case .live(let unseen):
+            LiveSection(model: model).modifier(Awaited(unseen: unseen))
+        case .activity(let botId, let runningSince, let unseen):
+            Group {
+                if let botId {
+                    BotActivityLine(botId: botId, model: model).id(unseen)
+                } else {
+                    RunningIndicator(since: runningSince)
+                }
+            }
+            .modifier(Awaited(unseen: unseen))
+        case .queued:
+            QueuedMessages(model: model)
+        case .foot(let chips, let browserShown):
+            TimelineFoot(sessionId: sessionId, jobs: jobs, browserShown: browserShown, chips: chips)
+        }
     }
 
     /// The user's messages in a group whose round has a refused line.
@@ -1228,12 +1319,6 @@ private struct TimelineList: View {
             hidden.insert(item.id)
         }
         return hidden
-    }
-
-    private struct Row: Identifiable {
-        let id: String
-        let index: Int
-        let item: TimelineItem
     }
 
     /// A message sent while the conversation is open rises into place; what a snapshot brought
@@ -1408,37 +1493,6 @@ private struct TurnJumpSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .closeButton(dismiss)
         }
-    }
-}
-
-/// Older messages arrive by themselves when the top of the timeline comes into view (C-11),
-/// a spinner meanwhile. Not `onAppear`: this stack is not lazy, so that fires on the first
-/// layout wherever the reader is, and every page loaded would load the next.
-private struct LoadOlderTrigger: View {
-    let model: SessionModel
-    @Environment(\.timelineScroll) private var scroll
-    @State private var inView = false
-
-    var body: some View {
-        ProgressView()
-            .controlSize(.small)
-            .frame(maxWidth: .infinity, minHeight: 36)
-            .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY > scroll.top } action: { inView = $0 }
-            // Again for each page: one that leaves the top in view needs the next.
-            .task(id: "\(inView)-\(model.items.first?.id ?? "")") {
-                guard inView else { return }
-                // The first layout has this in view until the bottom anchor takes hold.
-                try? await Task.sleep(for: .milliseconds(300))
-                guard !Task.isCancelled else { return }
-                let anchor = model.items.first.map(model.rowId)
-                // Its own task: scrolling on must not cancel the request halfway.
-                Task {
-                    await model.loadOlder()
-                    // Keep the row the reader was on in place instead of jumping to the new top.
-                    if let anchor { scroll.keep(anchor) }
-                }
-            }
-            .accessibilityLabel("正在加载更早的消息")
     }
 }
 
