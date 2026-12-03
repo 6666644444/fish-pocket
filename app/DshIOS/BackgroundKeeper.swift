@@ -9,19 +9,24 @@ import UIKit
 ///
 /// - Always: a UIKit background task gives in-flight turns the usual ~30 s grace, ended early
 ///   once nothing is running.
-/// - The 设置 → 后台运行 →「有后台任务时保持运行」switch (on by default): while the 活动 tab
-///   lists work that needs this engine (a running session, a background job, a switched-on
-///   automation; `AppModel.keepsAppAlive`), silent, mixable audio keeps the process alive (the
-///   `audio` background mode). Once that list stays empty for `linger`, the audio stops and the
-///   system suspends the app as it would any other; nothing wakes it until the user is back.
-/// - The 设置 → 后台运行 →「任务续跑」switch (iOS 26+, off by default): a
+/// - The 后台保活 →「静音音频」switch (on by default; 设置 and the foot of the 活动 tab,
+///   `KeepAliveSection`): silent, mixable audio keeps the process alive (the `audio` background
+///   mode). With「仅在有未完成任务或计划时」on (the default), only while the 活动 tab lists work
+///   that needs this engine (a running session, a background job, a switched-on automation, a
+///   connected chat app; `AppModel.keepsAppAlive`): once that list stays empty for `linger`, the
+///   audio stops and the system suspends the app as it would any other; nothing wakes it until the
+///   user is back. With it off, the audio plays the whole time the app is off screen.
+/// - The 后台保活 →「任务续跑」switch (iOS 26+, off by default): a
 ///   `BGContinuedProcessingTask` when the app leaves the screen with sessions running, so a turn
 ///   can finish off screen; the system shows its progress and the user can stop it there. Not
 ///   submitted for work the user watches to the end.
 @MainActor
 final class BackgroundKeeper {
     static let shared = BackgroundKeeper()
+    /// 静音音频: the setting the app has had from the start, so a switch turned off stays off.
     static let enabledKey = "backgroundKeepAlive"
+    /// 仅在有未完成任务或计划时.
+    static let onDemandKey = "backgroundKeepAliveOnDemand"
     static let continuedKey = "continuedProcessing"
     /// Matches `BGTaskSchedulerPermittedIdentifiers` in project.yml.
     private static let taskPrefix = (Bundle.main.bundleIdentifier ?? "com.wsw.dsh-ios") + ".task"
@@ -29,8 +34,10 @@ final class BackgroundKeeper {
     /// subagent hands back, an agent starts its next round, each after a short gap.
     private static let linger: Duration = .seconds(75)
 
-    /// Keep running while there is work.
+    /// Keep running with silent audio.
     var enabled: Bool { UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true }
+    /// Only while there is work.
+    var onDemand: Bool { UserDefaults.standard.object(forKey: Self.onDemandKey) as? Bool ?? true }
     /// Continued-processing tasks.
     var continuedEnabled: Bool { UserDefaults.standard.bool(forKey: Self.continuedKey) }
 
@@ -54,6 +61,8 @@ final class BackgroundKeeper {
         #endif
         return listed
     }
+    /// The app is to be kept running now, the switches and a call aside.
+    private var wanted: Bool { !onDemand || busy }
     #if DEBUG
     /// `-dshKeepAliveProbe "<after>,<for>"` (debug builds, for a phone, where the system really
     /// suspends the app): stands in for the 活动 tab with work that turns up `after` seconds after
@@ -107,7 +116,7 @@ final class BackgroundKeeper {
         guard inBackground else { return }
         if !enabled {
             if titles.isEmpty { endGrace() }
-        } else if busy {
+        } else if wanted {
             lingerTask?.cancel()
             lingerTask = nil
             if !callActive { audio.start() }
@@ -127,7 +136,8 @@ final class BackgroundKeeper {
 
     /// A voice call keeps the app running with its own audio session, which the silent audio's
     /// would replace: none while it lasts. Once it ends off screen, the silent audio is back only
-    /// if the 活动 tab still lists work; otherwise the system may suspend the app as usual.
+    /// if it is still wanted (the 活动 tab still lists work, or 仅在有未完成任务或计划时 is off);
+    /// otherwise the system may suspend the app as usual.
     func setCallActive(_ active: Bool) {
         callActive = active
         KeepAliveDiagnostics.note("call \(active ? "on" : "off") busy=\(busy)")
@@ -136,7 +146,7 @@ final class BackgroundKeeper {
     }
 
     /// Off screen, the silent audio plays only while all of these hold.
-    private var shouldPlay: Bool { enabled && busy && !callActive }
+    private var shouldPlay: Bool { enabled && wanted && !callActive }
 
     func scenePhaseChanged(to phase: ScenePhase) {
         switch phase {
@@ -155,7 +165,7 @@ final class BackgroundKeeper {
             leftAt = Date()
             #endif
             beginGrace()
-            KeepAliveDiagnostics.note("background busy=\(busy) enabled=\(enabled) call=\(callActive)")
+            KeepAliveDiagnostics.note("background busy=\(busy) enabled=\(enabled) onDemand=\(onDemand) call=\(callActive)")
             // Nothing to keep: the grace lets the engine finish what it is writing, then the
             // system suspends the app. Work that turns up within it still starts the audio.
             if shouldPlay { audio.start() }
@@ -180,7 +190,7 @@ final class BackgroundKeeper {
             await self?.refresh?()
             guard let self, !Task.isCancelled else { return }
             self.lingerTask = nil
-            guard self.inBackground, !self.busy else { return }
+            guard self.inBackground, !self.wanted else { return }
             KeepAliveDiagnostics.note("nothing left to run; letting the system suspend the app")
             self.stopKeeping()
             self.endGrace()

@@ -269,7 +269,8 @@ targetTemplates:
           NSAllowsLocalNetworking: true
           # The workbench browser previews what the agent serves, plain http included.
           NSAllowsArbitraryLoadsInWebContent: true
-        # BackgroundKeeper: silent audio when 设置 → 后台运行 →「静音音频」 is on (the default),
+        # BackgroundKeeper: silent audio when 后台保活 →「静音音频」 is on (the default; with「仅在有未完成任务或计划时」,
+        # also the default, only while the 活动 tab lists work),
         # and continued-processing tasks while sessions run when「任务续跑」 is on (iOS 26, off by default).
         UIBackgroundModes: [audio]
         BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).task.*"]

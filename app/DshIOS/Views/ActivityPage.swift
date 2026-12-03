@@ -7,7 +7,8 @@ import SwiftUI
 /// tab show them) and connected chat apps are chips on it. Below come the alarms the agent set (the
 /// Clock app does not show them), the switched-on automations, the open browsers and, last, the
 /// background jobs, which come and go. Each list shows its next three and a row to all of them, and
-/// the browsers scroll sideways, so the page stays about one screen however much there is.
+/// the browsers scroll sideways, so the page stays about one screen however much there is. The
+/// 后台保活 switches, the same as in 设置, close the page (`KeepAliveSection`).
 struct ActivityPage: View {
     /// The 活动 tab; otherwise a sheet (`SheetStack`, an iPad before iOS 18).
     var asTab = false
@@ -16,8 +17,9 @@ struct ActivityPage: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 静音音频 and 仅在有未完成任务或计划时, for the top card (`KeepAliveSection` sets them).
     @AppStorage(BackgroundKeeper.enabledKey) private var keepAlive = true
-    @State private var confirmingOff = false
+    @AppStorage(BackgroundKeeper.onDemandKey) private var onDemand = true
     @State private var stopping: JobRow?
     @State private var output: JobRow?
     @State private var catalog = ScheduleCatalog()
@@ -42,14 +44,8 @@ struct ActivityPage: View {
         List {
             Section {
                 status(sessions: sessions, chatApps: chatApps, holds: holds)
-                Toggle(isOn: Binding(get: { keepAlive }, set: { on in
-                    if on { keepAlive = true } else { confirmingOff = true }
-                })) {
-                    Text("有后台任务时保持运行")
-                }
             } footer: {
-                Text([String(localized: "只算这台手机上要引擎才能进行的事。远程控制的会话在电脑上跑，不受影响。"),
-                      app.chatAppsNote(keepingAlive: keepAlive)].compactMap { $0 }.joined(separator: "\n"))
+                Text("只算这台手机上要引擎才能进行的事。远程控制的会话在电脑上跑，不受影响。")
             }
 
             if !alarmList.isEmpty {
@@ -127,6 +123,8 @@ struct ActivityPage: View {
                         .listRowBackground(Color.clear)
                 }
             }
+
+            KeepAliveSection(icons: false)
         }
         .modifier(TabEdges(on: asTab))
         .navigationTitle(Self.title)
@@ -134,16 +132,8 @@ struct ActivityPage: View {
         .inkTint()
         .navigationDestination(item: $output) { job in ActivityJobOutput(sessionId: job.owner ?? "", job: job) }
         .navigationDestination(isPresented: $showingChatApps) { BotIMPage() }
-        .onChange(of: keepAlive) { BackgroundKeeper.shared.settingsChanged() }
         .onChange(of: app.liveJobs) { old, new in jobs.follow(from: old, to: new) }
         .onAppear { jobs.wake(app.liveJobs) }
-        .alert("关闭后台保持运行？", isPresented: $confirmingOff) {
-            Button("取消", role: .cancel) {}
-            Button("关闭", role: .destructive) { keepAlive = false }
-        } message: {
-            Text([String(localized: "离开 App 后，进行中的任务最多再跑约 30 秒，之后引擎可能被系统暂停，自动化和开发服务器会中断。"),
-                  app.chatAppsOffWarning].compactMap { $0 }.joined(separator: "\n"))
-        }
         .stopJobDialog($stopping) { job in Task { await stop(job, app: app) } }
         .modifier(AlarmRemoval(removing: $removingAlarm, alarms: alarms))
         // A sheet, as a link from the chat opens it: a look at the page, put away with the chevron.
@@ -168,14 +158,18 @@ struct ActivityPage: View {
     /// Whether leaving the app now keeps it running, and what for: drawn with 探索's pen, a moon while
     /// the system may put the app to sleep, a sun turning slowly while it is kept going. Under it, on
     /// chips, how many conversations are at work and the chat apps that need the app to hear them.
+    /// As `BackgroundKeeper` decides: kept going while 静音音频 is on and there is work, or always
+    /// with 仅在有未完成任务或计划时 off.
     private func status(sessions: Int, chatApps: [ChatAppLink], holds: Bool) -> some View {
         let (glyph, title, detail): (ExploreGlyph.Kind, String, String) =
-            if !holds {
-                (.asleep, String(localized: "没有需要后台运行的事"), String(localized: "离开 App 后，系统会照常暂停它，回来时自动恢复。"))
-            } else if keepAlive {
+            if keepAlive && holds {
                 (.awake, String(localized: "离开 App 后会保持运行"), String(localized: "这些事需要引擎继续运行，会多耗一些电。"))
+            } else if keepAlive && !onDemand {
+                (.awake, String(localized: "离开 App 后会保持运行"), String(localized: "没有任务或计划时也在后台运行，会多耗一些电。"))
+            } else if !holds {
+                (.asleep, String(localized: "没有需要后台运行的事"), String(localized: "离开 App 后，系统会照常暂停它，回来时自动恢复。"))
             } else {
-                (.paused, String(localized: "后台保持运行已关闭"), String(localized: "离开 App 后，这些事可能被系统暂停。"))
+                (.paused, String(localized: "静音音频已关闭"), String(localized: "离开 App 后，这些事可能被系统暂停。"))
             }
         return HStack(alignment: .top, spacing: 16) {
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: glyph != .awake || reduceMotion)) { context in
