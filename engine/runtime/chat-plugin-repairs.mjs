@@ -85,6 +85,42 @@ export async function repairChatPlugin(name, dir) {
     await repairFile(dir, 'lib/index.js', [
       ['      })\n    }\n\n    // 观测台路由', '      }, tenancy.isHerSession)\n    }\n\n    // 观测台路由'],
     ]);
+    await repairFile(dir, 'lib/bili.js', [
+      ['{ bvid, cid, qn: o.qn ?? 64, fnval: 16, fourk: 0 }',
+        "{ bvid, cid, qn: o.qn ?? 64, fnval: 16, fourk: 0, ...(process.env.DSH_IOS_HOME ? { platform: 'html5' } : {}) }"],
+    ]);
+    await repairFile(dir, 'lib/video.js', [
+      ['  const url = pu.data.url\n', `  let downloaded
+  if (process.env.DSH_IOS_HOME && isHttp(pu.data.url)) {
+    try {
+      const { downloadFishVideo } = await import('/opt/dsh/nodejs-project/runtime/fish-video-download.mjs')
+      downloaded = await downloadFishVideo(pu.data.url, { referer: 'https://www.bilibili.com/', userAgent: UA })
+    } catch (error) {
+      return fail(\`视频下载失败：\${error.message}\`)
+    }
+  }
+  try {
+  const url = downloaded?.file ?? pu.data.url
+`],
+      ["  const tile = await runFfmpeg(ff.bin, [\n", `  const tileInput = downloaded
+    ? ['-f', 'image2', '-start_number', '0', '-i', join(downloaded.dir, 'frame-%02d.png')]
+    : ['-f', 'image2pipe', '-i', '-']
+  if (downloaded) {
+    for (const [i, frame] of shots.entries()) {
+      await fs.writeFile(join(downloaded.dir, \`frame-\${String(i).padStart(2, '0')}.png\`), frame)
+    }
+  }
+  const tile = await runFfmpeg(ff.bin, [
+`],
+      ["    '-f', 'image2pipe', '-i', '-',", '    ...tileInput,'],
+      ['stdin: Buffer.concat(shots)', 'stdin: downloaded ? null : Buffer.concat(shots)'],
+      ['    times: times.map((t) => Math.round(t * 10) / 10),\n  }\n}', `    times: times.map((t) => Math.round(t * 10) / 10),
+  }
+  } finally {
+    await downloaded?.dispose().catch(() => {})
+  }
+}`],
+    ]);
   } else if (name === '@kanadego/dsh-heartbeat') {
     await repairFile(dir, 'dist/chunk-ABFO4QII.js', [
       ['      fs5.rmSync(leftover, { force: true });', '      if (leftover) fs5.rmSync(leftover, { force: true });'],

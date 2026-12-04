@@ -205,17 +205,34 @@ struct KnowledgeBasePage: View {
         importing = true
         defer { importing = false }
         var added = 0
+        var missingPages: [String] = []
         let targetCol = selectedCollectionId
         for url in urls {
             do {
-                let file = try await Task.detached(priority: .userInitiated) {
+                let read = Task.detached(priority: .userInitiated) {
                     try KnowledgeFiles.read(url)
-                }.value
+                }
+                let file = try await withTaskCancellationHandler {
+                    try await read.value
+                } onCancel: {
+                    read.cancel()
+                }
+                try Task.checkCancellation()
                 _ = try await client.importDocument(title: file.title, kind: file.kind, text: file.text, sourceName: url.lastPathComponent, collectionId: targetCol)
                 added += 1
+                if !file.emptyPages.isEmpty {
+                    let pages = file.emptyPages.map(String.init).joined(separator: ", ")
+                    missingPages.append("\(url.lastPathComponent) · \(pages)")
+                }
+            } catch is CancellationError {
+                break
             } catch {
                 app.showToast("\(url.lastPathComponent)：\(error.localizedDescription)", tone: .warning)
             }
+        }
+        if !missingPages.isEmpty {
+            let details = missingPages.joined(separator: "\n")
+            app.showToast(String(localized: "以下 PDF 页面未提取到文字：\(details)"), tone: .warning)
         }
         if added > 0 {
             Haptics.select()

@@ -16,6 +16,8 @@ import { LearningError, RESEARCH_MODES } from './store.mjs';
 
 const META_KEY = 'research_config';
 const PROFILE_ID_RE = /^[a-z0-9_]{1,32}$/;
+const DEFAULT_REPORT_TOKEN_LIMIT = 32_768;
+const validReportTokenLimit = (limit) => Number.isInteger(limit) && limit >= 1_000 && limit <= 384_000;
 
 export const RESEARCH_MODEL_MODES = ['session', 'app-provider', 'custom'];
 export const RESEARCH_APIS = ['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai'];
@@ -46,6 +48,7 @@ function defaultConfig() {
     searchMode: 'auto',
     clarifyBeforeRun: false,
     defaultMode: 'report',
+    reportTokenLimit: DEFAULT_REPORT_TOKEN_LIMIT,
   };
 }
 
@@ -94,7 +97,8 @@ export function readResearchConfig(store) {
     : (profiles[0]?.id ?? null);
   const clarifyBeforeRun = typeof parsed?.clarifyBeforeRun === 'boolean' ? parsed.clarifyBeforeRun : false;
   const defaultMode = RESEARCH_MODES.includes(parsed?.defaultMode) ? parsed.defaultMode : 'report';
-  return { modelMode, appProvider, activeProfileId, profiles, searchMode, clarifyBeforeRun, defaultMode };
+  const reportTokenLimit = validReportTokenLimit(parsed?.reportTokenLimit) ? parsed.reportTokenLimit : DEFAULT_REPORT_TOKEN_LIMIT;
+  return { modelMode, appProvider, activeProfileId, profiles, searchMode, clarifyBeforeRun, defaultMode, reportTokenLimit };
 }
 
 export function writeResearchConfig(store, config) {
@@ -178,6 +182,13 @@ export async function updateResearchConfig(store, credentials, patch = {}) {
 
   if (patch.clarifyBeforeRun !== undefined) {
     cfg.clarifyBeforeRun = Boolean(patch.clarifyBeforeRun);
+  }
+
+  if (patch.reportTokenLimit !== undefined) {
+    if (!validReportTokenLimit(patch.reportTokenLimit)) {
+      throw new LearningError('invalid', 'reportTokenLimit must be an integer from 1000 to 384000');
+    }
+    cfg.reportTokenLimit = patch.reportTokenLimit;
   }
 
   if (patch.defaultMode !== undefined) {
@@ -547,7 +558,7 @@ export async function callCustomModel(profile, apiKey, { system, user, maxTokens
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
-      signal: buildAbortSignal(signal, maxTokens >= 8_192 ? 240_000 : 90_000),
+      signal: buildAbortSignal(signal, maxTokens >= 70_000 ? 480_000 : maxTokens >= 8_192 ? 240_000 : 90_000),
     });
     text = await response.text();
   } catch (error) {

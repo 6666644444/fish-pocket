@@ -69,6 +69,21 @@ function setupPlugin({ fetchImpl, credentials = fakeCredentials(), web } = {}) {
   return { file, instance, research, started, post, credentials, dispose: () => disposers.reverse().forEach((d) => d()) };
 }
 
+test('research settings save presets and custom report token limits through the API', async (t) => {
+  const plugin = setupPlugin();
+  t.after(plugin.dispose);
+  const readLimit = async () => (await plugin.post('research.config.get')).body.result.reportTokenLimit;
+  assert.equal(await readLimit(), 32_768);
+  for (const reportTokenLimit of [70_000, 100_000, 123_456]) {
+    const saved = await plugin.post('research.config.set', { reportTokenLimit });
+    assert.equal(saved.status, 200);
+    assert.equal(await readLimit(), reportTokenLimit);
+  }
+  const invalid = await plugin.post('research.config.set', { reportTokenLimit: 384_001 });
+  assert.equal(invalid.status, 400);
+  assert.equal(await readLimit(), 123_456);
+});
+
 test('fetchApiModels reads OpenAI, Anthropic, and Gemini model lists with /v1 fallback', async () => {
   const calls = [];
   const fetchImpl = async (url, init) => {

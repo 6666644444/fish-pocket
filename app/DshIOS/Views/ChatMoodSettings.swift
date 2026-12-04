@@ -389,20 +389,17 @@ private struct ChatMoodSlotEditor: View {
 private struct ChatMoodOrnamentControls: View {
     @AppStorage("dsh.chat.mood.ornamentVisible") private var ornamentVisible = true
     @AppStorage("dsh.chat.mood.ornamentScale") private var ornamentScale = 1.0
-    @AppStorage("dsh.chat.mood.ornamentCompact") private var ornamentCompact = false
     @AppStorage("dsh.chat.mood.ornamentX") private var ornamentX = 0.0
     @AppStorage("dsh.chat.mood.ornamentY") private var ornamentY = 0.0
 
     var body: some View {
         Section("挂饰") {
             Toggle("在 Bot 私聊显示挂饰", isOn: $ornamentVisible)
-            Toggle("使用小挂饰", isOn: $ornamentCompact)
-            Stepper(value: $ornamentScale, in: 0.6...1.6, step: 0.05) {
+            Stepper(value: $ornamentScale, in: ChatMoodOrnament.scaleRange, step: 0.05) {
                 LabeledContent("挂饰大小", value: ornamentScale.formatted(.percent))
             }
             Button("恢复默认挂饰") {
                 ornamentScale = 1
-                ornamentCompact = false
                 ornamentX = 0
                 ornamentY = 0
             }

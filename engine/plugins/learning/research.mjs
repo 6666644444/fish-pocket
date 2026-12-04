@@ -40,6 +40,12 @@ function pausedModelPhase(error) {
   return transientModelError(error) ? 'provider-busy' : null;
 }
 
+function rejectedOutputLimit(error) {
+  const status = Number(error?.status ?? error?.statusCode ?? /^(?:HTTP\s+)?(\d{3})\b/i.exec(error?.message ?? '')?.[1]);
+  return [400, 422].includes(status)
+    && /max[_ ]?(?:output[_ ]?|completion[_ ]?)?tokens|output[_ ]tokens|output token limit/i.test(error?.message ?? '');
+}
+
 export function researchPauseReason(phase) {
   switch (phase) {
     case 'model-incomplete': return 'the model stopped before producing a complete response';
@@ -50,6 +56,22 @@ export function researchPauseReason(phase) {
   }
 }
 
+function reportSections(outline, blocks) {
+  const available = new Set(blocks.map((b) => `B${b.ordinal}`));
+  const sections = (Array.isArray(outline?.sections) ? outline.sections : [])
+    .filter((s) => typeof s?.title === 'string' && s.title.trim())
+    .map((s) => ({ ...s, blocks: Array.isArray(s.blocks) ? s.blocks.filter((id) => available.has(id)) : [] }));
+  const covered = new Set(sections.flatMap((s) => s.blocks));
+  const left = blocks.filter((b) => !covered.has(`B${b.ordinal}`));
+  if (!sections.length) return blocks.map((b) => ({ title: b.title, intent: b.overview, blocks: [`B${b.ordinal}`] }));
+  if (left.length) sections.push({
+    title: left.length === 1 ? left[0].title : 'Other findings',
+    intent: 'Findings not covered above',
+    blocks: left.map((b) => `B${b.ordinal}`),
+  });
+  return sections;
+}
+
 /** An interrupted report can show already finished findings without another model call. */
 export function researchResult(store, id) {
   const job = store.getResearchJob({ id });
@@ -58,11 +80,23 @@ export function researchResult(store, id) {
     return { ...job, report };
   }
   if (!['paused', 'failed'].includes(job.status) || !job.blocksDone) return job;
-  const summaries = store.listResearchBlocks({ jobId: id }).filter((b) => b.status === 'done' && b.summary)
-    .map((b) => `## ${b.title}\n\n${b.summary}`).join('\n\n');
-  if (!summaries) return job;
+  const blocks = store.listResearchBlocks({ jobId: id }).filter((b) => b.status === 'done');
+  const outline = parseJson(store.getResearchStep({ jobId: id, key: 'report:outline' })?.output);
+  const drafted = new Set();
+  const sections = reportSections(outline, blocks).flatMap((section, i) => {
+    const text = store.getResearchStep({ jobId: id, key: `report:section:${i + 1}` })?.output?.trim();
+    if (!text) return [];
+    for (const block of section.blocks) drafted.add(block);
+    return [text];
+  });
+  for (const block of blocks) {
+    if (!drafted.has(`B${block.ordinal}`) && block.summary?.trim()) {
+      sections.push(`## ${block.title}\n\n${block.summary}`);
+    }
+  }
+  if (!sections.length) return job;
   const citations = new Map(store.listCitations({ jobId: id }).map((c) => [c.citId, c]));
-  const { body, references } = numberCitations(summaries, citations);
+  const { body, references } = numberCitations(sections.join('\n\n'), citations);
   return { ...job, partialReport: [body, references.join('\n')].filter(Boolean).join('\n\n') };
 }
 /** A fetched page with less text than this was not really read (a login wall, a script-only page). */
@@ -294,6 +328,8 @@ export async function runResearch(store, jobId, deps) {
     if (deps.signal?.aborted) throw new ResearchCancelled('stopped');
     if (store.getResearchJob({ id: jobId }).cancelRequested) throw new ResearchCancelled('cancelled');
   };
+  const configuredReportLimit = deps.reportTokenLimit ?? 32_768;
+  let acceptedReportLimit = configuredReportLimit;
   // One model call, done once: the reply is stored under `key` and reused on resume.
   const llm = async (key, prompt, maxTokens = 1_500, unlimited = false) => {
     const done = store.getResearchStep({ jobId, key });
@@ -302,8 +338,11 @@ export async function runResearch(store, jobId, deps) {
     if (!unlimited && store.getResearchJob({ id: jobId, withReport: false }).callsUsed >= depth.calls) throw new BudgetExhausted();
     const writing = key.startsWith('report:');
     const flash = /^(?:deepseek-flash|deepseek-v4(?:\.1)?-flash)(?:-|$)/i.test(job.target?.model ?? '');
-    let limit = writing && flash ? Math.max(maxTokens, 8_192) : maxTokens;
-    const ceiling = writing ? 16_384 : Math.max(maxTokens, 4_096);
+    let ceiling = writing ? acceptedReportLimit : Math.max(maxTokens, 4_096);
+    const baseline = Math.min(maxTokens, ceiling);
+    let limit = baseline;
+    if (writing && configuredReportLimit > 32_768) limit = ceiling;
+    else if (writing && flash) limit = Math.min(16_384, ceiling);
     let previous;
     let attempt = 0;
     for (;;) {
@@ -314,6 +353,12 @@ export async function runResearch(store, jobId, deps) {
         store.putResearchStep({ jobId, key, kind: 'llm', output: String(output ?? '') });
         return String(output ?? '');
       } catch (error) {
+        if (writing && limit > baseline && rejectedOutputLimit(error)) {
+          limit = [100_000, 70_000, 32_768, 16_384, baseline].find((candidate) => candidate < limit);
+          ceiling = limit;
+          acceptedReportLimit = limit;
+          continue;
+        }
         const incomplete = error?.code === 'OUTPUT_LIMIT' || (writing && error?.code === 'EMPTY_RESPONSE');
         if (incomplete && limit < ceiling) {
           limit = ceiling;
@@ -588,11 +633,7 @@ export async function runResearch(store, jobId, deps) {
     const label = (b) => `B${b.ordinal}`;
     const outline = parseJson(await llm('report:outline', PROMPTS.reportOutline(job.topic, blocks.map((b) => `${label(b)} ${b.title}: ${(b.summary ?? '').slice(0, 400)}`).join('\n'), language, mode), 1_000, true)) ?? {};
     const title = typeof outline.title === 'string' && outline.title.trim() ? outline.title.trim() : job.topic;
-    let sections = (Array.isArray(outline.sections) ? outline.sections : []).filter((s) => typeof s?.title === 'string');
-    const covered = new Set(sections.flatMap((s) => (Array.isArray(s.blocks) ? s.blocks : [])));
-    const left = blocks.filter((b) => !covered.has(label(b)));
-    if (!sections.length) sections = blocks.map((b) => ({ title: b.title, intent: b.overview, blocks: [label(b)] }));
-    else if (left.length) sections.push({ title: left.length === 1 ? left[0].title : 'Other findings', intent: 'Findings not covered above', blocks: left.map(label) });
+    const sections = reportSections(outline, blocks);
     const written = [];
     for (let i = 0; i < sections.length; i += 1) {
       const section = sections[i];
@@ -607,16 +648,28 @@ export async function runResearch(store, jobId, deps) {
       const text = await llm(`report:section:${i + 1}`, PROMPTS.section({ topic: job.topic, title, number: i + 1, section, evidence, checks, language, mode }), 2_500, true);
       written.push(text.trim());
     }
-    const summary = await llm('report:summary', PROMPTS.summary({ topic: job.topic, title, sections: written.join('\n\n').slice(0, 12_000), language, mode }), 1_200, true);
-    let raw = `${summary.trim()}\n\n${written.join('\n\n')}`;
+    const notes = [];
+    async function finishOptionalStep(key, prompt, maxTokens, note) {
+      try {
+        return await llm(key, prompt, maxTokens, true);
+      } catch (error) {
+        checkCancel();
+        if (!pausedModelPhase(error) || !written.some((section) => section.trim())) throw error;
+        notes.push(note);
+        return '';
+      }
+    }
+    const summary = await finishOptionalStep('report:summary', PROMPTS.summary({ topic: job.topic, title, sections: written.join('\n\n').slice(0, 12_000), language, mode }), 1_200,
+      'The opening summary could not be generated. The completed findings follow.');
+    let raw = [summary.trim(), ...written].filter(Boolean).join('\n\n');
     const check = validateReportOutput(raw, { mode });
     if (!check.ok && mode !== 'report') {
-      const fixed = await llm('report:validate:fix', PROMPTS.validateFix({ topic: job.topic, mode, issues: check.issues, draft: raw, language }), 3_500, true);
+      const fixed = await finishOptionalStep('report:validate:fix', PROMPTS.validateFix({ topic: job.topic, mode, issues: check.issues, draft: raw, language }), 3_500,
+        'The model could not finish formatting this report. The findings and sources have been kept.');
       if (fixed.trim().length >= 80) raw = fixed.trim();
     }
     const { text: valid } = checkCitations(raw, new Set(citations.keys()));
     const { body, references } = numberCitations(valid, citations);
-    const notes = [];
     if (budgetHit) notes.push('The run reached its model-call budget, so some sub-topics or checks may be missing.');
     const unreadable = store.listResearchSteps({ jobId }).filter((s) => s.key.endsWith(':unreadable')).length;
     if (unreadable) notes.push(`${unreadable} web page${unreadable === 1 ? '' : 's'} could not be read (blocked, an unsupported encoding or format, or no text), so for ${unreadable === 1 ? 'it' : 'them'} only search snippets were used.`);

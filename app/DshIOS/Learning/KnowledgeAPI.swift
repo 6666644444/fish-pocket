@@ -174,25 +174,46 @@ enum KnowledgeFiles {
         return String(data: data, encoding: gb)
     }
 
-    /// The text layer of a PDF, page by page. Empty when it has none (a scan).
-    static func pdfText(_ document: PDFDocument) -> String {
-        (0..<document.pageCount)
-            .compactMap { document.page(at: $0)?.string?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: "\n\n")
+    /// Keep native text and OCR only the pages with no text layer, in their original order.
+    static func extractPDF(_ document: PDFDocument, recognize: ((PDFPage) -> String?)? = nil) throws
+        -> (text: String, usedOCR: Bool, emptyPages: [Int]) {
+        let recognize = recognize ?? recognizePage
+        var texts: [String] = []
+        var skipped: [Int] = []
+        var usedOCR = false
+        var characters = 0
+        for index in 0..<document.pageCount {
+            try Task.checkCancellation()
+            guard let page = document.page(at: index) else {
+                skipped.append(index + 1)
+                continue
+            }
+            let layer = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let pageText = layer.isEmpty
+                ? (recognize(page)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+                : layer
+            guard !pageText.isEmpty else {
+                skipped.append(index + 1)
+                continue
+            }
+            if layer.isEmpty { usedOCR = true }
+            characters += pageText.unicodeScalars.count + (texts.isEmpty ? 0 : 2)
+            if characters > maxCharacters { throw KnowledgeImportError.tooLong(characters) }
+            texts.append(pageText)
+        }
+        return (texts.joined(separator: "\n\n"), usedOCR, skipped)
     }
 
-    /// Offline VisionKit OCR fallback for scanned PDFs (up to `maxPages` pages).
-    static func ocrPDF(_ document: PDFDocument, maxPages: Int = 40) -> String {
-        let count = min(document.pageCount, maxPages)
-        var pages: [String] = []
-        for idx in 0..<count {
-            guard let page = document.page(at: idx) else { continue }
+    private static func recognizePage(_ page: PDFPage) -> String? {
+        autoreleasepool {
             let box = page.bounds(for: .mediaBox)
-            guard box.width > 0, box.height > 0 else { continue }
+            guard box.width > 0, box.height > 0 else { return nil }
             let scale = min(2.0, 2048.0 / max(box.width, box.height))
             let size = CGSize(width: max(1, (box.width * scale).rounded()), height: max(1, (box.height * scale).rounded()))
-            let renderer = UIGraphicsImageRenderer(size: size)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            let renderer = UIGraphicsImageRenderer(size: size, format: format)
             let image = renderer.image { ctx in
                 UIColor.white.setFill()
                 ctx.fill(CGRect(origin: .zero, size: size))
@@ -201,7 +222,7 @@ enum KnowledgeFiles {
                 ctx.cgContext.translateBy(x: -box.origin.x, y: -box.origin.y)
                 page.draw(with: .mediaBox, to: ctx.cgContext)
             }
-            guard let cgImage = image.cgImage else { continue }
+            guard let cgImage = image.cgImage else { return nil }
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
             request.usesLanguageCorrection = true
@@ -209,15 +230,14 @@ enum KnowledgeFiles {
             let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
             do {
                 try handler.perform([request])
-                let lines = (request.results ?? [])
+                return (request.results ?? [])
                     .compactMap { $0.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .filter { !$0.isEmpty }
-                if !lines.isEmpty { pages.append(lines.joined(separator: "\n")) }
+                    .joined(separator: "\n")
             } catch {
-                continue
+                return nil
             }
         }
-        return pages.joined(separator: "\n\n")
     }
 
     /// Pure-Swift `.docx` text extractor: reads `word/document.xml` from the ZIP archive and
@@ -311,23 +331,20 @@ enum KnowledgeFiles {
     }
 
     /// Title, kind and text of a file the user picked. Throws a message the screen can show.
-    static func read(_ url: URL) throws -> (title: String, kind: String, text: String) {
+    static func read(_ url: URL) throws -> (title: String, kind: String, text: String, emptyPages: [Int]) {
         let name = url.lastPathComponent
         guard var kind = kind(of: name) else { throw KnowledgeImportError.unsupportedType(url.pathExtension) }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let text: String
+        var emptyPages: [Int] = []
         if kind == "pdf" {
             guard let document = PDFDocument(url: url) else { throw KnowledgeImportError.unreadablePDF }
-            let layer = pdfText(document)
-            if !layer.isEmpty {
-                text = layer
-            } else {
-                let ocr = ocrPDF(document)
-                if ocr.isEmpty { throw KnowledgeImportError.scannedPDF }
-                kind = "ocr"
-                text = ocr
-            }
+            let extracted = try extractPDF(document)
+            guard !extracted.text.isEmpty else { throw KnowledgeImportError.scannedPDF }
+            if extracted.usedOCR { kind = "ocr" }
+            text = extracted.text
+            emptyPages = extracted.emptyPages
         } else if kind == "docx" {
             guard let data = try? Data(contentsOf: url), let extracted = extractDocxText(data) else {
                 throw KnowledgeImportError.unreadableDocx
@@ -339,7 +356,7 @@ enum KnowledgeFiles {
         }
         let count = text.unicodeScalars.count
         if count > maxCharacters { throw KnowledgeImportError.tooLong(count) }
-        return ((name as NSString).deletingPathExtension, kind, text)
+        return ((name as NSString).deletingPathExtension, kind, text, emptyPages)
     }
 }
 

@@ -99,6 +99,7 @@ struct ResearchConfig: Codable, Equatable, Sendable {
     var searchKeys: [String: Bool]
     var clarifyBeforeRun: Bool? = nil
     var defaultMode: String? = nil
+    var reportTokenLimit: Int? = nil
 
     var activeProfile: ResearchAPIProfile? {
         guard let activeProfileId else { return profiles.first }
@@ -267,8 +268,15 @@ struct ResearchListPage: View {
     @State private var loadError: String?
     @State private var settings: LearningSettings?
     @State private var config: ResearchConfig?
+    @State private var showingCustomLimit = false
+    @State private var customLimit = ""
 
     private var client: LearningClient { LearningClient(engine: app.client) }
+    private var reportTokenLimit: Int { config?.reportTokenLimit ?? 32_768 }
+    private var validCustomLimit: Int? {
+        guard let value = Int(customLimit), (1_000...384_000).contains(value) else { return nil }
+        return value
+    }
 
     var body: some View {
         List {
@@ -306,6 +314,22 @@ struct ResearchListPage: View {
                     Text("学习路径").tag("learning_path")
                 }
                 .disabled(config == nil)
+                LabeledContent("单次成稿 Token 上限") {
+                    Menu {
+                        ForEach([32_768, 70_000, 100_000], id: \.self) { limit in
+                            Button { Task { await setReportTokenLimit(limit) } } label: {
+                                Text(limit, format: .number)
+                            }
+                        }
+                        Button("自定义") {
+                            customLimit = String(reportTokenLimit)
+                            showingCustomLimit = true
+                        }
+                    } label: {
+                        Text(reportTokenLimit, format: .number)
+                    }
+                }
+                .disabled(config == nil)
                 Toggle("开跑前反问澄清", isOn: Binding(
                     get: { config?.clarifyBeforeRun ?? false },
                     set: { on in Task { await updateResearchOption(["clarifyBeforeRun": .bool(on)]) } }
@@ -338,6 +362,16 @@ struct ResearchListPage: View {
                 Text("研究任务")
             }
         }
+        .alert("单次成稿 Token 上限", isPresented: $showingCustomLimit) {
+            TextField("Token", text: $customLimit).keyboardType(.numberPad)
+            Button("保存") {
+                if let limit = validCustomLimit { Task { await setReportTokenLimit(limit) } }
+            }
+            .disabled(validCustomLimit == nil)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("请输入 1,000 到 384,000 之间的整数。")
+        }
         .groupedList()
         .navigationTitle("深度研究")
         .navigationBarTitleDisplayMode(.inline)
@@ -363,6 +397,10 @@ struct ResearchListPage: View {
 
     private func updateResearchOption(_ patch: [String: JSON]) async {
         do { config = try await client.updateResearchConfig(patch) } catch { app.showToast(error.localizedDescription, tone: .warning) }
+    }
+
+    private func setReportTokenLimit(_ value: Int) async {
+        await updateResearchOption(["reportTokenLimit": .number(Double(value))])
     }
 }
 

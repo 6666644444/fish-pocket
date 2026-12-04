@@ -98,10 +98,10 @@ struct ChatMoodSnapshot: Decodable, Equatable {
 
 /// The ornament presents the plugin's state and opens the native mood sheet.
 struct ChatMoodOrnament: View {
+    static let scaleRange = 0.6...1.6
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("dsh.chat.mood.ornamentScale") private var scale = 1.0
-    @AppStorage("dsh.chat.mood.ornamentCompact") private var compact = false
     @AppStorage("dsh.chat.mood.ornamentX") private var positionX = 0.0
     @AppStorage("dsh.chat.mood.ornamentY") private var positionY = 0.0
     @GestureState private var drag: CGSize = .zero
@@ -143,7 +143,7 @@ struct ChatMoodOrnament: View {
     }
 
     private var artworkSize: CGFloat {
-        let target = compact ? 64 : 180 * min(1.6, max(0.4, scale))
+        let target = 64 * min(Self.scaleRange.upperBound, max(Self.scaleRange.lowerBound, scale))
         guard available.width > 32, available.height > 24 else { return target }
         return min(target, available.width - 32, available.height - 24)
     }
@@ -174,7 +174,7 @@ struct ChatMoodOrnament: View {
                     .scaledToFit()
                     .frame(width: artworkSize, height: artworkSize)
                     .overlay(alignment: .bottomTrailing) {
-                        if compact, let snapshot {
+                        if let snapshot {
                             Text(snapshot.mood, format: .number)
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(.white)
@@ -316,13 +316,8 @@ struct ChatMoodOrnament: View {
     private var ornamentSizeSection: some View {
         Section("挂饰") {
             LabeledContent("挂饰大小", value: scale.formatted(.percent))
-            Slider(value: $scale, in: 0.4...1.6, step: 0.05)
+            Slider(value: $scale, in: Self.scaleRange, step: 0.05)
                 .accessibilityLabel("挂饰大小")
-            if compact {
-                Text("当前已开启「使用小挂饰」，在插件设置里关闭后大小滑块才会生效。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
             Button("恢复默认大小") {
                 scale = 1.0
             }

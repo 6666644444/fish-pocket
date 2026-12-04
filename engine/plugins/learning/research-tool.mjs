@@ -392,6 +392,7 @@ export class ResearchRunner {
           search: runtime.search,
         }),
         concurrency: 2,
+        reportTokenLimit: runtime.config.reportTokenLimit,
         confirmOutline,
         clarify: shouldClarify,
         signal,

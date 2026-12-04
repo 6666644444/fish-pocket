@@ -73,6 +73,31 @@ final class KnowledgeAPITests: XCTestCase {
         }
     }
 
+    func testMixedPDFExtractsScansInOrderAfterPageForty() throws {
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 400))
+        let data = renderer.pdfData { context in
+            for index in 1...43 {
+                context.beginPage()
+                if index == 1 || index == 43 {
+                    ("Text page \(index)" as NSString).draw(at: CGPoint(x: 20, y: 20))
+                }
+            }
+        }
+        let pdf = try XCTUnwrap(PDFDocument(data: data))
+        var recognized: [Int] = []
+        let result = try KnowledgeFiles.extractPDF(pdf) { page in
+            let number = pdf.index(for: page) + 1
+            recognized.append(number)
+            return number == 42 ? nil : "Scan page \(number)"
+        }
+        XCTAssertEqual(recognized, Array(2...42))
+        XCTAssertTrue(result.usedOCR)
+        XCTAssertEqual(result.emptyPages, [42])
+        let pages = result.text.components(separatedBy: "\n\n")
+        XCTAssertEqual(pages.first, "Text page 1")
+        XCTAssertEqual(pages.suffix(2), ["Scan page 41", "Text page 43"])
+    }
+
     func testRefusesOtherTypesAndOverlongFiles() throws {
         let exe = FileManager.default.temporaryDirectory.appendingPathComponent("x.exe")
         try Data("x".utf8).write(to: exe)

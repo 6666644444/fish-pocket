@@ -287,6 +287,29 @@ test('retrying a section after a 503 honors the provider delay and never checkpo
   store.close();
 });
 
+test('the report uses a custom limit and remembers the lower limit accepted by the route', async () => {
+  const store = new LearningStore(':memory:');
+  const job = newJob(store);
+  const base = fakeModel();
+  const requests = [];
+  const done = await runResearch(store, job.id, {
+    reportTokenLimit: 98_765,
+    tools: fakeTools().tools,
+    llm: async (prompt, { stepKey }) => {
+      requests.push([stepKey, prompt.maxTokens]);
+      if (prompt.maxTokens > 70_000) {
+        throw Object.assign(new Error('HTTP 400: max_tokens exceeds the model limit'), { status: 400 });
+      }
+      return base.llm(prompt);
+    },
+  });
+  assert.equal(done.status, 'done', done.error);
+  assert.deepEqual(requests.filter(([key]) => key === 'report:outline').map(([, limit]) => limit), [98_765, 70_000]);
+  assert.ok(requests.filter(([key]) => key.startsWith('report:section:')).every(([, limit]) => limit === 70_000));
+  assert.ok(requests.filter(([key]) => key.startsWith('block:')).every(([, limit]) => limit < 16_384));
+  store.close();
+});
+
 test('Flash retries a reasoning-only report section with more tokens and keeps its completed steps', async () => {
   const store = new LearningStore(':memory:');
   const job = newJob(store);
@@ -296,7 +319,7 @@ test('Flash retries a reasoning-only report section with more tokens and keeps i
   const limits = [];
   const paused = await runResearch(store, job.id, {
     llm: async (prompt, { stepKey }) => {
-      if (stepKey === 'report:section:1') {
+      if (stepKey === 'report:section:2') {
         limits.push(prompt.maxTokens);
         throw Object.assign(new Error('model reached its output token limit'), { code: 'OUTPUT_LIMIT' });
       }
@@ -304,10 +327,14 @@ test('Flash retries a reasoning-only report section with more tokens and keeps i
     },
     tools,
   });
-  assert.deepEqual(limits, [8192, 16384]);
+  assert.deepEqual(limits, [16_384, 32_768]);
   assert.equal(paused.status, 'paused');
   assert.equal(paused.phase, 'model-incomplete');
   assert.ok(paused.citations > 0);
+  const draft = researchResult(store, job.id).partialReport;
+  assert.match(draft, /## 1\. Section/);
+  assert.match(draft, /How the abacus works/);
+  assert.match(draft, /https:\/\/example\.com\//);
   const searches = used.length;
   const retried = [];
   const done = await runResearch(store, job.id, {
@@ -315,9 +342,29 @@ test('Flash retries a reasoning-only report section with more tokens and keeps i
     llm: async (prompt, { stepKey }) => { retried.push(stepKey); return base.llm(prompt); },
   });
   assert.equal(done.status, 'done', done.error);
-  assert.equal(retried[0], 'report:section:1');
+  assert.equal(retried[0], 'report:section:2');
   assert.equal(used.length, searches);
   assert.equal(done.citations, paused.citations);
+  store.close();
+});
+
+test('completed report sections are delivered if the opening summary cannot be generated', async () => {
+  const store = new LearningStore(':memory:');
+  const job = newJob(store);
+  const base = fakeModel();
+  const final = await runResearch(store, job.id, {
+    llm: async (prompt, { stepKey }) => {
+      if (stepKey === 'report:summary') {
+        throw Object.assign(new Error('the model returned no text'), { code: 'EMPTY_RESPONSE' });
+      }
+      return base.llm(prompt);
+    },
+    tools: fakeTools().tools,
+  });
+  assert.equal(final.status, 'done', final.error);
+  assert.match(final.report, /The opening summary could not be generated/);
+  assert.match(final.report, /## 1\. Section/);
+  assert.match(final.report, /## References/);
   store.close();
 });
 
