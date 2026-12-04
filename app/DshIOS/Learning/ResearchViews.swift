@@ -23,7 +23,7 @@ struct ResearchUsageSummary: Codable, Hashable, Sendable {
     let outputTokens: Int
     let cacheReadTokens: Int
     let cacheWriteTokens: Int
-    let estimatedCostCny: Double
+    let estimatedCostCny: Double?
     let estimated: Bool
 }
 
@@ -175,9 +175,30 @@ enum ResearchText {
     }
 
     static func usageSummary(_ usage: ResearchUsageSummary) -> String {
-        let est = usage.estimated ? "（估算）" : ""
         let cachePart = usage.cacheReadTokens > 0 ? "（缓存 \(usage.cacheReadTokens)）" : ""
-        return String(format: "输入 %d%@ / 输出 %d · 约 ¥%.4f%@", usage.inputTokens, cachePart, usage.outputTokens, usage.estimatedCostCny, est)
+        let tokens = "输入 \(usage.inputTokens)\(cachePart) / 输出 \(usage.outputTokens)"
+        let cost = usage.estimatedCostCny.map { String(format: "约 ¥%.4f（估算）", $0) }
+            ?? String(localized: "费用无法估算")
+        return "\(tokens) · \(cost)"
+    }
+
+    static func pauseReason(_ job: ResearchJob) -> String? {
+        guard job.status == "paused" else { return nil }
+        let error = job.error?.lowercased() ?? ""
+        if job.phase == "provider-no-account" || error.contains("no usable account for realm") {
+            return String(localized: "当前模型线路没有可用账号。已保存进度，可稍后继续研究。")
+        }
+        if job.phase == "provider-rate-limited" || error.contains("gift_api_limited")
+            || error.hasPrefix("429") || error.hasPrefix("http 429") {
+            return String(localized: "模型服务限流。已保存进度，可稍后继续研究。")
+        }
+        if job.phase == "model-incomplete" || error.contains("the model returned no text") {
+            return String(localized: "模型未生成完整正文。已保存进度，可继续研究。")
+        }
+        if job.phase == "provider-busy" {
+            return String(localized: "模型服务暂时不可用，已保存研究进度。")
+        }
+        return nil
     }
 
     static func depth(_ depth: String) -> String {
@@ -381,8 +402,8 @@ struct ResearchJobPage: View {
                                 .multilineTextAlignment(.trailing)
                         }
                     }
-                    if job.phase == "provider-busy", job.status == "paused" {
-                        Text("模型服务暂时不可用，已保存研究进度。").font(.footnote)
+                    if let reason = ResearchText.pauseReason(job) {
+                        Text(verbatim: reason).font(.footnote)
                     } else if let error = job.error { Text(error).font(.footnote).foregroundStyle(.red) }
                 } header: {
                     Text(job.topic)

@@ -23,7 +23,7 @@
 // is disposed.
 import { LearningError, LearningStore, libraryFile, SCHEMA_VERSION } from './store.mjs';
 import { extractPdfBuffer } from './pdf.mjs';
-import { researchResult } from './research.mjs';
+import { researchPauseReason, researchResult } from './research.mjs';
 import { MODES, MODE_IDS, botSections, learnerTextOf, leftSections, memberSections, modeInstructions, noteMessage, noteSections, pickMemories, teacherSections, userTextOf } from './modes.mjs';
 import { TeamIndex, learningOwner, learningTurn, ownerKey, teamFile } from './dsbot.mjs';
 import { chatPluginPreferences, installChatPluginPolicies, setChatPluginPreference, setTonePreference, tonePreference } from './chat-plugin-policy.mjs';
@@ -327,8 +327,10 @@ export function pausedResearchNote(store, sessionId, { running, told, keyOf = (i
     .filter((j) => j.sessionId && keyOf(j.sessionId) === key && j.status === 'paused' && !running.has(j.id) && !told.has(j.id));
   if (!paused.length) return undefined;
   for (const j of paused) told.add(j.id);
-  const lines = paused.map((j) => `- research #${j.id} "${j.topic}": ${j.blocksDone}/${j.blocks} parts done`
-    + (j.phase === 'provider-busy' ? ' (model service temporarily unavailable)' : ''));
+  const lines = paused.map((j) => {
+    const reason = researchPauseReason(j.phase);
+    return `- research #${j.id} "${j.topic}": ${j.blocksDone}/${j.blocks} parts done${reason ? ` (${reason})` : ''}`;
+  });
   return noteMessage([{
     name: 'learning-research',
     text: 'Deep research in this conversation is paused:\n'

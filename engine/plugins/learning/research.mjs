@@ -31,9 +31,32 @@ function transientModelError(error) {
     || /\bsystem_cpu_overloaded\b/.test(error?.message ?? '');
 }
 
+function pausedModelPhase(error) {
+  const reason = String(error?.message ?? '');
+  if (error?.code === 'OUTPUT_LIMIT' || error?.code === 'EMPTY_RESPONSE') return 'model-incomplete';
+  if (/no usable account for realm/i.test(reason)) return 'provider-no-account';
+  if (Number(error?.status ?? error?.statusCode) === 429 || /^(?:HTTP\s+)?429\b|gift_api_limited/i.test(reason)
+    || ['RATE_LIMIT', 'RATE_LIMITED'].includes(error?.code)) return 'provider-rate-limited';
+  return transientModelError(error) ? 'provider-busy' : null;
+}
+
+export function researchPauseReason(phase) {
+  switch (phase) {
+    case 'model-incomplete': return 'the model stopped before producing a complete response';
+    case 'provider-no-account': return 'the selected model route had no available account';
+    case 'provider-rate-limited': return 'the model service rate-limited the request';
+    case 'provider-busy': return 'the model service was temporarily unavailable';
+    default: return '';
+  }
+}
+
 /** An interrupted report can show already finished findings without another model call. */
 export function researchResult(store, id) {
   const job = store.getResearchJob({ id });
+  if (job.status === 'done' && job.usage?.estimatedCostCny === null && job.report) {
+    const report = job.report.replace(/(^> 本次研究（[^\r\n]+）[^\r\n]+ \/ )约 ¥[\d.]+ 元(?:（估算）)?$/m, '$1费用无法估算');
+    return { ...job, report };
+  }
   if (!['paused', 'failed'].includes(job.status) || !job.blocksDone) return job;
   const summaries = store.listResearchBlocks({ jobId: id }).filter((b) => b.status === 'done' && b.summary)
     .map((b) => `## ${b.title}\n\n${b.summary}`).join('\n\n');
@@ -277,27 +300,37 @@ export async function runResearch(store, jobId, deps) {
     if (done) return done.output;
     checkCancel();
     if (!unlimited && store.getResearchJob({ id: jobId, withReport: false }).callsUsed >= depth.calls) throw new BudgetExhausted();
-    let output;
+    const writing = key.startsWith('report:');
+    const flash = /^(?:deepseek-flash|deepseek-v4(?:\.1)?-flash)(?:-|$)/i.test(job.target?.model ?? '');
+    let limit = writing && flash ? Math.max(maxTokens, 8_192) : maxTokens;
+    const ceiling = writing ? 16_384 : Math.max(maxTokens, 4_096);
     let previous;
-    for (let attempt = 0; ; attempt++) {
+    let attempt = 0;
+    for (;;) {
       checkCancel();
       try {
-        output = await deps.llm({ ...prompt, maxTokens }, { stepKey: key, phase: currentPhase });
-        break;
+        const output = await deps.llm({ ...prompt, maxTokens: limit }, { stepKey: key, phase: previous?.phase ?? currentPhase });
+        if (previous) progress(previous.phase, previous.progress);
+        store.putResearchStep({ jobId, key, kind: 'llm', output: String(output ?? '') });
+        return String(output ?? '');
       } catch (error) {
+        const incomplete = error?.code === 'OUTPUT_LIMIT' || (writing && error?.code === 'EMPTY_RESPONSE');
+        if (incomplete && limit < ceiling) {
+          limit = ceiling;
+          continue;
+        }
+        if (incomplete || pausedModelPhase(error) === 'provider-no-account') throw error;
         if (!transientModelError(error)) throw error;
         checkCancel();
         const requested = Number(error.providerRetryAfterMs) || 0;
         if (attempt >= 3 || requested > 120_000) throw error;
         previous ??= store.getResearchJob({ id: jobId, withReport: false });
         const delay = Math.max(requested, 3_000 * 3 ** attempt + Math.floor(Math.random() * 1_000));
-        progress('retrying', `Model temporarily unavailable. Retry ${attempt + 1}/3 in ${Math.ceil(delay / 1000)}s.`);
+        attempt++;
+        progress('retrying', `Model temporarily unavailable. Retry ${attempt}/3 in ${Math.ceil(delay / 1000)}s.`);
         await (deps.sleep ?? sleep)(delay, undefined, { signal: deps.signal });
       }
     }
-    if (previous) progress(previous.phase, previous.progress);
-    store.putResearchStep({ jobId, key, kind: 'llm', output: String(output ?? '') });
-    return String(output ?? '');
   };
   // One tool call, done once.
   const tool = async (key, run) => {
@@ -507,10 +540,11 @@ export async function runResearch(store, jobId, deps) {
       store.setResearchStatus({ id: jobId, status: 'paused' });
     } else if (error instanceof ResearchCancelled) {
       store.finishResearch({ id: jobId, status: 'cancelled' });
-    } else if (transientModelError(error)) {
-      store.setResearchStatus({ id: jobId, status: 'paused', phase: 'provider-busy', progress: '', error: String(error.message ?? error) });
     } else {
-      store.finishResearch({ id: jobId, status: 'failed', error: String(error?.message ?? error) });
+      const phase = pausedModelPhase(error);
+      const message = String(error?.message ?? error);
+      if (phase) store.setResearchStatus({ id: jobId, status: 'paused', phase, progress: '', error: message });
+      else store.finishResearch({ id: jobId, status: 'failed', error: message });
     }
   }
   return store.getResearchJob({ id: jobId });
@@ -587,8 +621,9 @@ export async function runResearch(store, jobId, deps) {
     const unreadable = store.listResearchSteps({ jobId }).filter((s) => s.key.endsWith(':unreadable')).length;
     if (unreadable) notes.push(`${unreadable} web page${unreadable === 1 ? '' : 's'} could not be read (blocked, an unsupported encoding or format, or no text), so for ${unreadable === 1 ? 'it' : 'them'} only search snippets were used.`);
     const usage = store.getResearchUsageSummary?.({ jobId });
+    const cost = usage?.estimatedCostCny == null ? '费用无法估算' : `约 ¥${usage.estimatedCostCny.toFixed(4)} 元（估算）`;
     const costLine = usage && usage.calls > 0
-      ? `> 本次研究（${usage.calls} 次调用）：输入 ${usage.inputTokens.toLocaleString('en-US')} token${usage.cacheReadTokens ? `（缓存命中 ${usage.cacheReadTokens.toLocaleString('en-US')}）` : ''} / 输出 ${usage.outputTokens.toLocaleString('en-US')} token / 约 ¥${usage.estimatedCostCny.toFixed(4)} 元${usage.estimated ? '（估算）' : ''}`
+      ? `> 本次研究（${usage.calls} 次调用）：输入 ${usage.inputTokens.toLocaleString('en-US')} token${usage.cacheReadTokens ? `（缓存命中 ${usage.cacheReadTokens.toLocaleString('en-US')}）` : ''} / 输出 ${usage.outputTokens.toLocaleString('en-US')} token / ${cost}`
       : '';
     const checkTable = claims.length ? ['## Claim checks', '', ...claims.map((c) => `- **${c.status}** — ${c.claim}${c.note ? ` (${c.note})` : ''}`)].join('\n') : '';
     return [`# ${title}`, body, checkTable, references.length ? `## References\n\n${references.join('\n')}` : '', notes.length ? `> ${notes.join(' ')}` : '', costLine]

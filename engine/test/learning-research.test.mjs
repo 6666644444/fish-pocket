@@ -287,6 +287,72 @@ test('retrying a section after a 503 honors the provider delay and never checkpo
   store.close();
 });
 
+test('Flash retries a reasoning-only report section with more tokens and keeps its completed steps', async () => {
+  const store = new LearningStore(':memory:');
+  const job = newJob(store);
+  store.setResearchTarget({ id: job.id, target: { provider: 'deepseek', model: 'deepseek-v4.1-flash' } });
+  const base = fakeModel();
+  const { tools, used } = fakeTools();
+  const limits = [];
+  const paused = await runResearch(store, job.id, {
+    llm: async (prompt, { stepKey }) => {
+      if (stepKey === 'report:section:1') {
+        limits.push(prompt.maxTokens);
+        throw Object.assign(new Error('model reached its output token limit'), { code: 'OUTPUT_LIMIT' });
+      }
+      return base.llm(prompt);
+    },
+    tools,
+  });
+  assert.deepEqual(limits, [8192, 16384]);
+  assert.equal(paused.status, 'paused');
+  assert.equal(paused.phase, 'model-incomplete');
+  assert.ok(paused.citations > 0);
+  const searches = used.length;
+  const retried = [];
+  const done = await runResearch(store, job.id, {
+    tools,
+    llm: async (prompt, { stepKey }) => { retried.push(stepKey); return base.llm(prompt); },
+  });
+  assert.equal(done.status, 'done', done.error);
+  assert.equal(retried[0], 'report:section:1');
+  assert.equal(used.length, searches);
+  assert.equal(done.citations, paused.citations);
+  store.close();
+});
+
+test('a relay with no available account pauses promptly and distinguishes rate limiting', async () => {
+  const store = new LearningStore(':memory:');
+  for (const [status, message, phase, retryAfter] of [
+    [503, "no usable account for realm 'intl'", 'provider-no-account', 0],
+    [429, 'gift_api_limited', 'provider-rate-limited', 180_000],
+  ]) {
+    const job = newJob(store);
+    const result = await runResearch(store, job.id, {
+      llm: async () => { throw Object.assign(new Error(message), { status, providerRetryAfterMs: retryAfter }); },
+      tools: fakeTools().tools,
+      sleep: () => { assert.fail('should pause without waiting'); },
+    });
+    assert.equal(result.status, 'paused');
+    assert.equal(result.phase, phase);
+  }
+  store.close();
+});
+
+test('an old zero-cost research entry does not make the report display free usage', () => {
+  const store = new LearningStore(':memory:');
+  const job = newJob(store);
+  store.recordResearchUsage({ jobId: job.id, model: 'unpriced', outputTokens: 300, estimatedCostCny: 0 });
+  store.recordResearchUsage({ jobId: job.id, model: 'priced', outputTokens: 100, estimatedCostCny: 0.01 });
+  store.finishResearch({ id: job.id, status: 'done',
+    report: '# Report\n\n> 本次研究（2 次调用）：输入 0 token / 输出 400 token / 约 ¥0.0100 元（估算）' });
+  const result = researchResult(store, job.id);
+  assert.equal(result.usage.estimatedCostCny, null);
+  assert.equal(result.usage.outputTokens, 400);
+  assert.match(result.report, /费用无法估算$/);
+  store.close();
+});
+
 test('persistent overload pauses with cited findings and resumes from the same step', async () => {
   const store = new LearningStore(':memory:');
   const job = newJob(store);

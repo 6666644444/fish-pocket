@@ -4,6 +4,21 @@ import XCTest
 
 final class ChatTextLayoutTests: XCTestCase {
     @MainActor
+    func testOutsideTapCanDismissButTextControlsAndHandleMarginCannot() {
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 80)
+        let outside = CGPoint(x: 240, y: 100)
+        let textView = UITextView()
+        let inner = UIView()
+        textView.addSubview(inner)
+        XCTAssertTrue(ActiveTextSelectionCoordinator.shouldDismiss(at: outside, bounds: bounds, hit: UIView()))
+        XCTAssertFalse(ActiveTextSelectionCoordinator.shouldDismiss(at: outside, bounds: bounds, hit: inner))
+        XCTAssertFalse(ActiveTextSelectionCoordinator.shouldDismiss(at: outside, bounds: bounds, hit: UIButton()))
+        XCTAssertFalse(ActiveTextSelectionCoordinator.shouldDismiss(
+            at: CGPoint(x: 80, y: 88), bounds: bounds, hit: UIView()
+        ))
+    }
+
+    @MainActor
     func testDismissalFromAnOldCellDoesNotStealTheCurrentSelection() {
         let selection = ActiveTextSelectionCoordinator()
         let first = UITextView()

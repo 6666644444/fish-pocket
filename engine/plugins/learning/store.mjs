@@ -1938,7 +1938,7 @@ export class LearningStore {
       Math.max(0, Math.round(Number(outputTokens) || 0)),
       Math.max(0, Math.round(Number(cacheReadTokens) || 0)),
       Math.max(0, Math.round(Number(cacheWriteTokens) || 0)),
-      Math.max(0, Number(estimatedCostCny) || 0),
+      estimatedCostCny === null ? -1 : Math.max(0, Number(estimatedCostCny) || 0),
       estimated ? 1 : 0,
       this.now(),
     );
@@ -1951,7 +1951,8 @@ export class LearningStore {
         coalesce(sum(output_tokens), 0) AS output_tokens,
         coalesce(sum(cache_read_tokens), 0) AS cache_read_tokens,
         coalesce(sum(cache_write_tokens), 0) AS cache_write_tokens,
-        coalesce(sum(estimated_cost_cny), 0) AS cost_cny,
+        coalesce(sum(max(estimated_cost_cny, 0)), 0) AS cost_cny,
+        max(estimated_cost_cny < 0 OR (estimated_cost_cny = 0 AND (input_tokens > 0 OR output_tokens > 0))) AS unpriced,
         coalesce(max(estimated), 0) AS has_estimated
       FROM research_usage WHERE job_id = ?
     `).get(id(jobId, 'jobId'));
@@ -1962,7 +1963,7 @@ export class LearningStore {
       outputTokens: Number(row.output_tokens),
       cacheReadTokens: Number(row.cache_read_tokens),
       cacheWriteTokens: Number(row.cache_write_tokens),
-      estimatedCostCny: Number(Number(row.cost_cny).toFixed(4)),
+      estimatedCostCny: row.unpriced ? null : Number(Number(row.cost_cny).toFixed(4)),
       estimated: Boolean(row.has_estimated),
     };
   }

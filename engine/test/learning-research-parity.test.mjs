@@ -277,3 +277,28 @@ test('P2: estimateResearchCostCny applies DeepSeek off-peak discount and callCus
   assert.equal(recorded.cacheReadTokens, 30);
   assert.equal(recorded.estimated, false);
 });
+
+test('Flash uses the official rate card only on the official provider', () => {
+  const usage = { provider: 'deepseek', model: 'deepseek-v4.1-flash', inputTokens: 2_000_000,
+    cacheReadTokens: 1_000_000, outputTokens: 1_000_000 };
+  assert.equal(estimateResearchCostCny({ ...usage, atMs: Date.UTC(2026, 11, 4, 2) }), 10.04);
+  assert.equal(estimateResearchCostCny({ ...usage, atMs: Date.UTC(2026, 11, 5, 2) }), 5.02);
+  assert.equal(estimateResearchCostCny({ ...usage, provider: 'custom:relay' }), null);
+});
+
+test('the custom API records reasoning usage even when the output length is exhausted', async () => {
+  const usage = [];
+  const fetchImpl = async () => ({
+    ok: true, status: 200, text: async () => JSON.stringify({
+      choices: [{ finish_reason: 'length', message: { content: '' } }],
+      usage: { prompt_tokens: 120, completion_tokens: 2_500 },
+    }),
+  });
+  await assert.rejects(callCustomModel(
+    { id: 'relay', api: 'openai-completions', baseURL: 'https://example.test/v1', model: 'deepseek-v4.1-flash' },
+    'test', { system: 's', user: 'u', maxTokens: 2_500 }, undefined, fetchImpl,
+    { onUsage: (row) => usage.push(row) },
+  ), { code: 'OUTPUT_LIMIT' });
+  assert.equal(usage[0].outputTokens, 2_500);
+  assert.equal(usage[0].pricingProvider, undefined);
+});

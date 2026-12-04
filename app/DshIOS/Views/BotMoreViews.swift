@@ -550,6 +550,13 @@ struct BotDiagnosticsPage: View {
     /// Every recorded failure with its stack (`diagnostics-log`), for a bug report.
     @State private var log: String?
 
+    private var modelFailures: (limited: Int, unavailable: Int) {
+        let entries = value["entries"].array.compactMap { $0["text"].string?.lowercased() }
+        let limited = entries.filter { $0.contains("gift_api_limited") }.count
+        let unavailable = entries.filter { $0.contains("no usable account for realm") }.count
+        return (limited, unavailable)
+    }
+
     var body: some View {
         let team = app.botTeam
         List {
@@ -567,6 +574,18 @@ struct BotDiagnosticsPage: View {
                 }
             } footer: { Text("报告和错误日志里去掉了密钥和个人路径，但仍可能含有隐私信息。分享前请先检查，只发给你信任的人。") }
             .groupedRow()
+            let failures = modelFailures
+            if failures.limited > 0 || failures.unavailable > 0 {
+                Section("模型服务问题") {
+                    if failures.limited > 0 {
+                        LabeledContent("模型服务限流") { Text(failures.limited, format: .number) }
+                    }
+                    if failures.unavailable > 0 {
+                        LabeledContent("模型线路没有可用账号") { Text(failures.unavailable, format: .number) }
+                    }
+                }
+                .groupedRow()
+            }
             Section("最近的问题") {
                 if value["entries"].array.isEmpty { Text("没有记录到问题").font(.footnote).foregroundStyle(Palette.secondary) }
                 ForEach(Array(value["entries"].array.enumerated()), id: \.offset) { _, entry in
@@ -582,10 +601,17 @@ struct BotDiagnosticsPage: View {
         .groupedList()
         .navigationTitle("问题诊断")
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            value = (try? await team.call("diagnostics", ["client": ["surface": "ios-native"]])) ?? .null
-            if let text = try? await team.call("diagnostics-log").string, !text.isEmpty { log = text }
+        .task { await load() }
+        .refreshable { await load() }
+    }
+
+    private func load() async {
+        let team = app.botTeam
+        if let refreshed = try? await team.call("diagnostics", ["client": ["surface": "ios-native"]]) {
+            value = refreshed
         }
+        log = try? await team.call("diagnostics-log").string
+        if log?.isEmpty == true { log = nil }
     }
 }
 

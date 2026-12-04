@@ -38,30 +38,77 @@ extension EnvironmentValues {
 
 /// Tracks selection across the separate text views in the chat timeline.
 @MainActor
-final class ActiveTextSelectionCoordinator {
+final class ActiveTextSelectionCoordinator: NSObject, UIGestureRecognizerDelegate {
     static let shared = ActiveTextSelectionCoordinator()
     private weak var activeView: UITextView?
+    private var outsideTap: UITapGestureRecognizer?
 
     func didSelect(in view: UITextView) {
         guard activeView !== view else { return }
         let previous = activeView
         activeView = view
         if let previous { reset(previous) }
+        detachOutsideTap()
+        var parent = view.superview
+        while let current = parent {
+            if let scrollView = current as? UIScrollView, scrollView.isScrollEnabled {
+                let tap = UITapGestureRecognizer(target: self, action: #selector(didTapOutside))
+                tap.cancelsTouchesInView = false
+                tap.delegate = self
+                tap.require(toFail: scrollView.panGestureRecognizer)
+                scrollView.addGestureRecognizer(tap)
+                outsideTap = tap
+                break
+            }
+            parent = current.superview
+        }
     }
 
     func didClear(in view: UITextView) {
         if activeView === view {
             activeView = nil
+            detachOutsideTap()
         }
     }
 
     func clearSelection(in expected: UITextView? = nil) {
         guard let view = activeView, expected == nil || view === expected else { return }
         activeView = nil
+        detachOutsideTap()
         reset(view)
     }
 
+    private func detachOutsideTap() {
+        if let outsideTap { outsideTap.view?.removeGestureRecognizer(outsideTap) }
+        outsideTap = nil
+    }
+
+    @objc private func didTapOutside() { clearSelection() }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let activeView else { return false }
+        return Self.shouldDismiss(at: touch.location(in: activeView), bounds: activeView.bounds, hit: touch.view)
+    }
+
+    static func shouldDismiss(at point: CGPoint, bounds: CGRect, hit: UIView?) -> Bool {
+        // Selection handles can extend outside the text view by several points.
+        guard !bounds.insetBy(dx: -12, dy: -12).contains(point) else { return false }
+        var view = hit
+        while let current = view {
+            if current is UITextView || current is UIControl { return false }
+            view = current.superview
+        }
+        return true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
+
     private func reset(_ view: UITextView) {
+        for interaction in view.interactions {
+            (interaction as? UIEditMenuInteraction)?.dismissMenu()
+        }
         view.selectedTextRange = nil
         if view.isFirstResponder {
             view.resignFirstResponder()

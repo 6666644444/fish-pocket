@@ -14,7 +14,7 @@ import { promisify } from 'node:util';
 import { BlockAssembler } from '@deepseek-ai/dsh-llm';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { searchArxiv } from './deeptutor-tools.mjs';
-import { researchResult, runResearch, topicSimilarity } from './research.mjs';
+import { researchPauseReason, researchResult, runResearch, topicSimilarity } from './research.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -64,7 +64,6 @@ export async function callModel(llm, target, { system, user, maxTokens }, signal
     throw Object.assign(new Error(finish.failure?.message ?? `the model request ended: ${finish.kind}`), finish.failure);
   }
   const text = assembler.blocks().filter((block) => block.type === 'text').map((block) => block.text).join('');
-  if (!text.trim()) throw Object.assign(new Error('the model returned no text'), { code: 'EMPTY_RESPONSE' });
   if (typeof onUsage === 'function') {
     const raw = usageChunk ?? finish?.usage ?? null;
     const inputTokens = Number(raw?.inputTokens ?? raw?.input_tokens ?? raw?.prompt_tokens ?? raw?.input ?? 0) || 0;
@@ -72,7 +71,7 @@ export async function callModel(llm, target, { system, user, maxTokens }, signal
     const cacheReadTokens = Number(raw?.cacheReadTokens ?? raw?.cache_read_tokens ?? raw?.cacheRead ?? raw?.prompt_cache_hit_tokens ?? 0) || 0;
     const cacheWriteTokens = Number(raw?.cacheWriteTokens ?? raw?.cache_write_tokens ?? raw?.cacheWrite ?? 0) || 0;
     const hasActual = inputTokens > 0 || outputTokens > 0;
-    onUsage({
+    if (hasActual || text.trim()) onUsage({
       provider: target.provider,
       model: target.model,
       inputTokens: hasActual ? inputTokens : estimateTokens(`${system ?? ''}\n${user ?? ''}`),
@@ -82,6 +81,10 @@ export async function callModel(llm, target, { system, user, maxTokens }, signal
       estimated: !hasActual,
     });
   }
+  if (finish.kind === 'max-tokens' || (!text.trim() && Number(usageChunk?.outputTokens ?? usageChunk?.output ?? 0) >= maxTokens)) {
+    throw Object.assign(new Error('model reached its output token limit'), { code: 'OUTPUT_LIMIT' });
+  }
+  if (!text.trim()) throw Object.assign(new Error('the model returned no text'), { code: 'EMPTY_RESPONSE' });
   return text;
 }
 
@@ -256,7 +259,8 @@ export function finalLine(jobId, final) {
     if (final.awaitingOutline || final.phase === 'outline-review') {
       return `Research #${jobId} paused for outline review. Show the planned sub-topics to the user and call ${TOOL} action "confirm_outline", id ${jobId} once approved.\n`;
     }
-    if (final.phase === 'provider-busy') return `Research #${jobId} paused because the model service is temporarily unavailable. Progress is saved. Tell the user they can resume it.\n`;
+    const reason = researchPauseReason(final.phase);
+    if (reason) return `Research #${jobId} paused because ${reason}. Progress is saved. Tell the user they can resume it.\n`;
     return `Research #${jobId} was stopped before it finished and is paused. Do not resume it on your own: `
       + 'tell the user, who can continue it if they want.\n';
   }
@@ -354,7 +358,7 @@ export class ResearchRunner {
         onUsage: (u) => {
           try {
             const cost = estimateResearchCostCny({
-              provider: u.provider,
+              provider: u.pricingProvider ?? u.provider,
               model: u.model,
               inputTokens: u.inputTokens,
               outputTokens: u.outputTokens,

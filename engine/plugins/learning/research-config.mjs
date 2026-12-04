@@ -392,6 +392,10 @@ export function estimateTokens(text) {
  */
 export function estimateResearchCostCny({ provider = '', model = '', inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, atMs = Date.now() }) {
   const m = `${provider} ${model}`.toLowerCase();
+  const official = provider.toLowerCase() === 'deepseek';
+  const flash = /^deepseek-(?:flash|v4(?:\.1)?-flash)(?:-|$)/i.test(model);
+  // A relay's model name does not tell us what the relay charges.
+  if (provider.startsWith('custom:') || (flash && !official)) return null;
   // Beijing time (UTC+8) in minutes since midnight for DeepSeek off-peak pricing (00:30–08:30).
   const bj = new Date(atMs + 8 * 3600_000);
   const mins = bj.getUTCHours() * 60 + bj.getUTCMinutes();
@@ -401,7 +405,14 @@ export function estimateResearchCostCny({ provider = '', model = '', inputTokens
   let cachePerM = 0.5;   // CNY per 1M cache-hit input tokens
   let outPerM = 8.0;     // CNY per 1M output tokens
 
-  if (m.includes('deepseek') && (m.includes('reasoner') || m.includes('r1'))) {
+  if (flash) {
+    // Official weekday peak windows, Beijing time. Holidays can be billed lower.
+    const peak = bj.getUTCDay() >= 1 && bj.getUTCDay() <= 5
+      && ((mins >= 540 && mins < 720) || (mins >= 840 && mins < 1080));
+    inPerM = peak ? 2 : 1;
+    cachePerM = peak ? 0.04 : 0.02;
+    outPerM = peak ? 8 : 4;
+  } else if (m.includes('deepseek') && (m.includes('reasoner') || m.includes('r1'))) {
     inPerM = deepseekOffPeak ? 1.0 : 4.0;
     cachePerM = deepseekOffPeak ? 0.25 : 1.0;
     outPerM = deepseekOffPeak ? 4.0 : 16.0;
@@ -425,6 +436,8 @@ export function estimateResearchCostCny({ provider = '', model = '', inputTokens
     inPerM = 18; cachePerM = 4.5; outPerM = 72;
   } else if (m.includes('qwen')) {
     inPerM = 2.0; cachePerM = 0.4; outPerM = 6.0;
+  } else {
+    return null;
   }
 
   const cached = Math.min(Math.max(0, Number(cacheReadTokens) || 0), Math.max(0, Number(inputTokens) || 0));
@@ -534,7 +547,7 @@ export async function callCustomModel(profile, apiKey, { system, user, maxTokens
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
-      signal: buildAbortSignal(signal, 90_000),
+      signal: buildAbortSignal(signal, maxTokens >= 8_192 ? 240_000 : 90_000),
     });
     text = await response.text();
   } catch (error) {
@@ -543,7 +556,11 @@ export async function callCustomModel(profile, apiKey, { system, user, maxTokens
   }
 
   if (!response.ok) {
-    throw Object.assign(new Error(errorMessageOf(text, response.status)), { status: response.status });
+    const retryAfter = response.headers?.get('retry-after');
+    const retryAfterMs = retryAfter && (/^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now());
+    throw Object.assign(new Error(errorMessageOf(text, response.status)), {
+      status: response.status, ...(retryAfterMs > 0 ? { providerRetryAfterMs: retryAfterMs } : {}),
+    });
   }
 
   let body;
@@ -551,17 +568,26 @@ export async function callCustomModel(profile, apiKey, { system, user, maxTokens
     throw Object.assign(new Error('model returned non-JSON response'), { code: 'TRANSPORT' });
   }
   const reply = extractModelReply(body, profile.api);
-  if (!reply.trim()) throw Object.assign(new Error('the model returned no text'), { code: 'EMPTY_RESPONSE' });
+  const actualUsage = extractModelUsage(body, profile.api);
   if (typeof onUsage === 'function') {
-    const usage = extractModelUsage(body, profile.api) ?? {
+    const usage = actualUsage ?? {
       inputTokens: estimateTokens(`${system ?? ''}\n${user ?? ''}`),
       outputTokens: estimateTokens(reply),
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
       estimated: true,
     };
-    onUsage({ provider: `custom:${profile.id ?? profile.name ?? 'custom'}`, model, ...usage });
+    if (actualUsage || reply.trim()) onUsage({
+      provider: `custom:${profile.id ?? profile.name ?? 'custom'}`, model, ...usage,
+      ...(new URL(cleanBase).origin === 'https://api.deepseek.com' ? { pricingProvider: 'deepseek' } : {}),
+    });
   }
+  const stopped = body?.choices?.[0]?.finish_reason ?? body?.stop_reason ?? body?.candidates?.[0]?.finishReason;
+  if (['length', 'max_tokens', 'MAX_TOKENS'].includes(stopped) || body?.incomplete_details?.reason === 'max_output_tokens'
+    || (!reply.trim() && actualUsage?.outputTokens >= maxTokens)) {
+    throw Object.assign(new Error('model reached its output token limit'), { code: 'OUTPUT_LIMIT' });
+  }
+  if (!reply.trim()) throw Object.assign(new Error('the model returned no text'), { code: 'EMPTY_RESPONSE' });
   return reply;
 }
 
