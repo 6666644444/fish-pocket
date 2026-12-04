@@ -3,6 +3,19 @@ import UIKit
 @testable import DshIOS
 
 final class ChatMoodSnapshotTests: XCTestCase {
+    func testHistoryShowsSignedDeltasAndKeepsOlderEntriesReadable() throws {
+        let entry = try JSONDecoder().decode(ChatMoodSnapshot.Change.self, from: Data(
+            #"{ "at": 1, "mood": 61, "delta": 3, "dimsDelta": {"happy": 5, "sad": -2, "calm": 0} }"#.utf8
+        ))
+        XCTAssertEqual(entry.delta.map(ChatMoodSnapshot.Change.signed), "+3")
+        let changes = entry.dimensionChanges(labels: ["happy": "高兴"])
+        XCTAssertEqual(changes.map(\.label), ["高兴", "难过"])
+        XCTAssertEqual(changes.map { ChatMoodSnapshot.Change.signed($0.delta) }, ["+5", "-2"])
+        let older = try JSONDecoder().decode(ChatMoodSnapshot.Change.self, from: Data(#"{"at":1,"mood":61}"#.utf8))
+        XCTAssertNil(older.delta)
+        XCTAssertTrue(older.dimensionChanges(labels: [:]).isEmpty)
+    }
+
     func testAppBundleContainsTheOriginalOrnamentForEveryMood() {
         for name in ["feiyu", "feiyu-great", "feiyu-good", "feiyu-worry", "feiyu-sad",
                      "face-great", "face-good", "face-ok", "face-worry", "face-sad"] {

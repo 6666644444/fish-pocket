@@ -417,14 +417,14 @@ private struct ChatMoodHistory: View {
     var body: some View {
         List {
             ForEach(Array(entries.reversed().enumerated()), id: \.offset) { entry in
-                LabeledContent {
-                    Text("\(entry.element["mood"].int ?? 0)/100")
-                } label: {
-                    if let timestamp = entry.element["at"].double {
-                        Text(Date(timeIntervalSince1970: timestamp / 1_000), format: .dateTime)
-                    }
-                    if let reason = entry.element["reason"].string { Text(verbatim: reason) }
-                }
+                let record = entry.element
+                ChatMoodHistoryRow(change: .init(
+                    at: record["at"].double ?? 0,
+                    mood: record["mood"].int ?? 0,
+                    delta: record["delta"].int,
+                    reason: record["reason"].string,
+                    dimsDelta: record["dimsDelta"].object.compactMapValues(\.int)
+                ))
             }
             if entries.isEmpty { Text("还没有心情记录") }
         }

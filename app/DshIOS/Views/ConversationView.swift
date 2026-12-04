@@ -204,13 +204,13 @@ struct ConversationView: View {
             .onGeometryChange(for: CGSize.self) { $0.size } action: { timelineSize = $0 }
             .modifier(TimelineAnchor())
             .modifier(TimelineBottomFollow(scrollState: scrollState) { scrollToBottom(proxy, animated: $0) })
+            .modifier(SelectionDismissOnScroll())
             // Any drag on the timeline hides the keyboard (`.interactively` only does when the finger reaches it),
             // even when the timeline is too short to scroll; so does a tap outside the composer.
             .scrollDismissesKeyboard(.immediately)
             .scrollBounceBehavior(.always)
             // A moment later, not at once: the keyboard going moves the rows, and a link under the
             // finger would lose the tap; it opens first, and the keyboard goes after.
-            // Only active while the keyboard is up so normal taps never pay extra gesture overhead.
             .simultaneousGesture(TapGesture().onEnded {
                 guard keyboardUp else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { dismissKeyboard() }
@@ -849,6 +849,21 @@ struct BottomFollow: ViewModifier {
         var viewportHeight: Int
         var bottomInset: Int
         var nearBottom: Bool
+    }
+}
+
+/// A timeline flick ends selection. Touch-down and handle dragging belong to UIKit.
+private struct SelectionDismissOnScroll: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollPhaseChange { _, newPhase in
+                if newPhase == .decelerating {
+                    ActiveTextSelectionCoordinator.shared.clearSelection()
+                }
+            }
+        } else {
+            content
+        }
     }
 }
 

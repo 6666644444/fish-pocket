@@ -2,6 +2,7 @@ import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, wri
 import path from 'node:path';
 import { loadProfile } from '@deepseek-ai/dsh-app-boot';
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
+import { repairChatPlugin } from './chat-plugin-repairs.mjs';
 
 const packages = [
   'dsh-feiyu-mood',
@@ -55,12 +56,17 @@ export async function seedChatPlugins({ home, installAnchor, source }) {
         try {
           await cp(srcDir, stage, { recursive: true });
           if (name === 'dsh-fish-tone-flavor') {
-            await writeFile(path.join(stage, 'config.json'), '{"enabled":true}\n', { flag: 'wx' });
+            await writeFile(path.join(stage, 'config.json'), '{"enabled":true,"rate":"normal"}\n', { flag: 'wx' });
           }
           await rename(stage, target);
         } finally {
           await rm(stage, { recursive: true, force: true });
         }
+      }
+      try {
+        await repairChatPlugin(name, target);
+      } catch (error) {
+        console.warn(`[firefly-chat] Could not repair ${name}:`, error.message);
       }
       if (name === '@kanadego/dsh-heartbeat') {
         const hbSettings = path.join(home, 'heartbeat-data', 'settings');

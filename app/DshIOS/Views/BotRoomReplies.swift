@@ -223,19 +223,24 @@ struct RoomMessage: View {
                     .disabled(loading)
                 }
             }
-            .environment(\.messageMenuContext, MessageMenuContext(
-                fullText: text,
-                allowSelectAll: true,
-                quote: actions.quote,
-                shareText: text.isEmpty ? nil : text,
-                saveMarkdown: text.isEmpty ? nil : .init(name: name, text: text),
-                openBotDM: bot.map { target in
-                    .init(title: String(localized: "打开\(target.name)的私聊")) {
-                        app.botTeam.openRequest = BotOpenRequest(route: .bot(target.id), push: true)
-                    }
-                }
-            ))
+            .environment(\.messageMenuContext, replyMenuContext)
         }
+    }
+
+    private var replyMenuContext: MessageMenuContext {
+        let text = text
+        return MessageMenuContext(
+            fullText: text,
+            allowSelectAll: true,
+            quote: actions.quote,
+            shareText: text.isEmpty ? nil : text,
+            saveMarkdown: text.isEmpty ? nil : .init(name: name, text: text),
+            openBotDM: bot.map { target in
+                .init(title: String(localized: "打开\(target.name)的私聊")) {
+                    app.botTeam.openRequest = BotOpenRequest(route: .bot(target.id), push: true)
+                }
+            }
+        )
     }
 }
 

@@ -113,6 +113,7 @@ final class NodeEngine: ObservableObject {
         setenv("DSH_IOS_HOME", EnginePaths.home, 1)
         setenv("DSH_IOS_DATA", EnginePaths.shared, 1)
         setenv("DSH_IOS_DOCUMENTS", EnginePaths.documents, 1)
+        setenv("DSH_IOS_TIME_ZONE", TimeZone.autoupdatingCurrent.identifier, 1)
         // The gateway of the `fish-pocket` model route (engine/plugins/fish-pocket); unset hides the route.
         if let url = FishPocketAPI.baseURL { setenv("FISH_POCKET_API_URL", url.absoluteString, 1) }
         // The agent ends an iCTRL task by opening this app's own link (references/phone-control.md).

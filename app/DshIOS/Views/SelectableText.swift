@@ -36,8 +36,41 @@ extension EnvironmentValues {
     @Entry var messageMenuContext = MessageMenuContext()
 }
 
-/// Non-scrolling, auto-sizing read-only `UITextView` that provides Claude-style inline
-/// drag-handle text selection directly inside chat messages and a clean, filtered native
+/// Tracks selection across the separate text views in the chat timeline.
+@MainActor
+final class ActiveTextSelectionCoordinator {
+    static let shared = ActiveTextSelectionCoordinator()
+    private weak var activeView: UITextView?
+
+    func didSelect(in view: UITextView) {
+        guard activeView !== view else { return }
+        let previous = activeView
+        activeView = view
+        if let previous { reset(previous) }
+    }
+
+    func didClear(in view: UITextView) {
+        if activeView === view {
+            activeView = nil
+        }
+    }
+
+    func clearSelection(in expected: UITextView? = nil) {
+        guard let view = activeView, expected == nil || view === expected else { return }
+        activeView = nil
+        reset(view)
+    }
+
+    private func reset(_ view: UITextView) {
+        view.selectedTextRange = nil
+        if view.isFirstResponder {
+            view.resignFirstResponder()
+        }
+    }
+}
+
+/// Non-scrolling, auto-sizing read-only `UITextView` (TextKit 2) that provides Claude-style
+/// inline drag-handle text selection directly inside chat messages and a clean, filtered native
 /// iOS 26 Liquid Glass `UIEditMenuInteraction` (`复制 | 全选 | 引用 | ... >`).
 struct InlineSelectableTextView: UIViewRepresentable {
     let attributedText: NSAttributedString
@@ -53,17 +86,29 @@ struct InlineSelectableTextView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> SizingTextView {
-        let view = SizingTextView.makeTextKit1()
-        view.delegate = context.coordinator
+        makeTextView(coordinator: context.coordinator)
+    }
+
+    func makeTextView(coordinator: Coordinator) -> SizingTextView {
+        // Let UIKit create the TextKit 2 container and leave room for glyphs from fallback fonts.
+        let view = SizingTextView(usingTextLayoutManager: true)
+        view.delegate = coordinator
         view.isEditable = false
         view.isSelectable = true
         view.isScrollEnabled = false
+        view.clipsToBounds = false
         view.backgroundColor = .clear
-        view.textContainerInset = .zero
+        view.textContainerInset = UIEdgeInsets(top: 4, left: 0, bottom: 3, right: 0)
         view.textContainer.lineFragmentPadding = 0
         view.textContainer.maximumNumberOfLines = lineLimit ?? 0
         view.textContainer.lineBreakMode = lineLimit != nil ? .byTruncatingTail : .byWordWrapping
         view.dataDetectorTypes = []
+        view.isFindInteractionEnabled = false
+        view.autocorrectionType = .no
+        view.spellCheckingType = .no
+        view.smartQuotesType = .no
+        view.smartDashesType = .no
+        view.smartInsertDeleteType = .no
         view.adjustsFontForContentSizeCategory = true
         view.linkTextAttributes = [
             .foregroundColor: UIColor.link,
@@ -72,14 +117,17 @@ struct InlineSelectableTextView: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(.required, for: .vertical)
         view.attributedText = attributedText
-        context.coordinator.lastSignature = signature
+        coordinator.lastSignature = signature
         return view
     }
 
     func updateUIView(_ view: SizingTextView, context: Context) {
         context.coordinator.menuContext = menuContext
         context.coordinator.onOpenURL = onOpenURL
-        view.tintColor = selectionTint ?? (UIColor(named: "Ink") ?? .label)
+        let desiredTint = selectionTint ?? (UIColor(named: "Ink") ?? .label)
+        if view.tintColor != desiredTint {
+            view.tintColor = desiredTint
+        }
         let targetLines = lineLimit ?? 0
         if view.textContainer.maximumNumberOfLines != targetLines {
             view.textContainer.maximumNumberOfLines = targetLines
@@ -88,8 +136,9 @@ struct InlineSelectableTextView: UIViewRepresentable {
             view.invalidateIntrinsicContentSize()
         }
         // Only rewrite `attributedText` when the rendered content or appearance actually changed,
-        // so active selection handles and the Liquid Glass edit menu never reset mid-drag.
+        // so active selection handles and the Liquid Glass edit menu never reset or stutter mid-drag.
         if context.coordinator.lastSignature != signature {
+            ActiveTextSelectionCoordinator.shared.clearSelection(in: view)
             context.coordinator.lastSignature = signature
             context.coordinator.cachedSize = nil
             view.attributedText = attributedText
@@ -98,37 +147,57 @@ struct InlineSelectableTextView: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: SizingTextView, context: Context) -> CGSize? {
-        let maxWidth = proposal.width ?? uiView.bounds.width
-        guard maxWidth > 0, maxWidth.isFinite else {
-            let fitted = uiView.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
-            return CGSize(width: ceil(fitted.width), height: ceil(fitted.height))
-        }
-        let widthBucket = Int((maxWidth * 2).rounded())
-        if let cached = context.coordinator.cachedSize,
+        fittedSize(width: proposal.width, view: uiView, coordinator: context.coordinator)
+    }
+
+    func fittedSize(width: CGFloat?, view: SizingTextView, coordinator: Coordinator) -> CGSize? {
+        guard let width, width.isFinite, width > 0 else { return nil }
+        if let cached = coordinator.cachedSize,
            cached.signature == signature,
-           cached.widthBucket == widthBucket,
+           cached.width == width,
            cached.expand == expandToProposedWidth {
             return cached.size
         }
-        let fitted = uiView.sizeThatFits(CGSize(width: maxWidth, height: CGFloat.greatestFiniteMagnitude))
-        let width = expandToProposedWidth ? maxWidth : min(ceil(fitted.width), maxWidth)
-        let size = CGSize(width: width, height: ceil(fitted.height))
-        context.coordinator.cachedSize = (signature, widthBucket, expandToProposedWidth, size)
+        let fitted = view.sizeThatFits(CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        let size = CGSize(
+            width: expandToProposedWidth ? width : min(ceil(fitted.width), width),
+            height: ceil(fitted.height)
+        )
+        coordinator.cachedSize = (signature, width, expandToProposedWidth, size)
         return size
     }
 
     final class SizingTextView: UITextView {
-        /// TextKit 1 (`NSLayoutManager`) is 5–10x faster to initialize and measure inside scrolling
-        /// timelines than TextKit 2 while preserving identical native iOS 26 Liquid Glass edit menus,
-        /// drag selection handles, and `primaryActionFor textItem:` link taps.
-        static func makeTextKit1() -> SizingTextView {
-            let storage = NSTextStorage()
-            let layoutManager = NSLayoutManager()
-            let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
-            container.widthTracksTextView = true
-            layoutManager.addTextContainer(container)
-            storage.addLayoutManager(layoutManager)
-            return SizingTextView(frame: .zero, textContainer: container)
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else {
+                ActiveTextSelectionCoordinator.shared.clearSelection(in: self)
+                return
+            }
+            configureEnclosingScrollView()
+        }
+
+        /// Deliver touches to the text immediately. UIKit owns the selection recognizers.
+        private func configureEnclosingScrollView() {
+            var current = superview
+            while let parent = current {
+                if let scrollView = parent as? UIScrollView, scrollView.isScrollEnabled {
+                    if scrollView.delaysContentTouches {
+                        scrollView.delaysContentTouches = false
+                    }
+                    break
+                }
+                current = parent.superview
+            }
+        }
+
+        override func resignFirstResponder() -> Bool {
+            let result = super.resignFirstResponder()
+            if result {
+                selectedTextRange = nil
+                ActiveTextSelectionCoordinator.shared.didClear(in: self)
+            }
+            return result
         }
 
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
@@ -148,16 +217,27 @@ struct InlineSelectableTextView: UIViewRepresentable {
         var menuContext: MessageMenuContext
         var onOpenURL: ((URL) -> Void)?
         var lastSignature: String = ""
-        var cachedSize: (signature: String, widthBucket: Int, expand: Bool, size: CGSize)?
+        var cachedSize: (signature: String, width: CGFloat, expand: Bool, size: CGSize)?
 
         init(menuContext: MessageMenuContext, onOpenURL: ((URL) -> Void)?) {
             self.menuContext = menuContext
             self.onOpenURL = onOpenURL
         }
 
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            if textView.selectedRange.length > 0 {
+                ActiveTextSelectionCoordinator.shared.didSelect(in: textView)
+            } else if !textView.isFirstResponder {
+                ActiveTextSelectionCoordinator.shared.didClear(in: textView)
+            }
+        }
+
         func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
             if case .link(let url) = textItem.content, let onOpenURL {
-                return UIAction { _ in onOpenURL(url) }
+                return UIAction { [weak textView] _ in
+                    if let textView { ActiveTextSelectionCoordinator.shared.clearSelection(in: textView) }
+                    onOpenURL(url)
+                }
             }
             return defaultAction
         }
@@ -168,12 +248,17 @@ struct InlineSelectableTextView: UIViewRepresentable {
             let selected = safeRange.length > 0 ? nsText.substring(with: safeRange) : ""
             let trimmedSelected = selected.trimmingCharacters(in: .whitespacesAndNewlines)
 
+            let finishAction: () -> Void = { [weak textView] in
+                if let textView { ActiveTextSelectionCoordinator.shared.clearSelection(in: textView) }
+            }
+
             // 1. 「复制」 (replaces system 「拷贝」) + 「全选」
             let copyPayload = trimmedSelected.isEmpty
                 ? (menuContext.fullText.isEmpty ? (nsText as String) : menuContext.fullText)
                 : selected
             let copyAction = UIAction(title: String(localized: "复制"), image: UIImage(systemName: "doc.on.doc")) { _ in
                 copyToPasteboard(copyPayload)
+                finishAction()
             }
             var editItems: [UIMenuElement] = [copyAction]
             if menuContext.allowSelectAll {
@@ -193,22 +278,26 @@ struct InlineSelectableTextView: UIViewRepresentable {
                 let quotePayload = trimmedSelected.isEmpty ? menuContext.fullText : selected
                 if !quotePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     messageItems.append(UIAction(title: String(localized: "引用"), image: UIImage(systemName: "quote.opening")) { _ in
+                        finishAction()
                         quote(quotePayload)
                     })
                 }
             }
             if let regenerate = menuContext.regenerate {
                 messageItems.append(UIAction(title: String(localized: "重新生成"), image: UIImage(systemName: "arrow.clockwise")) { _ in
+                    finishAction()
                     regenerate()
                 })
             }
             if let shareText = menuContext.shareText {
                 messageItems.append(UIAction(title: String(localized: "分享"), image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                    finishAction()
                     presentShareSheet([shareText])
                 })
             }
             if let md = menuContext.saveMarkdown {
                 messageItems.append(UIAction(title: String(localized: "存为 Markdown 文件"), image: UIImage(systemName: "arrow.down.doc")) { _ in
+                    finishAction()
                     let safe = md.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
                     let url = FileManager.default.temporaryDirectory
                         .appendingPathComponent(safe.isEmpty ? "reply" : safe)
@@ -220,16 +309,19 @@ struct InlineSelectableTextView: UIViewRepresentable {
             }
             if let shareImage = menuContext.shareImage {
                 messageItems.append(UIAction(title: String(localized: "分享为图片"), image: UIImage(systemName: "photo.on.rectangle")) { _ in
+                    finishAction()
                     shareImage()
                 })
             }
             if let fork = menuContext.fork {
                 messageItems.append(UIAction(title: String(localized: "从这里分叉"), image: UIImage(systemName: "arrow.triangle.branch")) { _ in
+                    finishAction()
                     fork()
                 })
             }
             if let openBot = menuContext.openBotDM {
                 messageItems.append(UIAction(title: openBot.title, image: UIImage(systemName: "bubble.left")) { _ in
+                    finishAction()
                     openBot.action()
                 })
             }
@@ -240,6 +332,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
             }
             if let usage = menuContext.usage {
                 let usageAction = UIAction(title: usage.label, image: UIImage(systemName: "chart.bar")) { _ in
+                    finishAction()
                     usage.open()
                 }
                 sections.append(UIMenu(title: usage.timeLabel, options: .displayInline, children: [usageAction]))
@@ -348,9 +441,7 @@ enum SelectableMarkdownBuilder {
         let bubble = UIColor(named: "Bubble") ?? .secondarySystemFill
 
         for (blockIndex, block) in blocks.enumerated() {
-            if blockIndex > 0 {
-                out.append(NSAttributedString(string: "\n"))
-            }
+            let isLastBlock = blockIndex == blocks.count - 1
             switch block {
             case .heading(let level, let text):
                 let style: UIFont.TextStyle = level == 1 ? .title2 : level == 2 ? .title3 : .headline
@@ -358,7 +449,7 @@ enum SelectableMarkdownBuilder {
                 let para = NSMutableParagraphStyle()
                 para.lineSpacing = 4
                 para.paragraphSpacingBefore = blockIndex > 0 ? 4 : 0
-                para.paragraphSpacing = blockIndex < blocks.count - 1 ? 10 : 0
+                para.paragraphSpacing = isLastBlock ? 0 : 10
                 out.append(renderInline(
                     text,
                     baseFont: baseFont,
@@ -372,12 +463,15 @@ enum SelectableMarkdownBuilder {
                     attachmentCount: &attachmentCount,
                     pendingIcons: &pendingIcons
                 ))
+                if !isLastBlock {
+                    out.append(NSAttributedString(string: "\n", attributes: [.font: baseFont, .paragraphStyle: para]))
+                }
 
             case .paragraph(let text):
                 let baseFont = UIFont.preferredFont(forTextStyle: .body)
                 let para = NSMutableParagraphStyle()
                 para.lineSpacing = 4
-                para.paragraphSpacing = blockIndex < blocks.count - 1 ? 10 : 0
+                para.paragraphSpacing = isLastBlock ? 0 : 10
                 out.append(renderInline(
                     text,
                     baseFont: baseFont,
@@ -391,21 +485,22 @@ enum SelectableMarkdownBuilder {
                     attachmentCount: &attachmentCount,
                     pendingIcons: &pendingIcons
                 ))
+                if !isLastBlock {
+                    out.append(NSAttributedString(string: "\n", attributes: [.font: baseFont, .paragraphStyle: para]))
+                }
 
             case .list(let items, let ordered):
                 let baseFont = UIFont.preferredFont(forTextStyle: .body)
                 let markerFont = UIFont.monospacedDigitSystemFont(ofSize: baseFont.pointSize, weight: .regular)
                 for (itemIdx, item) in items.enumerated() {
-                    if itemIdx > 0 {
-                        out.append(NSAttributedString(string: "\n"))
-                    }
+                    let isLastItem = itemIdx == items.count - 1
                     let indent = CGFloat(item.indent) * 14
                     let marker = item.checked.map { $0 ? "☑︎ " : "☐ " } ?? (ordered ? "\(item.number ?? itemIdx + 1). " : "• ")
                     let para = NSMutableParagraphStyle()
                     para.lineSpacing = 4
                     para.firstLineHeadIndent = indent
                     para.headIndent = indent + 16
-                    para.paragraphSpacing = itemIdx < items.count - 1 ? 4 : (blockIndex < blocks.count - 1 ? 10 : 0)
+                    para.paragraphSpacing = isLastItem ? (isLastBlock ? 0 : 10) : 4
 
                     out.append(NSAttributedString(string: marker, attributes: [
                         .font: markerFont,
@@ -425,6 +520,9 @@ enum SelectableMarkdownBuilder {
                         attachmentCount: &attachmentCount,
                         pendingIcons: &pendingIcons
                     ))
+                    if !(isLastItem && isLastBlock) {
+                        out.append(NSAttributedString(string: "\n", attributes: [.font: baseFont, .paragraphStyle: para]))
+                    }
                 }
 
             case .quote(let text):
@@ -433,7 +531,7 @@ enum SelectableMarkdownBuilder {
                 para.lineSpacing = 4
                 para.firstLineHeadIndent = 10
                 para.headIndent = 10
-                para.paragraphSpacing = blockIndex < blocks.count - 1 ? 10 : 0
+                para.paragraphSpacing = isLastBlock ? 0 : 10
                 out.append(NSAttributedString(string: "▎ ", attributes: [
                     .font: baseFont,
                     .foregroundColor: UIColor(named: "Stroke") ?? .separator,
@@ -452,6 +550,9 @@ enum SelectableMarkdownBuilder {
                     attachmentCount: &attachmentCount,
                     pendingIcons: &pendingIcons
                 ))
+                if !isLastBlock {
+                    out.append(NSAttributedString(string: "\n", attributes: [.font: baseFont, .paragraphStyle: para]))
+                }
 
             default:
                 break

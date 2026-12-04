@@ -32,6 +32,7 @@ for (const dir of Object.values(dirs)) fs.mkdirSync(dir, { recursive: true });
 // Only inside the app's filesystem view: on a desktop run / is the real disk.
 if (home) placeNodeEntry();
 
+const timeZone = process.env.DSH_IOS_TIME_ZONE || process.env.TZ;
 // The engine's environment, not this thread's: that one is the process's, and
 // the system frameworks in the process read HOME and TMPDIR, which stay real.
 const env = {
@@ -39,6 +40,7 @@ const env = {
   DSH_HOME: dirs.DSH_HOME,
   HOME: dirs.HOME,
   TMPDIR: dirs.TMPDIR,
+  ...(timeZone ? { TZ: timeZone } : {}),
   // The first-use workspace goes under this directory (see ios.patch.yml).
   DSH_IOS_DOCUMENTS: process.env.DSH_IOS_DOCUMENTS ?? path.join(data, 'documents'),
   // Skills that ship with the app, ios-environment among them (dsh-skill-filesystem's bundled root).
@@ -46,7 +48,7 @@ const env = {
   SHELL: process.env.SHELL ?? '/bin/bash',
   // Commands resolve inside the in-process shell, whose binaries live in /bin;
   // the OS PATH (simulator runtime dirs, /usr/bin on device) means nothing there.
-  PATH: '/bin:/usr/bin',
+  PATH: home ? `/bin:${path.posix.join(home, '.local/bin')}:/usr/bin` : '/bin:/usr/bin',
   // No terminal to answer prompts: pnpm would otherwise stop and ask before
   // purging a node_modules it wants to rebuild.
   pnpm_config_confirm_modules_purge: process.env.pnpm_config_confirm_modules_purge ?? 'false',

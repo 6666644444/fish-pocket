@@ -70,6 +70,7 @@ Pipes, redirects, `&&`, `||`, variables, arrays, functions, loops, here-document
 - `/` is the app's own tree: `home`, `tmp`, `opt`, plus anything you create. Writing to `/abc` or `/usr/local` works and stays inside the app.
 - `/etc`, `/usr/share` and `/System` are the real system and read-only. `/opt/dsh` is the app itself and read-only.
 - `/bin` and `/usr/bin` exist only in the shell, for its commands. A Node script sees just one file there: `/usr/bin/node`, a placeholder so programs that look `node` up on `PATH` before spawning it find it.
+- Keep custom shell scripts in `~/.local/bin`. The app includes it on the shell's default `PATH`. The shell starts with the device time zone in `TZ` each time the app launches.
 
 ## Node
 
