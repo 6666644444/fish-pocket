@@ -54,8 +54,8 @@ final class ActiveTextSelectionCoordinator: NSObject, UIGestureRecognizerDelegat
             if let scrollView = current as? UIScrollView, scrollView.isScrollEnabled {
                 let tap = UITapGestureRecognizer(target: self, action: #selector(didTapOutside))
                 tap.cancelsTouchesInView = false
+                tap.delaysTouchesEnded = false
                 tap.delegate = self
-                tap.require(toFail: scrollView.panGestureRecognizer)
                 scrollView.addGestureRecognizer(tap)
                 outsideTap = tap
                 break
@@ -87,12 +87,18 @@ final class ActiveTextSelectionCoordinator: NSObject, UIGestureRecognizerDelegat
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard let activeView else { return false }
-        return Self.shouldDismiss(at: touch.location(in: activeView), bounds: activeView.bounds, hit: touch.view)
+        let handles = activeView.selectedTextRange.map {
+            [activeView.caretRect(for: $0.start), activeView.caretRect(for: $0.end)]
+        } ?? []
+        return Self.shouldDismiss(
+            at: touch.location(in: activeView), bounds: activeView.bounds, hitsNear: handles, hit: touch.view
+        )
     }
 
-    static func shouldDismiss(at point: CGPoint, bounds: CGRect, hit: UIView?) -> Bool {
-        // Selection handles can extend outside the text view by several points.
-        guard !bounds.insetBy(dx: -12, dy: -12).contains(point) else { return false }
+    static func shouldDismiss(at point: CGPoint, bounds: CGRect, hitsNear handles: [CGRect], hit: UIView?) -> Bool {
+        // Handles can extend beyond the text view. Only reserve space at the actual endpoints.
+        guard !bounds.contains(point),
+              !handles.contains(where: { $0.insetBy(dx: -16, dy: -16).contains(point) }) else { return false }
         var view = hit
         while let current = view {
             if current is UITextView || current is UIControl { return false }

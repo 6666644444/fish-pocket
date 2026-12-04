@@ -10,11 +10,15 @@ final class ChatTextLayoutTests: XCTestCase {
         let textView = UITextView()
         let inner = UIView()
         textView.addSubview(inner)
-        XCTAssertTrue(ActiveTextSelectionCoordinator.shouldDismiss(at: outside, bounds: bounds, hit: UIView()))
-        XCTAssertFalse(ActiveTextSelectionCoordinator.shouldDismiss(at: outside, bounds: bounds, hit: inner))
-        XCTAssertFalse(ActiveTextSelectionCoordinator.shouldDismiss(at: outside, bounds: bounds, hit: UIButton()))
+        let handle = CGRect(x: 80, y: 70, width: 2, height: 10)
+        XCTAssertTrue(ActiveTextSelectionCoordinator.shouldDismiss(at: outside, bounds: bounds, hitsNear: [handle], hit: UIView()))
+        XCTAssertFalse(ActiveTextSelectionCoordinator.shouldDismiss(at: outside, bounds: bounds, hitsNear: [], hit: inner))
+        XCTAssertFalse(ActiveTextSelectionCoordinator.shouldDismiss(at: outside, bounds: bounds, hitsNear: [], hit: UIButton()))
         XCTAssertFalse(ActiveTextSelectionCoordinator.shouldDismiss(
-            at: CGPoint(x: 80, y: 88), bounds: bounds, hit: UIView()
+            at: CGPoint(x: 80, y: 88), bounds: bounds, hitsNear: [handle], hit: UIView()
+        ))
+        XCTAssertTrue(ActiveTextSelectionCoordinator.shouldDismiss(
+            at: CGPoint(x: 160, y: 88), bounds: bounds, hitsNear: [handle], hit: UIView()
         ))
     }
 
