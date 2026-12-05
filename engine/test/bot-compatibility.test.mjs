@@ -8,6 +8,18 @@ import { isBotContext, roomUserText, TeamIndex } from '../runtime/bot-compatibil
 import { learningOwner, learningTurn } from '../plugins/learning/dsbot.mjs';
 import { clearClaimedTurnMessage, currentTurnUserText, recordClaimedTurnMessage } from '../runtime/chat-plugin-support.mjs';
 
+test('strict ownership distinguishes a missing team from unreadable state and recovers after replacement', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'firefly-bot-owner-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'state.json');
+  const index = new TeamIndex(() => file);
+  assert.deepEqual(index.resolveOwner('chat'), { known: true, owner: undefined });
+  await writeFile(file, '{');
+  assert.deepEqual(index.resolveOwner('chat'), { known: false, owner: undefined });
+  await writeFile(file, JSON.stringify({ bots: { b: { sessionId: 'chat' } } }));
+  assert.deepEqual(index.resolveOwner('chat'), { known: true, owner: { kind: 'bot', botId: 'b' } });
+});
+
 test('DS Bot 0.4.6 migrates a saved 0.3.x team without losing learning owners or history', async (t) => {
   installModuleRedirects();
   const entry = import.meta.resolve('ds-bot/package.json');

@@ -37,8 +37,11 @@ export default class FreehandContext {
     if (config.enabled !== true) return;
     const team = new TeamIndex(() => teamFile(process.env.DSH_HOME || os.homedir()));
     const measurement = { measureBot: config.measureBot === true, measureGroup: config.measureGroup === true };
-    const ordinary = ({ agent }) => agent.session.header?.origin !== 'subagent'
-      && !(agent.session.header?.delegationDepth > 0) && !team.ownerOf(agent.session.id);
+    const ordinary = ({ agent }) => {
+      if (agent.session.header?.origin === 'subagent' || agent.session.header?.delegationDepth > 0) return false;
+      const { known, owner } = team.resolveOwner(agent.session.id);
+      return known && !owner;
+    };
     ctx.on('session/event', (session, event) => {
       if (event.type === 'workspace/changes' && ordinary({ agent: { session } })) observeWorkspaceChanges(session, event);
       if (event.type !== 'turn/end') return;
@@ -52,7 +55,8 @@ export default class FreehandContext {
     ctx.on('agent/pre-step', ({ agent, messages, signal, turn, step }, next) => {
       if (step === 1) {
         forgetContextTurn(agent.session);
-        const mode = freehandTurnMode(agent.session, team.ownerOf(agent.session.id), messages, measurement);
+        const { known, owner } = team.resolveOwner(agent.session.id);
+        const mode = known ? freehandTurnMode(agent.session, owner, messages, measurement) : undefined;
         if (mode) admitContextTurn(agent.session, signal, turn, mode, config.rates);
       }
       return next();

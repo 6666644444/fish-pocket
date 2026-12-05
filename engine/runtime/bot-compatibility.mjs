@@ -80,17 +80,26 @@ export class TeamIndex {
     this.file = file;
     this.stamp = '';
     this.index = EMPTY;
+    this.readable = true;
   }
 
   current() {
     let stat;
-    try { stat = fs.statSync(this.file()); } catch { this.stamp = ''; this.index = EMPTY; return this.index; }
+    try { stat = fs.statSync(this.file()); } catch (error) {
+      this.stamp = '';
+      this.index = EMPTY;
+      this.readable = error?.code === 'ENOENT';
+      return this.index;
+    }
     const stamp = `${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}`;
     if (stamp === this.stamp) return this.index;
     try {
-      this.index = indexTeam(JSON.parse(fs.readFileSync(this.file(), 'utf8')));
+      const state = JSON.parse(fs.readFileSync(this.file(), 'utf8'));
+      this.readable = state !== null && typeof state === 'object' && !Array.isArray(state);
+      this.index = this.readable ? indexTeam(state) : EMPTY;
     } catch {
       this.index = EMPTY;
+      this.readable = false;
     }
     this.stamp = stamp;
     return this.index;
@@ -99,6 +108,12 @@ export class TeamIndex {
   /** What `sessionId` is in the team, or undefined for a plain conversation. */
   ownerOf(sessionId) {
     return typeof sessionId === 'string' ? this.current().sessions.get(sessionId) : undefined;
+  }
+
+  /** Consumers that change a request must not mistake an unreadable team for an ordinary chat. */
+  resolveOwner(sessionId) {
+    const owner = this.ownerOf(sessionId);
+    return { known: typeof sessionId === 'string' && this.readable, owner };
   }
 
   bot(botId) { return this.current().bots.get(botId); }

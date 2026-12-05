@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
 import { Session } from '@deepseek-ai/dsh-session';
@@ -66,7 +68,7 @@ function fixture() {
   const error = createToolResultMessage({ callId: 'call-2', isError: true, content: [text('failure'.repeat(900))] });
   const messages = [user('Preserve this instruction'), call, result, error,
     ...Array.from({ length: 12 }, () => user('recent'))];
-  const session = { surface: { contentGeneration: 0 }, deriveMessages: () => [...messages] };
+  const session = { id: 'freehand-fixture', surface: { contentGeneration: 0 }, deriveMessages: () => [...messages] };
   const request = () => Object.freeze({ provider: 'test', model: 'test', messages: Object.freeze([...messages]) });
   return { session, result, messages, request };
 }
@@ -267,7 +269,15 @@ test('pinned real agent loop loads the dispatch seam and unknown bytes are untou
   assert.equal(hasContextDispatch(), true);
 });
 
-test('plugin stages through the native tool contract and drops a cancelled turn’s unapplied edit', async () => {
+test('plugin stages through the native tool contract and drops a cancelled turn’s unapplied edit', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'freehand-plugin-'));
+  const priorHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  t.after(() => {
+    if (priorHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = priorHome;
+    rmSync(home, { recursive: true, force: true });
+  });
   const { default: FreehandContext } = await import('../plugins/freehand-context/index.mjs');
   const { markContextDispatchAvailable } = await import('../runtime/freehand-context.mjs');
   markContextDispatchAvailable();
