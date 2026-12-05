@@ -7,7 +7,7 @@
     "ds-bot": "0.4.6",
     "dsh-image-gen": "0.11.4",
     "iconv-lite": "0.7.3",
-    "just-bash": "3.6.0",
+    "just-bash": "3.6.2",
     "node-addon-require-builtin-ios-arm64": "file:./shims/node-addon-require-builtin-ios-arm64",
     "pnpm": "11.28.5",
     "yaml": "2.9.1"
