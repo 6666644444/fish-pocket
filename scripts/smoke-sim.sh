@@ -47,7 +47,7 @@ printf 'app %s (%s) · engine dsh %s · ds-bot %s · dsh-image-gen %s\n' "$app_v
 # Every screen the Debug build routes by launch argument (MainView.openForChecks,
 # ConversationView). Each is terminated first so the launch argument is re-read.
 if [ "${SMOKE_SCREENS:-full}" = key ]; then
-  screens=(home settings imagegen plugins store schedules connectors capabilities miniapps whatsnew)
+  screens=(home settings imagegen plugins store schedules connectors capabilities miniapps whatsnew todo deskpet export callscreen)
 else
   screens=(home drawer settings imagegen plugins store schedules signin support share watch connectors
            whatsnew capabilities phonecontrol remote start fishpocket topup miniapps workbench
@@ -75,7 +75,7 @@ for name in "${screens[@]}"; do
   [ "$name" = home ] || args+=(-dshOpen "$name")
   # These two are a tab and a page of a tab: the conversation the app would
   # restore on top of the tabs hides them, so it starts on the session list.
-  case "$name" in store|miniapps) args+=(-dsh.lastPlace sessions) ;; esac
+  case "$name" in store|miniapps|todo|deskpet) args+=(-dsh.lastPlace sessions) ;; esac
   # The first launch after a cold boot of an older runtime can fail with "the
   # system shell probably crashed"; the next attempt finds it up.
   for attempt in 1 2 3; do
@@ -85,6 +85,7 @@ for name in "${screens[@]}"; do
   # A page drawn before the engine answers is a skeleton: wait for the engine,
   # then for the page to settle.
   for _ in $(seq 45); do engine_up && break; sleep 1; done
+  engine_up || { echo "engine did not start for $name" >&2; exit 1; }
   sleep 10
   shot "$out/$name.png" || { echo "no screenshot of $name" >&2; missed=$((missed + 1)); }
 done
@@ -132,6 +133,22 @@ check "image-gen row mounted without error" \
   "r.result.value.some(x => /(^|:)image-gen$/.test(x.entryId) && x.enabled === true && !x.error)" "$rows"
 check "no plugin row reports an error" "r.result.value.every(x => !x.error)" "$rows"
 
+check "learning and local jobs mounted" \
+  "['learning', 'ios-jobs'].every(id => r.result.value.some(x => (x.entryId === id || x.entryId?.endsWith(':' + id)) && x.enabled === true && !x.error))" "$rows"
+check "Firefly companion route responds" "r.ok === true && Array.isArray(r.result.heartbeatEngineIds)" \
+  "$(curl -fsS -b "$jar" -H 'Content-Type: application/json' -d '{}' "http://$host/api/learning/companion.meta")"
+
+# Both the immutable bundle and the writable profile must contain the six plugins on a fresh install.
+chat_profile="$(data_dir)/Library/Application Support/dsh-ios/root/home/dsh/profiles/web"
+for plugin in dsh-feiyu-mood dsh-fish-tone dsh-fish-tone-flavor dsh-memewiki @ssamurias/dsh-fish @kanadego/dsh-heartbeat; do
+  if [ -f "$engine/chat-plugins/$plugin/package.json" ] && [ -f "$chat_profile/node_modules/$plugin/package.json" ]; then
+    printf 'ok   bundled and installed %s\n' "$plugin"
+  else
+    printf 'FAIL missing from bundle or simulator profile: %s\n' "$plugin"
+    fail=1
+  fi
+done
+
 state="$(curl -s -b "$jar" -H 'Content-Type: application/json' -d '{"endpoint":"state","payload":{}}' \
   "http://$host/api/bot")"
 check "ds-bot backend answers /api/bot" "r.ok === true && Array.isArray(r.value.bots)" "$state"
@@ -146,4 +163,4 @@ check "session list reads" "r.result.ok === true && Array.isArray(r.result.value
 
 [ "$missed" -eq 0 ] || { echo "FAIL $missed screens have no screenshot"; fail=1; }
 [ "$fail" -eq 0 ] || { echo 'smoke: FAILED'; exit 1; }
-echo 'smoke: passed — review the screenshots in '"$out"
+echo 'smoke: passed — screenshots in '"$out"

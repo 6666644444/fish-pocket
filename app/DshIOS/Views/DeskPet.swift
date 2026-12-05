@@ -144,8 +144,8 @@ enum PetDefaults {
     static let enabled = "dsh.deskPet.enabled"
     static let standby = "dsh.deskPet.standby"
     static let initialStyle = "kuroCat"
-    /// On until the person turns it off in 探索 → 桌宠.
-    static let initiallyEnabled = true
+    /// Existing Firefly installs retain their chat layout until the user enables a pet.
+    static let initiallyEnabled = false
     static var isEnabled: Bool { UserDefaults.standard.object(forKey: enabled) as? Bool ?? initiallyEnabled }
     @MainActor
     static var kuroCatSelected: Bool {

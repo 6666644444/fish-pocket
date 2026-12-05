@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 后台保活 in 设置: three switches (`BackgroundKeeper`).
 ///
-/// - 仅在有未完成任务或计划时 (on by default): when to keep the app running off screen, only while
+/// - 仅在有未完成任务或计划时 (off by default in Firefly): when to keep the app running off screen, only while
 ///   the 活动 tab lists work that needs the engine. Off, the whole time it is off screen. It says
 ///   when the silent audio plays, so it is greyed out while that is off.
 /// - 静音音频 (on by default): how, with silent audio. Turning it off asks first.
@@ -10,7 +10,7 @@ import SwiftUI
 ///   runs for turns still going when the app leaves the screen.
 struct KeepAliveSection: View {
     @Environment(AppModel.self) private var app
-    @AppStorage(BackgroundKeeper.onDemandKey) private var onDemand = true
+    @AppStorage(BackgroundKeeper.onDemandKey) private var onDemand = BackgroundKeeper.onDemandDefault
     @AppStorage(BackgroundKeeper.enabledKey) private var silentAudio = true
     @AppStorage(BackgroundKeeper.continuedKey) private var continuedProcessing = false
     @State private var confirmingOff = false

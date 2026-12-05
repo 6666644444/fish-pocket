@@ -108,7 +108,7 @@ struct DeskPetSettingsPage: View {
             }
 
             Section {
-                Link(destination: AppLinks.fromApp(KuroWorkshop.homepage)) { outbound("KuroCat 官网", "globe") }
+                Link(destination: KuroWorkshop.homepage) { outbound("KuroCat 官网", "globe") }
                 Link(destination: KuroWorkshop.repository) { outbound("KuroCat GitHub", "chevron.left.forwardslash.chevron.right") }
             } header: {
                 Text("关于 KuroCat")

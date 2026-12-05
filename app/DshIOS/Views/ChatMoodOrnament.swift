@@ -198,6 +198,7 @@ struct ChatMoodOrnament: View {
                                 positionY = offset.height
                             }
                     )
+                    .deskPetObstacle()
                     .offset(dragOffset(drag))
             }
         }

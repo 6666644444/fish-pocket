@@ -92,6 +92,7 @@ export function setChatPluginPreference(store, { key, enabled }) {
 function pausedForLearning(store, team, owner) {
   if (owner.kind === 'session') return Boolean(store.getSessionMode({ sessionId: owner.id }));
   if (owner.kind === 'bot') return Boolean(store.getOwnerMode(owner));
+  if (owner.kind === 'task') return false;
   return Boolean(team.room(owner.id)?.admin && store.getOwnerMode({ kind: 'room', id: owner.id }));
 }
 

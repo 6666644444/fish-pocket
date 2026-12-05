@@ -12,39 +12,75 @@ on:
   pull_request:
     paths-ignore: ["docs/**", "**/*.md"]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      candidate_artifact:
+        type: string
+        required: true
+      candidate_sha:
+        type: string
+        required: true
+      candidate_branch:
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-ci-${{ github.ref }}
+  group: ios-ci-${{ github.ref }}-${{ inputs.candidate_sha || 'branch' }}
   cancel-in-progress: true
 
 jobs:
-  # The learning plugin's Node tests, on Linux: free on a public repo and done in a few
-  # minutes, so engine-only changes get an answer without waiting for macOS.
-  # Only test/learning-*.test.mjs runs here. The other engine tests target the app's
-  # macOS/iOS layout (paths, shell, the git addon built by scripts/build-git-addon.sh);
-  # on Windows 32 of them fail for that reason, so running them here would say nothing
-  # about our change. See DECISIONS.md.
+  # Portable engine and Firefly integration contracts on Linux.
   engine-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.candidate_branch || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: inputs.candidate_sha != ''
+        with:
+          name: ${{ inputs.candidate_artifact }}
+          path: ${{ runner.temp }}/firefly-upstream
+      - name: Check out the pinned candidate
+        if: inputs.candidate_sha != ''
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          CANDIDATE_BUNDLE: ${{ runner.temp }}/firefly-upstream/candidate.bundle
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --no-recurse-submodules "$CANDIDATE_BUNDLE" refs/heads/firefly-upstream-candidate
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE_SHA"
+          git checkout --detach "$CANDIDATE_SHA"
       - uses: actions/setup-node@v5
         with:
           node-version: '24.20'
           cache: npm
           cache-dependency-path: engine/package-lock.json
+      - name: Upstream planner and translations
+        run: |
+          node --test scripts/test/upstream-plan.test.mjs
+          node scripts/strings-coverage.mjs
       - name: Install
         working-directory: engine
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Learning tests
+      - name: Engine contract tests
         working-directory: engine
         run: |
           node --version
-          node --test --test-reporter=spec test/learning-*.test.mjs
+          node --test --test-reporter=spec test/learning-*.test.mjs \
+            test/chat-plugin-*.test.mjs test/bot-compatibility.test.mjs \
+            test/companion-bridge.test.mjs test/module-redirects.test.mjs \
+            test/ios-jobs.test.mjs test/browser-cli.test.mjs test/device-cli.test.mjs \
+            test/pins.test.mjs test/stale-copies.test.mjs test/web-fetch-default.test.mjs \
+            test/ios-patch.test.mjs test/ptc.test.mjs test/recovery.test.mjs test/worker-stop.test.mjs
+          node --test --test-reporter=spec test/shell-pool.test.mjs
 
   build-and-test:
     # 原定 macos-26，但它连续三次排队 15 分钟都没有机器接单（GitHub 提示 macOS arm64 容量不足），
@@ -54,6 +90,26 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.candidate_branch || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: inputs.candidate_sha != ''
+        with:
+          name: ${{ inputs.candidate_artifact }}
+          path: ${{ runner.temp }}/firefly-upstream
+      - name: Check out the pinned candidate
+        if: inputs.candidate_sha != ''
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          CANDIDATE_BUNDLE: ${{ runner.temp }}/firefly-upstream/candidate.bundle
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --no-recurse-submodules "$CANDIDATE_BUNDLE" refs/heads/firefly-upstream-candidate
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE_SHA"
+          git checkout --detach "$CANDIDATE_SHA"
 
       - uses: actions/setup-node@v5
         with:
@@ -221,11 +277,28 @@ jobs:
           SIM_DEVICE: ${{ steps.sim.outputs.udid }}
         run: bash scripts/test-python-sim.sh
 
-      - name: Upload test results
-        if: failure()
+      - name: Native engine and moved-container smoke test
+        if: startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
+        timeout-minutes: 10
+        env:
+          SIM_DEVICE: ${{ steps.sim.outputs.udid }}
+        run: bash scripts/test-root-sim.sh
+
+      - name: Engine and UI route smoke test
+        if: startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
+        timeout-minutes: 15
+        env:
+          SIM_DEVICE: ${{ steps.sim.outputs.udid }}
+          SMOKE_SCREENS: key
+        run: bash scripts/smoke-sim.sh
+
+      - name: Upload results
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: TestResults
-          path: app/build/TestResults.xcresult
+          path: |
+            app/build/TestResults.xcresult
+            app/build/smoke/**
           retention-days: 5
           if-no-files-found: ignore

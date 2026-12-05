@@ -1,3 +1,6 @@
+import { roomUserText } from './bot-compatibility.mjs';
+export { roomUserText } from './bot-compatibility.mjs';
+
 const learningGates = new Set();
 const claimedTurnText = new Map();
 
@@ -9,14 +12,6 @@ export function registerMoodLearningGate(isLearning) {
 export function moodPaused(sessionId) {
   for (const isLearning of learningGates) if (isLearning(sessionId)) return true;
   return false;
-}
-
-/** DS Bot encloses the current round separately from quoted history and recalled memory. */
-export function roomUserText(source, text) {
-  if (source?.kind !== 'bot' || source.form !== 'relay' || source.role !== 'room'
-    || source.askedBy || source.resumed || source.deferred || source.retried) return '';
-  const current = text.match(/(?:^|\n\n)This round so far[^\n]*\(oldest first\):\n(.*?)(?=\n\n|$)/s)?.[1];
-  return current?.match(/^User: .+/gm)?.at(-1)?.slice('User: '.length).trim() ?? '';
 }
 
 function extractMessageText(message) {

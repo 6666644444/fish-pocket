@@ -122,16 +122,8 @@ try {
   console.error('[dsh-ios] market timeout not set', error);
 }
 
-try {
-  const { seedChatPlugins } = await import('./runtime/chat-plugin-install.mjs');
-  const defaults = await seedChatPlugins({
-    home: process.env.DSH_HOME, source: path.join(here, 'chat-plugins'),
-    installAnchor: path.join(here, 'node_modules/@deepseek-ai/dsh/package.json'),
-  });
-  if (defaults.defaultTone) process.env.FIREFLY_DEFAULT_BOT_TONE = '1';
-} catch (error) {
-  console.error('[firefly] chat plugins could not be prepared', error);
-}
+const { prepareFireflyPlugins } = await import('./runtime/firefly-bootstrap.mjs');
+await prepareFireflyPlugins({ engine: here, home: process.env.DSH_HOME });
 
 // Web fetch over plain HTTP, not DS Bot's `auto`, as a default the user can change (runtime/web-fetch-default.mjs).
 try {

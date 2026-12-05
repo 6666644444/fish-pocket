@@ -364,7 +364,7 @@ export function pausedResearchNote(store, sessionId, { running, told, keyOf = (i
  */
 export function turnNote(store, sessionId, messages, options = {}) {
   const owner = learningOwner(options.team, sessionId);
-  if (owner.kind === 'relay') return undefined;
+  if (owner.kind === 'relay' || owner.kind === 'task') return undefined;
   if (owner.kind !== 'session') return ownerNote(store, owner, sessionId, messages, options);
   const session = store.getSessionMode({ sessionId });
   if (!session) {

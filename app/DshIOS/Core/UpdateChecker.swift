@@ -28,10 +28,8 @@ struct AppUpdate: Equatable {
     let url: URL
 }
 
-/// Finds out whether a newer release exists, from public endpoints alone. The App
-/// Store comes first: once the app is listed there, it answers for everyone. Until
-/// then GitHub Releases does, except for builds Apple delivered (TestFlight, review),
-/// which never point at a download outside the store.
+/// Apple-delivered builds check their App Store listing. Sideloaded Firefly builds
+/// use the fork's GitHub Releases, where compatible updates can be published.
 @MainActor @Observable
 final class UpdateChecker {
     enum Status: Equatable { case idle, checking, upToDate, failed, available(AppUpdate) }
@@ -39,7 +37,7 @@ final class UpdateChecker {
     static let shared = UpdateChecker()
 
     /// Also where 设置 → 关于 sends people for the source.
-    nonisolated static let repository = "imsai-sh/fish-pocket"
+    nonisolated static let repository = "6666644444/fish-pocket"
     private static let interval: TimeInterval = 24 * 60 * 60
     private static let announcedKey = "dsh.update.announced"
 
@@ -89,9 +87,8 @@ final class UpdateChecker {
     }
 
     private func latest() async -> Latest {
-        let store = await appStoreLatest()
-        if case .release = store { return store }
-        return AppDistribution.deliveredByApple ? store : await gitHubLatest()
+        if AppDistribution.deliveredByApple { return await appStoreLatest() }
+        return await gitHubLatest()
     }
 
     /// The App Store answers per region and without one means the US, where the app

@@ -91,10 +91,16 @@ extension AppModel {
             .map { ChatAppLink(id: $0["id"].string ?? "", app: IMPlatform.name($0["platform"].string), bot: $0["botId"].string.flatMap(team.bot)?.name) }
     }
 
-    /// Something on the 活动 tab needs the engine to keep running while the app is away.
+    /// A Bot with proactive delivery enabled still has a future beat while its chat is idle.
+    var hasHeartbeatDelivery: Bool {
+        ChatPlugin.heartbeat.enabled(in: plugins)
+            && heartbeatBindings.rules.values.contains(where: \.deliver)
+    }
+
+    /// Work that needs the local engine even with the app in the background.
     var keepsAppAlive: Bool {
         sessions.values.contains(where: \.running) || !liveJobs.isEmpty || scheduleCatalog.contains(where: ScheduleRule.isArmed)
-            || !chatAppLinks.isEmpty
+            || !chatAppLinks.isEmpty || hasHeartbeatDelivery
     }
 
     /// Beside the 保持运行 switch while chat apps are connected: what the switch means for them.

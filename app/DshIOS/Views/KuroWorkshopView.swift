@@ -7,7 +7,7 @@ struct WorkshopAuthor: View {
         HStack(spacing: 8) {
             if let url = credit.authorURL { Link(destination: url) { Text(verbatim: credit.author) } }
             else { Text(verbatim: credit.author) }
-            Link("KuroCat 工坊", destination: AppLinks.fromApp(WorkshopCredit.site))
+            Link("KuroCat 工坊", destination: WorkshopCredit.site)
         }
         .font(.caption)
         .foregroundStyle(Palette.secondary)

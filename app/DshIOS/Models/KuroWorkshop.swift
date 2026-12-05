@@ -16,7 +16,7 @@ enum KuroWorkshop {
 
     /// The workshop's plaza of cats (`#plaza`) or of keyboards (`#keyboards`), from the app.
     static func plaza(_ kind: Kind) -> URL {
-        let site = AppLinks.fromApp(WorkshopCredit.site)
+        let site = WorkshopCredit.site
         guard var parts = URLComponents(url: site, resolvingAgainstBaseURL: false) else { return site }
         parts.fragment = kind == .cat ? "plaza" : "keyboards"
         return parts.url ?? site
