@@ -316,7 +316,7 @@ struct ImageViewer: View {
                 }
                 .accessibilityLabel("关闭")
                 Spacer()
-                ShareLink(item: Image(uiImage: image.still), preview: SharePreview(name ?? String(localized: "图片"), image: Image(uiImage: image.still))) {
+                ShareButton({ [SharedImage(image.still, title: name ?? String(localized: "图片"))] }) {
                     Image(systemName: "square.and.arrow.up").font(.body.weight(.semibold)).frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("分享")

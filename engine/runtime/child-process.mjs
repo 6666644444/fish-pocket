@@ -18,7 +18,8 @@ import { PassThrough, Writable } from 'node:stream';
 import { syncBuiltinESMExports } from 'node:module';
 import { parseNodeArgv, startNodeWorker } from './node-worker.mjs';
 import { planDirect } from './direct.mjs';
-import { COMMANDS, planArgv, shell, stringEnv } from './shell.mjs';
+import { COMMANDS, planArgv, stringEnv } from './shell.mjs';
+import { execShell } from './shell-pool.mjs';
 import { drained, planNative, startNative } from './native-programs.mjs';
 
 let nextPid = 10000;
@@ -288,7 +289,7 @@ function spawn(file, args, options) {
     const input = await readStdin(child.stdin);
     let result;
     try {
-      result = await shell().exec(scriptFromStdin ? input : script, {
+      result = await execShell(undefined, scriptFromStdin ? input : script, {
         ...(shellArgs ? { args: shellArgs } : {}),
         ...(scriptFromStdin ? {} : { stdin: input }),
         cwd: options.cwd, env, replaceEnv: true, rawScript: true, signal: abort.signal,

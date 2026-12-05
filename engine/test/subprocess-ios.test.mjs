@@ -7,6 +7,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
 import IosSubprocessRuntime from '../plugins/subprocess-ios/index.mjs';
+import { useShellWorkers } from '../runtime/shell-pool.mjs';
+import { buildGlobCommand, buildGrepCommand } from '@deepseek-ai/dsh-tool-fs-search';
+
+// As in the app (boot.mjs): scripts run in shell workers, not on this thread.
+useShellWorkers({ log: () => {} });
 
 async function runtime() {
   const ctx = new Context();
@@ -176,6 +181,127 @@ test('rg accepts the argv templates of dsh-tool-fs-search', async () => {
   const pruned = await run(['--files', '--sort=path', '--null', '--path-separator=/', '--hidden', '--no-ignore', '--glob=!.git', '--glob=!build', '--glob=!dist', '--glob=!Thumbs.db', '--glob=!/vendor/kit']);
   assert.equal(pruned.code, 0, pruned.err);
   assert.deepEqual(pruned.out.split('\0').filter(Boolean), ['src/new.ts', 'src/old.ts', 'src/vendor/kit/e.ts']);
+  // A search path may start with '-'; it is printed as given.
+  fs.mkdirSync(path.join(dir, '-dash'));
+  fs.writeFileSync(path.join(dir, '-dash/f.ts'), 'MARKER\n');
+  const dashed = await run(['--json', '--regexp=MARKER', '--', '-dash']);
+  assert.equal(dashed.code, 0, dashed.err);
+  assert.equal(dashed.out.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((r) => r.type === 'match').data.path.text, '-dash/f.ts');
+});
+
+test("rg keeps the glob tool's version-control directories out, at any depth", async () => {
+  const sp = await runtime();
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ios-rg-')));
+  for (const file of ['src/a.ts', '.git/hooks/h.ts', 'src/sub/.git/x.ts', 'src/.svn/y.ts', 'gen/g.ts', 'src/gen/deep/h.ts', 'src/gen.ts']) {
+    fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), 'x\n');
+  }
+  const run = async (args) => {
+    const h = sp.spawn(spec(['/bin/rg', '--no-config', ...args], dir));
+    const outcome = await h.done;
+    return { code: outcome.exitCode, files: h.collected.stdout.readFrom(0).text.split('\n').filter(Boolean).sort(), err: h.collected.stderr.readFrom(0).text };
+  };
+  // As dsh-tool-fs-search passes them: each name, then everything under it.
+  const vcs = ['.git', '.svn', '.hg', '.bzr', '.jj', '.sl'].flatMap((name) => [`--glob=!**/${name}`, `--glob=!**/${name}/**`]);
+  const listed = await run(['--files', '--glob=**/*.ts', '--sort=modified', '--no-ignore', '--hidden', ...vcs]);
+  assert.equal(listed.code, 0, listed.err);
+  assert.deepEqual(listed.files, ['gen/g.ts', 'src/a.ts', 'src/gen.ts', 'src/gen/deep/h.ts']);
+  // Everything under a directory, without the directory itself, is still left out.
+  const under = await run(['--files', '--glob=**/*.ts', '--no-ignore', '--hidden', ...vcs, '--glob=!**/gen/**']);
+  assert.deepEqual(under.files, ['src/a.ts', 'src/gen.ts']);
+});
+
+test("rg reads the search tools' globs and patterns as ripgrep does", async () => {
+  const sp = await runtime();
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ios-rg-')));
+  // `lib` at the top is a file named like a directory the glob tool keeps open.
+  for (const [file, text] of [['src/a.ts', 'MARKER\n'], ['src/b.tsx', 'marker\n'], ['src/lib/c.ts', 'Marker\n'], ['src/lib/deep/d.ts', 'MARKER\n'], ['docs/e.md', 'MARKER\n'], ['lib', 'MARKER\n'], ['f.js', 'MARKER\n']]) {
+    fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  }
+  const run = async (args) => {
+    const h = sp.spawn(spec(['/bin/rg', '--no-config', ...args], dir));
+    const outcome = await h.done;
+    const out = h.collected.stdout.readFrom(0).text;
+    const lines = args.includes('--json')
+      ? out.split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.type === 'match').map((r) => r.data.path.text)
+      : out.split('\n').filter(Boolean);
+    return { code: outcome.exitCode, files: [...new Set(lines)].sort(), err: h.collected.stderr.readFrom(0).text };
+  };
+  const glob = (input) => run(buildGlobCommand(input));
+  const grep = (input) => run(buildGrepCommand(input));
+  // A directory in the pattern (the tool then keeps only those directories open).
+  assert.deepEqual((await glob({ pattern: 'src/*.ts' })).files, ['src/a.ts']);
+  assert.deepEqual((await glob({ pattern: 'src/lib/*.ts' })).files, ['src/lib/c.ts']);
+  assert.deepEqual((await glob({ pattern: 'docs/**' })).files, ['docs/e.md']);
+  // `**` between directories also matches none.
+  assert.deepEqual((await glob({ pattern: 'src/**/*.ts' })).files, ['src/a.ts', 'src/lib/c.ts', 'src/lib/deep/d.ts']);
+  // Braces, as the grep tool's own description suggests them.
+  assert.deepEqual((await glob({ pattern: '**/*.{ts,tsx}' })).files, ['src/a.ts', 'src/b.tsx', 'src/lib/c.ts', 'src/lib/deep/d.ts']);
+  assert.deepEqual((await grep({ pattern: 'MARKER', include: '*.{ts,tsx}' })).files, ['src/a.ts', 'src/lib/deep/d.ts']);
+  // Under an absolute path a glob with a directory is still read from the working directory.
+  assert.deepEqual((await glob({ pattern: 'src/**/*.ts', path: dir })).files, ['a.ts', 'lib/c.ts', 'lib/deep/d.ts'].map((f) => `${dir}/src/${f}`));
+  assert.deepEqual((await grep({ pattern: 'MARKER', include: 'src/**', path: dir })).files, ['a.ts', 'lib/deep/d.ts'].map((f) => `${dir}/src/${f}`));
+  assert.equal((await glob({ pattern: 'lib/*.ts', path: `${dir}/src` })).code, 1);
+  // The grep tool has no other way to ignore case.
+  assert.deepEqual((await grep({ pattern: '(?i)marker', path: 'src' })).files, ['src/a.ts', 'src/b.tsx', 'src/lib/c.ts', 'src/lib/deep/d.ts']);
+  // Scripts spell globs their own ways.
+  assert.deepEqual((await run(['-l', '-g', 'docs/**', 'MARKER'])).files, ['docs/e.md']);
+  assert.deepEqual((await run(['-l', '-g*.js', '--glob', '!lib', 'MARKER'])).files, ['f.js']);
+  // A trailing '/' is for directories only.
+  assert.equal((await run(['--files', '-g', 'lib/'])).code, 1);
+});
+
+test('rg skips a file too large for the shell to read instead of failing the search', async () => {
+  const sp = await runtime();
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ios-rg-')));
+  fs.mkdirSync(path.join(dir, 'src'));
+  fs.writeFileSync(path.join(dir, 'src/a.ts'), 'MARKER\n');
+  // Over the 10 MB the interpreter reads: a log or a video in the workspace.
+  const big = path.join(dir, 'big.log');
+  fs.writeFileSync(big, 'MARKER\n');
+  fs.truncateSync(big, 11 * 1024 * 1024);
+  const run = async (args) => {
+    const h = sp.spawn(spec(['/bin/rg', '--no-config', ...args], dir));
+    const outcome = await h.done;
+    return { code: outcome.exitCode, out: h.collected.stdout.readFrom(0).text, err: h.collected.stderr.readFrom(0).text };
+  };
+  // dsh-tool-fs-search fails the whole search on exit 2, which just-bash gives it for such a file.
+  const grep = await run(['--json', '--regexp=MARKER']);
+  assert.equal(grep.code, 0, grep.err);
+  assert.deepEqual(grep.out.split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.type === 'match').map((r) => r.data.path.text), ['src/a.ts']);
+  assert.equal(grep.err, 'rg: big.log: skipped, over 10 MB\n');
+  assert.equal((await run(['--json', '--regexp=nothing-here'])).code, 1);
+  // Named, it is still an error, and says why.
+  const named = await run(['MARKER', '--', 'big.log']);
+  assert.equal(named.code, 2);
+  assert.match(named.err, /big\.log: over 10 MB.*Node or Python/);
+});
+
+test('each run starts from the interpreter\'s own state: its PATH, shopt, readonly', async () => {
+  const sp = await runtime();
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ios-state-')));
+  for (const name of ['venv', 'other']) {
+    fs.mkdirSync(path.join(dir, name, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(dir, name, 'bin/tool'), `#!/bin/bash\necho ${name}\n`, { mode: 0o755 });
+  }
+  const run = async (script, PATH = '/bin') => {
+    const h = sp.spawn(spec(['bash', '-c', script], dir, { env: { PATH, HOME: dir } }));
+    await h.done;
+    return h.collected.stdout.readFrom(0).text + h.collected.stderr.readFrom(0).text;
+  };
+  // Sequential runs share one worker and one interpreter, as conversations do.
+  assert.equal(await run('tool', `/bin:${dir}/venv/bin`), 'venv\n');
+  assert.equal(await run('tool', `/bin:${dir}/other/bin`), 'other\n');
+  assert.equal(await run('shopt -s nullglob; readonly R=1; echo set'), 'set\n');
+  assert.equal(await run('echo [*.none]; R=2; echo "$R"'), '[*.none]\n2\n');
+});
+
+test('nested shells and node see the environment the caller passed', async () => {
+  const sp = await runtime();
+  const h = sp.spawn(spec(['bash', '-c', 'sh -c \'echo "[$IOS_PASSED]"\'; node -e "console.log(process.env.IOS_PASSED)"; X=1; sh -c \'echo "[$X]"\''], os.tmpdir(), { env: { PATH: '/bin', HOME: os.tmpdir(), IOS_PASSED: 'yes' } }));
+  assert.equal((await h.done).exitCode, 0, h.collected.stderr.readFrom(0).text);
+  assert.equal(h.collected.stdout.readFrom(0).text, '[yes]\nyes\n[]\n');
 });
 
 test('rg takes Claude Code Grep argv: --max-columns, ripgrep case rules', async () => {

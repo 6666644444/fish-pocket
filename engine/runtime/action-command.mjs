@@ -8,6 +8,11 @@ export function withActionCaller(owner, run) {
   return owners.run(owner, run);
 }
 
+/** The caller as it is, checked or not: what a shell worker's commands run with (shell-pool.mjs). */
+export function currentActionCaller() {
+  return owners.getStore();
+}
+
 export function actionCaller() {
   const owner = owners.getStore();
   if (!owner?.agent || !owner.tools || owner.agents?.get(owner.agent.id) !== owner.agent) {

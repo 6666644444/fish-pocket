@@ -32,7 +32,7 @@ struct SessionLogExportSheet: View {
             HStack(spacing: 10) {
                 Button("关闭") { dismiss() }.buttonStyle(.capsule(.secondary))
                 if let file {
-                    ShareLink(item: file) { Text("分享") }.buttonStyle(.capsule())
+                    ShareButton({ [file] }) { Text("分享") }.buttonStyle(.capsule())
                 }
             }
         }

@@ -261,7 +261,7 @@ App 免费，代码以 MIT 协议开源，商用需要先取得授权，见[许�
 - [x] 内置 Python 3.15，支持 pip 和 venv
 - [x] 内置 FFmpeg：`ffmpeg`、`ffprobe`
 - [x] 远程控制：在手机上管电脑和服务器里的 Codex、Claude Code 和 DSH 会话，锁屏、灵动岛和小组件与本机会话同等对待（对接 Agents Anywhere）
-- [ ] bash 解释器移出引擎线程
+- [x] bash 解释器移出引擎线程（[#451](https://github.com/imsai-sh/fish-pocket/issues/451)），一个会话或 Bot 跑重命令不再拖住别的
 - [x] Bot 模式：在聊天里给口袋里的 Agent 派任务
 - [x] 操控手机：对接 iCTRL，智能体替你点按其他 App
 - [x] 做自己的小工具：在对话里做小工具、小游戏，放到主屏幕上

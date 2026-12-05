@@ -1,14 +1,15 @@
 // The in-process "execution world" on iOS: just-bash (a bash interpreter in
-// TypeScript) over the real filesystem, plus the JavaScript CLIs — node, pnpm —
-// run as worker threads, and the programs the app links (Python, ffmpeg:
-// native-programs.mjs) when it has them.
-// Used by ctx.subprocess and by the child_process shim.
+// TypeScript, shell-core.mjs) over the real filesystem, plus the JavaScript
+// CLIs — node, pnpm — run as worker threads, and the programs the app links
+// (Python, ffmpeg: native-programs.mjs) when it has them.
+// Used by ctx.subprocess and by the child_process shim, through shell-pool.mjs.
 import path from 'node:path';
-import { Bash, InMemoryFs, MountableFs, OverlayFs, ReadWriteFs, decodeBytesToUtf8, defineCommand, getCommandNames, getNetworkCommandNames } from 'just-bash';
+import { decodeBytesToUtf8, defineCommand, getCommandNames, getNetworkCommandNames } from 'just-bash';
+import { LOCAL_COMMANDS, createShell, normalizeWritable, writableKey } from './shell-core.mjs';
 import { NODE_CLIS, parseNodeArgv, startNodeWorker } from './node-worker.mjs';
 import { gitAvailable, gitCommand } from './git/index.mjs';
-import { nativeCommandNames, nativeShellCommands } from './native-programs.mjs';
-import { OPEN_COMMANDS, openAvailable, openShellCommands } from './open-url.mjs';
+import { nativeShellCommands } from './native-programs.mjs';
+import { openAvailable, openShellCommands } from './open-url.mjs';
 import { endCallCommand } from './end-call.mjs';
 import { deskPetAvailable, deskPetCommand } from './desk-pet.mjs';
 import { browserAvailable, browserCommand } from './browser-cli.mjs';
@@ -42,162 +43,66 @@ function nodeLikeCommand(name, script) {
 }
 
 /**
- * ripgrep as DSH's search tools invoke it (dsh-tool-fs-search, through
- * shims/ripgrep.mjs): just-bash's rg plus what it lacks — `--no-config`
- * (it reads no config anyway), `--` before the search paths, `--sort=modified`
- * for `--files` (oldest first, like ripgrep), root-level matches for globs
- * that start with a double-star directory, `--max-columns` (Claude Code's
- * Grep passes it), and `--path-separator=/` (dsh-api-workspace-files passes it
- * for the file search; paths here use no other separator). An exclusion by
- * plain name or path (`--glob=!build`, `--glob=!/a/b`: that search's excluded
- * paths) also leaves out the directory of that name with what is under it, as
- * ripgrep does; just-bash matches such a glob against files only. Its default
- * is smart case; ripgrep's is case-sensitive.
+ * The commands that need the engine's thread: the action commands (device,
+ * browser, desk-pet, end-call) act for the conversation that runs them, the
+ * JavaScript CLIs start Node workers, the linked programs (git, Python,
+ * ffmpeg, open) reach the app's native addons. A shell worker
+ * (shell-worker.mjs) runs each of them back on the engine's thread
+ * (shell-pool.mjs). `writable` is the normalized confinement, which git
+ * checks itself.
  */
-function rgCommand() {
-  return defineCommand('rg', async (args, ctx) => {
-    const end = args.indexOf('--');
-    let options = (end >= 0 ? args.slice(0, end) : args).filter((a) => a !== '--no-config' && a !== '--path-separator=/');
-    // A path after `--` may start with '-'; './' keeps it a path without the marker.
-    const paths = end >= 0 ? args.slice(end + 1).map((p) => (p.startsWith('-') ? `./${p}` : p)) : [];
-    let maxColumns = 0;
-    options = options.filter((a, i, all) => {
-      const inline = /^--max-columns=(\d+)$/.exec(a);
-      if (inline) { maxColumns = Number(inline[1]); return false; }
-      if (a === '--max-columns' || a === '-M') { maxColumns = Number(all[i + 1]) || 0; all[i + 1] = undefined; return false; }
-      return a !== undefined;
-    });
-    if (!options.some((a) => /^(-[a-zA-Z]*[isS][a-zA-Z]*|--ignore-case|--smart-case|--case-sensitive)$/.test(a))) options.unshift('--case-sensitive');
-    const sortModified = options.includes('--sort=modified');
-    // In ripgrep `**/x` also matches x at the search root; just-bash needs a
-    // directory level, so each such glob also gets its root-level form.
-    const expanded = options.filter((a) => a !== '--sort=modified').flatMap((a) => {
-      const glob = /^--glob=(!?)\*\*\/(.+)$/.exec(a);
-      if (glob) return [a, `--glob=${glob[1]}${glob[2]}`];
-      // A name or path with no wildcard: itself, and as a directory at the root or (a bare name) at any depth.
-      const literal = /^--glob=!(\/?)((?:\\.|[^*?[\]{}\\])+)$/.exec(a);
-      if (!literal) return [a];
-      const [, anchored, name] = literal;
-      const anywhere = anchored || name.includes('/') ? [] : [`--glob=!**/${name}`, `--glob=!**/${name}/**`];
-      return [`--glob=!${name}`, `--glob=!${name}/**`, ...anywhere];
-    });
-    const result = await ctx.origCommand([...expanded, ...paths]);
-    const linesOut = !options.some((a) => /^(--json|--files|--files-with-matches|--files-without-match|--count|--count-matches|-[a-zA-Z]*[lLc][a-zA-Z]*)$/.test(a));
-    if (maxColumns > 0 && result.exitCode === 0 && linesOut) {
-      // ripgrep keeps the path:line: prefix and replaces the over-long text.
-      const lines = result.stdout.split('\n').map((line) => {
-        const prefix = /^(.*?[:-]\d+[:-]|[^:]*:)?/.exec(line)[0];
-        return line.length - prefix.length > maxColumns ? `${prefix}[Omitted long line]` : line;
-      });
-      return { ...result, stdout: lines.join('\n') };
-    }
-    if (!sortModified || !options.includes('--files') || result.exitCode !== 0) return result;
-    const cwd = path.resolve('/', ctx.cwd);
-    const files = result.stdout.split('\n').filter(Boolean);
-    const mtimes = new Map();
-    for (const file of files) {
-      try { mtimes.set(file, (await ctx.fs.stat(path.resolve(cwd, file))).mtime?.getTime?.() ?? 0); } catch { mtimes.set(file, 0); }
-    }
-    files.sort((a, b) => mtimes.get(a) - mtimes.get(b));
-    return { ...result, stdout: files.map((f) => `${f}\n`).join('') };
-  });
+function engineCommands(writable) {
+  return [
+    endCallCommand(defineCommand),
+    ...(deviceAvailable() ? [deviceCommand(defineCommand)] : []),
+    ...(browserAvailable() ? [browserCommand(defineCommand)] : []),
+    ...(deskPetAvailable() ? [deskPetCommand(defineCommand)] : []),
+    nodeLikeCommand('node'),
+    ...Object.entries(NODE_CLIS).map(([name, script]) => nodeLikeCommand(name, script)),
+    // git writes through libgit2, not the interpreter's filesystem, so it gets the confinement itself.
+    ...(gitAvailable() ? [gitCommand(defineCommand, decodeBytesToUtf8, writable)] : []),
+    // Python and ffmpeg, like node, run outside the interpreter's filesystem fence.
+    ...nativeShellCommands(defineCommand, decodeBytesToUtf8),
+    // open / xdg-open hand URLs to the system (open-url.mjs).
+    ...(openAvailable() ? openShellCommands(defineCommand) : []),
+  ];
 }
 
-/**
- * `trap`: accepted and ignored. Nothing in the in-process world delivers
- * signals, and EXIT traps do not run — scripts that rely on them for cleanup
- * leave it undone.
- */
-const trapCommand = () => defineCommand('trap', async () => ({ stdout: '', stderr: '', exitCode: 0 }));
+const hosted = new Map();
 
-const custom = [
-  rgCommand(),
-  trapCommand(),
-  endCallCommand(defineCommand),
-  ...(deviceAvailable() ? [deviceCommand(defineCommand)] : []),
-  ...(browserAvailable() ? [browserCommand(defineCommand)] : []),
-  ...(deskPetAvailable() ? [deskPetCommand(defineCommand)] : []),
-  nodeLikeCommand('node'),
-  ...Object.entries(NODE_CLIS).map(([name, script]) => nodeLikeCommand(name, script)),
-];
+/** engineCommands() for one confinement, by name; built once per confinement. */
+export function hostCommands(writable) {
+  writable = normalizeWritable(writable);
+  const key = writableKey(writable);
+  let commands = hosted.get(key);
+  if (!commands) {
+    commands = new Map(engineCommands(writable).map((command) => [command.name, command]));
+    hosted.set(key, commands);
+  }
+  return commands;
+}
 
 /** Every command name this world can run (git, python and ffmpeg when the app links them). */
 export const COMMANDS = new Set([
-  ...getCommandNames(), ...getNetworkCommandNames(), ...custom.map((c) => c.name),
-  ...(gitAvailable() ? ['git'] : []), ...nativeCommandNames(),
-  ...(openAvailable() ? OPEN_COMMANDS : []),
+  ...getCommandNames(), ...getNetworkCommandNames(), ...LOCAL_COMMANDS.map((c) => c.name), ...hostCommands().keys(),
 ]);
-
-// just-bash's real-directory filesystems rooted at "/" return realpath()
-// without the leading slash ("Users/x"), which then leaks into $PWD and pwd.
-const absoluteRealpath = (Base) => class extends Base {
-  async realpath(target) { return path.posix.resolve('/', await super.realpath(target)); }
-};
-const RootReadWriteFs = absoluteRealpath(ReadWriteFs);
-const RootOverlayFs = absoluteRealpath(OverlayFs);
-
-/**
- * /dev for the interpreter: `null` discards writes and reads empty. The real
- * /dev holds device files, which just-bash refuses to write (EACCES), so
- * `> /dev/null` — ubiquitous in agent commands — would otherwise fail.
- */
-class DevFs extends InMemoryFs {
-  constructor() { super({ '/null': '' }); }
-  async writeFile(target, content, options) { if (target !== '/null') await super.writeFile(target, content, options); }
-  async appendFile(target, content, options) { if (target !== '/null') await super.appendFile(target, content, options); }
-}
 
 const shells = new Map();
 
 /**
- * One interpreter per confinement: `writable` undefined is the whole
- * filesystem; otherwise everything is read-only except the listed roots (see
- * sandbox-ios). /bin and /usr/bin hold just-bash's command stubs, which make
- * its commands resolvable through PATH.
+ * One interpreter per confinement, on the calling thread, with every command
+ * of this world. The engine's own callers run scripts in shell workers instead
+ * (shell-pool.mjs); a Node child's child_process and the spawnSync helper,
+ * already threads of their own, use this.
  */
 export function shell(writable) {
-  // Mounts cannot nest; a root inside another granted root is already covered.
-  writable = writable?.filter((root) => !writable.some((other) => other !== root && root.startsWith(`${other}/`))).sort();
-  const key = writable === undefined ? '*' : JSON.stringify(writable);
+  writable = normalizeWritable(writable);
+  const key = writableKey(writable);
   let bash = shells.get(key);
-  if (bash) return bash;
-  bash = new Bash({
-    fs: new MountableFs({
-      base: writable === undefined ? new RootReadWriteFs({ root: '/', allowSymlinks: true }) : new RootOverlayFs({ root: '/', mountPoint: '/', readOnly: true, allowSymlinks: true }),
-      mounts: [
-        { mountPoint: '/bin', filesystem: new InMemoryFs() },
-        { mountPoint: '/usr/bin', filesystem: new InMemoryFs() },
-        { mountPoint: '/dev', filesystem: new DevFs() },
-        ...(writable ?? []).map((root) => ({ mountPoint: root, filesystem: new ReadWriteFs({ root, allowSymlinks: true }) })),
-      ],
-    }),
-    // git writes through libgit2, not this filesystem, so it gets the confinement itself.
-    customCommands: [
-      ...custom,
-      ...(gitAvailable() ? [gitCommand(defineCommand, decodeBytesToUtf8, writable)] : []),
-      // Python and ffmpeg, like node, run outside the interpreter's filesystem fence.
-      ...nativeShellCommands(defineCommand, decodeBytesToUtf8),
-      // open / xdg-open hand URLs to the system (open-url.mjs).
-      ...(openAvailable() ? openShellCommands(defineCommand) : []),
-    ],
-    network: { dangerouslyAllowFullInternetAccess: true },
-    executionLimitProfile: 'normal',
-    // While a script runs this replaces global eval with a proxy, so any direct
-    // eval in the engine, which shares this thread, loses its scope. cordis
-    // evaluates plugin `disabled` expressions that way, and the engine failed
-    // to start with `ctx is not defined` when a command overlapped it. It
-    // guards nothing here: the fence is the filesystem, node runs outside it.
-    defenseInDepth: false,
-  });
-  // just-bash remembers where it found each command (bash's `hash`) across
-  // runs of this shared interpreter, but every run brings its own PATH: one
-  // that activated a venv would send later runs' `python` to that venv.
-  const exec = bash.exec.bind(bash);
-  bash.exec = (script, options) => {
-    bash.state?.hashTable?.clear();
-    return exec(script, options);
-  };
-  shells.set(key, bash);
+  if (!bash) {
+    bash = createShell(writable, [...LOCAL_COMMANDS, ...hostCommands(writable).values()]);
+    shells.set(key, bash);
+  }
   return bash;
 }
 

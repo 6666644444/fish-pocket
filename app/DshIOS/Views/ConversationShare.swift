@@ -93,8 +93,7 @@ struct ConversationShareSheet: View {
                     .buttonStyle(.capsule(.secondary))
                     .disabled(image == nil || saving)
                 if let image {
-                    let file = SharedPicture(name: title, image: image)
-                    ShareLink(item: file, preview: SharePreview(title, image: Image(uiImage: image))) {
+                    ShareButton({ SharedPicture(name: title, image: image).shareItems }) {
                         Label("分享", systemImage: "square.and.arrow.up")
                     }
                     .buttonStyle(.capsule())
@@ -116,18 +115,16 @@ struct ConversationShareSheet: View {
 
 /// A picture handed to the share sheet as a PNG file named after the conversation, so it keeps
 /// that name in Files, AirDrop and chat apps.
-struct SharedPicture: Transferable {
+struct SharedPicture {
     let name: String
     let image: UIImage
 
-    static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(exportedContentType: .png) { picture in
-            let safe = picture.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(safe.isEmpty ? "Fish Pocket" : String(safe.prefix(60))).appendingPathExtension("png")
-            guard let data = picture.image.pngData() else { throw CocoaError(.fileWriteUnknown) }
-            try data.write(to: url, options: .atomic)
-            return SentTransferredFile(url)
-        }
+    /// The PNG file, written to the temporary folder when shared; the bare image if it cannot be written.
+    var shareItems: [Any] {
+        let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(safe.isEmpty ? "Fish Pocket" : String(safe.prefix(60))).appendingPathExtension("png")
+        guard let data = image.pngData(), (try? data.write(to: url, options: .atomic)) != nil else { return [image] }
+        return [url]
     }
 }
 
@@ -369,21 +366,103 @@ struct ConversationShareCard: View {
             .environment(\.colorScheme, .light)
             .environment(\.dynamicTypeSize, .large)
             .environment(\.locale, locale)
+        if dropsPicturesInText {
+            return drawnInSlices(card)
+        }
         let renderer = ImageRenderer(content: card)
         var picture: UIImage?
         renderer.render { size, draw in
-            guard size.width > 0, size.height > 0 else { return }
-            let scale = max(1, min(3, (pixelBudget / (size.width * size.height)).squareRoot()))
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = scale
-            format.opaque = true
-            picture = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            picture = paper(size) { context, _ in
                 // SwiftUI draws as Core Graphics does, from the bottom up.
-                context.cgContext.translateBy(x: 0, y: size.height)
-                context.cgContext.scaleBy(x: 1, y: -1)
-                draw(context.cgContext)
+                context.translateBy(x: 0, y: size.height)
+                context.scaleBy(x: 1, y: -1)
+                draw(context)
             }
         }
         return picture
+    }
+
+    /// A picture `size` points big, a whole number of pixels each way and filled with the card's
+    /// background first: a card that ends part-way through a pixel would otherwise leave that last
+    /// row black. `body` gets the scale it is drawn at.
+    @MainActor
+    private static func paper(_ size: CGSize, _ body: (CGContext, CGFloat) -> Void) -> UIImage? {
+        guard size.width > 0, size.height > 0 else { return nil }
+        let scale = max(1, min(3, (pixelBudget / (size.width * size.height)).squareRoot()))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = true
+        // The default `.automatic` context crashes on iOS 17 as soon as SwiftUI opens a
+        // transparency layer in it (`rip_auto_context_begin_layer`), and dims what is drawn into
+        // it on iOS 18.
+        if #unavailable(iOS 26) {
+            format.preferredRange = .standard
+        }
+        let whole = CGSize(width: (size.width * scale).rounded(.up) / scale,
+                           height: (size.height * scale).rounded(.up) / scale)
+        let background = UIColor(named: "Background")?.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)) ?? .white
+        return UIGraphicsImageRenderer(size: whole, format: format).image { context in
+            background.setFill()
+            context.fill(CGRect(origin: .zero, size: whole))
+            body(context.cgContext, scale)
+        }
+    }
+
+    /// iOS 18 leaves the pictures inside running text (inline formulas, link icons) out of what
+    /// `ImageRenderer.render` draws into Core Graphics, a blank page in place of each.
+    private static var dropsPicturesInText: Bool {
+        if #available(iOS 26, *) { return false }
+        if #available(iOS 18, *) { return true }
+        return false
+    }
+
+    /// The card through `ImageRenderer`'s own rasteriser, which does draw those pictures. What it
+    /// makes cannot be taller than a GPU texture (one 8,511 pixels tall came back with nothing to
+    /// read), so the card goes through it a slice at a time.
+    @MainActor
+    private static func drawnInSlices(_ card: some View) -> UIImage? {
+        let card = card.fixedSize(horizontal: false, vertical: true)
+        // The size `render` reports counts those blank pages, which stand taller than what they
+        // replace, so the card measures itself in the rasteriser instead.
+        let measured = Measured()
+        let probe = ImageRenderer(content: card
+            .background(GeometryReader { measured.take($0.size) })
+            .frame(width: width, height: 1, alignment: .top)
+            .clipped())
+        probe.scale = 3
+        _ = probe.uiImage
+        let size = CGSize(width: width, height: measured.size.height)
+        var whole = true
+        let picture = paper(size) { _, scale in
+            let slice = (4096 / scale).rounded(.down)
+            var top: CGFloat = 0
+            while top < size.height {
+                let height = min(slice, size.height - top)
+                let piece = ImageRenderer(content: card
+                    .offset(y: -top)
+                    .frame(width: size.width, height: height, alignment: .top)
+                    .clipped())
+                piece.scale = scale
+                piece.isOpaque = true
+                guard let image = piece.uiImage else {
+                    whole = false
+                    return
+                }
+                image.draw(in: CGRect(x: 0, y: top, width: size.width, height: height))
+                top += height
+            }
+        }
+        return whole ? picture : nil
+    }
+
+    /// The size a view was laid out at, noted while it is drawn.
+    @MainActor
+    private final class Measured {
+        var size = CGSize.zero
+
+        func take(_ size: CGSize) -> Color {
+            self.size = size
+            return .clear
+        }
     }
 }

@@ -22,14 +22,14 @@ Fish Pocket 是一个 App 进程，里面分三层：上层是我们自己写的
 
 Agent 能用的命令和本机工具，按「调用最后落到哪里」分成两种：
 
-- **内嵌运行时**：命令在 App 里自己跑完，不碰界面。`bash` 是 JavaScript 写的解释器，`node`、`pnpm` 是 Worker 线程，`python3` 和 `ffmpeg` 是链进 App 的框架、跑在自己的线程上，`git` 是静态链接的 libgit2。
+- **内嵌运行时**：命令在 App 里自己跑完，不碰界面。`bash` 是 JavaScript 写的解释器，每个脚本在自己的 Worker 线程里解释，`node`、`pnpm` 是 Worker 线程，`python3` 和 `ffmpeg` 是链进 App 的框架、跑在自己的线程上，`git` 是静态链接的 libgit2。
 - **本机桥**：入口看上去和别的命令、工具一样，实现却在 iOS 系统框架或 App 里。`open`、`xdg-open` 把链接交给系统；日历、健康、照片这些本机能力是 `device` 命令，调系统框架；`browser` 命令直接驱动 App 里的浏览器；写日历时的确认框、闹钟、天气也由 App 实现。本机能力做成命令而不是工具，是为了让模型的工具列表在整个会话里不变（`docs/action-catalog.md`）。
 
 两种都算底层。分层看的是接口：DSH 调 `open` 和调 `git` 没有区别，它不知道、也不该知道后面是不是 Swift。本机桥背后用到的那部分 App 代码（`BrowserAgent`、写操作确认的 `NativeBridge`、`AlarmProvider`、`WeatherProvider`、`DeskPetAgent`）是 App 在给底层提供服务，所以总图里那条虚线是从底层回到上层的。
 
 | 例子 | Agent 看到的入口 | 实现落在哪 | 归类 |
 |---|---|---|---|
-| `bash`、`grep`、`jq`、`curl` | shell 命令 | `just-bash`（`engine/runtime/shell.mjs`） | 内嵌运行时 |
+| `bash`、`grep`、`jq`、`curl` | shell 命令 | `just-bash`，一个脚本一个 Worker 线程（`engine/runtime/shell-pool.mjs`、`shell.mjs`） | 内嵌运行时 |
 | `node`、`pnpm` | shell 命令 | Worker 线程（`engine/runtime/direct.mjs`） | 内嵌运行时 |
 | `python3`、`pip`、`ffmpeg` | shell 命令 | 链进 App 的框架，一个「进程」一个线程（`native/python`、`native/ffmpeg`） | 内嵌运行时 |
 | `git` | shell 命令 | libgit2，经 N-API（`native/git`） | 内嵌运行时 |
@@ -49,8 +49,12 @@ Agent 能用的命令和本机工具，按「调用最后落到哪里」分成�
 
 DSH 通过 `ctx.subprocess` 跑命令。我们用 `subprocess-ios` 换掉了它，所有「进程」都在 App 进程里，按命令分给三种执行方式；`sandbox-ios` 用解释器自己的文件系统当围栏。所有执行方式看到的文件路径都一样，由 `native/root` 统一。
 
+bash 脚本不在引擎线程上解释。just-bash 算起来不让出线程，一个对大文件跑 `sed` 的脚本以前会让所有会话、Bot 一起停住（真机上对 10 MB 文件停 10 秒）。现在 `shell-pool.mjs` 给每个在跑的脚本一个 shell Worker（`shell-worker.mjs`），它只占自己的 Worker，别的会话和 Bot 的命令照常跑；同时最多 6 个，多的排队。脚本里要引擎配合的命令（`node`、`git`、`python3`、`device`、`browser` 等，`shell.mjs` 的 `hostCommands`）转回引擎线程，以发起脚本的那个会话的身份执行，结果再交回脚本。
+
+Worker 用完留着给下一个脚本，但跑完后堆超过 64 MB 的不留，直接结束：空闲的 Worker 不再分配内存，V8 就不回收脚本留下的垃圾（对 10 MB 文件跑一次 `sed` 留下 350 MB）；真机上起一个新的约 0.1 秒。停止一轮时，脚本在两条命令之间自己停；停不下来的，0.5 秒后直接结束它的 Worker。engine.log 里 `[shell]` 开头的行记着 Worker 的启动和结束（带进程内存），以及跑了一秒以上、排过队、被强行结束的脚本，Debug 版每条脚本都记；只记脚本的第一个词，不记内容。
+
 <p align="center">
-  <img src="assets/architecture/commands.svg" width="100%" alt="一条命令怎么跑：subprocess-ios 把命令分给 just-bash、Worker 线程和链进 App 的程序，全部共用 native/root 路径视图">
+  <img src="assets/architecture/commands.svg" width="100%" alt="一条命令怎么跑：subprocess-ios 把命令分给 just-bash（一个脚本一个 Worker）、Worker 线程和链进 App 的程序，全部共用 native/root 路径视图">
 </p>
 
 ### 本机桥：本机能力、浏览器、open

@@ -662,7 +662,7 @@ struct BotDiagnosticsPage: View {
                 }
                 .disabled(value["markdown"].string == nil)
                 if let log {
-                    ShareLink(item: MarkdownFile(name: "ds-bot-log", text: log), preview: SharePreview(String(localized: "完整的错误日志"))) { Text("导出完整的错误日志") }
+                    ShareButton({ MarkdownFile(name: "ds-bot-log", text: log).shareItems }) { Text("导出完整的错误日志") }
                 }
                 Button("清空问题记录", role: .destructive) {
                     Task { _ = try? await team.call("diagnostics-clear"); value = (try? await team.call("diagnostics")) ?? value }
