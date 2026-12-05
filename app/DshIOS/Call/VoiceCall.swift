@@ -11,7 +11,7 @@ enum CallSignal {
     case turnEnded(failed: Bool)
 }
 
-/// The voices a call can speak in: Volcengine's 豆包语音合成模型 2.0 voices that suit a
+/// The voices a call can speak in: Volcengine's preset voices that suit a
 /// conversation, then the ones the user added (`CustomVoices`). A preset's name is Volcengine's
 /// own and stays as it is in every language; an added one is named by the user.
 struct CallVoice: Identifiable, Hashable {
@@ -27,6 +27,7 @@ struct CallVoice: Identifiable, Hashable {
     /// use. Only their own API Key reaches it: a cloned voice belongs to the account that made it,
     /// and the Fish Pocket relay speaks with the service's.
     var custom = false
+    var synthesis3 = false
 
     var kind: String {
         if custom { return CustomVoiceResource.title(of: resource) }
@@ -36,7 +37,7 @@ struct CallVoice: Identifiable, Hashable {
 
     /// Every voice to pick from: the presets, then the ones added.
     @MainActor
-    static var all: [CallVoice] { presets + CustomVoices.shared.voices }
+    static var all: [CallVoice] { presets + presets3 + CustomVoices.shared.voices }
 
     static let presets: [CallVoice] = [
         CallVoice(id: "zh_female_vv_uranus_bigtts", name: "Vivi", female: true, english: false),
@@ -53,6 +54,14 @@ struct CallVoice: Identifiable, Hashable {
         CallVoice(id: "zh_male_shenyeboke_uranus_bigtts", name: "深夜播客", female: false, english: false),
         CallVoice(id: "en_female_dacey_uranus_bigtts", name: "Dacey", female: true, english: true),
         CallVoice(id: "en_male_tim_uranus_bigtts", name: "Tim", female: false, english: true),
+    ]
+
+    // These ids are listed separately by Volcengine for Seed TTS 3.0.
+    static let presets3: [CallVoice] = [
+        CallVoice(id: "multi_female_tuanzi_v3_uranus_bigtts", name: "团子 3.0", female: true, synthesis3: true),
+        CallVoice(id: "multi_male_m191_v3_uranus_bigtts", name: "云舟 3.0", synthesis3: true),
+        CallVoice(id: "multi_male_taocheng_v3_uranus_bigtts", name: "小天 3.0", synthesis3: true),
+        CallVoice(id: "multi_female_sarah_v3_uranus_bigtts", name: "Sarah 3.0", female: true, english: true, synthesis3: true),
     ]
 
     private static let key = "callVoice"
@@ -242,7 +251,7 @@ final class VoiceCall {
     @ObservationIgnored private var session: SessionModel?
     @ObservationIgnored private var audio: CallAudio?
     @ObservationIgnored private var recognizer: CallRecognizer?
-    @ObservationIgnored private var synthesizer: CallSynthesizer?
+    @ObservationIgnored private var synthesizer: (any CallSpeechSynthesizer)?
     @ObservationIgnored private var renewal: Task<Void, Never>?
     @ObservationIgnored private var reconnectNotice: Task<Void, Never>?
     @ObservationIgnored private var noticeExpiry: Task<Void, Never>?
@@ -313,7 +322,7 @@ final class VoiceCall {
         recognizer.onEvent = { [weak self] event in Task { @MainActor in self?.recognized(event) } }
         self.recognizer = recognizer
 
-        let synthesizer = CallSynthesizer(credential: credential, voice: VoiceChoices.shared.callVoice(sessionId: sessionId, botId: botId))
+        let synthesizer = CallSynthesizer.make(credential: credential, voice: VoiceChoices.shared.callVoice(sessionId: sessionId, botId: botId))
         synthesizer.onEvent = { [weak self] event in Task { @MainActor in self?.synthesized(event) } }
         synthesizer.warmUp()
         self.synthesizer = synthesizer
@@ -814,7 +823,7 @@ final class VoiceCall {
         case .failed(let id, let error):
             log("synthesis failed (\(String(describing: id))): \(error.localizedDescription)")
             // Refusals: every reply of the call would fail the same way.
-            if let refusal = error as? CallError, [.synthesisRefused, .customVoiceRefused, .customVoiceMismatch, .customVoiceNeedsOwnKey].contains(refusal) {
+            if let refusal = error as? CallError, [.synthesisRefused, .synthesis3Refused, .customVoiceRefused, .customVoiceMismatch, .customVoiceNeedsOwnKey].contains(refusal) {
                 fail(error.localizedDescription)
                 return
             }
@@ -921,7 +930,7 @@ struct SpeakableStream {
 extension CallError: Equatable {
     static func == (lhs: CallError, rhs: CallError) -> Bool {
         switch (lhs, rhs) {
-        case (.synthesisRefused, .synthesisRefused), (.noKey, .noKey), (.noAnswer, .noAnswer),
+        case (.synthesisRefused, .synthesisRefused), (.synthesis3Refused, .synthesis3Refused), (.noKey, .noKey), (.noAnswer, .noAnswer),
              (.customVoiceRefused, .customVoiceRefused), (.customVoiceMismatch, .customVoiceMismatch),
              (.customVoiceNeedsOwnKey, .customVoiceNeedsOwnKey): true
         case let (.synthesis(a, b), .synthesis(c, d)): a == c && b == d

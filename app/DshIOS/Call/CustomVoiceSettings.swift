@@ -198,7 +198,7 @@ struct CustomVoiceEditorPage: View {
             return
         }
         problem = nil
-        preview.play(draft, for: purpose) { error in
+        preview.play(draft, for: purpose, onResult: { error in
             if let error {
                 problem = error.localizedDescription
                 Haptics.error()
@@ -206,7 +206,7 @@ struct CustomVoiceEditorPage: View {
                 heard = draft
                 Haptics.success()
             }
-        }
+        })
     }
 
     private func changed() {

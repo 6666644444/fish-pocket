@@ -273,6 +273,40 @@
         }
       }
     },
+    "使用自己的 API Key 时，请先在火山引擎控制台开通豆包语音合成模型 3.0。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If you use your own API key, enable Doubao TTS 3.0 in the Volcengine console first."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si usas tu propia clave de API, activa primero Doubao TTS 3.0 en la consola de Volcengine."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自分の API キーを使う場合は、Volcengine のコンソールで Doubao TTS 3.0 を先に有効にしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내 API 키를 사용하려면 먼저 Volcengine 콘솔에서 Doubao TTS 3.0을 활성화하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用自己的 API Key 時，請先在火山引擎主控台啟用豆包語音合成模型 3.0。"
+          }
+        }
+      }
+    },
     "其他对话" : {
       "localizations" : {
         "en" : {
@@ -507,6 +541,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "可能需要一些時間，請稍等。"
+          }
+        }
+      }
+    },
+    "听你说话用豆包流式语音识别模型 2.0，按通话时长计费；回答的声音按所选音色合成，按字符计费。余额用完时通话会挂断。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doubao Streaming Speech Recognition 2.0 is billed by call duration. Replies are synthesized in the selected voice and billed by character. The call ends when your balance runs out."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El reconocimiento de voz en streaming de Doubao 2.0 se cobra según la duración de la llamada. Las respuestas se sintetizan con la voz seleccionada y se cobran por carácter. La llamada termina cuando se agota tu saldo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doubao ストリーミング音声認識 2.0 は通話時間に応じて課金されます。返答は選択した音声で合成され、文字数に応じて課金されます。残高がなくなると通話は終了します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doubao 스트리밍 음성 인식 2.0은 통화 시간에 따라 과금됩니다. 답변은 선택한 음성으로 합성되며 문자 수에 따라 과금됩니다. 잔액이 소진되면 통화가 종료됩니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "豆包串流語音辨識模型 2.0 依通話時間計費，回覆會用所選音色合成，依字元數計費。餘額用完時，通話會結束。"
           }
         }
       }
@@ -1055,6 +1123,74 @@
         }
       }
     },
+    "朗读回复和语音消息共用语音通话的声音和接入方式。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read-aloud replies and voice messages use the same voice and connection method as voice calls."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las respuestas leídas en voz alta y los mensajes de voz usan la misma voz y forma de conexión que las llamadas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返答の読み上げと音声メッセージには、音声通話と同じ音声と接続方法を使います。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "답변 읽어주기와 음성 메시지에는 음성 통화와 같은 음성과 연결 방식을 사용합니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "朗讀回覆和語音訊息共用語音通話的音色與連線方式。"
+          }
+        }
+      }
+    },
+    "朗读按所选音色合成，按字符计费。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read-aloud audio is synthesized in the selected voice and billed by character."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La lectura en voz alta se sintetiza con la voz seleccionada y se cobra por carácter."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "読み上げは選択した音声で合成され、文字数に応じて課金されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "읽어주기는 선택한 음성으로 합성되며 문자 수에 따라 과금됩니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "朗讀會用所選音色合成，依字元數計費。"
+          }
+        }
+      }
+    },
     "正在统计…" : {
       "localizations" : {
         "en" : {
@@ -1327,6 +1463,40 @@
         }
       }
     },
+    "火山引擎没有接受这个 Key 的语音合成，请在控制台开通「豆包语音合成模型 3.0」" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine did not accept this API key for speech synthesis. Enable Doubao TTS 3.0 in the console."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine rechazó esta clave de API para la síntesis de voz. Activa Doubao TTS 3.0 en la consola."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine はこの API キーでの音声合成を許可していません。コンソールで Doubao TTS 3.0 を有効にしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine에서 이 API 키의 음성 합성을 허용하지 않았습니다. 콘솔에서 Doubao TTS 3.0을 활성화하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "火山引擎未接受這組 API Key 的語音合成請求，請在主控台啟用「豆包語音合成模型 3.0」。"
+          }
+        }
+      }
+    },
     "现在有任务正在进行，建议等它结束再清理。" : {
       "localizations" : {
         "en" : {
@@ -1595,6 +1765,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "語音訊息清掉後要重新合成，會再消耗一次用量。"
+          }
+        }
+      }
+    },
+    "请在火山引擎控制台开通所选音色对应的语音合成服务。火山引擎按字符收费。API Key 和按住说话、语音通话共用，只保存在这台设备本地。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable the speech synthesis service for the selected voice in the Volcengine console. Volcengine charges by character. The API key is shared with push-to-talk and voice calls and is stored only on this device."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activa en la consola de Volcengine el servicio de síntesis de voz correspondiente a la voz seleccionada. Volcengine cobra por carácter. La clave de API se comparte con pulsar para hablar y las llamadas de voz, y solo se guarda en este dispositivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine のコンソールで、選択した音声に対応する音声合成サービスを有効にしてください。Volcengine は文字数に応じて課金します。API キーは長押しで話す機能と音声通話で共有され、このデバイスにのみ保存されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine 콘솔에서 선택한 음성에 해당하는 음성 합성 서비스를 활성화하세요. Volcengine은 문자 수에 따라 과금합니다. API 키는 길게 눌러 말하기 및 음성 통화와 공유되며 이 기기에만 저장됩니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在火山引擎主控台啟用所選音色對應的語音合成服務。火山引擎依字元數收費。API Key 與按住說話及語音通話共用，只儲存在這部裝置上。"
+          }
+        }
+      }
+    },
+    "请在火山引擎控制台开通豆包流式语音识别模型 2.0，以及所选音色对应的语音合成服务。识别的计费方式要和控制台开通的一致，没特别选过就用「小时版」。火山引擎按用量收费。通话的声音直接发给火山引擎，App 不保存录音。API Key 和按住说话共用，只保存在这台设备本地。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable Doubao Streaming Speech Recognition 2.0 and the speech synthesis service for the selected voice in the Volcengine console. Match your speech recognition billing option to the console. Use Hourly if you did not choose a different option. Volcengine charges by usage. Call audio goes straight to Volcengine, and the app does not save recordings. The API key is shared with push-to-talk and stored only on this device."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activa en la consola de Volcengine el reconocimiento de voz en streaming de Doubao 2.0 y el servicio de síntesis correspondiente a la voz seleccionada. Usa la misma modalidad de facturación del reconocimiento que en la consola. Si no elegiste otra opción, usa la modalidad por horas. Volcengine cobra según el uso. El audio de las llamadas va directamente a Volcengine y la app no guarda grabaciones. La clave de API se comparte con pulsar para hablar y solo se guarda en este dispositivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine のコンソールで、Doubao ストリーミング音声認識 2.0 と、選択した音声に対応する音声合成サービスを有効にしてください。音声認識の課金方式はコンソールと同じものを選びます。別の方式を選んでいなければ、時間制を使ってください。Volcengine は使用量に応じて課金します。通話の音声は Volcengine に直接送信され、アプリは録音を保存しません。API キーは長押しで話す機能と共有され、このデバイスにのみ保存されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine 콘솔에서 Doubao 스트리밍 음성 인식 2.0과 선택한 음성에 해당하는 음성 합성 서비스를 활성화하세요. 음성 인식 과금 방식은 콘솔 설정과 일치해야 합니다. 다른 방식을 선택하지 않았다면 시간제를 사용하세요. Volcengine은 사용량에 따라 과금합니다. 통화 음성은 Volcengine으로 직접 전송되며 앱은 녹음을 저장하지 않습니다. API 키는 길게 눌러 말하기와 공유되며 이 기기에만 저장됩니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在火山引擎主控台啟用豆包串流語音辨識模型 2.0，以及所選音色對應的語音合成服務。辨識的計費方式須與主控台的設定一致，若未另外選擇，請使用「小時版」。火山引擎依用量收費。通話音訊會直接傳送到火山引擎，App 不會儲存錄音。API Key 與按住說話共用，只儲存在這部裝置上。"
           }
         }
       }
