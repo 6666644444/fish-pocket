@@ -36,14 +36,14 @@ struct MarkdownView: View {
     private func view(for block: MarkdownBlock) -> some View {
         switch block {
         case .heading(let level, let text):
-            inline(text, level == 1 ? .title2 : level == 2 ? .title3 : .headline)
+            flowing(text, level == 1 ? .title2 : level == 2 ? .title3 : .headline)
                 .font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
                 .padding(.top, 4)
         case .paragraph(let text):
             if let linked = MiniAppCard.linkedApp(text) {
                 MiniAppCard(id: linked.id, title: linked.title)
             } else {
-                inline(text)
+                flowing(text)
             }
         case .list(let items, let ordered):
             VStack(alignment: .leading, spacing: 4) {
@@ -52,7 +52,7 @@ struct MarkdownView: View {
                         Text(item.checked.map { $0 ? "☑︎" : "☐" } ?? (ordered ? "\(item.number ?? index + 1)." : "•"))
                             .foregroundStyle(Palette.secondary)
                             .monospacedDigit()
-                        inline(item.text)
+                        flowing(item.text)
                     }
                     .padding(.leading, CGFloat(item.indent) * 14)
                 }
@@ -60,7 +60,7 @@ struct MarkdownView: View {
         case .quote(let text):
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 1.5).fill(Palette.stroke).frame(width: 3)
-                inline(text).foregroundStyle(Palette.secondary)
+                flowing(text).foregroundStyle(Palette.secondary)
             }
         case .code(let language, let code):
             if language == "schemaJson", let node = GenUIView.parse(code) {
@@ -92,8 +92,30 @@ struct MarkdownView: View {
         }
     }
 
+    /// Running text, as `inline`. A formula that no line can hold (nowhere in it to break) would run
+    /// past the edge, cut off: then the passage is set as wide as that formula and scrolls sideways,
+    /// as a table or a displayed formula too wide for the screen does.
+    @ViewBuilder
+    private func flowing(_ text: String, _ style: UIFont.TextStyle = .body) -> some View {
+        let widest = MathText.widest(attributed(text), size: UIFont.preferredFont(forTextStyle: style).pointSize, dark: colorScheme == .dark)
+        if widest == 0 {
+            inline(text, style)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                inline(text, style).frame(idealWidth: widest, alignment: .leading)
+                SidewaysScroll {
+                    inline(text, style).frame(width: widest, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func attributed(_ text: String) -> AttributedString {
+        cached ? MarkdownCache.inline(text) : MarkdownCache.render(text)
+    }
+
     private func inline(_ text: String, _ style: UIFont.TextStyle = .body) -> some View {
-        var string = cached ? MarkdownCache.inline(text) : MarkdownCache.render(text)
+        var string = attributed(text)
         if linksFiles && !fileMentions.isEmpty { string = Self.linkMentions(string, fileMentions) }
         if linkScope?.isRemote == true { string = Self.linkRemotePaths(string) }
         // Links are blue, as in every chat app; the app's own tint is the text's ink.

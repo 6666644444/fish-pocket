@@ -494,7 +494,9 @@ private struct RemoteUserBubble: View {
         VStack(alignment: .trailing, spacing: 6) {
             let images = attachments.filter(\.isImage)
             if !images.isEmpty {
-                HStack(spacing: 6) { ForEach(images) { RemoteImageThumb(attachment: $0, model: model) } }
+                // In as many rows as they need: in one, four of them were wider than a phone, and the
+                // whole timeline widened with them, cut off on both sides (#509).
+                ThumbRows(spacing: 6, alignment: .trailing) { ForEach(images) { RemoteImageThumb(attachment: $0, model: model) } }
             }
             ForEach(attachments.filter { !$0.isImage }) { attachment in
                 RemoteAttachmentCard(attachment: attachment, model: model)
