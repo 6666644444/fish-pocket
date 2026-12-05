@@ -290,17 +290,20 @@ struct DeliverableCards: View {
         .accessibilityLabel(Text("在侧边栏预览 \(URL(fileURLWithPath: file.path).lastPathComponent)"))
     }
 
+    /// The page glyph labelled with the file's extension, as the web shows each file's type and
+    /// as the app's other file cards do.
     private func row(_ file: Deliverable) -> some View {
         let name = URL(fileURLWithPath: file.path).lastPathComponent
-        return HStack(spacing: 12) {
-            Image(systemName: "doc.richtext").font(.body).foregroundStyle(Palette.secondary)
+        return HStack(spacing: 10) {
+            FileGlyph(name: name)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
                 Text(Self.caption(file)).font(.caption).foregroundStyle(Palette.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, 10)
+        .padding(.trailing, 14)
         .padding(.vertical, 10)
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.stroke))
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
