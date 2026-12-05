@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
 import { Session } from '@deepseek-ai/dsh-session';
-import { activeContextTurnSignal, admitContextTurn, contextCandidates, contextTurnMeter, dispatchContextRequest, measureContextToolBatch, settleContextTurn, stageContextEdit } from '../runtime/freehand-context.mjs';
+import { activeContextTurnSignal, admitContextTurn, contextCandidates, contextTurnMeter, dispatchContextRequest, limitContextToolDispatch, measureContextToolBatch, settleContextTurn, stageContextEdit } from '../runtime/freehand-context.mjs';
 import { freehandTurnMode } from '../runtime/freehand-admission.mjs';
 import { observedPromptTokens } from '../runtime/freehand-rates.mjs';
 import { patchInstalledModule } from '../runtime/package-compatibility.mjs';
@@ -13,6 +13,27 @@ import { installModuleRedirects } from '../runtime/module-redirects.mjs';
 
 const text = (value) => ({ type: 'text', text: value });
 const user = (value) => createUserMessage({ source: { kind: 'user' }, content: [text(value)] });
+
+test('a configured tool deadline waits for cleanup and preserves caller cancellation', async () => {
+  const { session } = fixture();
+  const caller = new AbortController();
+  admitContextTurn(session, caller.signal, 1);
+  const execution = { agent: { session }, name: 'read', signal: caller.signal };
+  const limits = new Map([['read', 15]]);
+  const run = () => measureContextToolBatch(session, caller.signal, 1, () => limitContextToolDispatch(execution, limits, async () => {
+    const signal = execution.signal;
+    if (!signal.aborted) await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return signal.reason.name;
+  }));
+  assert.equal(await run(), 'TimeoutError');
+  assert.equal(execution.signal, caller.signal);
+  const cancelled = run();
+  caller.abort();
+  assert.equal(await cancelled, 'AbortError');
+  assert.equal(contextTurnMeter(session).toolTimeoutSignals, 1);
+  assert.equal(execution.signal, caller.signal);
+});
 
 test('prompt occupancy uses provider totals without assuming missing cache buckets', () => {
   const usage = { inputTokens: 10, outputTokens: 3, cacheReadTokens: 5 };

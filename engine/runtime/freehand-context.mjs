@@ -55,6 +55,7 @@ function meterView(meter) {
   return { attempts, retries, finished, failed, cancelled, modelElapsedMs: Math.round(modelElapsedMs),
     toolBatches, toolCallsRequested, toolBatchElapsedMs: Math.round(toolBatchElapsedMs),
     toolDispatches: meter.toolDispatches, toolDispatchElapsedMs: Math.round(meter.toolDispatchElapsedMs),
+    toolTimeoutSignals: meter.toolTimeoutSignals ?? 0,
     shellJobs: meter.shellJobs, shellQueueElapsedMs: Math.round(meter.shellQueueElapsedMs),
     shellJobsCancelledInQueue: meter.shellJobsCancelledInQueue,
     elapsedMs: Math.round((meter.ended ?? performance.now()) - meter.started),
@@ -107,6 +108,32 @@ export function measureContextToolDispatch(session, run) {
   const batch = activeToolBatches.getStore();
   if (!batch?.open || batch.session !== session) return run();
   return runMeasuredToolDispatch(batch.meter, run);
+}
+
+// This is a cooperative limit, never a Promise.race: the executor still waits
+// until the tool stops, so an expired call cannot be mistaken for a safe retry.
+export function limitContextToolDispatch(execution, limits, run) {
+  const batch = activeToolBatches.getStore();
+  if (!batch?.open || batch.session !== execution.agent?.session) return run();
+  const ms = limits?.get(execution.name);
+  if (!ms || execution.signal.aborted) return run();
+  return runWithToolLimit(execution, batch.meter, ms, run);
+}
+
+async function runWithToolLimit(execution, meter, ms, run) {
+  const original = execution.signal;
+  const deadline = new AbortController();
+  const timer = setTimeout(() => {
+    if (original.aborted) return;
+    meter.toolTimeoutSignals = (meter.toolTimeoutSignals ?? 0) + 1;
+    deadline.abort(new DOMException('Configured tool time limit reached', 'TimeoutError'));
+  }, ms);
+  execution.signal = AbortSignal.any([original, deadline.signal]);
+  try { return await run(); }
+  finally {
+    clearTimeout(timer);
+    execution.signal = original;
+  }
 }
 
 async function runMeasuredToolDispatch(meter, run) {

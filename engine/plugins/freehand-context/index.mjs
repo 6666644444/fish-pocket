@@ -5,7 +5,7 @@ import { freehandTurnMode } from '../../runtime/freehand-admission.mjs';
 import { observeWorkspaceChanges, previewWorkspaceChanges } from '../../runtime/freehand-workspace.mjs';
 import {
   activeContextTurnSignal, admitContextTurn, contextCandidates, forgetContextTurn, hasContextDispatch,
-  measureContextToolDispatch, settleContextTurn, stageContextEdit,
+  limitContextToolDispatch, measureContextToolDispatch, settleContextTurn, stageContextEdit,
 } from '../../runtime/freehand-context.mjs';
 
 const editContext = defineTool({
@@ -38,6 +38,8 @@ export default class FreehandContext {
     const team = new TeamIndex(() => teamFile(process.env.DSH_HOME || os.homedir()));
     const measurement = { measureBot: config.measureBot === true, measureGroup: config.measureGroup === true,
       contextEdits: config.contextEdits !== false };
+    const limits = new Map(Object.entries(config.toolTimeoutsMs ?? {}).filter(([, ms]) =>
+      Number.isSafeInteger(ms) && ms >= 100 && ms <= 600_000));
     const ordinary = ({ agent }) => {
       if (agent.session.header?.origin === 'subagent' || agent.session.header?.delegationDepth > 0) return false;
       const { known, owner } = team.resolveOwner(agent.session.id);
@@ -52,7 +54,8 @@ export default class FreehandContext {
         ctx.logger.info('freehand-turn %s %s', owner?.kind ?? 'conversation', JSON.stringify(meter));
       }
     });
-    ctx.on('tools/execute', (execution, next) => measureContextToolDispatch(execution.agent?.session, next));
+    ctx.on('tools/execute', (execution, next) => measureContextToolDispatch(execution.agent?.session,
+      () => limitContextToolDispatch(execution, limits, next)));
     ctx.on('agent/pre-step', ({ agent, messages, signal, turn, step }, next) => {
       if (step === 1) {
         forgetContextTurn(agent.session);
