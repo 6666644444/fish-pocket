@@ -100,6 +100,7 @@ struct ResearchConfig: Codable, Equatable, Sendable {
     var clarifyBeforeRun: Bool? = nil
     var defaultMode: String? = nil
     var reportTokenLimit: Int? = nil
+    var fallbackModels: [ResearchAppProvider]? = nil
 
     var activeProfile: ResearchAPIProfile? {
         guard let activeProfileId else { return profiles.first }
@@ -705,6 +706,7 @@ struct ResearchAPIConfigPage: View {
             } else if modelMode == "custom" {
                 customProfilesSection
             }
+            if let config { fallbackSection(config) }
         }
         .groupedList()
         .navigationTitle("研究模型与 API")
@@ -723,6 +725,80 @@ struct ResearchAPIConfigPage: View {
                 config = updated
             }
         }
+    }
+
+    private func fallbackSection(_ config: ResearchConfig) -> some View {
+        let models = config.fallbackModels ?? []
+        return Section {
+            ForEach(Array(models.enumerated()), id: \.offset) { position, route in
+                HStack {
+                    Text(verbatim: fallbackName(route, config: config))
+                    Spacer()
+                    if position > 0 {
+                        Button {
+                            var next = models
+                            next.swapAt(position, position - 1)
+                            Task { await saveFallbacks(next) }
+                        } label: {
+                            Image(systemName: "arrow.up").accessibilityLabel("上移")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    Button(role: .destructive) {
+                        Task { await saveFallbacks(models.filter { $0 != route }) }
+                    } label: {
+                        Image(systemName: "minus.circle").accessibilityLabel("移除")
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+            Menu {
+                ForEach(config.profiles.filter { !$0.model.isEmpty }) { profile in
+                    fallbackOption(ResearchAppProvider(provider: "custom:\(profile.id)", model: ""), label: profile.name, current: models)
+                }
+                ForEach(catalog) { group in
+                    Menu(group.name) {
+                        ForEach(group.models) { model in
+                            fallbackOption(ResearchAppProvider(provider: group.id, model: model.id), label: model.name, current: models)
+                        }
+                    }
+                }
+                if catalog.isEmpty {
+                    Button("读取软件已配置的模型") { Task { await loadCatalog() } }
+                }
+            } label: {
+                Label("添加备用模型", systemImage: "plus")
+            }
+            .disabled(models.count >= 8)
+        } header: {
+            Text("备用模型")
+        } footer: {
+            Text("遇到限流、服务过载或账号不可用时，按列表顺序尝试备用模型，已完成的研究步骤会保留。")
+        }
+        .disabled(busy)
+        .groupedRow()
+    }
+
+    private func fallbackOption(_ route: ResearchAppProvider, label: String, current: [ResearchAppProvider]) -> some View {
+        Button {
+            Task { await saveFallbacks(current + [route]) }
+        } label: {
+            Text(verbatim: label)
+        }
+        .disabled(current.contains(route))
+    }
+
+    private func fallbackName(_ route: ResearchAppProvider, config: ResearchConfig) -> String {
+        if let profile = config.profiles.first(where: { route.provider == "custom:\($0.id)" }) {
+            return "\(profile.name) · \(profile.model)"
+        }
+        return "\(route.provider) · \(route.model)"
+    }
+
+    private func saveFallbacks(_ models: [ResearchAppProvider]) async {
+        await save(["fallbackModels": .array(models.map {
+            .object(["provider": .string($0.provider), "model": .string($0.model)])
+        })])
     }
 
     @ViewBuilder

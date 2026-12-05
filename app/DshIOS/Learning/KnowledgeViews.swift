@@ -1,3 +1,4 @@
+import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -15,7 +16,11 @@ struct KnowledgeBasePage: View {
     @State private var loaded = false
     @State private var loadError: String?
     @State private var picking = false
-    @State private var recognizingFormulas = false
+    @State private var importParser: PDFImportParser = .local
+    @State private var editingDocling = false
+    @State private var doclingAddress = DoclingPDF.address
+    @State private var doclingKey = ""
+    @State private var clearDoclingKey = false
     @State private var importing = false
     @State private var deleting: KnowledgeDocument?
     @State private var creatingCollection = false
@@ -27,6 +32,14 @@ struct KnowledgeBasePage: View {
         UTType(filenameExtension: "markdown"),
         UTType(filenameExtension: "docx"),
     ].compactMap { $0 }
+
+    private var importTypes: [UTType] {
+        switch importParser {
+        case .local: Self.types
+        case .vision, .mineru: [.pdf]
+        case .docling: [.pdf] + DoclingPDF.officeExtensions.compactMap { UTType(filenameExtension: $0) }
+        }
+    }
 
     private var visibleDocuments: [KnowledgeDocument] {
         guard let selectedCollectionId else { return documents }
@@ -51,11 +64,20 @@ struct KnowledgeBasePage: View {
             ToolbarItem(placement: .primaryAction) {
                 if importing { ProgressView() } else {
                     Menu {
-                        Button { pickFiles(recognizingFormulas: false) } label: {
+                        Button { pickFiles(.local) } label: {
                             Label("导入资料（txt / md / docx / PDF）", systemImage: "doc.badge.plus")
                         }
-                        Button { pickFiles(recognizingFormulas: true) } label: {
+                        Button { pickFiles(.mineru) } label: {
                             Label("导入 PDF 并识别公式（MinerU 云端）", systemImage: "function")
+                        }
+                        Button { pickFiles(.vision) } label: {
+                            Label("用 Apple Vision 识别整份 PDF", systemImage: "text.viewfinder")
+                        }
+                        Button { pickFiles(.docling) } label: {
+                            Label("用 Docling 导入资料", systemImage: "doc.text.magnifyingglass")
+                        }
+                        Button { openDoclingSettings() } label: {
+                            Label("Docling 服务设置", systemImage: "gearshape")
                         }
                         Button { newCollectionName = ""; creatingCollection = true } label: { Label("新建资料分组", systemImage: "folder.badge.plus") }
                     } label: { Image(systemName: "plus") }
@@ -68,10 +90,14 @@ struct KnowledgeBasePage: View {
             Button("取消", role: .cancel) {}
             Button("创建") { Task { await createCollection() } }
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: recognizingFormulas ? [.pdf] : Self.types, allowsMultipleSelection: true) { result in
+        .sheet(isPresented: $editingDocling) {
+            NavigationStack { doclingSettings }
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: importTypes, allowsMultipleSelection: true) { result in
             if case .success(let urls) = result {
-                let useMinerU = recognizingFormulas
-                Task { await importFiles(urls, recognizingFormulas: useMinerU) }
+                let parser = importParser
+                let endpoint = DoclingPDF.endpoint(DoclingPDF.address)
+                Task { await importFiles(urls, parser: parser, docling: endpoint) }
             }
         }
         .confirmationDialog(
@@ -133,7 +159,13 @@ struct KnowledgeBasePage: View {
                 ForEach(visibleDocuments) { document in
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
-                            Label(document.title, systemImage: icon(document.kind))
+                            if document.hasPDF == true {
+                                NavigationLink {
+                                    KnowledgePDFPage(documentId: document.id, title: document.title)
+                                } label: { Label(document.title, systemImage: icon(document.kind)) }
+                            } else {
+                                Label(document.title, systemImage: icon(document.kind))
+                            }
                             if document.kind == "ocr" {
                                 Text("离线 OCR")
                                     .font(.caption2)
@@ -143,7 +175,13 @@ struct KnowledgeBasePage: View {
                                     .foregroundStyle(Color.accentColor)
                             }
                         }
-                        Text("\(document.chunkCount) 段 · \(document.chars) 字").font(.caption).foregroundStyle(.secondary)
+                        HStack {
+                            Text("\(document.chunkCount) 段 · \(document.chars) 字")
+                            if let raw = document.parser, let parser = PDFImportParser(rawValue: raw) {
+                                Text(verbatim: parser.label)
+                            }
+                        }
+                        .font(.caption).foregroundStyle(.secondary)
                         if document.embeddingStatus == "unavailable" {
                             Text("这台设备没有这种语言的句向量，只能按关键词检索").font(.caption2).foregroundStyle(.secondary)
                         }
@@ -210,12 +248,48 @@ struct KnowledgeBasePage: View {
         }
     }
 
-    private func pickFiles(recognizingFormulas: Bool) {
-        self.recognizingFormulas = recognizingFormulas
+    private func pickFiles(_ parser: PDFImportParser) {
+        if parser == .docling, DoclingPDF.endpoint(DoclingPDF.address) == nil {
+            openDoclingSettings()
+            return
+        }
+        importParser = parser
         picking = true
     }
 
-    private func importFiles(_ urls: [URL], recognizingFormulas: Bool) async {
+    private func openDoclingSettings() {
+        doclingAddress = DoclingPDF.address
+        doclingKey = ""
+        clearDoclingKey = false
+        editingDocling = true
+    }
+
+    private var doclingSettings: some View {
+        Form {
+            Section {
+                TextField("Docling 服务地址（HTTPS）", text: $doclingAddress)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                SecureField(DoclingPDF.hasKey ? "已保存密钥（可替换）" : "API 密钥（选填）", text: $doclingKey)
+                    .disabled(clearDoclingKey)
+                if DoclingPDF.hasKey { Toggle("清除已保存的密钥", isOn: $clearDoclingKey) }
+            } footer: {
+                Text("选择 Docling 导入时，所选文件会发送到这个服务。支持解析 PDF、Word、PPTX、XLSX、CSV 和 HTML。")
+            }
+        }
+        .navigationTitle("Docling 服务设置")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("取消") { editingDocling = false } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("保存") {
+                    DoclingPDF.save(address: doclingAddress, key: doclingKey, clearKey: clearDoclingKey)
+                    editingDocling = false
+                }
+                .disabled(DoclingPDF.endpoint(doclingAddress) == nil)
+            }
+        }
+    }
+
+    private func importFiles(_ urls: [URL], parser: PDFImportParser, docling: URL?) async {
         importing = true
         defer { importing = false }
         var added = 0
@@ -225,42 +299,31 @@ struct KnowledgeBasePage: View {
         for url in urls {
             do {
                 let sourceName = url.lastPathComponent
-                var fellBack = false
-                if recognizingFormulas && KnowledgeFiles.kind(of: sourceName) == "pdf" {
-                    let markdown: String?
-                    do {
-                        let pdf = try await Task.detached(priority: .userInitiated) { try MinerUPDF.read(url) }.value
-                        try Task.checkCancellation()
-                        markdown = try await MinerUPDF.markdown(from: pdf)
-                    } catch {
-                        try Task.checkCancellation()
-                        markdown = nil
-                        fellBack = true
+                let title = (sourceName as NSString).deletingPathExtension
+                if KnowledgeFiles.kind(of: sourceName) == "pdf" {
+                    let task = Task.detached(priority: .userInitiated) { try KnowledgePDFImport.copySource(url) }
+                    let staged = try await task.value
+                    defer { try? FileManager.default.removeItem(at: staged.source) }
+                    let parse = Task.detached(priority: .userInitiated) {
+                        try await KnowledgePDFImport.parse(staged.source, token: staged.token, parser: parser, docling: docling)
                     }
-                    if let markdown {
-                        try Task.checkCancellation()
-                        _ = try await client.importDocument(title: (sourceName as NSString).deletingPathExtension, kind: "pdf",
-                                                            text: markdown, sourceName: sourceName, collectionId: targetCol, markdown: true)
-                        added += 1
-                        continue
+                    let pdf = try await withTaskCancellationHandler { try await parse.value } onCancel: { parse.cancel() }
+                    _ = try await client.importPDF(title: title, kind: pdf.usedOCR ? "ocr" : "pdf", sections: pdf.sections,
+                                                   sourceName: sourceName, collectionId: targetCol, parser: parser.rawValue, sourceToken: staged.token)
+                    if staged.token == nil {
+                        app.showToast(String(localized: "已导入识别内容。超过 64 MB 的 PDF 不随知识库保存原件。"), tone: .warning)
                     }
+                    if !pdf.missedRanges.isEmpty { localFallbacks.append("\(sourceName) · \(pdf.missedRanges.joined(separator: ", "))") }
+                    if !pdf.emptyPages.isEmpty { missingPages.append("\(sourceName) · \(pdf.emptyPages.map(String.init).joined(separator: ", "))") }
+                } else if parser == .docling, let docling {
+                    let text = try await DoclingPDF.office(url, endpoint: docling)
+                    _ = try await client.importDocument(title: title, kind: "md", text: text, sourceName: sourceName, collectionId: targetCol)
+                } else {
+                    let task = Task.detached(priority: .userInitiated) { try KnowledgeFiles.read(url) }
+                    let file = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+                    _ = try await client.importDocument(title: file.title, kind: file.kind, text: file.text, sourceName: sourceName, collectionId: targetCol)
                 }
-                let read = Task.detached(priority: .userInitiated) {
-                    try KnowledgeFiles.read(url)
-                }
-                let file = try await withTaskCancellationHandler {
-                    try await read.value
-                } onCancel: {
-                    read.cancel()
-                }
-                try Task.checkCancellation()
-                _ = try await client.importDocument(title: file.title, kind: file.kind, text: file.text, sourceName: sourceName, collectionId: targetCol)
                 added += 1
-                if fellBack { localFallbacks.append(sourceName) }
-                if !file.emptyPages.isEmpty {
-                    let pages = file.emptyPages.map(String.init).joined(separator: ", ")
-                    missingPages.append("\(url.lastPathComponent) · \(pages)")
-                }
             } catch is CancellationError {
                 break
             } catch {
@@ -269,7 +332,7 @@ struct KnowledgeBasePage: View {
         }
         if !localFallbacks.isEmpty {
             let files = localFallbacks.joined(separator: "、")
-            app.showToast(String(localized: "公式识别未完成，已改用本机导入：\(files)"), tone: .warning)
+            app.showToast(String(localized: "部分页面的在线解析未完成，已改用本机识别：\(files)"), tone: .warning)
         }
         if !missingPages.isEmpty {
             let details = missingPages.joined(separator: "\n")
@@ -368,15 +431,23 @@ struct KnowledgeSearchPage: View {
 /// One hit in full: the citation and the chunk's text.
 struct KnowledgeChunkPage: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var app
     let hit: KnowledgeHit
+    @State private var document: KnowledgeDocument?
+    @State private var chunk: KnowledgeChunk?
 
     var body: some View {
         List {
             Section {
                 LabeledContent("出处") { Text(hit.label) }
+                if document?.hasPDF == true {
+                    NavigationLink {
+                        KnowledgePDFPage(documentId: hit.documentId, title: hit.documentTitle, startPage: hit.pageStart ?? 1)
+                    } label: { Label("查看 PDF 原页", systemImage: "doc.richtext") }
+                }
             }
             Section {
-                Text(hit.excerpt).textSelection(.enabled)
+                Text(verbatim: chunk?.text ?? hit.excerpt).textSelection(.enabled)
             } header: {
                 Text("原文片段")
             }
@@ -384,8 +455,63 @@ struct KnowledgeChunkPage: View {
         .groupedList()
         .navigationTitle(hit.documentTitle)
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            let client = LearningClient(engine: app.client)
+            async let source: KnowledgeDocument? = try? client.call("kb.documents.get", ["id": .number(Double(hit.documentId))], as: KnowledgeDocument.self)
+            async let detail: KnowledgeChunk? = try? client.call("kb.chunks.get", ["id": .number(Double(hit.chunkId))], as: KnowledgeChunk.self)
+            (document, chunk) = await (source, detail)
+        }
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
     }
+}
+
+private struct KnowledgeChunk: Decodable { let text: String }
+
+private struct KnowledgePDFPage: View {
+    @Environment(AppModel.self) private var app
+    let documentId: Int
+    let title: String
+    var startPage = 1
+    @State private var pdf: PDFDocument?
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            if let pdf {
+                KnowledgePDFReader(document: pdf, startPage: startPage)
+            } else if let error {
+                Text(verbatim: error).padding()
+            } else {
+                ProgressView()
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: documentId) {
+            do {
+                let data = try await LearningClient(engine: app.client).documentPDF(documentId)
+                guard let document = PDFDocument(data: data) else { throw KnowledgeImportError.unreadablePDF }
+                pdf = document
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+private struct KnowledgePDFReader: UIViewRepresentable {
+    let document: PDFDocument
+    let startPage: Int
+
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.document = document
+        if let page = document.page(at: max(0, startPage - 1)) { view.go(to: page) }
+        return view
+    }
+
+    func updateUIView(_ view: PDFView, context: Context) {}
 }
 
 struct KnowledgeSettingsPage: View {

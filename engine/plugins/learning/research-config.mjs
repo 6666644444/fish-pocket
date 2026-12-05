@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import { planNative, parseBing, parseDuckDuckGo } from 'ds-bot/web-search';
 import { LearningError, RESEARCH_MODES } from './store.mjs';
+import { transientModelError } from './research.mjs';
 
 const META_KEY = 'research_config';
 const PROFILE_ID_RE = /^[a-z0-9_]{1,32}$/;
@@ -45,6 +46,7 @@ function defaultConfig() {
     appProvider: null,
     activeProfileId: null,
     profiles: [],
+    fallbackModels: [],
     searchMode: 'auto',
     clarifyBeforeRun: false,
     defaultMode: 'report',
@@ -80,6 +82,24 @@ function normalizeProfile(raw) {
   return { id, name, api, baseURL, model, models };
 }
 
+function normalizeFallbackModels(values, profiles) {
+  const seen = new Set();
+  const output = [];
+  for (const entry of Array.isArray(values) ? values : []) {
+    const provider = typeof entry?.provider === 'string' ? entry.provider.trim() : '';
+    const model = typeof entry?.model === 'string' ? entry.model.trim() : '';
+    if (!provider || provider.length > 200 || model.length > 200) continue;
+    const custom = provider.startsWith('custom:');
+    if (custom ? !profiles.some(({ id }) => provider === `custom:${id}`) : !model) continue;
+    const key = JSON.stringify([provider, custom ? '' : model]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    output.push({ provider, model: custom ? '' : model });
+    if (output.length === 8) break;
+  }
+  return output;
+}
+
 export function readResearchConfig(store) {
   const row = store.db.prepare('SELECT value FROM meta WHERE key = ?').get(META_KEY);
   if (!row?.value) return defaultConfig();
@@ -98,7 +118,8 @@ export function readResearchConfig(store) {
   const clarifyBeforeRun = typeof parsed?.clarifyBeforeRun === 'boolean' ? parsed.clarifyBeforeRun : false;
   const defaultMode = RESEARCH_MODES.includes(parsed?.defaultMode) ? parsed.defaultMode : 'report';
   const reportTokenLimit = validReportTokenLimit(parsed?.reportTokenLimit) ? parsed.reportTokenLimit : DEFAULT_REPORT_TOKEN_LIMIT;
-  return { modelMode, appProvider, activeProfileId, profiles, searchMode, clarifyBeforeRun, defaultMode, reportTokenLimit };
+  const fallbackModels = normalizeFallbackModels(parsed?.fallbackModels, profiles);
+  return { modelMode, appProvider, activeProfileId, profiles, fallbackModels, searchMode, clarifyBeforeRun, defaultMode, reportTokenLimit };
 }
 
 export function writeResearchConfig(store, config) {
@@ -171,6 +192,11 @@ export async function updateResearchConfig(store, credentials, patch = {}) {
       if (!provider || !model) throw new LearningError('invalid', 'appProvider requires provider and model');
       cfg.appProvider = { provider, model };
     }
+  }
+
+  if (patch.fallbackModels !== undefined) {
+    if (!Array.isArray(patch.fallbackModels)) throw new LearningError('invalid', 'fallbackModels must be an array');
+    cfg.fallbackModels = normalizeFallbackModels(patch.fallbackModels, cfg.profiles);
   }
 
   if (patch.searchMode !== undefined) {
@@ -860,11 +886,60 @@ async function keylessFallbackSearch(query, maxResults, signal, fetchImpl) {
   );
 }
 
+// Keep a temporary cooldown per route for this job. Later steps try the primary again
+// once it recovers; open requests can finish and checkpoint independently.
+function withFallbackModels(candidates, signal, now) {
+  const cooldowns = new Map();
+  return async (prompt, meta) => {
+    let firstError;
+    let firstTemporary;
+    let retryAt = Infinity;
+    for (const candidate of candidates) {
+      signal?.throwIfAborted();
+      const cooling = cooldowns.get(candidate.key);
+      if (cooling && cooling.until > now()) {
+        firstError ??= cooling.error;
+        if (cooling.temporary) {
+          firstTemporary ??= cooling.error;
+          retryAt = Math.min(retryAt, cooling.until);
+        }
+        continue;
+      }
+      try {
+        const result = await candidate.call(prompt, meta);
+        cooldowns.delete(candidate.key);
+        return result;
+      } catch (error) {
+        signal?.throwIfAborted();
+        const status = Number(error?.status ?? error?.statusCode
+          ?? /^(?:HTTP\s+)?(\d{3})\b/i.exec(error?.message ?? '')?.[1]);
+        const temporary = transientModelError(error) && error?.code !== 'EMPTY_RESPONSE';
+        if (!temporary && ![401, 403, 404].includes(status) && !/no usable account for realm/i.test(error?.message ?? '')) throw error;
+        firstError ??= error;
+        const until = now() + Math.max(30_000, Number(error.providerRetryAfterMs) || 0);
+        if (temporary) {
+          firstTemporary ??= error;
+          retryAt = Math.min(retryAt, until);
+        }
+        cooldowns.set(candidate.key, { error, until, temporary });
+      }
+    }
+    if (Number.isFinite(retryAt)) {
+      throw Object.assign(new Error(firstTemporary.message), {
+        code: firstTemporary.code,
+        status: firstTemporary.status ?? firstTemporary.statusCode,
+        providerRetryAfterMs: Math.max(0, retryAt - now()),
+      });
+    }
+    throw firstError;
+  };
+}
+
 /**
  * Resolve the active LLM runner + search function for one Deep Research run.
  * Reads the live configuration so switching API/model/search in settings applies immediately.
  */
-export async function resolveResearchRuntime({ store, credentials, get, agent, job, defaultCall, signal, fetchImpl = fetch, onUsage }) {
+export async function resolveResearchRuntime({ store, credentials, get, agent, job, defaultCall, signal, fetchImpl = fetch, onUsage, now = Date.now }) {
   const cfg = readResearchConfig(store);
   const customProfile = cfg.modelMode === 'custom' && cfg.activeProfileId
     ? cfg.profiles.find((p) => p.id === cfg.activeProfileId)
@@ -912,6 +987,22 @@ export async function resolveResearchRuntime({ store, credentials, get, agent, j
       llmCall = (prompt, meta = {}) => defaultCall(llm, target, prompt, signal, { onUsage: wrapUsage(meta) });
     }
   }
+
+  const candidates = [{ key: JSON.stringify([target.provider, target.model]), call: llmCall }];
+  const fallbackLlm = cfg.fallbackModels.length ? get('llm') : null;
+  for (const { provider, model } of cfg.fallbackModels) {
+    const profile = provider.startsWith('custom:') ? cfg.profiles.find((p) => provider === `custom:${p.id}`) : null;
+    const route = { provider, model: profile?.model ?? model };
+    const key = JSON.stringify([route.provider, route.model]);
+    if (!route.model || candidates.some((candidate) => candidate.key === key)) continue;
+    if (profile) {
+      const secret = (await resolveSecret(credentials, profileKeyRef(profile.id))) ?? '';
+      candidates.push({ key, call: (prompt, meta = {}) => callCustomModel(profile, secret, prompt, signal, fetchImpl, { onUsage: wrapUsage(meta) }) });
+    } else if (fallbackLlm) {
+      candidates.push({ key, call: (prompt, meta = {}) => defaultCall(fallbackLlm, route, prompt, signal, { onUsage: wrapUsage(meta) }) });
+    }
+  }
+  if (candidates.length > 1) llmCall = withFallbackModels(candidates, signal, now);
 
   // Pre-resolve configured dedicated search keys so multi-provider fallback works cleanly.
   const configuredSearchKeys = {};

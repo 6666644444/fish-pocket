@@ -169,6 +169,7 @@ struct QuizBankPage: View {
     @State private var questions: [QuizQuestion] = []
     @State private var loaded = false
     @State private var loadError: String?
+    @State private var showingPhotoQuiz = false
     @State private var practicing: QuizQuestion?
     @State private var deleting: QuizQuestion?
 
@@ -176,6 +177,9 @@ struct QuizBankPage: View {
 
     var body: some View {
         List {
+            Section {
+                Button { showingPhotoQuiz = true } label: { Label("拍照批改", systemImage: "camera.viewfinder") }
+            }
             Section {
                 Picker("显示", selection: $showMistakes) {
                     Text("错题本").tag(true)
@@ -222,6 +226,9 @@ struct QuizBankPage: View {
         .groupedList()
         .navigationTitle("题库与错题本")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showingPhotoQuiz, onDismiss: { Task { await load() } }) {
+            NavigationStack { PhotoQuizPage() }
+        }
         .sheet(item: $practicing, onDismiss: { Task { await load() } }) { question in
             NavigationStack { QuizPracticePage(questionId: question.id) }
         }

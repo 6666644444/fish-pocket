@@ -222,6 +222,8 @@ export function citationOf(hit, excerptSize = 160) {
     end: hit.end,
     heading: hit.heading || undefined,
     excerpt,
-    label: `《${hit.documentTitle}》第 ${hit.ordinal + 1}/${hit.chunkCount} 段${hit.heading ? `（${hit.heading}）` : ''}`,
+    ...(hit.pageStart ? { pageStart: hit.pageStart, pageEnd: hit.pageEnd } : {}),
+    label: hit.pageStart ? `《${hit.documentTitle}》第 ${hit.pageStart}${hit.pageEnd > hit.pageStart ? `–${hit.pageEnd}` : ''} 页${hit.heading ? `（${hit.heading}）` : ''}`
+      : `《${hit.documentTitle}》第 ${hit.ordinal + 1}/${hit.chunkCount} 段${hit.heading ? `（${hit.heading}）` : ''}`,
   };
 }

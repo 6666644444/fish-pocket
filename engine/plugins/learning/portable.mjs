@@ -63,7 +63,7 @@ export function dumpLibrary(store) {
   const notes = db.prepare('SELECT * FROM notes ORDER BY created_at, id').all();
   const book = new Map(notebooks.map((b, i) => [b.id, i]));
   const docs = db.prepare('SELECT * FROM kb_documents ORDER BY created_at, id').all();
-  const chunks = db.prepare('SELECT document_id, start, end, text FROM kb_chunks ORDER BY document_id, ordinal').all();
+  const chunks = db.prepare('SELECT document_id, start, end, text, page_start, page_end FROM kb_chunks ORDER BY document_id, ordinal').all();
   const questions = db.prepare('SELECT * FROM quiz_questions ORDER BY created_at, id').all();
   const q = new Map(questions.map((row, i) => [row.id, i]));
   const jobs = db.prepare('SELECT * FROM research_jobs ORDER BY created_at, id').all();
@@ -82,13 +82,32 @@ export function dumpLibrary(store) {
     // Learning modes of Bots and groups (schema 8); which Session was told what is not kept.
     learningOwners: db.prepare('SELECT * FROM learning_owners ORDER BY kind, id').all()
       .map((o) => ({ kind: o.kind, id: o.id, mode: o.mode, updatedAt: o.updated_at, endedAt: o.ended_at ?? null, hidden: Boolean(o.hidden) })),
-    documents: docs.map((d) => ({
-      title: d.title, kind: d.kind, sourceName: d.source_name, createdAt: d.created_at,
-      text: documentText(chunks.filter((c) => c.document_id === d.id)),
-    })),
+    documents: docs.map((d) => {
+      const own = chunks.filter((c) => c.document_id === d.id);
+      const ranges = new Map();
+      for (const chunk of own) {
+        if (chunk.page_start == null) continue;
+        const key = `${chunk.page_start}:${chunk.page_end}`;
+        const group = ranges.get(key) ?? [];
+        group.push(chunk);
+        ranges.set(key, group);
+      }
+      const sections = [...ranges.values()].map((group) => {
+        const { start: origin, page_start: pageStart, page_end: pageEnd } = group[0];
+        return { pageStart, pageEnd, text: documentText(group.map((chunk) => ({
+          ...chunk, start: chunk.start - origin, end: chunk.end - origin,
+        }))) };
+      });
+      return {
+        title: d.title, kind: d.kind, sourceName: d.source_name, createdAt: d.created_at,
+        text: sections.length ? sections.map((section) => section.text).join('\n\n') : documentText(own),
+        ...(d.parser || sections.length ? { parser: d.parser, sections } : {}),
+      };
+    }),
     questions: questions.map((row) => ({
       kind: row.kind, prompt: row.prompt, options: JSON.parse(row.options), answer: row.answer, explanation: row.explanation,
       topic: row.topic, source: row.source, sessionId: row.session_id ?? null, createdAt: row.created_at,
+      ...(row.source_ref ? { sourceRef: row.source_ref } : {}),
     })),
     attempts: db.prepare('SELECT * FROM quiz_attempts ORDER BY created_at, id').all().map((a) => ({
       question: q.get(a.question_id), answer: a.answer, verdict: a.verdict, score: a.score, gradedBy: a.graded_by, createdAt: a.created_at,
@@ -159,12 +178,13 @@ export function importLibrary(store, data) {
         .run(o.kind, o.id, o.mode, o.updatedAt, Number.isInteger(o.endedAt) ? o.endedAt : null, o.hidden === true ? 1 : 0);
     }
     for (const d of list(data.documents)) {
-      const doc = store.importDocument({ title: d.title, kind: d.kind, text: d.text, sourceName: d.sourceName ?? '' });
+      const doc = store.importDocument({ title: d.title, kind: d.kind, text: d.text, sourceName: d.sourceName ?? '',
+        sections: d.sections, parser: d.parser, markdown: ['mineru', 'docling'].includes(d.parser) });
       db.prepare('UPDATE kb_documents SET created_at = ?, updated_at = ? WHERE id = ?').run(d.createdAt, d.createdAt, doc.id);
     }
     const questions = list(data.questions).map((row) => Number(db.prepare(`
-      INSERT INTO quiz_questions(kind, prompt, options, answer, explanation, topic, source, session_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(row.kind, row.prompt, JSON.stringify(row.options ?? []), row.answer, row.explanation ?? '', row.topic ?? '', row.source, row.sessionId ?? null, row.createdAt).lastInsertRowid));
+      INSERT INTO quiz_questions(kind, prompt, options, answer, explanation, topic, source, session_id, created_at, source_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(row.kind, row.prompt, JSON.stringify(row.options ?? []), row.answer, row.explanation ?? '', row.topic ?? '', row.source, row.sessionId ?? null, row.createdAt, row.sourceRef ?? '').lastInsertRowid));
     for (const a of list(data.attempts)) {
       db.prepare('INSERT INTO quiz_attempts(question_id, answer, verdict, score, graded_by, created_at) VALUES (?, ?, ?, ?, ?, ?)')
         .run(questions[a.question], a.answer, a.verdict, a.score, a.gradedBy, a.createdAt);

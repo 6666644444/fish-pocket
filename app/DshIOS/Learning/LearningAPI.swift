@@ -289,12 +289,12 @@ enum LearningAPI {
 struct LearningClient: Sendable {
     let engine: EngineClient
 
-    func call<T: Decodable>(_ method: String, _ params: [String: JSON] = [:], as type: T.Type = T.self) async throws -> T {
+    func call<T: Decodable>(_ method: String, _ params: [String: JSON] = [:], as type: T.Type = T.self, timeout: TimeInterval = 30) async throws -> T {
         var request = engine.request(engine.origin.appendingPathComponent(LearningAPI.path(method)))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.httpBody = try LearningAPI.body(params)
-        request.timeoutInterval = 30
+        request.timeoutInterval = timeout
         let (data, response) = try await engine.session.data(for: request)
         return try LearningAPI.decode(T.self, data: data, status: (response as? HTTPURLResponse)?.statusCode ?? 0)
     }

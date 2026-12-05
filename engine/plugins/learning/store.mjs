@@ -20,6 +20,7 @@ import { DAY_MS, MASTERY, QuizError, SM2_RATINGS, dayStart, grade, letter, nextM
 /** `PRAGMA application_id`: 'LRN1'. DSH's session search uses 1146308689; this must differ. */
 export const APPLICATION_ID = 0x4c524e31;
 /** Limits on what one request may store. */
+const MAX_KB_PDF_BYTES = 64 * 1024 * 1024;
 export const LIMITS = {
   title: 200, body: 1_000_000, memory: 4_000, query: 200, page: 200,
   // M3: one imported document, a model name, a vector, one vectors.put call.
@@ -592,6 +593,17 @@ export const MIGRATIONS = [
         created_at INTEGER NOT NULL
       ) STRICT;
       CREATE INDEX research_usage_by_job ON research_usage(job_id, created_at);
+    `);
+  },
+  (db) => {
+    db.exec(`
+      ALTER TABLE kb_documents ADD COLUMN parser TEXT NOT NULL DEFAULT '';
+      ALTER TABLE kb_chunks ADD COLUMN page_start INTEGER;
+      ALTER TABLE kb_chunks ADD COLUMN page_end INTEGER;
+      CREATE TABLE kb_pdf_sources (
+        document_id INTEGER PRIMARY KEY REFERENCES kb_documents(id) ON DELETE CASCADE,
+        data BLOB NOT NULL
+      ) STRICT;
     `);
   },
 ];
@@ -1192,11 +1204,11 @@ export class LearningStore {
   get kbFts() { return this.db.prepare("SELECT value FROM meta WHERE key = 'kb_fts'").get()?.value ?? 'none'; }
 
   listDocuments() {
-    return this.db.prepare('SELECT * FROM kb_documents ORDER BY updated_at DESC, id DESC').all().map(documentRow);
+    return this.db.prepare('SELECT d.*, EXISTS(SELECT 1 FROM kb_pdf_sources p WHERE p.document_id = d.id) AS has_pdf FROM kb_documents d ORDER BY updated_at DESC, id DESC').all().map(documentRow);
   }
 
   getDocument({ id: documentId }) {
-    const row = this.db.prepare('SELECT * FROM kb_documents WHERE id = ?').get(id(documentId));
+    const row = this.db.prepare('SELECT d.*, EXISTS(SELECT 1 FROM kb_pdf_sources p WHERE p.document_id = d.id) AS has_pdf FROM kb_documents d WHERE id = ?').get(id(documentId));
     if (!row) throw new LearningError('not-found', `no document ${documentId}`);
     return documentRow(row);
   }
@@ -1205,31 +1217,61 @@ export class LearningStore {
    * Store a document as its chunks. `text` is the document's text: the file itself for
    * txt and md, or the text already extracted by PDFKit or OCR for a PDF.
    */
-  importDocument({ title, kind, text: body, sourceName = '', collectionId = null, markdown = false }) {
+  importDocument({ title, kind, text: body, sourceName = '', collectionId = null, markdown = false, sections, parser = '', sourceToken }) {
     const name = text(title, 'title', LIMITS.title).trim();
     if (!name) throw new LearningError('invalid', 'title is empty');
     if (!DOCUMENT_KINDS.includes(kind)) throw new LearningError('invalid', `kind must be one of ${DOCUMENT_KINDS.join(', ')}`);
     text(sourceName, 'sourceName', LIMITS.title);
     const colId = collectionId === null || collectionId === undefined ? null : id(collectionId, 'collectionId');
-    const content = text(body, 'text', LIMITS.document).replace(/\r\n?/g, '\n');
-    if (!content.trim()) {
+    const content = text(body ?? '', 'text', LIMITS.document).replace(/\r\n?/g, '\n');
+    if (!content.trim() && sections === undefined) {
       if (kind === 'pdf') throw new LearningError('unsupported', 'no text was supplied or extracted for this PDF');
       throw new LearningError('invalid', 'the document has no text');
     }
-    const chunks = chunkText(content, { markdown: kind === 'md' || markdown === true });
+    const useMarkdown = kind === 'md' || markdown === true;
+    const chunks = sections === undefined ? chunkText(content, { markdown: useMarkdown }) : pdfSectionChunks(sections, useMarkdown);
+    const parserName = text(parser, 'parser', 40);
+    const original = sourceToken === undefined ? null : this.#readStagedPDF(sourceToken);
     return this.transaction(() => {
       const now = this.now();
       const { lastInsertRowid } = this.db.prepare(`
-        INSERT INTO kb_documents(title, kind, source_name, chars, chunk_count, collection_id, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(name, kind, sourceName, codepoints(content), chunks.length, colId, now, now);
+        INSERT INTO kb_documents(title, kind, source_name, chars, chunk_count, collection_id, created_at, updated_at, parser)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(name, kind, sourceName, sections === undefined ? codepoints(content) : (chunks.at(-1)?.end ?? 0),
+        chunks.length, colId, now, now, parserName);
       const documentId = Number(lastInsertRowid);
       const insert = this.db.prepare(
-        'INSERT INTO kb_chunks(document_id, ordinal, start, end, heading, text) VALUES (?, ?, ?, ?, ?, ?)',
+        'INSERT INTO kb_chunks(document_id, ordinal, start, end, heading, text, page_start, page_end) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       );
-      for (const chunk of chunks) insert.run(documentId, chunk.ordinal, chunk.start, chunk.end, chunk.heading, chunk.text);
+      for (const chunk of chunks) {
+        insert.run(documentId, chunk.ordinal, chunk.start, chunk.end, chunk.heading, chunk.text, chunk.pageStart ?? null, chunk.pageEnd ?? null);
+      }
+      if (original) this.db.prepare('INSERT INTO kb_pdf_sources(document_id, data) VALUES (?, ?)').run(documentId, original);
       return this.getDocument({ id: documentId });
     });
+  }
+
+  #readStagedPDF(token) {
+    if (typeof token !== 'string' || !/^[a-f0-9-]{36}$/i.test(token)) throw new LearningError('invalid', 'invalid PDF source token');
+    const file = path.join(path.dirname(this.file), 'pdf-imports', `${token}.pdf`);
+    let data;
+    try {
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.size > MAX_KB_PDF_BYTES) throw new Error('invalid file size');
+      data = fs.readFileSync(file);
+    } catch {
+      throw new LearningError('invalid', '无法保存原始 PDF，请重新选择文件。');
+    }
+    if (data.byteLength > MAX_KB_PDF_BYTES || !data.subarray(0, 1024).includes(Buffer.from('%PDF-'))) {
+      throw new LearningError('invalid', '无效的原始 PDF。');
+    }
+    return data;
+  }
+
+  documentPDF({ id: documentId }) {
+    const row = this.db.prepare('SELECT data FROM kb_pdf_sources WHERE document_id = ?').get(id(documentId));
+    if (!row) throw new LearningError('not-found', '这份资料没有保存原始 PDF。');
+    return row.data;
   }
 
   /** Deletes the document, its chunks and their vectors. */
@@ -1356,7 +1398,7 @@ export class LearningStore {
    * rule as notes). When `vector` and `model` are given and chunks have vectors for that
    * model, a cosine ranking runs too and the two are fused by reciprocal rank.
    */
-  searchKnowledge({ query, vector, model, queryVectors, documentIds, limit = 8 }) {
+  searchKnowledge({ query, vector, model, queryVectors, documentIds, collectionId, limit = 8 }) {
     const terms = queryTerms(text(query, 'query', LIMITS.query));
     const page = Math.min(Math.max(1, Number(limit) || 8), 50);
     let inDocs = '';
@@ -1366,6 +1408,10 @@ export class LearningStore {
       docArgs = documentIds.map((value) => id(value, 'documentIds'));
       if (!docArgs.length) return { mode: 'none', results: [] };
       inDocs = ` AND c.document_id IN (${docArgs.map(() => '?').join(', ')})`;
+    }
+    if (collectionId !== undefined && collectionId !== null) {
+      inDocs += ' AND c.document_id IN (SELECT id FROM kb_documents WHERE collection_id = ?)';
+      docArgs.push(id(collectionId, 'collectionId'));
     }
     const pool = 50;
     let keyword = [];
@@ -1597,7 +1643,7 @@ export class LearningStore {
    * one transaction. `judged` is the model's own verdict for a short answer;
    * `gradedBy: 'user'` with `judged` is the learner overruling the grade in the app.
    */
-  answerQuestion({ id: questionId, answer, judged, gradedBy, tzOffset }) {
+  answerQuestion({ id: questionId, answer, judged, gradedBy, tzOffset, modelScore }) {
     return this.transaction(() => {
       const zone = this.#clock(tzOffset);
       const question = this.getQuestion({ id: questionId });
@@ -1607,7 +1653,12 @@ export class LearningStore {
           if (!['correct', 'partial', 'incorrect'].includes(judged)) throw new QuizError('judged must be correct, partial or incorrect');
           return { verdict: judged, score: judged === 'correct' ? 1 : judged === 'partial' ? 0.5 : 0, gradedBy: 'user' };
         }
-        return grade(question, answer, { judged: question.kind === 'short' || question.kind === 'blank' ? judged : undefined });
+        const scored = grade(question, answer, { judged: question.kind === 'short' || question.kind === 'blank' ? judged : undefined });
+        if (modelScore === undefined) return scored;
+        if (scored.gradedBy !== 'model' || !Number.isFinite(modelScore) || modelScore < 0 || modelScore > 1) {
+          throw new QuizError('invalid model score');
+        }
+        return { ...scored, score: modelScore };
       });
       const given = typeof answer === 'string' ? answer.trim().slice(0, QUIZ_LIMITS.answer) : String(answer ?? '');
       const now = this.now();
@@ -2175,9 +2226,34 @@ const questionRow = (row, withAnswer) => row && ({
 /** The document kinds the knowledge base takes; the table's CHECK holds the same list. */
 export const DOCUMENT_KINDS = ['txt', 'md', 'pdf', 'docx', 'ocr'];
 
+function pdfSectionChunks(sections, markdown) {
+  if (!Array.isArray(sections) || sections.length > 5_000) throw new LearningError('invalid', 'invalid PDF sections');
+  const chunks = [];
+  let offset = 0;
+  let characters = 0;
+  let lastPage = 0;
+  for (const section of sections) {
+    const start = id(section?.pageStart, 'pageStart');
+    const end = id(section?.pageEnd ?? start, 'pageEnd');
+    if (start <= lastPage || end < start) throw new LearningError('invalid', 'invalid PDF page order');
+    lastPage = end;
+    const body = text(section.text, 'text', LIMITS.document).replace(/\r\n?/g, '\n');
+    if (!body.trim()) continue;
+    characters += codepoints(body);
+    if (characters > LIMITS.document) throw new LearningError('invalid', 'PDF text exceeds the document limit');
+    for (const chunk of chunkText(body, { markdown })) {
+      chunks.push({ ...chunk, ordinal: chunks.length, start: offset + chunk.start, end: offset + chunk.end, pageStart: start, pageEnd: end });
+    }
+    offset += body.length + 2;
+    characters += 2;
+  }
+  return chunks;
+}
+
 const documentRow = (row) => row && ({
   id: row.id, title: row.title, kind: row.kind, sourceName: row.source_name, chars: row.chars,
   chunkCount: row.chunk_count, language: row.language, embeddingStatus: row.embedding_status,
+  ...(row.parser ? { parser: row.parser } : {}), ...(row.has_pdf ? { hasPDF: true } : {}),
   ...(row.collection_id != null ? { collectionId: row.collection_id } : {}),
   createdAt: row.created_at, updatedAt: row.updated_at,
 });
@@ -2185,6 +2261,7 @@ const documentRow = (row) => row && ({
 const chunkHit = (row) => row && ({
   chunkId: row.id, documentId: row.document_id, documentTitle: row.document_title, chunkCount: row.chunk_count,
   ordinal: row.ordinal, start: row.start, end: row.end, heading: row.heading, text: row.text,
+  ...(row.page_start == null ? {} : { pageStart: row.page_start, pageEnd: row.page_end }),
 });
 
 function modelName(value) {

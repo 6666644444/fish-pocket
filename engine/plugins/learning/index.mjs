@@ -32,6 +32,7 @@ import { kbTool, masteryTool, memoryTool, notebookTool, paperSearchTool, smartSe
 import { SkillFiles, skillsDir } from './skills.mjs';
 import { appleEmbedder, appleQueryVectors, embedPending } from './embed.mjs';
 import { quizTool } from './quiz-tool.mjs';
+import { gradePhotoQuiz, photoQuizModels } from './quiz-photo.mjs';
 import { learnerCanSwitch, learningModeTool, switchOwner } from './mode-tool.mjs';
 import { ResearchRunner, backgroundOnly, researchTool } from './research-tool.mjs';
 import { describeResearchConfig, listProfileModels, testCustomProfile, updateResearchConfig } from './research-config.mjs';
@@ -159,6 +160,9 @@ export const METHODS = {
   'kb.collections.delete': ({ store }, p) => store.deleteCollection(p),
   'kb.documents.list': ({ store }) => store.listDocuments(),
   'kb.documents.get': ({ store }, p) => store.getDocument(p),
+  'kb.documents.source': ({ store }, p) => new Response(store.documentPDF(p), {
+    headers: { 'content-type': 'application/pdf', 'cache-control': 'no-store' },
+  }),
   'kb.documents.import': async ({ store, index }, p) => {
     const hasText = typeof p.text === 'string' && p.text.trim().length > 0;
     const pdf = p.kind === 'pdf' && !hasText && (p.data || p.base64) ? await parseKnowledgePDF(p) : null;
@@ -199,7 +203,9 @@ export const METHODS = {
   'quiz.questions.create': ({ store }, p) => store.saveQuestions({ questions: p.questions, source: 'user' }),
   'quiz.questions.delete': ({ store }, p) => store.deleteQuestion(p),
   'quiz.topics': ({ store }) => store.quizTopics(),
-  'quiz.answer': ({ store }, p) => store.answerQuestion(p),
+  'quiz.answer': ({ store }, { modelScore: _modelScore, ...p }) => store.answerQuestion(p),
+  'quiz.photo.models': photoQuizModels,
+  'quiz.photo.grade': gradePhotoQuiz,
   'quiz.rate': ({ store }, p) => store.rateQuestion(p),
   'quiz.attempts': ({ store }, p) => store.listAttempts(p),
   // D53: today's review of the mistake book, and 学习统计. `tzOffset`: the phone's clock.
@@ -296,7 +302,7 @@ export function call(open, method, params, skills = () => new SkillFiles(skillsD
     }
     return json({ error: { kind: 'internal', message: String(error?.message ?? error) } }, 500);
   };
-  const done = (value) => json({ ok: true, result: value ?? null });
+  const done = (value) => value instanceof Response ? value : json({ ok: true, result: value ?? null });
   try {
     const where = {
       skills,
@@ -308,6 +314,8 @@ export function call(open, method, params, skills = () => new SkillFiles(skillsD
       companion: kb.companion,
       credentials: kb.credentials,
       fetchImpl: kb.fetchImpl,
+      get: kb.get,
+      signal: kb.signal,
     };
     Object.defineProperty(where, 'store', { get: open });
     const value = run(where, params);
@@ -537,7 +545,7 @@ export default class Learning {
         return deleteLearningData(learningDir());
       },
     };
-    const kb = { embedder, index, runner, portable, team, companion, credentials: () => service('credentials'), fetchImpl: config.fetchImpl };
+    const kb = { embedder, index, runner, portable, team, companion, credentials: () => service('credentials'), fetchImpl: config.fetchImpl, get: service };
     for (const method of Object.keys(METHODS)) {
       ctx.effect(() => ctx.connection.fetch.register({
         path: `${ROUTE}/${method}`,
@@ -551,7 +559,7 @@ export default class Learning {
           } catch {
             return json({ error: { kind: 'invalid', message: 'the body is not JSON' } }, 400);
           }
-          return call(open, method, params, skills, kb);
+          return call(open, method, params, skills, { ...kb, signal: request.signal });
         },
       }), `learning: ${method}`);
     }

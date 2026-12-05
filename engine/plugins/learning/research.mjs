@@ -22,7 +22,7 @@ export const DEPTHS = {
 };
 export const TERMINAL = ['done', 'failed', 'cancelled'];
 
-function transientModelError(error) {
+export function transientModelError(error) {
   const status = error?.status ?? error?.statusCode
     ?? /^(?:HTTP\s+)?(\d{3})\b/i.exec(error?.message ?? '')?.[1];
   if (status != null) return [408, 429, 500, 502, 503, 504].includes(Number(status));
@@ -304,7 +304,8 @@ const PROMPTS = {
  *   tools:{ search?:(q:string)=>Promise<{results:{title:string,url:string,snippet:string}[]}>,
  *     fetch?:(url:string)=>Promise<{title?:string,url:string,text:string}>,
  *     kb?:(q:string)=>Promise<{results:{label:string,excerpt:string,documentTitle:string,chunkId:number}[]}> },
- *   language?:string, onProgress?:(line:string)=>void, signal?:AbortSignal, sleep?:typeof sleep }} deps
+ *   language?:string, onProgress?:(line:string)=>void, signal?:AbortSignal, sleep?:typeof sleep,
+ *   maxRetries?:number, maxRetryDelay?:number }} deps
  */
 export async function runResearch(store, jobId, deps) {
   let job = store.getResearchJob({ id: jobId });
@@ -328,6 +329,8 @@ export async function runResearch(store, jobId, deps) {
     if (deps.signal?.aborted) throw new ResearchCancelled('stopped');
     if (store.getResearchJob({ id: jobId }).cancelRequested) throw new ResearchCancelled('cancelled');
   };
+  const maxRetries = deps.maxRetries ?? 3;
+  const maxRetryDelay = deps.maxRetryDelay ?? 120_000;
   const configuredReportLimit = deps.reportTokenLimit ?? 32_768;
   let acceptedReportLimit = configuredReportLimit;
   // One model call, done once: the reply is stored under `key` and reused on resume.
@@ -368,11 +371,11 @@ export async function runResearch(store, jobId, deps) {
         if (!transientModelError(error)) throw error;
         checkCancel();
         const requested = Number(error.providerRetryAfterMs) || 0;
-        if (attempt >= 3 || requested > 120_000) throw error;
+        if (attempt >= maxRetries || requested > maxRetryDelay) throw error;
         previous ??= store.getResearchJob({ id: jobId, withReport: false });
-        const delay = Math.max(requested, 3_000 * 3 ** attempt + Math.floor(Math.random() * 1_000));
+        const delay = Math.max(requested, Math.min(maxRetryDelay, 3_000 * 3 ** attempt + Math.floor(Math.random() * 1_000)));
         attempt++;
-        progress('retrying', `Model temporarily unavailable. Retry ${attempt}/3 in ${Math.ceil(delay / 1000)}s.`);
+        progress('retrying', `Model temporarily unavailable. Retry ${attempt}/${maxRetries} in ${Math.ceil(delay / 1000)}s.`);
         await (deps.sleep ?? sleep)(delay, undefined, { signal: deps.signal });
       }
     }

@@ -38,6 +38,18 @@ final class KnowledgeAPITests: XCTestCase {
         XCTAssertNil(KnowledgeFiles.kind(of: "e.exe"))
     }
 
+    func testDoclingPreservesAbsolutePagesAndAvoidsGuessingWithoutPageMarkers() throws {
+        let pages = DoclingPDF.splitPages("first\n<!-- firefly-docling-page-break -->\n$$x^2=4$$", start: 21, count: 2)
+        XCTAssertEqual(pages.map(\.pageStart), [21, 22])
+        XCTAssertEqual(pages.last?.text, "$$x^2=4$$")
+        let unknown = DoclingPDF.splitPages("Pages without markers", start: 31, count: 3)
+        XCTAssertEqual(unknown.count, 1)
+        XCTAssertEqual(unknown.first?.pageStart, 31)
+        XCTAssertEqual(unknown.first?.pageEnd, 33)
+        XCTAssertEqual(DoclingPDF.endpoint("https://docling.example.test")?.path, "/v1/convert/file")
+        XCTAssertNil(DoclingPDF.endpoint("https://user@docling.example.test"))
+    }
+
     func testMinerUFollowsTheUploadAndPollingProtocol() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MinerUFixture.self]

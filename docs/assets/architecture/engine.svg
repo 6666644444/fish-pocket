@@ -40,7 +40,7 @@
 <text x="283.6" y="346.0" text-anchor="middle" font-size="12" class="m" style="fill:#59636e">engine/plugins</text>
 <text x="283.6" y="364.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">ios-host · ios-native</text>
 <text x="283.6" y="382.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">ios-call · ios-speech</text>
-<text x="283.6" y="400.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">学习模式切换</text>
+<text x="283.6" y="400.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">学习 · 知识库 · 批改</text>
 </g>
 <g class="n"><rect x="372.8" y="300" width="154.4" height="112" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
 <text x="450.0" y="343.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">内置第三方插件</text>

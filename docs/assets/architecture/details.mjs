@@ -201,7 +201,7 @@ function engine() {
   const y = 300;
   const h = 112;
   const official = { x: col(0), y, w: w5, h, kind: 'eng', title: '官方插件', lines: ['随 DSH 发布', '个别在补丁里关掉'] };
-  const ours = { x: col(1), y, w: w5, h, kind: 'eng', title: '我们的 iOS 插件', lines: ['`engine/plugins`', 'ios-host · ios-native', 'ios-call · ios-speech', '学习模式切换'] };
+  const ours = { x: col(1), y, w: w5, h, kind: 'eng', title: '我们的 iOS 插件', lines: ['`engine/plugins`', 'ios-host · ios-native', 'ios-call · ios-speech', '学习 · 知识库 · 批改'] };
   const builtin = { x: col(2), y, w: w5, h, kind: 'eng', title: '内置第三方插件', lines: ['DS Bot · 生图', '版本锁在 pins.json'] };
   const market = { x: col(3), y, w: w5, h, kind: 'eng', title: '用户装的插件', lines: ['来自插件市场', '装进 profile'] };
   const skills = { x: col(4), y, w: w5, h, kind: 'eng', title: '内置 skill', lines: ['`engine/skills`', 'ios-environment', 'mini-apps'] };

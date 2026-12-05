@@ -35,6 +35,14 @@ struct KnowledgeDocument: Codable, Identifiable, Hashable, Sendable {
     var collectionId: Int? = nil
     let createdAt: Double
     let updatedAt: Double
+    var parser: String? = nil
+    var hasPDF: Bool? = nil
+}
+
+struct KnowledgePDFSection: Sendable {
+    let pageStart: Int
+    let pageEnd: Int
+    let text: String
 }
 
 /// One search hit with its citation: document, chunk position, quoted text.
@@ -51,6 +59,8 @@ struct KnowledgeHit: Codable, Identifiable, Hashable, Sendable {
     /// 《title》第 n/N 段（heading）
     let label: String
     let score: Double
+    var pageStart: Int? = nil
+    var pageEnd: Int? = nil
 
     var id: Int { chunkId }
 }
@@ -96,6 +106,35 @@ extension LearningClient {
         if markdown { params["markdown"] = .bool(true) }
         return try await call("kb.documents.import", params)
     }
+    func importPDF(title: String, kind: String, sections: [KnowledgePDFSection], sourceName: String, collectionId: Int?, parser: String, sourceToken: String?) async throws -> KnowledgeDocument {
+        var params: [String: JSON] = [
+            "title": .string(title), "kind": .string(kind), "sourceName": .string(sourceName),
+            "markdown": .bool(parser != "local"), "parser": .string(parser),
+            "sections": .array(sections.map { .object([
+                "pageStart": .number(Double($0.pageStart)), "pageEnd": .number(Double($0.pageEnd)), "text": .string($0.text),
+            ]) }),
+        ]
+        if let collectionId { params["collectionId"] = .number(Double(collectionId)) }
+        if let sourceToken { params["sourceToken"] = .string(sourceToken) }
+        return try await call("kb.documents.import", params, timeout: 110)
+    }
+
+    func documentPDF(_ id: Int) async throws -> Data {
+        let route = engine.origin.appendingPathComponent(LearningAPI.path("kb.documents.source"))
+        var request = engine.request(route)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.httpBody = try LearningAPI.body(["id": .number(Double(id))])
+        request.timeoutInterval = 110
+        let (data, response) = try await engine.session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            _ = try LearningAPI.decode(LearningDeleted.self, data: data, status: status)
+            throw KnowledgeImportError.unreadablePDF
+        }
+        return data
+    }
+
     func deleteDocument(_ id: Int) async throws {
         _ = try await call("kb.documents.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
     }
@@ -176,10 +215,11 @@ enum KnowledgeFiles {
     }
 
     /// Keep native text and OCR only the pages with no text layer, in their original order.
-    static func extractPDF(_ document: PDFDocument, recognize: ((PDFPage) -> String?)? = nil) throws
-        -> (text: String, usedOCR: Bool, emptyPages: [Int]) {
+    static func extractPDF(_ document: PDFDocument, forceOCR: Bool = false, recognize: ((PDFPage) -> String?)? = nil) throws
+        -> (text: String, usedOCR: Bool, emptyPages: [Int], sections: [KnowledgePDFSection]) {
         let recognize = recognize ?? recognizePage
         var texts: [String] = []
+        var sections: [KnowledgePDFSection] = []
         var skipped: [Int] = []
         var usedOCR = false
         var characters = 0
@@ -190,19 +230,20 @@ enum KnowledgeFiles {
                 continue
             }
             let layer = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let pageText = layer.isEmpty
-                ? (recognize(page)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
-                : layer
+            let ocr = layer.isEmpty || forceOCR
+                ? (recognize(page)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") : ""
+            let pageText = ocr.isEmpty ? layer : ocr
             guard !pageText.isEmpty else {
                 skipped.append(index + 1)
                 continue
             }
-            if layer.isEmpty { usedOCR = true }
+            if !ocr.isEmpty { usedOCR = true }
             characters += pageText.unicodeScalars.count + (texts.isEmpty ? 0 : 2)
             if characters > maxCharacters { throw KnowledgeImportError.tooLong(characters) }
             texts.append(pageText)
+            sections.append(KnowledgePDFSection(pageStart: index + 1, pageEnd: index + 1, text: pageText))
         }
-        return (texts.joined(separator: "\n\n"), usedOCR, skipped)
+        return (texts.joined(separator: "\n\n"), usedOCR, skipped, sections)
     }
 
     private static func recognizePage(_ page: PDFPage) -> String? {

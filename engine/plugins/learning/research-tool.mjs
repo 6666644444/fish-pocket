@@ -39,13 +39,13 @@ import { fetchLegacy, htmlTitle, htmlToText, legacyCharset, metaCharset, refused
 export const TOOL = 'deep_research';
 
 /** Text of a model reply; throws on an error, a cut-off, or an abort. */
-export async function callModel(llm, target, { system, user, maxTokens }, signal, { onUsage } = {}) {
+export async function callModel(llm, target, { system, user, maxTokens, blocks = [] }, signal, { onUsage } = {}) {
   const assembler = new BlockAssembler();
   const options = {
     provider: target.provider,
     model: target.model,
     system,
-    messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
+    messages: [{ role: 'user', content: [{ type: 'text', text: user }, ...blocks] }],
     maxTokens,
     ...(signal ? { signal } : {}),
   };
@@ -392,6 +392,8 @@ export class ResearchRunner {
           search: runtime.search,
         }),
         concurrency: 2,
+        maxRetries: 5,
+        maxRetryDelay: 300_000,
         reportTokenLimit: runtime.config.reportTokenLimit,
         confirmOutline,
         clarify: shouldClarify,
