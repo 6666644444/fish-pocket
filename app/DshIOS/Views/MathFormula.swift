@@ -146,6 +146,18 @@ enum MathText {
         }
         return text
     }
+
+    /// The widest stretch of the formulas in `string` that a line cannot break, at that size: wider
+    /// than the line, it runs out past the edge. Zero when there are none (or none typeset yet).
+    @MainActor
+    static func widest(_ string: AttributedString, size: CGFloat, dark: Bool) -> CGFloat {
+        var widest: CGFloat = 0
+        for run in string.runs {
+            guard let formula = run[MathFormulaKey.self], let math = MathTypesetter.typeset(formula, size: size) else { continue }
+            widest = math.picture(dark: dark).parts.reduce(widest) { max($0, $1.size.width) }
+        }
+        return widest
+    }
 }
 
 /// A formula on lines of its own: centred, scrolling sideways when wider than the reply.

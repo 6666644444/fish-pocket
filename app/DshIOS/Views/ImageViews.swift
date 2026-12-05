@@ -40,8 +40,9 @@ struct ImageGroup: View {
 
 /// Thumbnails in as many rows as the width needs. A message holds up to 20 images: in one
 /// row they were wider than a phone, and the whole timeline widened with them (cut off on
-/// both sides, from iPhone Duo's outer display at five images to any phone).
-private struct ThumbRows: Layout {
+/// both sides, from iPhone Duo's outer display at five images to any phone). A remote
+/// session's messages lay their pictures out the same way.
+struct ThumbRows: Layout {
     let spacing: CGFloat
     let alignment: HorizontalAlignment
 
