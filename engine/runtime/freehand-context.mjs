@@ -198,17 +198,23 @@ function commitEdit(session, state, request, edits) {
   state.route = route;
 }
 
-export function contextCandidates(session) {
-  const state = stateFor(session);
-  const messages = session.deriveMessages();
+function candidateResults(state, messages) {
   const paired = toolPairs(messages);
   const candidates = [];
   for (let i = messages.length - RECENT_MESSAGES - 1; i >= 0 && candidates.length < MAX_EDITS; i--) {
     const message = messages[i];
     if (state.accepted.has(message.id) || !eligible(message, i, messages.length)
       || !paired(message, i)) continue;
-    candidates.push({ id: message.id, characters: message.content[0].text.length, preview: message.content[0].text.slice(0, 160) });
+    candidates.push(message);
   }
+  return candidates;
+}
+
+export function contextCandidates(session) {
+  const state = stateFor(session);
+  const candidates = candidateResults(state, session.deriveMessages()).map(({ id, content }) => ({
+    id, characters: content[0].text.length, preview: content[0].text.slice(0, 160),
+  }));
   return { revision: state.revision, candidates, shortened: [...state.accepted.keys()], pending: Boolean(state.pending),
     lastRequest: state.lastRequest ?? null, turnMeter: contextTurnMeter(session) };
 }
@@ -219,8 +225,12 @@ export function stageContextEdit(session, { action, revision, ids, excerpt }, si
   if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_EDITS || new Set(ids).size !== ids.length) {
     return { staged: false, reason: 'Provide unique result IDs from the current context view.' };
   }
-  const available = action !== 'restore' ? new Set(contextCandidates(session).candidates.map(({ id }) => id)) : state.accepted;
-  if (!['shorten', 'retain_excerpt', 'restore'].includes(action) || !ids.every((id) => available.has(id))) {
+  if (!['shorten', 'retain_excerpt', 'restore'].includes(action)) {
+    return { staged: false, reason: 'Choose a supported context edit.' };
+  }
+  const available = action === 'restore' ? state.accepted
+    : new Map(candidateResults(state, session.deriveMessages()).map((result) => [result.id, result]));
+  if (!ids.every((id) => available.has(id))) {
     return { staged: false, reason: 'Some selected results are no longer available for this edit.' };
   }
   let range = null;
@@ -228,7 +238,7 @@ export function stageContextEdit(session, { action, revision, ids, excerpt }, si
     if (ids.length !== 1 || typeof excerpt !== 'string' || excerpt.length === 0 || excerpt.length > MAX_EXCERPT) {
       return { staged: false, reason: 'Provide one result ID and an exact excerpt of at most 2048 characters.' };
     }
-    const text = session.deriveMessages().find(({ id }) => id === ids[0])?.content[0]?.text ?? '';
+    const text = available.get(ids[0]).content[0].text;
     const start = text.indexOf(excerpt);
     const end = start + excerpt.length;
     if (start < KEEP || end > text.length - KEEP || text.lastIndexOf(excerpt) !== start
@@ -290,6 +300,7 @@ function projectContextRequest(session, request) {
   if (applied !== filter.size) {
     if (!pending) {
       commitEdit(session, state, request, new Map());
+      state.revision++;
       return undefined;
     }
     state.pending = undefined;

@@ -112,6 +112,18 @@ test('ambiguous tool results are neither offered nor projected after staging', a
   assert.deepEqual(contextCandidates(session).shortened, []);
 });
 
+test('an invalidated accepted edit changes the revision before another edit can be staged', async () => {
+  const { session, result, messages, request } = fixture();
+  assert.ok(stage(session, [result.id]).staged);
+  await send(session, request());
+  const prior = contextCandidates(session).revision;
+  messages.splice(2, 1);
+  const original = request();
+  assert.equal(await send(session, original), original);
+  assert.ok(contextCandidates(session).revision > prior);
+  assert.deepEqual(contextCandidates(session).shortened, []);
+});
+
 test('retained evidence is copied verbatim from the original and survives session reload', async () => {
   const { messages, result } = fixture();
   const evidence = '合同编号：火萤-𠮷-2026；保留这一行。';
