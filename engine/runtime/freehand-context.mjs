@@ -1,6 +1,7 @@
 // Model-selected request projection. DSH retains the original events and tools.
 import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
 import { estimateRequestCost } from './freehand-rates.mjs';
 
 const RECORD = 'plugin:firefly/freehand-context';
@@ -8,6 +9,7 @@ const RECENT_MESSAGES = 12;
 const MIN_RESULT_LENGTH = 4096;
 const MAX_EDITS = 16;
 const KEEP = 512;
+const MAX_EXCERPT = 2048;
 const USAGE_FIELDS = ['inputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'outputTokens', 'reasoningTokens', 'totalTokens'];
 const editsBySession = new WeakMap();
 const eligibleTurns = new WeakMap();
@@ -130,21 +132,37 @@ function precedingCalls(messages) {
   return calls;
 }
 
+function validExcerpt(range) {
+  return range === null || (Array.isArray(range) && range.length === 3
+    && Number.isSafeInteger(range[0]) && Number.isSafeInteger(range[1]) && range[0] >= KEEP && range[1] > range[0]
+    && range[1] - range[0] <= MAX_EXCERPT && typeof range[2] === 'string' && /^[\da-f]{64}$/.test(range[2]));
+}
+
+const excerptDigest = (excerpt) => createHash('sha256').update(excerpt, 'utf16le').digest('hex');
+
+function validBoundary(text, index) {
+  const unit = text.charCodeAt(index);
+  return !(unit >= 0xdc00 && unit <= 0xdfff);
+}
+
 function stateFor(session) {
   const existing = editsBySession.get(session);
   const generation = session.surface.contentGeneration;
   if (existing?.generation === generation) return existing;
-  const state = { generation, revision: (existing?.revision ?? -1) + 1, accepted: new Set(), pending: undefined };
+  const state = { generation, revision: (existing?.revision ?? -1) + 1, accepted: new Map(), pending: undefined };
   if (!existing && typeof session.ownEvents === 'function') {
     const events = session.ownEvents();
     for (let i = events.length - 1; i >= 0; i--) {
       const event = events[i];
       if (event.type !== RECORD) continue;
       const saved = pluginRecordOf(event)?.data;
-      if (saved?.version === 1 && saved.sessionId === session.id && saved.generation === generation
-        && Array.isArray(saved.ids) && saved.ids.length <= MAX_EDITS && saved.ids.every((id) => typeof id === 'string')
-        && new Set(saved.ids).size === saved.ids.length && typeof saved.provider === 'string' && typeof saved.model === 'string') {
-        state.accepted = new Set(saved.ids);
+      const edits = saved?.version === 1 && Array.isArray(saved.ids) ? saved.ids.map((id) => [id, null])
+        : saved?.version === 2 ? saved.edits : undefined;
+      if (saved?.sessionId === session.id && saved.generation === generation
+        && Array.isArray(edits) && edits.length <= MAX_EDITS && edits.every((entry) => Array.isArray(entry)
+          && entry.length === 2 && typeof entry[0] === 'string' && validExcerpt(entry[1]))
+        && new Set(edits.map(([id]) => id)).size === edits.length && typeof saved.provider === 'string' && typeof saved.model === 'string') {
+        state.accepted = new Map(edits);
         state.route = { provider: saved.provider, model: saved.model };
       }
       break;
@@ -154,17 +172,17 @@ function stateFor(session) {
   return state;
 }
 
-function commitEdit(session, state, request, ids) {
+function commitEdit(session, state, request, edits) {
   const route = { provider: request.provider, model: request.model };
   if (typeof session.ownEvents === 'function') {
     try {
-      appendPluginRecord(session, RECORD, { version: 1, sessionId: session.id,
-        generation: state.generation, ...route, ids: [...ids] });
+      appendPluginRecord(session, RECORD, { version: 2, sessionId: session.id,
+        generation: state.generation, ...route, edits: [...edits] });
     } catch {
       return;
     }
   }
-  state.accepted = ids;
+  state.accepted = edits;
   state.route = route;
 }
 
@@ -179,27 +197,41 @@ export function contextCandidates(session) {
       || !(calls.get(message.toolCallId) < i)) continue;
     candidates.push({ id: message.id, characters: message.content[0].text.length, preview: message.content[0].text.slice(0, 160) });
   }
-  return { revision: state.revision, candidates, shortened: [...state.accepted], pending: Boolean(state.pending),
+  return { revision: state.revision, candidates, shortened: [...state.accepted.keys()], pending: Boolean(state.pending),
     lastRequest: state.lastRequest ?? null, turnMeter: contextTurnMeter(session) };
 }
 
-export function stageContextEdit(session, { action, revision, ids }, signal) {
+export function stageContextEdit(session, { action, revision, ids, excerpt }, signal) {
   const state = stateFor(session);
   if (state.revision !== revision || state.pending) return { staged: false, reason: 'View the current context again before editing.' };
   if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_EDITS || new Set(ids).size !== ids.length) {
     return { staged: false, reason: 'Provide unique result IDs from the current context view.' };
   }
-  const available = action === 'shorten' ? new Set(contextCandidates(session).candidates.map(({ id }) => id)) : state.accepted;
-  if (!['shorten', 'restore'].includes(action) || !ids.every((id) => available.has(id))) {
+  const available = action !== 'restore' ? new Set(contextCandidates(session).candidates.map(({ id }) => id)) : state.accepted;
+  if (!['shorten', 'retain_excerpt', 'restore'].includes(action) || !ids.every((id) => available.has(id))) {
     return { staged: false, reason: 'Some selected results are no longer available for this edit.' };
   }
-  const next = new Set(state.accepted);
+  let range = null;
+  if (action === 'retain_excerpt') {
+    if (ids.length !== 1 || typeof excerpt !== 'string' || excerpt.length === 0 || excerpt.length > MAX_EXCERPT) {
+      return { staged: false, reason: 'Provide one result ID and an exact excerpt of at most 2048 characters.' };
+    }
+    const text = session.deriveMessages().find(({ id }) => id === ids[0])?.content[0]?.text ?? '';
+    const start = text.indexOf(excerpt);
+    const end = start + excerpt.length;
+    if (start < KEEP || end > text.length - KEEP || text.lastIndexOf(excerpt) !== start
+      || !validBoundary(text, start) || !validBoundary(text, end)) {
+      return { staged: false, reason: 'The excerpt must appear exactly once wholly within the middle of the original result.' };
+    }
+    range = [start, end, excerptDigest(excerpt)];
+  }
+  const next = new Map(state.accepted);
   for (const id of ids) {
-    if (action === 'shorten') next.add(id);
-    else next.delete(id);
+    if (action === 'restore') next.delete(id);
+    else next.set(id, range);
   }
   if (next.size > MAX_EDITS) return { staged: false, reason: 'Restore some results before shortening more.' };
-  state.pending = { ids: next, signal };
+  state.pending = { edits: next, signal };
   state.revision++;
   return { staged: true, revision: state.revision };
 }
@@ -208,7 +240,7 @@ function projectContextRequest(session, request) {
   const state = editsBySession.get(session);
   if (!state || state.generation !== session.surface.contentGeneration) return undefined;
   if (state.route && (state.route.provider !== request.provider || state.route.model !== request.model)) {
-    commitEdit(session, state, request, new Set());
+    commitEdit(session, state, request, new Map());
     state.pending = undefined;
     state.revision++;
     return undefined;
@@ -219,20 +251,27 @@ function projectContextRequest(session, request) {
     state.revision++;
     return projectContextRequest(session, request);
   }
-  const filter = pending?.ids ?? state.accepted;
+  const filter = pending?.edits ?? state.accepted;
   if (!pending && filter.size === 0) return undefined;
   const calls = filter.size ? precedingCalls(request.messages) : undefined;
   let applied = 0;
   const messages = request.messages.map((message, index, all) => {
     if (!filter.has(message.id) || !eligible(message, index, all.length) || !(calls.get(message.toolCallId) < index)) return message;
-    applied++;
     const text = message.content[0].text;
-    const shortened = `${text.slice(0, KEEP)}\n[Middle omitted by context edit. Restore result ${message.id} to read it.]\n${text.slice(-KEEP)}`;
+    const range = filter.get(message.id);
+    const excerpt = range ? text.slice(range[0], range[1]) : '';
+    if (range && (range[1] > text.length - KEEP || !validBoundary(text, range[0]) || !validBoundary(text, range[1])
+      || excerptDigest(excerpt) !== range[2])) return message;
+    applied++;
+    const head = validBoundary(text, KEEP) ? KEEP : KEEP + 1;
+    const tail = validBoundary(text, text.length - KEEP) ? text.length - KEEP : text.length - KEEP - 1;
+    const shortened = `${text.slice(0, head)}\n[Middle omitted by context edit. Restore result ${message.id} to read it.]\n`
+      + (range ? `${excerpt}\n[Middle omission continues.]\n` : '') + text.slice(tail);
     return Object.freeze({ ...message, content: Object.freeze([Object.freeze({ ...message.content[0], text: shortened })]) });
   });
   if (applied !== filter.size) {
     if (!pending) {
-      commitEdit(session, state, request, new Set());
+      commitEdit(session, state, request, new Map());
       return undefined;
     }
     state.pending = undefined;
@@ -244,7 +283,7 @@ function projectContextRequest(session, request) {
     settle(accepted) {
       if (!pending || state.pending !== pending) return;
       if (accepted && state.generation === session.surface.contentGeneration) {
-        commitEdit(session, state, request, pending.ids);
+        commitEdit(session, state, request, pending.edits);
       }
       state.pending = undefined;
       state.revision++;

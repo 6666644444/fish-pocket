@@ -11,11 +11,12 @@ import {
 const editContext = defineTool({
   name: 'edit_working_context',
   deferLoading: true,
-  description: 'Inspect older large tool results. Shorten only redundant results or restore previously shortened results. Original history is retained. Use sparingly; shortening can invalidate a cached prefix.',
+  description: 'Inspect older large tool results. Shorten redundant results, retain an exact middle excerpt in addition to the ends, or restore the original. Use sparingly; edits can invalidate a cached prefix.',
   parameters: {
-    action: { type: 'string', enum: ['inspect', 'shorten', 'restore'], required: true },
+    action: { type: 'string', enum: ['inspect', 'shorten', 'retain_excerpt', 'restore'], required: true },
     revision: { type: 'number', description: 'Revision returned by inspect, required for edits' },
     ids: { type: 'array', items: { type: 'string' }, description: 'Result message IDs returned by inspect' },
+    excerpt: { type: 'string', description: 'For retain_excerpt only: one unique, verbatim middle excerpt, at most 2048 UTF-16 units' },
   },
   output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
   execute: (args, { agent, signal }) => {

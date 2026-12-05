@@ -89,6 +89,37 @@ test('only selected old text results change at dispatch, with original history a
   assert.deepEqual((await send(session, original)).messages, original.messages);
 });
 
+test('retained evidence is copied verbatim from the original and survives session reload', async () => {
+  const { messages, result } = fixture();
+  const evidence = '合同编号：火萤-𠮷-2026；保留这一行。';
+  const replacement = createToolResultMessage({ callId: result.toolCallId, isError: false,
+    content: [text(`${'a'.repeat(2000)}\n${evidence}\n${'b'.repeat(2600)}`)] });
+  messages[2] = replacement;
+  const session = Session.create('freehand-evidence');
+  for (const message of messages) {
+    const type = message.role === 'tool' ? 'tool/result' : `${message.role}/message`;
+    const data = message.role === 'user' ? message : { message, turn: 1, step: 1 };
+    if (message.role === 'assistant') data.stream = [];
+    session.append(type, data, { surfaceOp: 'append' });
+  }
+  const input = (s) => ({ provider: 'test', model: 'test', messages: s.deriveMessages() });
+  const edit = { action: 'retain_excerpt', revision: contextCandidates(session).revision, ids: [replacement.id] };
+  for (const excerpt of ['invented', 'aaaa', '\udfB7-2026']) {
+    assert.equal(stageContextEdit(session, { ...edit, excerpt }).staged, false);
+  }
+  assert.ok(stageContextEdit(session, { ...edit, excerpt: evidence }).staged);
+  const sent = await send(session, input(session));
+  const shown = sent.messages[2].content[0].text;
+  assert.ok(shown.includes(`\n${evidence}\n`));
+  assert.ok(shown.length < replacement.content[0].text.length);
+  assert.equal(session.deriveMessages()[2].content[0].text, replacement.content[0].text);
+  const events = session.snapshotEvents();
+  assert.ok(!JSON.stringify(events.at(-1)).includes(evidence));
+  const reopened = Session.create(session.id, events, session.header);
+  contextCandidates(reopened);
+  assert.equal((await send(reopened, input(reopened))).messages[2].content[0].text, shown);
+});
+
 test('a real DSH session derives the original tool result after a shorter request', async () => {
   const { messages, result } = fixture();
   const session = Session.create('freehand-context-test');
