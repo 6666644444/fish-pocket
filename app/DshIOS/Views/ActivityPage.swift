@@ -9,8 +9,9 @@ import SwiftUI
 /// so does not count to the card. Below come the alarms the agent set (the
 /// Clock app does not show them), the switched-on automations, the open browsers and, last, the
 /// background jobs, which come and go. Each list shows its next three and a row to all of them, and
-/// the browsers scroll sideways, so the page stays about one screen however much there is. The
-/// 后台保活 switches, the same as in 设置, close the page (`KeepAliveSection`).
+/// the browsers scroll sideways, so the page stays about one screen however much there is. No
+/// explanations around them: the card is a title, the empty page one line; the 后台保活 switches
+/// are in 设置 only (`KeepAliveSection`).
 struct ActivityPage: View {
     /// The 活动 tab; otherwise a sheet (`SheetStack`, an iPad before iOS 18).
     var asTab = false
@@ -19,7 +20,7 @@ struct ActivityPage: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// 静音音频 and 仅在有未完成任务或计划时, for the top card (`KeepAliveSection` sets them).
+    /// 静音音频 and 仅在有未完成任务或计划时, for the top card (`KeepAliveSection` in 设置 sets them).
     @AppStorage(BackgroundKeeper.enabledKey) private var keepAlive = true
     @AppStorage(BackgroundKeeper.onDemandKey) private var onDemand = true
     @State private var stopping: JobRow?
@@ -47,8 +48,6 @@ struct ActivityPage: View {
         List {
             Section {
                 status(sessions: sessions, chatApps: chatApps, holds: holds)
-            } footer: {
-                Text("只算这台手机上要引擎才能进行的事。远程控制的会话在电脑上跑，不受影响。")
             }
 
             if !inbox.isEmpty {
@@ -139,8 +138,6 @@ struct ActivityPage: View {
                         .listRowBackground(Color.clear)
                 }
             }
-
-            KeepAliveSection(icons: false)
         }
         .modifier(TabEdges(on: asTab))
         .navigationTitle(Self.title)
@@ -177,17 +174,17 @@ struct ActivityPage: View {
     /// As `BackgroundKeeper` decides: kept going while 静音音频 is on and there is work, or always
     /// with 仅在有未完成任务或计划时 off.
     private func status(sessions: Int, chatApps: [ChatAppLink], holds: Bool) -> some View {
-        let (glyph, title, detail): (ExploreGlyph.Kind, String, String) =
-            if keepAlive && holds {
-                (.awake, String(localized: "离开 App 后会保持运行"), String(localized: "这些事需要引擎继续运行，会多耗一些电。"))
-            } else if keepAlive && !onDemand {
-                (.awake, String(localized: "离开 App 后会保持运行"), String(localized: "没有任务或计划时也在后台运行，会多耗一些电。"))
+        let (glyph, title): (ExploreGlyph.Kind, String) =
+            if keepAlive && (holds || !onDemand) {
+                (.awake, String(localized: "离开 App 后会保持运行"))
             } else if !holds {
-                (.asleep, String(localized: "没有需要后台运行的事"), String(localized: "离开 App 后，系统会照常暂停它，回来时自动恢复。"))
+                (.asleep, String(localized: "没有需要后台运行的事"))
             } else {
-                (.paused, String(localized: "静音音频已关闭"), String(localized: "离开 App 后，这些事可能被系统暂停。"))
+                (.paused, String(localized: "静音音频已关闭"))
             }
-        return HStack(alignment: .top, spacing: 16) {
+        let chips = sessions > 0 || !chatApps.isEmpty
+        // The title alone sits level with the glyph; with chips under it, it starts at the glyph's top.
+        return HStack(alignment: chips ? .top : .center, spacing: 16) {
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: glyph != .awake || reduceMotion)) { context in
                 ExploreGlyph(kind: glyph, size: 46)
                     .rotationEffect(.degrees(glyph == .awake && !reduceMotion
@@ -196,8 +193,7 @@ struct ActivityPage: View {
             .frame(width: 46, height: 46)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline).foregroundStyle(Palette.ink)
-                Text(detail).font(.footnote).foregroundStyle(Palette.secondary)
-                if sessions > 0 || !chatApps.isEmpty {
+                if chips {
                     ChipFlow(spacing: 6) {
                         if sessions > 0 {
                             chip { Text("\(sessions) 个会话进行中") }
