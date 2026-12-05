@@ -1205,7 +1205,7 @@ export class LearningStore {
    * Store a document as its chunks. `text` is the document's text: the file itself for
    * txt and md, or the text already extracted by PDFKit or OCR for a PDF.
    */
-  importDocument({ title, kind, text: body, sourceName = '', collectionId = null }) {
+  importDocument({ title, kind, text: body, sourceName = '', collectionId = null, markdown = false }) {
     const name = text(title, 'title', LIMITS.title).trim();
     if (!name) throw new LearningError('invalid', 'title is empty');
     if (!DOCUMENT_KINDS.includes(kind)) throw new LearningError('invalid', `kind must be one of ${DOCUMENT_KINDS.join(', ')}`);
@@ -1216,7 +1216,7 @@ export class LearningStore {
       if (kind === 'pdf') throw new LearningError('unsupported', 'no text was supplied or extracted for this PDF');
       throw new LearningError('invalid', 'the document has no text');
     }
-    const chunks = chunkText(content, { markdown: kind === 'md' });
+    const chunks = chunkText(content, { markdown: kind === 'md' || markdown === true });
     return this.transaction(() => {
       const now = this.now();
       const { lastInsertRowid } = this.db.prepare(`

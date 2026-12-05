@@ -88,11 +88,12 @@ extension LearningClient {
         _ = try await call("kb.collections.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
     }
     func documents() async throws -> [KnowledgeDocument] { try await call("kb.documents.list") }
-    func importDocument(title: String, kind: String, text: String, sourceName: String, collectionId: Int? = nil) async throws -> KnowledgeDocument {
+    func importDocument(title: String, kind: String, text: String, sourceName: String, collectionId: Int? = nil, markdown: Bool = false) async throws -> KnowledgeDocument {
         var params: [String: JSON] = [
             "title": .string(title), "kind": .string(kind), "text": .string(text), "sourceName": .string(sourceName),
         ]
         if let collectionId { params["collectionId"] = .number(Double(collectionId)) }
+        if markdown { params["markdown"] = .bool(true) }
         return try await call("kb.documents.import", params)
     }
     func deleteDocument(_ id: Int) async throws {

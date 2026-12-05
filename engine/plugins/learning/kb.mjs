@@ -22,6 +22,10 @@ const codepoints = (text) => [...text].length;
 // quote or bracket right after the mark stays with its sentence.
 const SENTENCE_END = /([。！？；…]+|[.!?;](?=\s|$))(["'”’」』）)\]]*)\s*|\n+/gu;
 
+// Display and inline math remain whole. The inline $ form follows Markdown's
+// whitespace rules and won't close a formula at the start of a price such as $10.
+const MATH = /(?<!\\)(?:\$\$[\s\S]*?(?<!\\)\$\$|\\\[[\s\S]*?\\\]|\\\([^\n]*?\\\)|(?<!\$)\$(?![\s$])(?:\\[^\n]|[^\\$\n])+?(?<!\s)\$(?![\d$]))/gu;
+
 /** `text` cut into sentences, each with its start offset (code units) in `text`. */
 export function sentences(text) {
   const out = [];
@@ -55,6 +59,25 @@ function hardSplit(piece, max) {
   return out;
 }
 
+function markdownPieces(text, max) {
+  const pieces = [];
+  const addProse = (start, end) => {
+    for (const sentence of sentences(text.slice(start, end))) {
+      const piece = { text: sentence.text, start: start + sentence.start };
+      if (codepoints(piece.text) > max) pieces.push(...hardSplit(piece, max));
+      else pieces.push(piece);
+    }
+  };
+  let start = 0;
+  for (const match of text.matchAll(MATH)) {
+    addProse(start, match.index);
+    pieces.push({ text: match[0], start: match.index });
+    start = match.index + match[0].length;
+  }
+  addProse(start, text.length);
+  return pieces;
+}
+
 /** The Markdown heading path in force at each offset of `text`, for chunk labels. */
 function headingsOf(text, markdown) {
   if (!markdown) return [];
@@ -70,15 +93,16 @@ function headingsOf(text, markdown) {
 }
 
 /**
- * Cut `text` into chunks of about `target` code points (never more than `max`), on
- * sentence boundaries, each starting with the last `overlap` code points' worth of whole
- * sentences of the chunk before it. Offsets are code-unit offsets into `text`, so
+ * Cut text at sentence and formula boundaries. Chunks aim for `target` code points,
+ * with up to `overlap` carried forward. Only an individual formula can exceed `max`.
+ * Offsets are code-unit offsets into `text`, so
  * `text.slice(start, end)` is the chunk.
  * @returns {{ ordinal:number, start:number, end:number, text:string, heading:string }[]}
  */
 export function chunkText(text, { markdown = false, ...options } = {}) {
   const { target, max, overlap, min } = { ...CHUNKING, ...options };
-  const pieces = sentences(text).flatMap((s) => (codepoints(s.text) > max ? hardSplit(s, max) : [s]));
+  const pieces = markdown ? markdownPieces(text, max)
+    : sentences(text).flatMap((s) => (codepoints(s.text) > max ? hardSplit(s, max) : [s]));
   const heads = headingsOf(text, markdown);
   const headingAt = (offset) => {
     let path = '';
@@ -98,22 +122,26 @@ export function chunkText(text, { markdown = false, ...options } = {}) {
   for (let i = 0; i < pieces.length; i += 1) {
     const piece = pieces[i];
     const length = codepoints(piece.text);
+    const last = current.at(-1);
+    if (last) size += codepoints(text.slice(last.start + last.text.length, piece.start));
     // A Markdown heading starts a new chunk, so one chunk does not straddle two sections.
     const isHeading = markdown && /^#{1,6}[ \t]/u.test(piece.text.trimStart());
-    if (current.length && (size + length > target || (isHeading && size >= min))) {
+    if (current.length && (size + length > Math.min(target, max) || (isHeading && size >= min))) {
       flush();
       // Carry whole trailing sentences, up to `overlap` code points, into the next chunk.
       const carried = [];
       let kept = 0;
       for (let j = current.length - 1; j >= 0 && !isHeading; j -= 1) {
-        const n = codepoints(current[j].text);
-        if (kept + n > overlap || kept + n + length > max) break;
+        const start = current[j].start;
+        if (piece.start - start > overlap * 2) break;
+        const span = codepoints(text.slice(start, piece.start));
+        if (span > overlap || span + length > max) break;
         carried.unshift(current[j]);
-        kept += n;
+        kept = span;
       }
       // Never carry everything: the next chunk must move forward.
       current = carried.length === current.length ? [] : carried;
-      size = kept;
+      size = current.length ? kept : 0;
     }
     current.push(piece);
     size += length;

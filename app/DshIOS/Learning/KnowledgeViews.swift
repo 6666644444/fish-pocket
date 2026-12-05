@@ -15,6 +15,7 @@ struct KnowledgeBasePage: View {
     @State private var loaded = false
     @State private var loadError: String?
     @State private var picking = false
+    @State private var recognizingFormulas = false
     @State private var importing = false
     @State private var deleting: KnowledgeDocument?
     @State private var creatingCollection = false
@@ -50,7 +51,12 @@ struct KnowledgeBasePage: View {
             ToolbarItem(placement: .primaryAction) {
                 if importing { ProgressView() } else {
                     Menu {
-                        Button { picking = true } label: { Label("导入资料（txt / md / docx / PDF）", systemImage: "doc.badge.plus") }
+                        Button { pickFiles(recognizingFormulas: false) } label: {
+                            Label("导入资料（txt / md / docx / PDF）", systemImage: "doc.badge.plus")
+                        }
+                        Button { pickFiles(recognizingFormulas: true) } label: {
+                            Label("导入 PDF 并识别公式（MinerU 云端）", systemImage: "function")
+                        }
                         Button { newCollectionName = ""; creatingCollection = true } label: { Label("新建资料分组", systemImage: "folder.badge.plus") }
                     } label: { Image(systemName: "plus") }
                     .accessibilityLabel("导入资料或新建分组")
@@ -62,8 +68,11 @@ struct KnowledgeBasePage: View {
             Button("取消", role: .cancel) {}
             Button("创建") { Task { await createCollection() } }
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: Self.types, allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { Task { await importFiles(urls) } }
+        .fileImporter(isPresented: $picking, allowedContentTypes: recognizingFormulas ? [.pdf] : Self.types, allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result {
+                let useMinerU = recognizingFormulas
+                Task { await importFiles(urls, recognizingFormulas: useMinerU) }
+            }
         }
         .confirmationDialog(
             "删除这份资料？",
@@ -201,14 +210,41 @@ struct KnowledgeBasePage: View {
         }
     }
 
-    private func importFiles(_ urls: [URL]) async {
+    private func pickFiles(recognizingFormulas: Bool) {
+        self.recognizingFormulas = recognizingFormulas
+        picking = true
+    }
+
+    private func importFiles(_ urls: [URL], recognizingFormulas: Bool) async {
         importing = true
         defer { importing = false }
         var added = 0
         var missingPages: [String] = []
+        var localFallbacks: [String] = []
         let targetCol = selectedCollectionId
         for url in urls {
             do {
+                let sourceName = url.lastPathComponent
+                var fellBack = false
+                if recognizingFormulas && KnowledgeFiles.kind(of: sourceName) == "pdf" {
+                    let markdown: String?
+                    do {
+                        let pdf = try await Task.detached(priority: .userInitiated) { try MinerUPDF.read(url) }.value
+                        try Task.checkCancellation()
+                        markdown = try await MinerUPDF.markdown(from: pdf)
+                    } catch {
+                        try Task.checkCancellation()
+                        markdown = nil
+                        fellBack = true
+                    }
+                    if let markdown {
+                        try Task.checkCancellation()
+                        _ = try await client.importDocument(title: (sourceName as NSString).deletingPathExtension, kind: "pdf",
+                                                            text: markdown, sourceName: sourceName, collectionId: targetCol, markdown: true)
+                        added += 1
+                        continue
+                    }
+                }
                 let read = Task.detached(priority: .userInitiated) {
                     try KnowledgeFiles.read(url)
                 }
@@ -218,8 +254,9 @@ struct KnowledgeBasePage: View {
                     read.cancel()
                 }
                 try Task.checkCancellation()
-                _ = try await client.importDocument(title: file.title, kind: file.kind, text: file.text, sourceName: url.lastPathComponent, collectionId: targetCol)
+                _ = try await client.importDocument(title: file.title, kind: file.kind, text: file.text, sourceName: sourceName, collectionId: targetCol)
                 added += 1
+                if fellBack { localFallbacks.append(sourceName) }
                 if !file.emptyPages.isEmpty {
                     let pages = file.emptyPages.map(String.init).joined(separator: ", ")
                     missingPages.append("\(url.lastPathComponent) · \(pages)")
@@ -229,6 +266,10 @@ struct KnowledgeBasePage: View {
             } catch {
                 app.showToast("\(url.lastPathComponent)：\(error.localizedDescription)", tone: .warning)
             }
+        }
+        if !localFallbacks.isEmpty {
+            let files = localFallbacks.joined(separator: "、")
+            app.showToast(String(localized: "公式识别未完成，已改用本机导入：\(files)"), tone: .warning)
         }
         if !missingPages.isEmpty {
             let details = missingPages.joined(separator: "\n")

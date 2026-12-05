@@ -28,6 +28,22 @@ struct ImageGenSettingsPage: View {
     }
 
     private var choice: Choice { FishPocketImageGen.isChosen(value) ? .fishPocket : .provider(provider) }
+    private var defaultUnavailable: Bool {
+        guard choice != .fishPocket else { return false }
+        switch provider.kind {
+        case .subscription:
+            return app.imageGen.accounts[provider]?.state == .signedOut
+        case .comfyui:
+            return ImageGenWorkflow.all(value).isEmpty
+        case .cloud:
+            if provider == .openaiCompat {
+                let active = value["openaiCompatActiveChannel"].string ?? ImageGenChannel.defaultID
+                let key = (channels.first { $0.id == active } ?? channels.first)?.keyRef
+                return key.flatMap { keys[$0]?["configured"].bool } == false
+            }
+            return provider.credentialRef.flatMap { keys[$0]?["configured"].bool } == false
+        }
+    }
 
     var body: some View {
         List {
@@ -68,8 +84,18 @@ struct ImageGenSettingsPage: View {
             }
             .pickerStyle(.navigationLink)
             .disabled(!writable)
+            if defaultUnavailable {
+                ForEach(ImageGenProvider.subscriptions.filter { app.imageGen.accounts[$0]?.state == .signedIn }) { item in
+                    Button("将 \(item.title) 设为默认") { pick(.provider(item)) }
+                        .disabled(!writable)
+                }
+            }
         } footer: {
-            Text("智能体画图时用它，对话里也能临时换别家。")
+            if defaultUnavailable {
+                Text("默认生图服务「\(provider.title)」未配置。请先配置，或选择已可用的服务商。")
+            } else {
+                Text("智能体画图时用它，对话里也能临时换别家。")
+            }
         }
         .groupedRow()
 

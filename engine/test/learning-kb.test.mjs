@@ -96,6 +96,51 @@ test('a tiny tail is folded into the chunk before it', () => {
   assert.ok(len(chunks[chunks.length - 1].text) >= CHUNKING.min);
 });
 
+test('Markdown keeps display and inline formulas whole without making the surrounding prose one oversized chunk', () => {
+  const formulae = [
+    '$$\n' + String.raw`\frac{1}{2} + x\\`.repeat(32) + '\n$$',
+    String.raw`\[ x = \sqrt{3} \]`,
+    String.raw`$f(x) = \frac{x}{2}$`,
+    String.raw`\( y = x^{2} \)`,
+  ];
+  const text = '# Equations\n' + 'before '.repeat(60) + formulae.join('\n\n') + ' after'.repeat(60) + '\nPrices: $5 and $10.';
+  const chunks = chunkText(text, { markdown: true, target: 64, max: 80, overlap: 10 });
+  for (const formula of formulae) {
+    const start = text.indexOf(formula);
+    const end = start + formula.length;
+    const hits = chunks.filter((chunk) => chunk.start < end && chunk.end > start);
+    assert.ok(hits.length);
+    assert.ok(hits.every((chunk) => chunk.text.includes(formula)), formula);
+  }
+  assert.deepEqual(chunks.filter((chunk) => len(chunk.text) > 80).map((chunk) => chunk.text), [formulae[0]]);
+  for (const [i, chunk] of chunks.entries()) {
+    assert.equal(chunk.text, text.slice(chunk.start, chunk.end));
+    assert.equal(chunk.heading, 'Equations');
+    if (i > 0) assert.equal(text.slice(chunks[i - 1].end, chunk.start).trim(), '');
+  }
+});
+
+test('a PDF with Markdown content retains its PDF identity and searchable math and headings', () => {
+  const store = new LearningStore(library());
+  try {
+    const doc = store.importDocument({
+      title: 'Worksheet', kind: 'pdf', sourceName: 'worksheet.pdf', markdown: true,
+      text: String.raw`# Motion
+
+$$
+v^2 = v_0^2 + 2a\Delta x
+$$`,
+    });
+    assert.equal(doc.kind, 'pdf');
+    const { results } = store.searchKnowledge({ query: 'Delta', limit: 3 });
+    assert.equal(results[0].documentId, doc.id);
+    assert.equal(results[0].heading, 'Motion');
+    assert.match(store.getChunk({ id: results[0].chunkId }).text, /\\Delta/u);
+  } finally {
+    store.close();
+  }
+});
+
 // Vectors and ranking
 
 test('cosine similarity', () => {

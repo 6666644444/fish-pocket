@@ -27,15 +27,7 @@ private struct ImagePasteModifier: ViewModifier {
             // The text view becomes first responder as focus lands: one turn later it is there to find.
             DispatchQueue.main.async {
                 guard let view = UIResponder.focusedTextView else { return }
-                ImagePaste.attach(to: view, accepts: { true }) { pasted in
-                    switch pasted {
-                    case .image(let data):
-                        if let refusal = composer.addImage(data: data) { app.showToast(refusal) }
-                    case .file(let copy): composer.addStagedFile(copy)
-                    case .longText(let text): composer.addLongText(text)
-                    case .failed: app.showToast(String(localized: "粘贴的文件读取失败"))
-                    }
-                }
+                ImagePaste.attach(to: view, into: composer, showToast: { app.showToast($0) })
             }
         }
     }
@@ -113,6 +105,19 @@ enum ImagePaste {
 
     nonisolated(unsafe) private static var targetKey: UInt8 = 0
     nonisolated(unsafe) private static var patched: Set<ObjectIdentifier> = []
+
+    @MainActor
+    static func attach(to view: UITextView, into composer: ComposerModel, showToast: @escaping (String) -> Void) {
+        attach(to: view, accepts: { true }) { pasted in
+            switch pasted {
+            case .image(let data):
+                if let refusal = composer.addImage(data: data) { showToast(refusal) }
+            case .file(let copy): composer.addStagedFile(copy)
+            case .longText(let text): composer.addLongText(text)
+            case .failed: showToast(String(localized: "粘贴的文件读取失败"))
+            }
+        }
+    }
 
     /// Let this text view paste images into its composer. The view keeps the delegate for its
     /// lifetime (a text view holds its paste delegate weakly).

@@ -4,6 +4,48 @@ import XCTest
 
 final class ChatTextLayoutTests: XCTestCase {
     @MainActor
+    func testLongComposerRevealsTheCaretAndKeepsItsSelection() throws {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let previousWindow = scene?.keyWindow
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow()
+        window.frame = CGRect(x: 0, y: 0, width: 320, height: 600)
+        let controller = UIViewController()
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            previousWindow?.makeKey()
+        }
+
+        let input = InputTextView()
+        let font = UIFont.systemFont(ofSize: 17)
+        input.font = font
+        input.textContainerInset = .zero
+        input.text = "first"
+        XCTAssertEqual(input.fittedSize(width: 190)?.height, ceil(font.lineHeight))
+        input.text = String(repeating: "要查看很多行草稿。\n", count: 30) + "正在编辑"
+        input.frame.size = try XCTUnwrap(input.fittedSize(width: 190))
+        XCTAssertEqual(input.frame.height, ceil(font.lineHeight * 5))
+        controller.view.addSubview(input)
+        XCTAssertTrue(input.becomeFirstResponder())
+        defer { input.resignFirstResponder() }
+        input.layoutIfNeeded()
+
+        for offset in [input.text.utf16.count, input.text.utf16.count / 2, 0] {
+            let range = NSRange(location: offset, length: 0)
+            input.selectedRange = range
+            input.setContentOffset(offset == 0 ? CGPoint(x: 0, y: 150) : .zero, animated: false)
+            input.keepCaretVisible()
+            input.layoutIfNeeded()
+            let position = try XCTUnwrap(input.selectedTextRange?.end)
+            let caret = input.caretRect(for: position)
+            XCTAssertEqual(input.selectedRange, range)
+            XCTAssertGreaterThanOrEqual(caret.minY, input.bounds.minY - 1)
+            XCTAssertLessThanOrEqual(caret.maxY, input.bounds.maxY + 1)
+        }
+    }
+
+    @MainActor
     func testPrependingHistoryPreservesTheVisibleOffset() async {
         let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
         scroll.contentSize = CGSize(width: 320, height: 1000)

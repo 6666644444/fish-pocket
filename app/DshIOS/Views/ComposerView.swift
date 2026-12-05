@@ -120,7 +120,7 @@ struct ComposerView: View {
     @State private var showPermissions = false
     @State private var showTray = false
     @State private var showEditor = false
-    /// The draft runs past three lines: long text moves to the full editor.
+    /// The draft runs past three lines: offer the full editor.
     @State private var tall = false
     @State private var confirmingPermission: String?
     /// The token whose 「全部」 sheet is open.
@@ -346,6 +346,17 @@ struct ComposerView: View {
                 voiceToggle
                 mainButton.holdHidden(voice.phase != .idle)
             }
+            .overlay(alignment: .topTrailing) {
+                if tall && !voice.mode {
+                    Button { refocus = true; showEditor = true } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(Palette.secondary)
+                            .hitTarget()
+                    }
+                    .accessibilityLabel("全屏编辑")
+                }
+            }
         }
         // The buttons' 44 pt areas stand 3 pt past their circles: the insets make up for it, so the bar stays 54 pt.
         .padding(5)
@@ -356,14 +367,15 @@ struct ComposerView: View {
     private var input: some View {
         // Between three lines and four, whatever the text size.
         let threeLines = UIFont.preferredFont(forTextStyle: .body).lineHeight * 3.5
-        return TextField(placeholder, text: Bindable(composer).text, axis: .vertical)
-            .font(.body)
-            .lineLimit(1...5)
-            .focused($focused)
-            .pastesAttachments(focused: focused, into: composer)
+        return ComposerInput(
+            text: Bindable(composer).text,
+            focused: Binding(get: { focused }, set: { focused = $0 }),
+            placeholder: placeholder,
+            composer: composer,
+            showToast: { app.showToast($0) },
             // Over the `/` or `@` panel, its first row (`CandidatePanel.ReturnChoice`); otherwise
             // whatever the send button would do, and with nothing to send, nothing.
-            .returnKeySends(focused: focused) {
+            sendOnReturn: {
                 if let trigger = activeTrigger {
                     switch panelReturn {
                     case .pick(let candidate): return pick(candidate, over: trigger)
@@ -374,25 +386,13 @@ struct ComposerView: View {
                 guard !composer.nothingToSend, !composer.executing else { return }
                 send(.preferred)
             }
-            .inkTint()
-            .padding(.trailing, tall ? 30 : 0)
-            .onGeometryChange(for: Bool.self) { $0.size.height > threeLines } action: { LayoutLoopGuard.tick("Composer.tall"); tall = $0 }
-            .overlay(alignment: .topTrailing) {
-                if tall {
-                    Button { refocus = true; showEditor = true } label: {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right").font(.footnote.weight(.medium)).foregroundStyle(Palette.secondary)
-                            .hitTarget()
-                    }
-                    .padding(.top, -12)
-                    .padding(.trailing, -8)
-                    .accessibilityLabel("全屏编辑")
-                }
-            }
+        )
+        .onGeometryChange(for: Bool.self) { $0.size.height > threeLines } action: { tall = $0 }
     }
 
     /// C-83, shortened: the keyboard's `/` and `@` have the ＋ tray, the queue has its own bar.
-    private var placeholder: LocalizedStringKey {
-        composer.planActive ? "描述任务" : "发消息"
+    private var placeholder: String {
+        composer.planActive ? String(localized: "描述任务") : String(localized: "发消息")
     }
 
     /// C-84: a leading command taking arguments with none typed yet shows what to write.
@@ -871,6 +871,138 @@ struct CameraPicker: UIViewControllerRepresentable {
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { parent.dismiss() }
+    }
+}
+
+private struct ComposerInput: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var focused: Bool
+    let placeholder: String
+    let composer: ComposerModel
+    let showToast: (String) -> Void
+    let sendOnReturn: () -> Void
+
+    func makeUIView(context: Context) -> InputTextView {
+        let view = InputTextView()
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.contentInsetAdjustmentBehavior = .never
+        view.bounces = false
+        view.scrollsToTop = false
+        view.font = UIFont.preferredFont(forTextStyle: .body)
+        view.adjustsFontForContentSizeCategory = true
+        view.textColor = UIColor(Palette.ink)
+        view.tintColor = UIColor(Palette.ink)
+        view.prompt.textColor = .placeholderText
+        view.delegate = context.coordinator
+        ImagePaste.attach(to: view, into: composer, showToast: showToast)
+        ReturnKey.attach(to: view, action: context.coordinator.returnKey)
+        return view
+    }
+
+    func updateUIView(_ view: InputTextView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.input = self
+        coordinator.returnKey.run = sendOnReturn
+        view.prompt.text = placeholder
+        view.accessibilityLabel = placeholder
+
+        // UIKit owns the text while typing. Only replace it for changes initiated by the app.
+        if view.markedTextRange == nil, view.text != text {
+            view.text = text
+            view.selectedRange = NSRange(location: text.utf16.count, length: 0)
+            if text.isEmpty { view.setContentOffset(.zero, animated: false) }
+            view.keepCaretVisible()
+        }
+        view.prompt.isHidden = !view.text.isEmpty
+        if view.isFirstResponder != focused {
+            DispatchQueue.main.async { [weak view, weak coordinator] in
+                guard let view, let coordinator, view.window != nil else { return }
+                if coordinator.input.focused {
+                    if !view.isFirstResponder { view.becomeFirstResponder() }
+                } else if view.isFirstResponder {
+                    view.resignFirstResponder()
+                }
+            }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: InputTextView, context: Context) -> CGSize? {
+        uiView.fittedSize(width: proposal.width)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(input: self) }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var input: ComposerInput
+        let returnKey = ReturnKey.Action()
+
+        init(input: ComposerInput) { self.input = input }
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            if !input.focused { input.focused = true }
+            (textView as? InputTextView)?.keepCaretVisible()
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            if input.focused { input.focused = false }
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            if input.text != textView.text { input.text = textView.text }
+            textView.invalidateIntrinsicContentSize()
+            (textView as? InputTextView)?.keepCaretVisible()
+        }
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            guard textView.selectedRange.length == 0 else { return }
+            (textView as? InputTextView)?.keepCaretVisible()
+        }
+    }
+}
+
+final class InputTextView: UITextView {
+    let prompt = UILabel()
+    private var revealCaret = false
+    private var lastLayoutSize = CGSize.zero
+
+    init() {
+        super.init(frame: .zero, textContainer: nil)
+        prompt.isAccessibilityElement = false
+        prompt.isUserInteractionEnabled = false
+        prompt.adjustsFontForContentSizeCategory = true
+        prompt.font = UIFont.preferredFont(forTextStyle: .body)
+        addSubview(prompt)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    func fittedSize(width: CGFloat?) -> CGSize? {
+        guard let width, width > 0, width.isFinite else { return nil }
+        let line = (font ?? UIFont.preferredFont(forTextStyle: .body)).lineHeight
+        let height = sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        return CGSize(width: width, height: min(ceil(line * 5), max(ceil(line), ceil(height))))
+    }
+
+    func keepCaretVisible() {
+        revealCaret = true
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        prompt.frame = CGRect(origin: bounds.origin, size: bounds.size)
+        let resized = lastLayoutSize != bounds.size
+        lastLayoutSize = bounds.size
+        guard revealCaret || resized else { return }
+        revealCaret = false
+        guard isFirstResponder, !isTracking, !isDecelerating, bounds.height > 0,
+              selectedRange.length == 0, let position = selectedTextRange?.end else { return }
+        let caret = caretRect(for: position)
+        if caret.minY < bounds.minY || caret.maxY > bounds.maxY {
+            scrollRectToVisible(caret, animated: false)
+        }
     }
 }
 

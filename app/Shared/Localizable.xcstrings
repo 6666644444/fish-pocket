@@ -146990,6 +146990,142 @@
           }
         }
       }
+    },
+    "导入 PDF 并识别公式（MinerU 云端）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import PDF with formula recognition (MinerU cloud)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importar PDF y reconocer fórmulas (nube de MinerU)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PDF を読み込み数式を認識（MinerU クラウド）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PDF 가져오기 및 수식 인식(MinerU 클라우드)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯入 PDF 並辨識公式（MinerU 雲端）"
+          }
+        }
+      }
+    },
+    "公式识别未完成，已改用本机导入：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Formula recognition could not finish. Imported locally: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se completó el reconocimiento de fórmulas. Importación local: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "数式認識が完了しなかったため、端末上で読み込みました：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "수식 인식을 완료하지 못해 기기에서 가져왔습니다: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公式辨識未完成，已改用本機匯入：%@"
+          }
+        }
+      }
+    },
+    "将 %@ 设为默认" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set %@ as default"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar %@ como servicio predeterminado"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を既定にする"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@을(를) 기본값으로 설정"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將 %@ 設為預設"
+          }
+        }
+      }
+    },
+    "默认生图服务「%@」未配置。请先配置，或选择已可用的服务商。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The default image provider, %@, is not configured. Set it up or choose an available provider."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El proveedor de imágenes predeterminado, %@, no está configurado. Configúralo o elige uno disponible."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "既定の画像生成サービス「%@」が未設定です。設定するか、利用可能なサービスを選択してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본 이미지 생성 서비스 ‘%@’의 설정이 완료되지 않았습니다. 설정을 완료하거나 사용 가능한 서비스를 선택하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預設圖片生成服務「%@」尚未設定。請先設定，或選擇已可用的服務商。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

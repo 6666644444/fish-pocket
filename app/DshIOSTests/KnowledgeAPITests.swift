@@ -38,6 +38,43 @@ final class KnowledgeAPITests: XCTestCase {
         XCTAssertNil(KnowledgeFiles.kind(of: "e.exe"))
     }
 
+    func testMinerUFollowsTheUploadAndPollingProtocol() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MinerUFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let markdown = try await MinerUPDF.markdown(from: data("%PDF-test"), session: session, pollInterval: .zero)
+        XCTAssertEqual(markdown, "# Worksheet\n\n$$x^2 = 4$$")
+    }
+
+    func testMinerURejectsAnUnexpectedUploadHost() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MinerUBadUploadFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        do {
+            _ = try await MinerUPDF.markdown(from: data("%PDF-test"), session: session, pollInterval: .zero)
+            XCTFail("An unexpected upload endpoint must be rejected")
+        } catch MinerUPDF.Failure.service {
+            // The fixture does not permit any request to the unexpected host.
+        }
+    }
+
+    func testMinerUOnlyReadsFilesWithinThePageLimit() throws {
+        let short = try makePDF(drawText: "x^2")
+        defer { try? FileManager.default.removeItem(at: short) }
+        XCTAssertTrue(try MinerUPDF.read(short).starts(with: data("%PDF-")))
+
+        let long = FileManager.default.temporaryDirectory.appendingPathComponent("kb-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: long) }
+        try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 100, height: 100)).writePDF(to: long) { context in
+            for _ in 0..<21 { context.beginPage() }
+        }
+        XCTAssertThrowsError(try MinerUPDF.read(long)) { error in
+            XCTAssertEqual(error as? MinerUPDF.Failure, .fileLimit)
+        }
+    }
+
     func testDecodesUTF8WithBOMUTF16AndGB18030() throws {
         XCTAssertEqual(KnowledgeFiles.decodeText(Data([0xEF, 0xBB, 0xBF]) + Data("你好".utf8)), "你好")
         XCTAssertEqual(KnowledgeFiles.decodeText("函数".data(using: .utf16)!), "函数")
@@ -223,4 +260,42 @@ final class KnowledgeAPITests: XCTestCase {
             try? text.write(toFile: (host as NSString).appendingPathComponent("nlembed.txt"), atomically: true, encoding: .utf8)
         }
     }
+}
+
+private class MinerUFixture: URLProtocol {
+    var uploadHost: String { "oss-mineru.openxlab.org.cn" }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url, let client else { return }
+        let body: String
+        switch (request.httpMethod, url.host, url.path) {
+        case ("POST", "mineru.net", "/api/v1/agent/parse/file"):
+            body = #"{"code":0,"data":{"task_id":"fixture","file_url":"https://\#(uploadHost)/signed.pdf"}}"#
+        case ("PUT", "oss-mineru.openxlab.org.cn", "/signed.pdf"):
+            body = ""
+        case ("GET", "mineru.net", "/api/v1/agent/parse/fixture"):
+            body = #"{"code":0,"data":{"state":"done","markdown_url":"https://cdn-mineru.openxlab.org.cn/result.md"}}"#
+        case ("GET", "cdn-mineru.openxlab.org.cn", "/result.md"):
+            body = "# Worksheet\n\n$$x^2 = 4$$\n"
+        default:
+            XCTFail("Unexpected MinerU request")
+            client.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
+            client.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client.urlProtocol(self, didLoad: Data(body.utf8))
+        client.urlProtocolDidFinishLoading(self)
+    }
+}
+
+private final class MinerUBadUploadFixture: MinerUFixture {
+    override var uploadHost: String { "example.com" }
 }
