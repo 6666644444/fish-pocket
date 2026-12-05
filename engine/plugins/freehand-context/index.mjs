@@ -51,7 +51,7 @@ export default class FreehandContext {
       if (step === 1) {
         forgetContextTurn(agent.session);
         const mode = freehandTurnMode(agent.session, team.ownerOf(agent.session.id), messages, measurement);
-        if (mode) admitContextTurn(agent.session, signal, turn, mode);
+        if (mode) admitContextTurn(agent.session, signal, turn, mode, config.rates);
       }
       return next();
     });

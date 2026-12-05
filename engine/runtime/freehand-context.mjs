@@ -1,6 +1,7 @@
 // Model-selected request projection. DSH retains the original events and tools.
 import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { estimateRequestCost } from './freehand-rates.mjs';
 
 const RECORD = 'plugin:firefly/freehand-context';
 const RECENT_MESSAGES = 12;
@@ -21,9 +22,10 @@ export function activeContextTurnSignal(session) {
   return signal?.aborted || metersBySession.get(session)?.mode !== 'edit' ? undefined : signal;
 }
 
-export function admitContextTurn(session, signal, turn, mode = 'edit') {
+export function admitContextTurn(session, signal, turn, mode = 'edit', rates) {
   eligibleTurns.set(session, signal);
-  metersBySession.set(session, { signal, turn, mode, started: performance.now(), attempts: 0, retries: 0,
+  metersBySession.set(session, { signal, turn, mode, rates, cost: new Map(), pricedAttempts: 0,
+    started: performance.now(), attempts: 0, retries: 0,
     finished: 0, failed: 0, cancelled: 0, modelElapsedMs: 0, lastPosition: undefined,
     toolBatches: 0, toolCallsRequested: 0, toolBatchElapsedMs: 0,
     toolDispatches: 0, toolDispatchElapsedMs: 0, shellJobs: 0, shellQueueElapsedMs: 0, shellJobsCancelledInQueue: 0,
@@ -46,6 +48,8 @@ function meterView(meter) {
     shellJobsCancelledInQueue: meter.shellJobsCancelledInQueue,
     elapsedMs: Math.round((meter.ended ?? performance.now()) - meter.started),
     turnOutcome: meter.outcome ?? null,
+    estimatedCost: meter.pricedAttempts ? { pricedAttempts: meter.pricedAttempts,
+      complete: meter.pricedAttempts === attempts, totals: Object.fromEntries(meter.cost) } : null,
     usage: Object.fromEntries(USAGE_FIELDS.map((field) => {
       const { total, reported } = usage[field];
       return [field, { observed: reported ? total : null, reportedAttempts: reported }];
@@ -293,6 +297,14 @@ async function* streamContextRequest(session, request, stream, position) {
         if (value == null) continue;
         meter.usage[field].total += value;
         meter.usage[field].reported++;
+      }
+      const cost = estimateRequestCost(meter.rates, request, usage);
+      if (cost) {
+        const total = (meter.cost.get(cost.currency) ?? 0) + cost.amount;
+        if (Number.isFinite(total)) {
+          meter.pricedAttempts++;
+          meter.cost.set(cost.currency, total);
+        }
       }
     }
     const state = editsBySession.get(session);

@@ -271,3 +271,23 @@ test('turn meter counts each dispatch once across a failed attempt, retry and la
   await finish(2, 'stop', { inputTokens: 200 });
   assert.equal(contextCandidates(session).turnMeter.attempts, 0);
 });
+
+test('estimates use explicit route and long-prompt prices, with incomplete attempts marked', async () => {
+  const { session, request } = fixture();
+  const signal = new AbortController().signal;
+  const tier = { minPromptTokens: 0, input: 1, cacheRead: 1, cacheWrite: 1, output: 1 };
+  const rates = [{ provider: 'test', model: 'test', currency: 'USD', tiers: [tier,
+    { ...tier, minPromptTokens: 5_000, cacheRead: 2, output: 4 }] }];
+  admitContextTurn(session, signal, 1, 'edit', rates);
+  const usage = { inputTokens: 0, cacheReadTokens: 5_000, cacheWriteTokens: 0, outputTokens: 5_000, reasoningTokens: 1_000 };
+  async function dispatch(route, counters) {
+    for await (const _ of dispatchContextRequest(session, { ...request(), signal, ...route }, async function* () {
+      yield { type: 'usage', usage: counters };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    }, { turn: 1, step: 1 })) { /* Drain. */ }
+  }
+  await dispatch({}, usage);
+  await dispatch({ model: 'other' }, usage);
+  await dispatch({}, { ...usage, cacheWriteTokens: undefined });
+  assert.deepEqual(contextTurnMeter(session).estimatedCost, { pricedAttempts: 1, complete: false, totals: { USD: 0.03 } });
+});
