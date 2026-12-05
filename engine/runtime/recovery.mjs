@@ -37,6 +37,19 @@ function checkpointPath(file) {
     && !NOT_SETTINGS.has(base);
 }
 
+async function checkProfileDirectories(root) {
+  for (const relative of ['profiles', PROFILE]) {
+    try {
+      if (!(await fs.lstat(path.join(root, relative))).isDirectory()) {
+        throw new Error('settings profile must use real directories');
+      }
+    } catch (error) {
+      if (error.code === 'ENOENT') return;
+      throw error;
+    }
+  }
+}
+
 /**
  * The settings: the files directly in `$DSH_HOME` and in the profile's folder.
  * Folders below them hold data (sessions, Bots, storages, logs) and packages.
@@ -44,6 +57,7 @@ function checkpointPath(file) {
  * @returns {Promise<string[]>} paths relative to `home`, sorted.
  */
 export async function settingsFiles(home) {
+  await checkProfileDirectories(home);
   const found = [];
   for (const dir of ['', PROFILE]) {
     let entries;
@@ -63,10 +77,14 @@ export async function settingsFiles(home) {
 }
 
 async function readFiles(root, files, { required = false } = {}) {
+  if (files.some((file) => file.startsWith(`${PROFILE}/`))) await checkProfileDirectories(root);
   const contents = new Map();
   for (const file of files) {
     try {
-      contents.set(file, await fs.readFile(path.join(root, file)));
+      const target = path.join(root, file);
+      const stat = await fs.lstat(target);
+      if (!stat.isFile() || stat.size > MAX_SIZE) throw new Error(`not an eligible settings file: ${file}`);
+      contents.set(file, await fs.readFile(target));
     } catch (error) {
       if (required || error.code !== 'ENOENT') throw error;
     }

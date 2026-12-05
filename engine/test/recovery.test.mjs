@@ -130,6 +130,20 @@ test('settings restore refuses an oversized replacement before changing any file
   assert.deepEqual(fs.readdirSync(backup), []);
 });
 
+test('recovery refuses profile directories redirected outside the settings tree', async (t) => {
+  const { home, store, backups } = layout();
+  const root = path.dirname(home);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  await saveCheckpoint(home, store);
+  const profile = path.join(home, 'profiles/web');
+  const elsewhere = path.join(root, 'elsewhere');
+  fs.renameSync(profile, elsewhere);
+  fs.symlinkSync(elsewhere, profile, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(restoreCheckpoint(home, store, backups), /real directories/);
+  await assert.rejects(saveCheckpoint(home, store), /real directories/);
+  assert.equal(read(elsewhere, 'cordis.patch.yml'), '[]\n');
+});
+
 test('an interrupted checkpoint promotion leaves the previous settings available', async (t) => {
   const { home, store, backups } = layout();
   t.after(() => fs.rmSync(path.dirname(home), { recursive: true, force: true }));
