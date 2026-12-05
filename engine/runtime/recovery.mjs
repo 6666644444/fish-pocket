@@ -26,7 +26,7 @@ const NOT_SETTINGS = new Set(['pnpm-lock.yaml', '.anonymous-user-id']);
 const MAX_SIZE = 1 << 20;
 /** Backups kept; the oldest go. */
 const KEEP_BACKUPS = 10;
-const checkpointSaves = new Map();
+const checkpointOperations = new Map();
 
 function checkpointPath(file) {
   if (typeof file !== 'string') return false;
@@ -102,6 +102,13 @@ async function readCheckpoint(store) {
 }
 
 export async function loadCheckpoint(store) {
+  const key = path.resolve(store);
+  // A reader must not fetch the old manifest and the new files during a save.
+  // Queue the read too, so a save submitted after this call cannot overtake it.
+  return runCheckpointOperation(key, () => readCurrentCheckpoint(key));
+}
+
+async function readCurrentCheckpoint(store) {
   return (await readCheckpoint(store)) ?? readCheckpoint(`${store}.previous`);
 }
 
@@ -115,19 +122,22 @@ const same = (a, b) => a.size === b.size && [...a].every(([file, data]) => b.get
  */
 export function saveCheckpoint(home, store, now = new Date()) {
   const key = path.resolve(store);
-  const previous = checkpointSaves.get(key);
-  const saving = (previous ? previous.catch(() => {}) : Promise.resolve())
-    .then(() => saveCheckpointOnce(home, key, now));
-  checkpointSaves.set(key, saving);
-  return saving.finally(() => {
-    if (checkpointSaves.get(key) === saving) checkpointSaves.delete(key);
+  return runCheckpointOperation(key, () => saveCheckpointOnce(home, key, now));
+}
+
+function runCheckpointOperation(key, run) {
+  const previous = checkpointOperations.get(key);
+  const operation = (previous ? previous.catch(() => {}) : Promise.resolve()).then(run);
+  checkpointOperations.set(key, operation);
+  return operation.finally(() => {
+    if (checkpointOperations.get(key) === operation) checkpointOperations.delete(key);
   });
 }
 
 async function saveCheckpointOnce(home, store, now) {
   const files = await settingsFiles(home);
   const contents = await readFiles(home, files);
-  const saved = await loadCheckpoint(store).catch(() => null);
+  const saved = await readCurrentCheckpoint(store).catch(() => null);
   if (saved && same(saved.contents, contents)) return false;
   // Build beside the live checkpoint. During promotion, readers can still open
   // the previous checkpoint if the process exits between the two renames.

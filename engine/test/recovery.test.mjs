@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
-  backupFolder, checkpointChanges, editSetting, resetSettings, restoreCheckpoint, saveCheckpoint, settingsFiles,
+  backupFolder, checkpointChanges, editSetting, loadCheckpoint, resetSettings, restoreCheckpoint, saveCheckpoint, settingsFiles,
 } from '../runtime/recovery.mjs';
 
 /** A `$DSH_HOME` laid out like the app's, beside a `DSH_IOS_DATA`. */
@@ -94,6 +94,24 @@ test('overlapping boot checkpoint requests publish one complete copy', async (t)
   assert.deepEqual(await Promise.all([saveCheckpoint(home, store, first), saveCheckpoint(home, store, second)]), [true, false]);
   assert.deepEqual(await checkpointChanges(home, store), { at: first.toISOString(), changes: [] });
   assert.deepEqual(fs.readdirSync(path.dirname(store)).filter((name) => name.startsWith('last-good')), ['last-good']);
+});
+
+test('checkpoint reads observe saves in submission order', async (t) => {
+  const { home, store } = layout();
+  t.after(() => fs.rmSync(path.dirname(home), { recursive: true, force: true }));
+  const first = new Date('2026-11-19T12:00:00Z');
+  const second = new Date('2026-11-19T13:00:00Z');
+  await saveCheckpoint(home, store, first);
+  fs.writeFileSync(path.join(home, '.credentials.yaml'), broken);
+  const before = loadCheckpoint(store);
+  const save = saveCheckpoint(home, store, second);
+  const after = loadCheckpoint(store);
+  const [old, changed, current] = await Promise.all([before, save, after]);
+  assert.equal(old.at, first.toISOString());
+  assert.notEqual(old.contents.get('.credentials.yaml').toString(), broken);
+  assert.equal(changed, true);
+  assert.equal(current.at, second.toISOString());
+  assert.equal(current.contents.get('.credentials.yaml').toString(), broken);
 });
 
 test('settings restore refuses an oversized replacement before changing any file', async (t) => {
