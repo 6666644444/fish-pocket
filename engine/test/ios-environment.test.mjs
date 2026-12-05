@@ -7,7 +7,7 @@ import { COMMANDS } from '../runtime/shell.mjs';
 import { FFMPEG_COMMANDS } from '../runtime/ffmpeg/index.mjs';
 import { OPEN_COMMANDS } from '../runtime/open-url.mjs';
 
-const text = fs.readFileSync(new URL('../skills/ios-environment/SKILL.md', import.meta.url), 'utf8');
+const text = fs.readFileSync(new URL('../skills/ios-environment/SKILL.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 test('has the frontmatter the skill catalog needs', () => {
   const [, frontmatter] = /^---\n([\s\S]*?)\n---\n/.exec(text);
@@ -36,8 +36,8 @@ test('every command listed as existing exists', () => {
   assert.ok(listed.length > 80);
   // Shell builtins are not commands of the world.
   const builtin = new Set(['type', 'command']);
-  // FFmpeg and open (the native addon) exist in the app only: a development machine has no binding for them.
-  const appOnly = new Set([...FFMPEG_COMMANDS, ...OPEN_COMMANDS, 'browser', 'device', 'desk-pet']);
+  // A plain Node runner lacks the native iOS bridges and the optional libgit2 addon.
+  const appOnly = new Set([...FFMPEG_COMMANDS, ...OPEN_COMMANDS, 'browser', 'device', 'desk-pet', 'git']);
   assert.deepEqual(listed.filter((name) => !COMMANDS.has(name) && !builtin.has(name) && !appOnly.has(name)), []);
 });
 

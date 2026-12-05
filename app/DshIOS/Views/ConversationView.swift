@@ -1877,6 +1877,7 @@ struct AssistantTurnView: View {
     @Environment(\.botTimeline) private var bot
     /// A Bot's own chat: the Bot's mark at the tail is the one loading indicator.
     @Environment(\.botComposer) private var botChat
+    private var hasTools: Bool { bot?.tools ?? true }
     @Environment(\.fileLinkScope) private var linkScope
 
     private var stayOpen: Bool {

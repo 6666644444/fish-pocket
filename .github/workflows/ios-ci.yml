@@ -81,17 +81,9 @@ jobs:
           python3 scripts/bundle-chat-plugins.py "$bundle"
           node scripts/test-bundled-chat-plugins.mjs "$bundle"
 
-      - name: Engine contract tests
+      - name: Full engine regression suite
         working-directory: engine
-        run: |
-          node --version
-          node --test --test-reporter=spec test/learning-*.test.mjs \
-            test/chat-plugin-*.test.mjs test/bot-compatibility.test.mjs \
-            test/companion-bridge.test.mjs test/module-redirects.test.mjs \
-            test/ios-jobs.test.mjs test/browser-cli.test.mjs test/device-cli.test.mjs \
-            test/pins.test.mjs test/stale-copies.test.mjs test/web-fetch-default.test.mjs \
-            test/ios-patch.test.mjs test/ptc.test.mjs test/recovery.test.mjs test/worker-stop.test.mjs
-          node --test --test-reporter=spec test/shell-pool.test.mjs
+        run: npm test
 
   build-and-test:
     # 原定 macos-26，但它连续三次排队 15 分钟都没有机器接单（GitHub 提示 macOS arm64 容量不足），
