@@ -9,7 +9,7 @@ import { Context } from '@deepseek-ai/cordis';
 import { createAssistantMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm';
 import { interruptedTurnClosers, Session, TOOL_NOT_STARTED, TOOL_OUTCOME_UNKNOWN } from '@deepseek-ai/dsh-session';
 import { apply as installPersistence } from '@deepseek-ai/dsh-session-persistence-jsonl';
-import { previewWorkspaceChanges } from '../runtime/freehand-workspace.mjs';
+import { observeWorkspaceChanges, previewWorkspaceChanges } from '../runtime/freehand-workspace.mjs';
 
 function interruptedFixture() {
   const session = Session.create('freehand-tool-recovery');
@@ -89,7 +89,9 @@ test('after a process exits with the DSH writer open, recovery preserves results
 });
 
 test('workspace preview reads only the owning session’s summary and never reads file bodies', () => {
-  const session = { id: 'owner', ownEvents: () => [{ type: 'workspace/changes', seq: 13, data: { turn: 2 } }] };
+  const session = { id: 'owner', isOwnSeq: (seq) => seq >= 13 };
+  observeWorkspaceChanges(session, { type: 'workspace/changes', seq: 12, data: { turn: 1 } });
+  observeWorkspaceChanges(session, { type: 'workspace/changes', seq: 13, data: { turn: 2 } });
   const service = { summary: (id, seq) => {
     assert.deepEqual([id, seq], ['owner', 13]);
     return { turn: 2, total: 70, files: Array.from({ length: 70 }, () => ({ display: 'notes.md', added: 1, deleted: 0, content: 'not exposed' })) };

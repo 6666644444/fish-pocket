@@ -2,7 +2,7 @@ import os from 'node:os';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { TeamIndex, teamFile } from '../../runtime/bot-compatibility.mjs';
 import { freehandTurnMode } from '../../runtime/freehand-admission.mjs';
-import { previewWorkspaceChanges } from '../../runtime/freehand-workspace.mjs';
+import { observeWorkspaceChanges, previewWorkspaceChanges } from '../../runtime/freehand-workspace.mjs';
 import {
   activeContextTurnSignal, admitContextTurn, contextCandidates, forgetContextTurn, hasContextDispatch,
   measureContextToolDispatch, settleContextTurn, stageContextEdit,
@@ -40,6 +40,7 @@ export default class FreehandContext {
     const ordinary = ({ agent }) => agent.session.header?.origin !== 'subagent'
       && !(agent.session.header?.delegationDepth > 0) && !team.ownerOf(agent.session.id);
     ctx.on('session/event', (session, event) => {
+      if (event.type === 'workspace/changes' && ordinary({ agent: { session } })) observeWorkspaceChanges(session, event);
       if (event.type !== 'turn/end') return;
       const meter = settleContextTurn(session, event.data);
       if (meter && config.logMetrics === true) {
