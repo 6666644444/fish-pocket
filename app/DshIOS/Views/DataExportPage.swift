@@ -78,7 +78,7 @@ struct DataExportPage: View {
             }
             .padding(.vertical, 4)
         case .finished(let file):
-            ShareLink(item: file) {
+            ShareButton({ [file] }) {
                 Label("分享或存储到「文件」", systemImage: "square.and.arrow.up")
             }
             Button("重新选择") { exporter?.discard() }

@@ -161,7 +161,7 @@ struct FishPocketInvitePage: View {
 
     private func shareButton(_ invites: FishPocketInvites) -> some View {
         // This edition's App Store page, not a page of ours: the friend types the code in after signing up.
-        ShareLink(item: String(localized: "我在用 Fish Pocket，在 iPhone 上就能和 DeepSeek 对话，还能让它帮我干活。下载后登录 Fish Pocket 账号，在「邀请好友」里填我的邀请码 \(invites.code)，立刻得到 \(invites.entryReward.formatted()) 积分，第一次买积分时再得 \(invites.purchaseBonus.formatted()) 积分。\n\(AppStoreApp.page.absoluteString)")) {
+        ShareButton({ [String(localized: "我在用 Fish Pocket，在 iPhone 上就能和 DeepSeek 对话，还能让它帮我干活。下载后登录 Fish Pocket 账号，在「邀请好友」里填我的邀请码 \(invites.code)，立刻得到 \(invites.entryReward.formatted()) 积分，第一次买积分时再得 \(invites.purchaseBonus.formatted()) 积分。\n\(AppStoreApp.page.absoluteString)")] }) {
             Label("分享邀请", systemImage: "square.and.arrow.up")
         }
         .buttonStyle(.capsule())

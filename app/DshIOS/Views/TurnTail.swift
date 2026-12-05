@@ -38,8 +38,8 @@ struct TurnMenu: ViewModifier {
         }
         if bot != nil, !closing.isEmpty {
             if let botTimeline, let turn { BotReactionMenu(key: BotReactions.key(session: botTimeline.sessionId, turn: turn)) }
-            ShareLink(item: closing) { Label("分享", systemImage: "square.and.arrow.up") }
-            ShareLink(item: MarkdownFile(name: String(closing.prefix(24)), text: closing), preview: SharePreview(String(closing.prefix(40)))) {
+            Button { presentShareSheet([closing]) } label: { Label("分享", systemImage: "square.and.arrow.up") }
+            Button { presentShareSheet(MarkdownFile(name: String(closing.prefix(24)), text: closing).shareItems) } label: {
                 Label("存为 Markdown 文件", systemImage: "arrow.down.doc")
             }
         }

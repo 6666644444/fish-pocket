@@ -57549,6 +57549,7 @@
       }
     },
     "完整的错误日志" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {

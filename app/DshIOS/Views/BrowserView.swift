@@ -592,7 +592,9 @@ private struct BrowserPageView: View {
                 Label("在系统浏览器中打开", systemImage: "safari")
             }
             .disabled(page.page == nil)
-            if let url = page.page { ShareLink("分享", item: url) }
+            if let url = page.page {
+                Button { presentShareSheet([url]) } label: { Label("分享", systemImage: "square.and.arrow.up") }
+            }
             Divider()
             // The way back for the chat's picture the user closed (`BrowserPreviewSetting`). A menu's
             // own checkmark: the window's switch style draws it greyed out here.

@@ -507,7 +507,7 @@ private struct EngineLogView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { load() } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("刷新")
-                ShareLink(item: file)
+                Button { presentShareSheet([file]) } label: { Label("分享", systemImage: "square.and.arrow.up") }
             }
         }
         .onAppear { load() }

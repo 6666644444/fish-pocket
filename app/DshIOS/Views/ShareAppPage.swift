@@ -120,8 +120,7 @@ struct ShareAppPage: View {
                     .buttonStyle(.capsule(.secondary))
                     .disabled(poster == nil || saving)
                 if let poster {
-                    let image = Image(uiImage: poster)
-                    ShareLink(item: image, preview: SharePreview("Fish Pocket", image: image)) {
+                    ShareButton({ [SharedImage(poster, title: "Fish Pocket")] }) {
                         Label("分享", systemImage: "square.and.arrow.up")
                     }
                     .buttonStyle(.capsule())
@@ -136,7 +135,7 @@ struct ShareAppPage: View {
                     app.showToast(String(localized: "链接已复制"))
                 } label: { Label("复制链接", systemImage: "link") }
                     .buttonStyle(.capsule(.secondary))
-                ShareLink(item: AppLinks.shareText) { Label("分享", systemImage: "square.and.arrow.up") }
+                ShareButton({ [AppLinks.shareText] }) { Label("分享", systemImage: "square.and.arrow.up") }
                     .buttonStyle(.capsule())
             }
         }
