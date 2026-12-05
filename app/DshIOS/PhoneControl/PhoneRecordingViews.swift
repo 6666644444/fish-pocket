@@ -71,6 +71,7 @@ struct PhoneRecordingSheet: View {
                         }
                     }
                 }
+                .steadyBar()
                 .confirmationDialog("删除这段录像？", isPresented: $confirmingDelete, titleVisibility: .visible) {
                     Button("删除", role: .destructive) {
                         PhoneRecorder.shared.delete(recording)
@@ -168,6 +169,7 @@ struct PhoneRecordingShareSheet: View {
                         .accessibilityLabel(Text("关闭"))
                 }
             }
+            .steadyBar()
             .alert("没能生成视频", isPresented: $failed) {
                 Button("好", role: .cancel) {}
             }

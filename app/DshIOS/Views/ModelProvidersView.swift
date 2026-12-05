@@ -554,6 +554,7 @@ private struct ProviderEditor: View {
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) { Button("下一步", action: next).disabled(!canContinue) }
                     }
+                    .steadyBar()
             } else {
                 content.editPage(dirty: dirty, canSave: canSave, saving: busy, save: save)
             }
@@ -1647,6 +1648,7 @@ private struct ModelPickerSheet: View {
                     }
                 }
             }
+            .steadyBar()
             .onAppear {
                 guard !prepared else { return }
                 prepared = true
@@ -1709,6 +1711,7 @@ private struct AddProviderSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
             }
+            .steadyBar()
         }
         .inkTint()
         .sheetNotices()
@@ -1815,6 +1818,7 @@ private struct CustomProviderForm: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button("下一步") { choosingModels = true }.disabled(!canContinue) }
         }
+        .steadyBar()
         .navigationDestination(isPresented: $choosingModels) { modelsStep }
         .onAppear {
             if api.isEmpty { api = protocols.first ?? "" }

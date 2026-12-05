@@ -345,6 +345,21 @@ extension View {
                 if saving { ProgressView() } else { Button("保存", action: save).disabled(!canSave) }
             }
         }
+        .steadyBar()
+    }
+
+    /// Keeps the top bar of a page whose bar holds the page's own buttons (取消, 保存, 开始, ✕).
+    /// From iOS 27 the system minimizes a sheet's top bar as its content scrolls down on its own
+    /// (seen on iPhone Duo's outer screen): it blurs, then empties out. A field that gains focus
+    /// scrolls the content, so the bar went away exactly when the keyboard came up, buttons with it.
+    /// Applies to the navigation item of the page it is on: put it on the page inside the
+    /// `NavigationStack`, not on the sheet (it does nothing there); a pushed page needs its own.
+    @ViewBuilder func steadyBar() -> some View {
+        if #available(iOS 27.0, *) {
+            toolbarMinimizationBehavior(.never, for: .navigationBar)
+        } else {
+            self
+        }
     }
 
     /// Row fill (and no separators: rows group by space) for lists styled with
@@ -364,6 +379,7 @@ extension View {
                     .accessibilityLabel("关闭")
             }
         }
+        .steadyBar()
     }
 
     /// Leaves the page once `done` turns true: pops it, or closes the sheet it is the root of.

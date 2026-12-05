@@ -319,6 +319,7 @@ private struct RemotePasswordSheet: View {
                     if busy { ProgressView() } else { Button("登录", action: submit).disabled(!canSubmit) }
                 }
             }
+            .steadyBar()
         }
         .inkTint()
         // Over the remote control sheet on iPad a half-height sheet hangs off its lower edge: a full one there.

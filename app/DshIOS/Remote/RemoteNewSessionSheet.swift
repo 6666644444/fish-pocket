@@ -149,6 +149,7 @@ struct RemoteNewSessionSheet: View {
             }
             .navigationTitle("在电脑上新建会话")
             .navigationBarTitleDisplayMode(.inline)
+            .steadyBar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

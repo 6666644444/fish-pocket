@@ -44,6 +44,7 @@ struct DeepSeekImportSheet: View {
                         .accessibilityLabel(Text(importer?.running == true ? "停止导入" : "关闭"))
                 }
             }
+            .steadyBar()
         }
         .inkTint()
         .interactiveDismissDisabled(importer?.running == true)

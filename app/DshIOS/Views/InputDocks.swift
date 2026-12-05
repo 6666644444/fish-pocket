@@ -382,6 +382,7 @@ private struct GoalSection: View {
                         .disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
+                .steadyBar()
         }
         .presentationDetents([.medium, .large])
     }

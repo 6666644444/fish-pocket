@@ -59,6 +59,7 @@ struct ConfigDocumentView: View {
                 }
             }
         }
+        .steadyBar()
         .alert("放弃修改？", isPresented: $confirmingDiscard) {
             Button("继续编辑", role: .cancel) {}
             Button("放弃", role: .destructive) { dismiss() }

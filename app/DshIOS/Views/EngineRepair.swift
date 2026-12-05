@@ -257,6 +257,7 @@ private struct SettingsFileEditor: View {
                     .disabled(original == nil || text == original)
             }
         }
+        .steadyBar()
         .alert("保存并重启引擎？", isPresented: $confirming) {
             Button("保存并重启") { save(file, text) }
             Button("取消", role: .cancel) {}

@@ -750,6 +750,7 @@ struct BotFolderBrowser: View {
                 Button("用这个文件夹") { choose(here); close() }.disabled(here.isEmpty)
             }
         }
+        .steadyBar()
         .task {
             var payload: [String: JSON] = [:]
             if let path { payload["path"] = .string(path) }

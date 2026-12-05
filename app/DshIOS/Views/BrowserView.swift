@@ -869,6 +869,7 @@ struct FullScreenBrowser: View {
                             .accessibilityLabel("收起浏览器")
                     }
                 }
+                .steadyBar()
                 .safeAreaInset(edge: .top, spacing: 0) {
                     // One browser alone needs no switch.
                     if browsers.count > 1 || (browsers.count == 1 && browsers[0].model !== shown) {

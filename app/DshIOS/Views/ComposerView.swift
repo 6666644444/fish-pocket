@@ -1100,6 +1100,7 @@ private struct DraftEditor: View {
                         Button("发送", action: send).disabled(composer.nothingToSend)
                     }
                 }
+                .steadyBar()
                 .onAppear { focused = true }
         }
         .presentationDetents([.large])

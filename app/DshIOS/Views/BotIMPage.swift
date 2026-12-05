@@ -269,6 +269,7 @@ private struct IMAddSheet: View {
                     }
                 }
             }
+            .steadyBar()
             .onAppear { if botId.isEmpty { botId = team.mainBot?.id ?? "" } }
         }
     }

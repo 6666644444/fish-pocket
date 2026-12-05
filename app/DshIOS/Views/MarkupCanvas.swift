@@ -58,6 +58,7 @@ struct MarkupCanvas: View {
                     }
                 }
             }
+            .steadyBar()
             .confirmationDialog("放弃这次画的内容？", isPresented: $confirmingDiscard, titleVisibility: .visible) {
                 Button("放弃", role: .destructive) { dismiss() }
             }

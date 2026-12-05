@@ -78,6 +78,7 @@ struct NewWorkspaceView: View {
                 .accessibilityAddTraits(showHidden ? .isSelected : [])
             }
         }
+        .steadyBar()
     }
 
     private func createFolder() async {

@@ -930,6 +930,7 @@ struct ImageGenProviderPage: View {
         .navigationTitle(draft.addedChannel ? (draft.label.trimmed.nonEmpty ?? draft.provider.title) : draft.provider.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { saveButton }
+        .steadyBar()
         .confirmationDialog("删除「\(draft.channel?.label ?? "")」？", isPresented: $confirmingRemoval, titleVisibility: .visible) {
             Button("删除渠道", role: .destructive) {
                 Task { if await draft.remove(in: mirror) { dismiss() } }
@@ -1032,6 +1033,7 @@ struct ImageGenProviderOptionsPage: View {
                 }
             }
         }
+        .steadyBar()
     }
 
     private var seedream: some View {
@@ -1227,6 +1229,7 @@ struct ImageGenComfyPage: View {
                 }
             }
         }
+        .steadyBar()
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
             guard case .success(let urls) = result, let url = urls.first else { return }
             importWorkflow(url)
