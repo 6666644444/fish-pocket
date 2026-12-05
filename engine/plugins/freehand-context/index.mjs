@@ -36,7 +36,8 @@ export default class FreehandContext {
     // Explicit development opt-in until provider and task-level comparisons pass.
     if (config.enabled !== true) return;
     const team = new TeamIndex(() => teamFile(process.env.DSH_HOME || os.homedir()));
-    const measurement = { measureBot: config.measureBot === true, measureGroup: config.measureGroup === true };
+    const measurement = { measureBot: config.measureBot === true, measureGroup: config.measureGroup === true,
+      contextEdits: config.contextEdits !== false };
     const ordinary = ({ agent }) => {
       if (agent.session.header?.origin === 'subagent' || agent.session.header?.delegationDepth > 0) return false;
       const { known, owner } = team.resolveOwner(agent.session.id);
@@ -64,6 +65,7 @@ export default class FreehandContext {
       }
       return next();
     });
+    if (!measurement.contextEdits) return;
     ctx.effect(() => ctx.tools.register(editContext, {
       when: (scope) => hasContextDispatch() && ordinary(scope),
     }), 'freehand-context: context editor');

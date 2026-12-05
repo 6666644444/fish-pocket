@@ -32,6 +32,8 @@ test('Bot and group metering stays opt-in and rejects replay, work, memory and o
     role: 'user', source: { ...source, ...overrides }, content: [text(body)],
   });
   assert.equal(freehandTurnMode({}, privateChat, [user('Hello')]), undefined);
+  assert.equal(freehandTurnMode({}, undefined, [user('Hello')]), 'edit');
+  assert.equal(freehandTurnMode({}, undefined, [user('Hello')], { contextEdits: false }), 'meter');
   assert.equal(freehandTurnMode({}, privateChat, [user('Hello')], flags), 'meter');
   assert.equal(freehandTurnMode({}, member, [relay()]), undefined);
   assert.equal(freehandTurnMode({}, member, [relay()], flags), 'meter');
@@ -307,6 +309,14 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
     } },
   };
   new FreehandContext(ctx);
+  assert.equal(tool, undefined);
+  assert.equal(preview, undefined);
+  new FreehandContext(ctx, { enabled: true, contextEdits: false });
+  const controlSignal = new AbortController().signal;
+  hook({ agent, signal: controlSignal, turn: 1, step: 1, messages: [user('Control trial')] }, () => {});
+  const control = { ...request(), signal: controlSignal };
+  assert.equal(await send(session, control), control);
+  assert.equal(contextTurnMeter(session).attempts, 1);
   assert.equal(tool, undefined);
   assert.equal(preview, undefined);
   new FreehandContext(ctx, { enabled: true });
