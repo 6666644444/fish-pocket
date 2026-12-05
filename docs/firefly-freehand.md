@@ -14,6 +14,19 @@ FreeHand 上游五组测试在 Windows 本机实跑 64 项通过、3 项失败�
 
 Linux 基线的 30 个跳过项已逐组核对。5 项依赖 macOS libgit2 测试扩展，24 项依赖 ImageIO 图像扩展，1 项文件系统视图用例要求 Darwin。这些是已有平台条件。它们不证明针对当前分支的图像、Git 或原生隔离路径已完成验证。 [后台隔离复测](https://github.com/6666644444/fish-pocket/actions/runs/47562843346)
 
+本地合成测量使用 Windows 和 Node 26.13.0。100 项旧工具输出各 64 KiB，模型选择缩短其中 16 项。请求对象序列化体积由 6,572,098 字节降至 5,541,074 字节，减少 15.7%。七组各 2,000 次空流投影的中位耗时由每次 0.00026 毫秒变为 0.00729 毫秒。这个测量排除网络、供应商编码和 Token 化，只回答数据大小与本地投影开销。不能据此估算费用、缓存命中或任务质量。
+
+## 接入能力初步取舍
+
+| FreeHand 位置 | Firefly 接入决策 | 对照证据 |
+| --- | --- | --- |
+| `runtime/agent.py` 工作记录编辑 | 融入 DSH 原请求边界。将通用可写文件收敛成按消息 ID 的受控编辑。 | 真实 Session 事件快照、恢复与中断用例。 |
+| `runtime/compaction.py` | 先保留 DSH 压缩和溢出处理。后续可复用按配对边界选段、保留最近上下文、减少才生效的原则。 | DSH `compactSurfaceRegion` 已验证摘要期间原范围是否变动。此阶段无新增摘要调用。 |
+| `runtime/providers.py`、`runtime/auth.py`、`runtime/wsclient.py` | 由 DSH Provider 与当前账号和代理体系承担网络与凭据。比较各协议的拒绝、失败分类和工具结果重放。 | 此阶段无 Provider 或登录修改。真实供应商兼容待测。 |
+| `runtime/calltrace.py`、`meter.py`、`runtime/progress.py` | 将去重计量和进度反馈接到既有流与会话事件。使用有界统计，避免默认留存完整请求。 | DSH `TokenUsage` 已将未缓存、缓存读写分开，Timeline 已聚合部分字段。待补失败尝试、设备性能与真实费率。 |
+| `session.py`、`snapshots.py` | 会话继续由 DSH 拥有。工作区快照只借鉴差异预览、并发检查与按路径恢复。 | Firefly 恢复模块现有备份主要面向设置。后续单独验证文件归属和未知外部副作用。 |
+| `mcp.py`、`runtime/shellenv.py`、`prompt.md` | 使用 Firefly 原工具和审批。按现有能力边界接入，避免把桌面 POSIX 子进程、MCP 守护进程和单 Bash 提示整体复制到 iOS。 | Worker、审批和模型工具契约现存，端到端对照待完成。 |
+
 没有复制 Microsoft 或 pi-mono 代码。原版独立执行循环、无审批 Bash 工具、桌面会话目录和账号登录不能直接接入 Firefly。能力比较要看同模型、同权限、同初始环境下的任务质量、时间、缓存、用量与失败恢复。
 
 ## 十九章需求追踪
