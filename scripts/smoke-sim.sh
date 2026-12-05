@@ -139,7 +139,7 @@ check "Firefly companion route responds" "r.ok === true && Array.isArray(r.resul
   "$(curl -fsS -b "$jar" -H 'Content-Type: application/json' -d '{}' "http://$host/api/learning/companion.meta")"
 
 # Both the immutable bundle and the writable profile must contain the six plugins on a fresh install.
-chat_profile="$(data_dir)/Library/Application Support/dsh-ios/root/home/dsh/profiles/web"
+chat_profile="$(data_dir)/Library/Application Support/dsh-ios/root/home/dsh/.dsh/profiles/web"
 for plugin in dsh-feiyu-mood dsh-fish-tone dsh-fish-tone-flavor dsh-memewiki @ssamurias/dsh-fish @kanadego/dsh-heartbeat; do
   if [ -f "$engine/chat-plugins/$plugin/package.json" ] && [ -f "$chat_profile/node_modules/$plugin/package.json" ]; then
     printf 'ok   bundled and installed %s\n' "$plugin"
