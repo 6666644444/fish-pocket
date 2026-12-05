@@ -71,6 +71,24 @@ test('a checkpoint is only rewritten when the settings changed', async () => {
   assert.equal((await checkpointChanges(home, store)).at, '2026-11-19T14:00:00.000Z');
 });
 
+test('an interrupted checkpoint promotion leaves the previous settings available', async (t) => {
+  const { home, store, backups } = layout();
+  t.after(() => fs.rmSync(path.dirname(home), { recursive: true, force: true }));
+  const file = 'profiles/web/cordis.patch.yml';
+  await saveCheckpoint(home, store, new Date('2026-11-19T12:00:00Z'));
+  fs.renameSync(store, `${store}.previous`);
+  const abandoned = fs.mkdtempSync(`${store}.staging-`);
+  fs.writeFileSync(path.join(abandoned, 'checkpoint.json'), '{');
+  fs.writeFileSync(path.join(home, file), '- broken\n');
+  assert.deepEqual((await checkpointChanges(home, store)).changes, [{ path: file, kind: 'changed' }]);
+  await restoreCheckpoint(home, store, await backupFolder(backups, 'restore'));
+  assert.equal(read(home, file), '[]\n');
+  fs.writeFileSync(path.join(home, file), '- id: valid\n');
+  await saveCheckpoint(home, store, new Date('2026-11-19T13:00:00Z'));
+  assert.equal((await checkpointChanges(home, store)).at, '2026-11-19T13:00:00.000Z');
+  assert.equal(fs.existsSync(`${store}.previous`), false);
+});
+
 test('restoring puts back what was kept, moves what is new aside, and backs up whatever it replaces', async () => {
   const { home, store, backups } = layout();
   await saveCheckpoint(home, store, new Date('2026-11-19T12:00:00Z'));

@@ -1,6 +1,7 @@
 import os from 'node:os';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { TeamIndex, teamFile } from '../../runtime/bot-compatibility.mjs';
+import { previewWorkspaceChanges } from '../../runtime/freehand-workspace.mjs';
 import {
   admitContextTurn, contextCandidates, forgetContextTurn, hasContextDispatch, measureContextToolDispatch, settleContextTurn, stageContextEdit,
 } from '../../runtime/freehand-context.mjs';
@@ -34,6 +35,7 @@ export default class FreehandContext {
     // Explicit development opt-in until provider and task-level comparisons pass.
     if (config.enabled !== true) return;
     const team = new TeamIndex(() => teamFile(process.env.DSH_HOME || os.homedir()));
+    const ordinary = ({ agent }) => agent.session.header?.origin !== 'subagent' && !team.ownerOf(agent.session.id);
     ctx.on('session/event', (session, event) => {
       if (event.type === 'turn/end') settleContextTurn(session, event.data);
     });
@@ -50,8 +52,17 @@ export default class FreehandContext {
       return next();
     });
     ctx.effect(() => ctx.tools.register(editContext, {
-      when: ({ agent }) => hasContextDispatch() && agent.session.header?.origin !== 'subagent'
-        && !team.ownerOf(agent.session.id),
+      when: (scope) => hasContextDispatch() && ordinary(scope),
     }), 'freehand-context: context editor');
+    ctx.inject?.(['workspaceChanges'], (scope) => {
+      scope.effect(() => scope.tools.register(defineTool({
+        name: 'preview_workspace_changes',
+        deferLoading: true,
+        description: 'List paths and line counts recorded during an earlier turn in this conversation. Changes can include concurrent edits. Review content in the host diff viewer.',
+        parameters: { turn: { type: 'number', description: 'Turn to inspect; omit for the latest available turn' } },
+        output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+        execute: (args, { agent, signal }) => previewWorkspaceChanges(scope.workspaceChanges, agent.session, args, signal),
+      }), { when: ordinary }), 'freehand-context: read-only workspace preview');
+    });
   }
 }

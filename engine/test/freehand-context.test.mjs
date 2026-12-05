@@ -134,18 +134,27 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   const agent = { session };
   let hook;
   let tool;
+  let preview;
+  const changes = { summary: () => assert.fail('no workspace changes were recorded') };
   const ctx = {
     on: (_name, handler) => { hook = handler; },
     effect: (install) => install(),
+    inject: (dependencies, apply) => {
+      assert.deepEqual(dependencies, ['workspaceChanges']);
+      apply({ ...ctx, workspaceChanges: changes });
+    },
     tools: { register: (definition, options) => {
       assert.equal(options.when({ agent }), true);
       assert.equal(options.when({ agent: { session: { header: { origin: 'subagent' } } } }), false);
-      tool = definition;
+      if (definition.name === 'preview_workspace_changes') preview = definition;
+      else tool = definition;
     } },
   };
   new FreehandContext(ctx);
   assert.equal(tool, undefined);
+  assert.equal(preview, undefined);
   new FreehandContext(ctx, { enabled: true });
+  assert.equal((await preview.execute({}, { agent })).available, false);
   const first = new AbortController();
   hook({ agent, signal: first.signal, step: 1, messages: [user('Continue the task')] }, () => {});
   const invocation = { agent, signal: AbortSignal.any([first.signal]) };

@@ -77,7 +77,7 @@ async function writeWhole(file, data) {
  * @param {string} store - where they are kept.
  * @returns {Promise<{at: string, contents: Map<string, Buffer>} | null>}
  */
-export async function loadCheckpoint(store) {
+async function readCheckpoint(store) {
   let meta;
   try {
     meta = JSON.parse(await fs.readFile(path.join(store, 'checkpoint.json'), 'utf8'));
@@ -87,6 +87,10 @@ export async function loadCheckpoint(store) {
   }
   const files = meta.files.map((file) => file.split(path.sep).join('/'));
   return { at: meta.at, contents: await readFiles(path.join(store, 'files'), files, { required: true }) };
+}
+
+export async function loadCheckpoint(store) {
+  return (await readCheckpoint(store)) ?? readCheckpoint(`${store}.previous`);
 }
 
 const same = (a, b) => a.size === b.size && [...a].every(([file, data]) => b.get(file)?.equals(data));
@@ -102,15 +106,22 @@ export async function saveCheckpoint(home, store, now = new Date()) {
   const contents = await readFiles(home, files);
   const saved = await loadCheckpoint(store).catch(() => null);
   if (saved && same(saved.contents, contents)) return false;
-  // Assembled beside the old one and swapped in, so a crash halfway leaves the old one.
+  // Build beside the live checkpoint. During promotion, readers can still open
+  // the previous checkpoint if the process exits between the two renames.
   await fs.mkdir(path.dirname(store), { recursive: true });
   const staging = await fs.mkdtemp(`${store}.staging-`);
   for (const [file, data] of contents) await writeWhole(path.join(staging, 'files', file), data);
   await fs.writeFile(path.join(staging, 'checkpoint.json'), JSON.stringify({ at: now.toISOString(), files: [...contents.keys()] }), { mode: 0o600 });
-  const old = `${store}.old-${process.pid}-${Date.now()}`;
-  await fs.rename(store, old).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+  const previous = `${store}.previous`;
+  if (await fs.lstat(store).then(() => true, (error) => {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  })) {
+    await fs.rm(previous, { recursive: true, force: true });
+    await fs.rename(store, previous);
+  }
   await fs.rename(staging, store);
-  await fs.rm(old, { recursive: true, force: true });
+  await fs.rm(previous, { recursive: true, force: true });
   return true;
 }
 
