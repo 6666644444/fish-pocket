@@ -45,6 +45,19 @@ test('a missing checkpoint member prevents restoration before live files are tou
   assert.equal(read(home, file), live);
 });
 
+test('a checkpoint manifest cannot address session files or escape its settings directory', async (t) => {
+  const { home, store, backups } = layout();
+  t.after(() => fs.rmSync(path.dirname(home), { recursive: true, force: true }));
+  await saveCheckpoint(home, store);
+  const manifest = path.join(store, 'checkpoint.json');
+  for (const file of ['../outside', '..\\outside', 'sessions/a/session.jsonl', 'profiles/web/..', 'C:outside']) {
+    fs.writeFileSync(manifest, JSON.stringify({ at: 'fixture', files: [file] }));
+    await assert.rejects(restoreCheckpoint(home, store, backups), /invalid settings checkpoint manifest/);
+  }
+  assert.equal(read(home, 'sessions/a/session.jsonl'), '{}\n');
+  assert.equal(exists(backups, 'sessions'), false);
+});
+
 test('settings are the files in $DSH_HOME and the profile folder; data, packages, lockfile and the install id are not', async () => {
   const { home } = layout();
   assert.deepEqual(await settingsFiles(home), [

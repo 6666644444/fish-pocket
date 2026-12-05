@@ -27,6 +27,15 @@ const MAX_SIZE = 1 << 20;
 /** Backups kept; the oldest go. */
 const KEEP_BACKUPS = 10;
 
+function checkpointPath(file) {
+  if (typeof file !== 'string') return false;
+  const names = file.split('/');
+  if (!(names.length === 1 || (names.length === 3 && names[0] === 'profiles' && names[1] === 'web'))) return false;
+  const base = names.at(-1);
+  return base.length > 0 && base !== '.' && base !== '..' && !/[\\:\0]/.test(base)
+    && !NOT_SETTINGS.has(base);
+}
+
 /**
  * The settings: the files directly in `$DSH_HOME` and in the profile's folder.
  * Folders below them hold data (sessions, Bots, storages, logs) and packages.
@@ -85,7 +94,9 @@ async function readCheckpoint(store) {
     if (error.code === 'ENOENT') return null;
     throw error;
   }
-  const files = meta.files.map((file) => file.split(path.sep).join('/'));
+  if (!meta || typeof meta.at !== 'string' || !Array.isArray(meta.files) || !meta.files.every(checkpointPath)
+    || new Set(meta.files).size !== meta.files.length) throw new Error('invalid settings checkpoint manifest');
+  const files = meta.files;
   return { at: meta.at, contents: await readFiles(path.join(store, 'files'), files, { required: true }) };
 }
 
