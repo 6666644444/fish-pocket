@@ -75,15 +75,17 @@ struct CallVoiceListPage<Footer: View>: View {
 
     var body: some View {
         List {
+            TTS3VoiceSection(selected: voice.id, purpose: purpose) { voice = $0 }
             Section {
                 ForEach(CallVoice.presets) { item in
                     CallVoiceRow(voice: item, selected: voice.id == item.id, purpose: purpose) { voice = item }
                 }
+            } header: {
+                if speech.synthesis3Enabled || voice.synthesis3 { Text(verbatim: "TTS 2.0") }
             } footer: {
                 footer()
             }
             .groupedRow()
-            TTS3VoiceSection(selected: voice.id, purpose: purpose) { voice = $0 }
             CustomVoiceSection(selected: voice.id, purpose: purpose) { voice = $0 }
         }
         .groupedList()
@@ -201,6 +203,10 @@ struct VoicePickerPage: View {
         let readingPicked = choices.readingVoice(of: owner)
         let callPicked = choices.callVoice(of: owner)
         let readsWithVolcengine = preferences.readingSource == .volcengine
+        let showsTTS3 = speech.synthesis3Enabled || callPicked?.synthesis3 == true
+        let callDefault = DefaultVoiceRow(current: CallVoice.chosen.name, selected: callPicked == nil) {
+            choices.setCallVoice(nil, for: owner)
+        }
         List {
             if !readsWithVolcengine { Section {
                 DefaultVoiceRow(current: VoicePreferences.shared.readingVoice.title, selected: readingPicked == nil) {
@@ -224,15 +230,26 @@ struct VoicePickerPage: View {
                 }
             }
             .groupedRow() }
-            Section {
-                DefaultVoiceRow(current: CallVoice.chosen.name, selected: callPicked == nil) {
-                    choices.setCallVoice(nil, for: owner)
+            if showsTTS3 {
+                Section {
+                    callDefault
+                } header: {
+                    Text(readsWithVolcengine ? "通话和朗读" : "通话")
                 }
+                .groupedRow()
+                TTS3VoiceSection(selected: callPicked?.id) { choices.setCallVoice($0, for: owner) }
+            }
+            Section {
+                if !showsTTS3 { callDefault }
                 ForEach(CallVoice.presets) { item in
                     CallVoiceRow(voice: item, selected: callPicked?.id == item.id) { choices.setCallVoice(item, for: owner) }
                 }
             } header: {
-                Text(readsWithVolcengine ? "通话和朗读" : "通话")
+                if showsTTS3 {
+                    Text(verbatim: "TTS 2.0")
+                } else {
+                    Text(readsWithVolcengine ? "通话和朗读" : "通话")
+                }
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     switch owner {
@@ -254,7 +271,6 @@ struct VoicePickerPage: View {
                 }
             }
             .groupedRow()
-            TTS3VoiceSection(selected: callPicked?.id) { choices.setCallVoice($0, for: owner) }
             CustomVoiceSection(selected: callPicked?.id) { choices.setCallVoice($0, for: owner) }
         }
         .groupedList()
