@@ -178,7 +178,9 @@ private struct AgentPresetReader: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let content {
-                ToolbarItem(placement: .topBarTrailing) { ShareLink(item: content) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { presentShareSheet([content]) } label: { Label("分享", systemImage: "square.and.arrow.up") }
+                }
             }
         }
         .task {

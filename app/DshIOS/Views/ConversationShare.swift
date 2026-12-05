@@ -93,8 +93,7 @@ struct ConversationShareSheet: View {
                     .buttonStyle(.capsule(.secondary))
                     .disabled(image == nil || saving)
                 if let image {
-                    let file = SharedPicture(name: title, image: image)
-                    ShareLink(item: file, preview: SharePreview(title, image: Image(uiImage: image))) {
+                    ShareButton({ SharedPicture(name: title, image: image).shareItems }) {
                         Label("分享", systemImage: "square.and.arrow.up")
                     }
                     .buttonStyle(.capsule())
@@ -116,18 +115,16 @@ struct ConversationShareSheet: View {
 
 /// A picture handed to the share sheet as a PNG file named after the conversation, so it keeps
 /// that name in Files, AirDrop and chat apps.
-struct SharedPicture: Transferable {
+struct SharedPicture {
     let name: String
     let image: UIImage
 
-    static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(exportedContentType: .png) { picture in
-            let safe = picture.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(safe.isEmpty ? "Fish Pocket" : String(safe.prefix(60))).appendingPathExtension("png")
-            guard let data = picture.image.pngData() else { throw CocoaError(.fileWriteUnknown) }
-            try data.write(to: url, options: .atomic)
-            return SentTransferredFile(url)
-        }
+    /// The PNG file, written to the temporary folder when shared; the bare image if it cannot be written.
+    var shareItems: [Any] {
+        let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(safe.isEmpty ? "Fish Pocket" : String(safe.prefix(60))).appendingPathExtension("png")
+        guard let data = image.pngData(), (try? data.write(to: url, options: .atomic)) != nil else { return [image] }
+        return [url]
     }
 }
 
