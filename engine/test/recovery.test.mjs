@@ -86,6 +86,16 @@ test('a checkpoint is only rewritten when the settings changed', async () => {
   assert.equal((await checkpointChanges(home, store)).at, '2026-11-19T14:00:00.000Z');
 });
 
+test('overlapping boot checkpoint requests publish one complete copy', async (t) => {
+  const { home, store } = layout();
+  t.after(() => fs.rmSync(path.dirname(home), { recursive: true, force: true }));
+  const first = new Date('2026-11-19T12:00:00Z');
+  const second = new Date('2026-11-19T13:00:00Z');
+  assert.deepEqual(await Promise.all([saveCheckpoint(home, store, first), saveCheckpoint(home, store, second)]), [true, false]);
+  assert.deepEqual(await checkpointChanges(home, store), { at: first.toISOString(), changes: [] });
+  assert.deepEqual(fs.readdirSync(path.dirname(store)).filter((name) => name.startsWith('last-good')), ['last-good']);
+});
+
 test('an interrupted checkpoint promotion leaves the previous settings available', async (t) => {
   const { home, store, backups } = layout();
   t.after(() => fs.rmSync(path.dirname(home), { recursive: true, force: true }));
