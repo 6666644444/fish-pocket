@@ -13284,36 +13284,36 @@
         }
       }
     },
-    "你的消息未通过内容安全审核，已隐藏" : {
+    "你的消息未通过内容安全审核，已删除" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your message didn't pass the content safety review and is hidden"
+            "value" : "Your message didn't pass the content safety review and was deleted"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tu mensaje no superó la revisión de seguridad de contenido y está oculto"
+            "value" : "Tu mensaje no superó la revisión de seguridad de contenido y se eliminó"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このメッセージは内容の安全審査を通らなかったため、非表示にしました"
+            "value" : "このメッセージは内容の安全審査を通らなかったため、削除しました"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "메시지가 콘텐츠 안전 심사를 통과하지 못해 숨겼어요"
+            "value" : "메시지가 콘텐츠 안전 심사를 통과하지 못해 삭제했어요"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的訊息未通過內容安全審核，已隱藏"
+            "value" : "你的訊息未通過內容安全審核，已刪除"
           }
         }
       }
@@ -24373,36 +24373,36 @@
         }
       }
     },
-    "登录信息只发给 Fish Pocket 服务器，用来识别账号和记录积分。对话、提示词和声音经服务器转给所用模型的服务商和火山引擎，你发出的消息文字还会送腾讯云做内容安全审核。按安全评估的规定，服务器保存你发出的消息文字、生图提示词和访问日志 6 个月；模型的回复、图片、文件和录音不保存。详见隐私政策。" : {
+    "登录信息只发给 Fish Pocket 服务器，用来识别账号和记录积分。对话、提示词和声音经服务器转给所用模型的服务商和火山引擎，你发出的消息文字还会送阿里云、腾讯云做内容安全审核。按安全评估的规定，服务器保存你发出的消息文字、生图提示词和访问日志 6 个月；模型的回复、图片、文件和录音不保存。详见隐私政策。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sign-in details go only to the Fish Pocket servers, to identify your account and keep track of credits. Chats, prompts and voice pass through the servers to the provider serving the model you use and to Volcengine, and the text of the messages you send is also checked by Tencent Cloud's content safety service. As China's security assessment rules require, the servers keep the text of the messages you send, image prompts and access logs for six months; model replies, images, files and recordings are not kept. See the Privacy Policy for details."
+            "value" : "Sign-in details go only to the Fish Pocket servers, to identify your account and keep track of credits. Chats, prompts and voice pass through the servers to the provider serving the model you use and to Volcengine, and the text of the messages you send is also checked by the content safety services of Alibaba Cloud and Tencent Cloud. As China's security assessment rules require, the servers keep the text of the messages you send, image prompts and access logs for six months; model replies, images, files and recordings are not kept. See the Privacy Policy for details."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Los datos de inicio de sesión solo se envían a los servidores de Fish Pocket, para identificar tu cuenta y llevar la cuenta de los créditos. Los chats, las indicaciones y la voz pasan por los servidores hasta el proveedor que sirve el modelo que usas y hasta Volcengine, y el texto de los mensajes que envías también lo revisa el servicio de seguridad de contenido de Tencent Cloud. Según exigen las normas chinas de evaluación de seguridad, los servidores guardan durante seis meses el texto de los mensajes que envías, las indicaciones de imágenes y los registros de acceso; las respuestas del modelo, las imágenes, los archivos y las grabaciones no se guardan. Consulta la Política de privacidad para más detalles."
+            "value" : "Los datos de inicio de sesión solo se envían a los servidores de Fish Pocket, para identificar tu cuenta y llevar la cuenta de los créditos. Los chats, las indicaciones y la voz pasan por los servidores hasta el proveedor que sirve el modelo que usas y hasta Volcengine, y el texto de los mensajes que envías también lo revisan los servicios de seguridad de contenido de Alibaba Cloud y Tencent Cloud. Según exigen las normas chinas de evaluación de seguridad, los servidores guardan durante seis meses el texto de los mensajes que envías, las indicaciones de imágenes y los registros de acceso; las respuestas del modelo, las imágenes, los archivos y las grabaciones no se guardan. Consulta la Política de privacidad para más detalles."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "サインイン情報は Fish Pocket のサーバーにのみ送信され、アカウントの識別とクレジットの記録に使われます。会話、プロンプト、音声はサーバーを経由して使用するモデルの提供元と Volcengine に転送され、あなたが送ったメッセージのテキストは Tencent Cloud のコンテンツ安全審査にもかけられます。中国の安全評価の規定に従い、サーバーはあなたが送ったメッセージのテキスト、画像生成のプロンプト、アクセスログを 6 か月間保存します。モデルの返答、画像、ファイル、録音は保存しません。詳しくはプライバシーポリシーをご覧ください。"
+            "value" : "サインイン情報は Fish Pocket のサーバーにのみ送信され、アカウントの識別とクレジットの記録に使われます。会話、プロンプト、音声はサーバーを経由して使用するモデルの提供元と Volcengine に転送され、あなたが送ったメッセージのテキストは Alibaba Cloud と Tencent Cloud のコンテンツ安全審査にもかけられます。中国の安全評価の規定に従い、サーバーはあなたが送ったメッセージのテキスト、画像生成のプロンプト、アクセスログを 6 か月間保存します。モデルの返答、画像、ファイル、録音は保存しません。詳しくはプライバシーポリシーをご覧ください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "로그인 정보는 Fish Pocket 서버로만 전송되며, 계정 식별과 크레딧 기록에 사용돼요. 대화, 프롬프트, 음성은 서버를 거쳐 사용하는 모델의 제공업체와 Volcengine으로 전달되고, 보낸 메시지의 텍스트는 텐센트 클라우드의 콘텐츠 안전 심사도 거쳐요. 중국의 안전 평가 규정에 따라 서버는 보낸 메시지의 텍스트, 이미지 생성 프롬프트, 접속 기록을 6개월 동안 보관해요. 모델의 답변, 이미지, 파일, 녹음은 저장하지 않아요. 자세한 내용은 개인정보 처리방침을 확인하세요."
+            "value" : "로그인 정보는 Fish Pocket 서버로만 전송되며, 계정 식별과 크레딧 기록에 사용돼요. 대화, 프롬프트, 음성은 서버를 거쳐 사용하는 모델의 제공업체와 Volcengine으로 전달되고, 보낸 메시지의 텍스트는 알리바바 클라우드와 텐센트 클라우드의 콘텐츠 안전 심사도 거쳐요. 중국의 안전 평가 규정에 따라 서버는 보낸 메시지의 텍스트, 이미지 생성 프롬프트, 접속 기록을 6개월 동안 보관해요. 모델의 답변, 이미지, 파일, 녹음은 저장하지 않아요. 자세한 내용은 개인정보 처리방침을 확인하세요."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "登入資訊只傳給 Fish Pocket 伺服器，用來識別帳號和記錄積分。對話、提示詞和聲音經伺服器轉送給所用模型的服務商和火山引擎，你傳送的訊息文字還會送騰訊雲做內容安全審核。依安全評估的規定，伺服器會將你傳送的訊息文字、生圖提示詞和存取記錄保存 6 個月；模型的回覆、圖片、檔案和錄音不保存。詳見隱私權政策。"
+            "value" : "登入資訊只傳給 Fish Pocket 伺服器，用來識別帳號和記錄積分。對話、提示詞和聲音經伺服器轉送給所用模型的服務商和火山引擎，你傳送的訊息文字還會送阿里雲、騰訊雲做內容安全審核。依安全評估的規定，伺服器會將你傳送的訊息文字、生圖提示詞和存取記錄保存 6 個月；模型的回覆、圖片、檔案和錄音不保存。詳見隱私權政策。"
           }
         }
       }
