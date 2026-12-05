@@ -71,7 +71,7 @@ FreeHand 的后续接入位置是现有 DSH 单一循环的生命周期与执行
 
 在实际 DSH Web 宿主上通过了七项本机接口检查，包括 DS Bot 状态、插件注册、心跳绑定元数据和学习 SQLite。第一轮 Linux 专项测试 286 项全过，生产依赖审计当次返回零项公告。随后 Linux 全量对照显示，新版本 561 项通过、1 项失败、30 项跳过，旧版本 462 项通过、1 项失败、30 项跳过。唯一失败均为同一条 `git` 能力清单断言。新版将该命令按原生组件依赖处理，并把全量测试接入 CI。 [Linux 对照运行](https://github.com/6666644444/fish-pocket/actions/runs/47538212397)
 
-第二轮 iOS 构建发现回复视图引用了仅外层可见的 `hasTools`。最终候选从回复视图已有的 Bot 时间线读取群聊标记，并修正模拟器插件检查所用的 `.dsh` 路径。`5d9a6f7` 的 Linux 全量工作流已通过，最终候选的引擎源码与之相同。 [Linux 全量复测](https://github.com/6666644444/fish-pocket/actions/runs/47547694022) [最终候选回归](https://github.com/6666644444/fish-pocket/actions/runs/47548526290)
+第二轮 iOS 构建发现回复视图引用了仅外层可见的 `hasTools`。候选版本从回复视图已有的 Bot 时间线读取群聊标记，并修正模拟器插件检查所用的 `.dsh` 路径。`d0afbdf` 的 Linux 全量结果为 562 项通过、0 项失败、30 项跳过，iOS 应用构建和 87 项模拟器单测全部通过。随后 CoreSimulator 报告 XCTest 使用的目标设备已经关闭，独立学习 SQLite 检查无法启动，其后的 Python、容器迁移和界面冒烟检查也未执行。CI 已增加重新启动模拟器的步骤，应用与引擎源码保持一致。 [构建和单测记录](https://github.com/6666644444/fish-pocket/actions/runs/47548526290) [独立检查复测](https://github.com/6666644444/fish-pocket/actions/runs/47551874364)
 
 ### 性能对比
 
