@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { PRELOAD } from './runtime/real-paths.mjs';
 import { placeNodeEntry } from './runtime/node-entry.mjs';
+import { removeOwnLocks } from './runtime/own-locks.mjs';
 import { disableThirdParty } from './runtime/safe-mode.mjs';
 import { stopWorker } from './runtime/worker-stop.mjs';
 import {
@@ -130,6 +131,10 @@ const GIVE_UP_AFTER = 3;
 
 function start() {
   fs.rmSync(urlFile, { force: true });
+  // No engine runs now: a lock recording this process is one an engine cut off while it
+  // held it, and would keep every next one from starting (runtime/own-locks.mjs).
+  const leftover = removeOwnLocks(dirs.DSH_HOME);
+  if (leftover.length > 0) console.log(`[dsh-ios] removed locks a stopped engine left: ${leftover.map(shown).join(', ')}`);
   published = false;
   phase = 'starting';
   thirdPartyStarting = false;

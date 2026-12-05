@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 570" role="img" aria-label="一条命令怎么跑：subprocess-ios 把命令分给 just-bash、Worker 线程和链进 App 的程序，全部共用 native/root 路径视图">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 570" role="img" aria-label="一条命令怎么跑：subprocess-ios 把命令分给 just-bash（一个脚本一个 Worker）、Worker 线程和链进 App 的程序，全部共用 native/root 路径视图">
 <style>text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei','Segoe UI',Helvetica,Arial,sans-serif;fill:#1f2328}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}</style>
 <defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#59636e"/></marker><marker id="u" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9a6700"/></marker></defs>
 <rect width="900" height="570" fill="#ffffff"/>
@@ -22,9 +22,9 @@
 </g>
 <g class="n"><rect x="40" y="230" width="260" height="96" rx="12" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1.5"/>
 <text x="170.0" y="256.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">just-bash 解释器</text>
-<text x="170.0" y="277.0" text-anchor="middle" font-size="12" class="m" style="fill:#59636e">engine/runtime/shell.mjs</text>
-<text x="170.0" y="295.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">shell 脚本和 Unix 命令</text>
-<text x="170.0" y="313.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">遇到 node、python 也转给右边</text>
+<text x="170.0" y="277.0" text-anchor="middle" font-size="12" class="m" style="fill:#59636e">engine/runtime/shell-pool.mjs</text>
+<text x="170.0" y="295.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">一个脚本一个 Worker，不占引擎线程</text>
+<text x="170.0" y="313.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">node、git、device 回引擎线程跑</text>
 </g>
 <g class="n"><rect x="320" y="230" width="260" height="96" rx="12" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1.5"/>
 <text x="450.0" y="265.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">Worker 线程</text>

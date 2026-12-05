@@ -261,7 +261,7 @@ More answers on the [website](https://fish.deepseek1024.com/en/#faq).
 - [x] Built-in Python 3.15, with pip and venv
 - [x] Built-in FFmpeg: `ffmpeg` and `ffprobe`
 - [x] Remote control: manage the Codex, Claude Code and DSH sessions on your computers and servers from the phone, with the same Lock Screen, Dynamic Island and widgets as sessions on the device (through Agents Anywhere)
-- [ ] Move the bash interpreter off the engine thread
+- [x] Move the bash interpreter off the engine thread ([#451](https://github.com/imsai-sh/fish-pocket/issues/451)): a heavy command in one conversation or Bot no longer holds up the others
 - [x] Bot mode: hand tasks to the agent in your pocket from a chat
 - [x] Phone control: the agent taps through other apps for you, through iCTRL
 - [x] Your own tools: make little tools and games in a chat and put them on the Home Screen

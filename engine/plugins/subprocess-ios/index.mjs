@@ -1,6 +1,7 @@
 // ctx.subprocess for iOS: there is no fork/exec, so every "process" runs in
 // this Node process. Shell scripts and Unix commands go through just-bash (a
-// bash interpreter written in TypeScript) over the real filesystem; commands
+// bash interpreter written in TypeScript) over the real filesystem, each in a
+// shell worker of its own (runtime/shell-pool.mjs); commands
 // that just start a Node program (node, pnpm, npx, .bin shims — see
 // runtime/direct.mjs) run as worker threads, and the programs the app links
 // (Python, ffmpeg: runtime/native-programs.mjs) on threads of their own, all
@@ -18,7 +19,8 @@ import {
   scrubbedParentEnv,
 } from '@deepseek-ai/dsh-subprocess';
 import { CONFINE } from '../sandbox-ios/index.mjs';
-import { BIN, COMMANDS, planArgv, shell, stringEnv } from '../../runtime/shell.mjs';
+import { BIN, COMMANDS, planArgv, stringEnv } from '../../runtime/shell.mjs';
+import { execShell } from '../../runtime/shell-pool.mjs';
 import { planDirect } from '../../runtime/direct.mjs';
 import { scopeOf } from '@deepseek-ai/dsh-scope';
 import { withActionCaller } from '../../runtime/action-command.mjs';
@@ -140,7 +142,7 @@ export class IosSubprocessRuntime extends SubprocessRuntime {
     const done = served ? served.finally(() => spec.signal?.removeEventListener('abort', onAbort)) : (async () => {
       const input = await stdin.text;
       try {
-        const result = await shell(plan.writable).exec(plan.scriptFromStdin ? input : plan.script, {
+        const result = await execShell(plan.writable, plan.scriptFromStdin ? input : plan.script, {
           ...(plan.args ? { args: plan.args } : {}),
           ...(plan.scriptFromStdin ? {} : { stdin: input }),
           cwd: spec.cwd,
@@ -279,7 +281,7 @@ export class IosSubprocessRuntime extends SubprocessRuntime {
       revision++;
       try {
         const result = await withActionCaller(owner && { ...owner, signal: current.signal }, () =>
-          shell().exec(`${text}\nprintf '\\0%s' "$PWD"`, { cwd, env, replaceEnv: true, signal: current.signal }));
+          execShell(undefined, `${text}\nprintf '\\0%s' "$PWD"`, { cwd, env, replaceEnv: true, signal: current.signal }));
         const marker = result.stdout.lastIndexOf('\0');
         const shown = marker >= 0 ? result.stdout.slice(0, marker) : result.stdout;
         // just-bash reports PWD without its leading slash when rooted at /.
