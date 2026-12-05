@@ -87,6 +87,7 @@ export class ShellPool {
    * @returns {Promise<{ stdout: string, stderr: string, exitCode: number, env?: object }>}
    */
   exec(writable, script, options = {}) {
+    if (this.closing) return Promise.resolve(ABORTED);
     writable = normalizeWritable(writable);
     const { signal, ...rest } = options;
     const owner = currentActionCaller();

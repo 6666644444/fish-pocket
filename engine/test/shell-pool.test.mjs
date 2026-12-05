@@ -19,6 +19,19 @@ const LOOP = 'i=0; while [ $i -lt 30000 ]; do i=$((i+1)); done; echo $i';
 /** A pool whose engine commands are these, by name. */
 const poolWith = (commands, options) => new ShellPool({ engineCommands: () => new Map(commands.map((c) => [c.name, c])), ...options });
 
+test('a closed pool cannot start scripts submitted during or after shutdown', async () => {
+  const pool = new ShellPool();
+  await pool.exec(undefined, 'true', opts());
+  const closing = pool.close();
+  try {
+    assert.equal((await pool.exec(undefined, 'echo during', opts())).exitCode, 124);
+    await closing;
+    assert.equal((await pool.exec(undefined, 'echo after', opts())).exitCode, 124);
+    assert.equal(pool.workers.size, 0);
+    assert.equal(pool.waiting.length, 0);
+  } finally { await closing; }
+});
+
 test('queued Bash jobs alternate conversations without reordering their own work', { timeout: 5000 }, async () => {
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
