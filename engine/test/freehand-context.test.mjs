@@ -133,11 +133,15 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   const { session, result, request } = fixture();
   const agent = { session };
   let hook;
+  let sessionEvent;
   let tool;
   let preview;
   const changes = { summary: () => assert.fail('no workspace changes were recorded') };
   const ctx = {
-    on: (_name, handler) => { hook = handler; },
+    on: (name, handler) => {
+      if (name === 'agent/pre-step') hook = handler;
+      if (name === 'session/event') sessionEvent = handler;
+    },
     effect: (install) => install(),
     inject: (dependencies, apply) => {
       assert.deepEqual(dependencies, ['workspaceChanges']);
@@ -146,6 +150,7 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
     tools: { register: (definition, options) => {
       assert.equal(options.when({ agent }), true);
       assert.equal(options.when({ agent: { session: { header: { origin: 'subagent' } } } }), false);
+      assert.equal(options.when({ agent: { session: { header: { delegationDepth: 1 } } } }), false);
       if (definition.name === 'preview_workspace_changes') preview = definition;
       else tool = definition;
     } },
@@ -154,7 +159,7 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   assert.equal(tool, undefined);
   assert.equal(preview, undefined);
   new FreehandContext(ctx, { enabled: true });
-  assert.equal((await preview.execute({}, { agent })).available, false);
+  assert.match((await preview.execute({}, { agent })).reason, /user-started/);
   const first = new AbortController();
   hook({ agent, signal: first.signal, step: 1, messages: [user('Continue the task')] }, () => {});
   const invocation = { agent, signal: AbortSignal.any([first.signal]) };
@@ -173,6 +178,13 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   const background = { ...next, signal: new AbortController().signal };
   hook({ agent, signal: background.signal, step: 1, messages: [createUserMessage({ source: { kind: 'heartbeat' }, content: [text('Check in')] })] }, () => {});
   assert.equal(await send(session, background), background);
+  assert.match((await preview.execute({}, { agent })).reason, /user-started/);
+  assert.match((await tool.execute({ action: 'inspect' }, { agent })).reason, /user-started/);
+  const last = new AbortController();
+  hook({ agent, signal: last.signal, turn: 4, step: 1, messages: [user('Next task')] }, () => {});
+  assert.ok((await tool.execute({ action: 'inspect' }, { agent })).candidates);
+  sessionEvent(session, { type: 'turn/end', data: { turn: 4, reason: { kind: 'blocked' } } });
+  assert.match((await tool.execute({ action: 'inspect' }, { agent })).reason, /user-started/);
 });
 
 test('experimental usage shows the last provider counters without inventing missing values', async () => {

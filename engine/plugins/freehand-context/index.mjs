@@ -3,10 +3,9 @@ import { defineTool } from '@deepseek-ai/dsh-tools';
 import { TeamIndex, teamFile } from '../../runtime/bot-compatibility.mjs';
 import { previewWorkspaceChanges } from '../../runtime/freehand-workspace.mjs';
 import {
-  admitContextTurn, contextCandidates, forgetContextTurn, hasContextDispatch, measureContextToolDispatch, settleContextTurn, stageContextEdit,
+  activeContextTurnSignal, admitContextTurn, contextCandidates, forgetContextTurn, hasContextDispatch,
+  measureContextToolDispatch, settleContextTurn, stageContextEdit,
 } from '../../runtime/freehand-context.mjs';
-
-const turnSignals = new WeakMap();
 
 const editContext = defineTool({
   name: 'edit_working_context',
@@ -21,9 +20,9 @@ const editContext = defineTool({
   execute: (args, { agent, signal }) => {
     signal?.throwIfAborted();
     const session = agent.session;
+    const turnSignal = activeContextTurnSignal(session);
+    if (!turnSignal) return { available: false, reason: 'A user-started conversation turn is required.' };
     if (args.action === 'inspect') return contextCandidates(session);
-    const turnSignal = turnSignals.get(agent);
-    if (!turnSignal || turnSignal.aborted) return { staged: false, reason: 'A running conversation turn is required.' };
     return stageContextEdit(session, args, turnSignal);
   },
 });
@@ -35,18 +34,18 @@ export default class FreehandContext {
     // Explicit development opt-in until provider and task-level comparisons pass.
     if (config.enabled !== true) return;
     const team = new TeamIndex(() => teamFile(process.env.DSH_HOME || os.homedir()));
-    const ordinary = ({ agent }) => agent.session.header?.origin !== 'subagent' && !team.ownerOf(agent.session.id);
+    const ordinary = ({ agent }) => agent.session.header?.origin !== 'subagent'
+      && !(agent.session.header?.delegationDepth > 0) && !team.ownerOf(agent.session.id);
     ctx.on('session/event', (session, event) => {
-      if (event.type === 'turn/end') settleContextTurn(session, event.data);
+      if (event.type !== 'turn/end') return;
+      settleContextTurn(session, event.data);
     });
     ctx.on('tools/execute', (execution, next) => measureContextToolDispatch(execution.agent?.session, next));
-    ctx.on('agent/pre-step', ({ agent, messages, signal, step }, next) => {
+    ctx.on('agent/pre-step', ({ agent, messages, signal, turn, step }, next) => {
       if (step === 1) {
-        turnSignals.delete(agent);
         forgetContextTurn(agent.session);
-        if (messages.some((message) => message.source.kind === 'user') && !team.ownerOf(agent.session.id)) {
-          turnSignals.set(agent, signal);
-          admitContextTurn(agent.session, signal);
+        if (ordinary({ agent }) && messages.some((message) => message.source?.kind === 'user')) {
+          admitContextTurn(agent.session, signal, turn);
         }
       }
       return next();
@@ -61,7 +60,10 @@ export default class FreehandContext {
         description: 'List paths and line counts recorded during an earlier turn in this conversation. Changes can include concurrent edits. Review content in the host diff viewer.',
         parameters: { turn: { type: 'number', description: 'Turn to inspect; omit for the latest available turn' } },
         output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-        execute: (args, { agent, signal }) => previewWorkspaceChanges(scope.workspaceChanges, agent.session, args, signal),
+        execute: (args, { agent, signal }) => {
+          if (!activeContextTurnSignal(agent.session)) return { available: false, reason: 'A user-started conversation turn is required.' };
+          return previewWorkspaceChanges(scope.workspaceChanges, agent.session, args, signal);
+        },
       }), { when: ordinary }), 'freehand-context: read-only workspace preview');
     });
   }

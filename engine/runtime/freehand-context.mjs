@@ -16,10 +16,14 @@ let dispatchAvailable = false;
 
 export function markContextDispatchAvailable() { dispatchAvailable = true; }
 export function hasContextDispatch() { return dispatchAvailable; }
+export function activeContextTurnSignal(session) {
+  const signal = eligibleTurns.get(session);
+  return signal?.aborted ? undefined : signal;
+}
 
-export function admitContextTurn(session, signal) {
+export function admitContextTurn(session, signal, turn) {
   eligibleTurns.set(session, signal);
-  metersBySession.set(session, { signal, started: performance.now(), attempts: 0, retries: 0,
+  metersBySession.set(session, { signal, turn, started: performance.now(), attempts: 0, retries: 0,
     finished: 0, failed: 0, cancelled: 0, modelElapsedMs: 0, lastPosition: undefined,
     toolBatches: 0, toolCallsRequested: 0, toolBatchElapsedMs: 0,
     toolDispatches: 0, toolDispatchElapsedMs: 0, shellJobs: 0, shellQueueElapsedMs: 0, shellJobsCancelledInQueue: 0,
@@ -53,6 +57,7 @@ export function settleContextTurn(session, { turn, reason }) {
   if (meter && meter.turn === turn && meter.ended === undefined) {
     meter.ended = performance.now();
     meter.outcome = reason?.kind ?? null;
+    if (eligibleTurns.get(session) === meter.signal) eligibleTurns.delete(session);
   }
 }
 
