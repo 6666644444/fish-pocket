@@ -202,6 +202,16 @@ test('a real DSH session derives the original tool result after a shorter reques
   await send(resumed, request);
   const restored = Session.create(resumed.id, resumed.snapshotEvents(), resumed.header);
   assert.deepEqual(contextCandidates(restored).shortened, []);
+
+  const writeFailure = Session.create(session.id, saved, session.header);
+  admitContextTurn(writeFailure, signal);
+  assert.deepEqual(contextCandidates(writeFailure).shortened, [result.id]);
+  writeFailure.append = () => { throw new Error('checkpoint append failed'); };
+  const switched = { ...request, messages: writeFailure.deriveMessages(), model: 'alternate' };
+  assert.equal(await send(writeFailure, switched), switched);
+  const originalRoute = { ...request, messages: writeFailure.deriveMessages() };
+  assert.equal(await send(writeFailure, originalRoute), originalRoute);
+  assert.deepEqual(contextCandidates(writeFailure).shortened, []);
 });
 
 test('failed and interrupted candidates leave the last accepted projection intact', async () => {

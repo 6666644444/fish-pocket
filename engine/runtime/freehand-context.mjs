@@ -196,11 +196,23 @@ function commitEdit(session, state, request, edits) {
       appendPluginRecord(session, RECORD, { version: 2, sessionId: session.id,
         generation: state.generation, ...route, edits: [...edits] });
     } catch {
-      return;
+      return false;
     }
   }
   state.accepted = edits;
   state.route = route;
+  return true;
+}
+
+function invalidateEdits(session, state, request) {
+  if (!commitEdit(session, state, request, new Map())) {
+    // A failed journal append must not keep using an invalid projection in
+    // this live session. A reload revalidates the old record against the route.
+    state.accepted = new Map();
+    state.route = undefined;
+  }
+  state.pending = undefined;
+  state.revision++;
 }
 
 function candidateResults(state, messages) {
@@ -267,9 +279,7 @@ function projectContextRequest(session, request) {
   const state = editsBySession.get(session);
   if (!state || state.generation !== session.surface.contentGeneration) return undefined;
   if (state.route && (state.route.provider !== request.provider || state.route.model !== request.model)) {
-    commitEdit(session, state, request, new Map());
-    state.pending = undefined;
-    state.revision++;
+    invalidateEdits(session, state, request);
     return undefined;
   }
   const pending = state.pending;
@@ -304,8 +314,7 @@ function projectContextRequest(session, request) {
   }) : request.messages;
   if (applied !== filter.size) {
     if (!pending) {
-      commitEdit(session, state, request, new Map());
-      state.revision++;
+      invalidateEdits(session, state, request);
       return undefined;
     }
     state.pending = undefined;
