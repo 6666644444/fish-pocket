@@ -11,7 +11,7 @@
 | 工作区快照 | 重用 DSH 的临时快照和文件工具预览；标明并发编辑可能混入，预览不执行撤销。 | 经过权限和并发校验的按路径恢复、持久化策略、大工作区开销。 |
 | 费用与调度 | DSH 轮次内记录请求、重试、工具分发和 Bash Worker 排队；用明确费率可给出覆盖不完整的估算。 | 跨轮任务计量、实价账单对账、模型超时与公平调度收益。 |
 | 大上下文性能 | 12 组合成序列化对照包含 120 对工具消息，核对 16 段证据，字节减少 13.0%。 | 真实模型质量、冷/热缓存、费用、百万 Token、手机内存和耗电。 |
-| Linux、iOS 和包 | [本提交引擎回归](https://github.com/6666644444/fish-pocket/actions/runs/47572335442)：583 通过、30 跳过、0 失败，依赖检查无已知漏洞。该运行的模拟器任务被更新后的分支任务取消；[固定提交的原生和界面冒烟](https://github.com/6666644444/fish-pocket/actions/runs/47572798797)独立运行。[本提交设备候选构建](https://github.com/6666644444/fish-pocket/actions/runs/47572387031)。 | 构建后验证 IPA、同签名升级、扩展和数据保留。 |
+| Linux、iOS 和包 | [本提交引擎回归](https://github.com/6666644444/fish-pocket/actions/runs/47572335442)：583 通过、30 跳过、0 失败，依赖检查无已知漏洞。[固定提交的 iOS 验收](https://github.com/6666644444/fish-pocket/actions/runs/47572798797)通过：87 项 XCTest，NodeMobile 的 SQLite 与 Python 包检查、容器迁移冒烟、引擎与 UI 路由冒烟均通过。[本提交设备候选构建](https://github.com/6666644444/fish-pocket/actions/runs/47572387031)。 | 同签名真机升级、扩展和数据保留。此处通过结果只覆盖 `18eb060`。 |
 
 候选包核对脚本：`uv run --python 3.13 scripts/verify-freehand-ipa.py <IPA> --bundle-id <构建的 Bundle ID>`。脚本检查归档完整性、主程序、分享和实时活动扩展、Python 依赖和 FreeHand 模块，输出 SHA-256。它不验证签名身份，也不证明安装成功。真机升级前确认重新签名后的 Bundle ID、团队和可用 App Group 与旧版本一致。保留旧包和用户数据备份；Git bundle 只恢复源码，不能回滚设备数据。
 
