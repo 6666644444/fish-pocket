@@ -1,8 +1,12 @@
 // Model-selected request projection. DSH retains the original events and tools.
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session';
+
+const RECORD = 'plugin:firefly/freehand-context';
 const RECENT_MESSAGES = 12;
 const MIN_RESULT_LENGTH = 4096;
 const MAX_EDITS = 16;
 const KEEP = 512;
+const USAGE_FIELDS = ['inputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'outputTokens', 'reasoningTokens', 'totalTokens'];
 const editsBySession = new WeakMap();
 const eligibleTurns = new WeakMap();
 let dispatchAvailable = false;
@@ -10,7 +14,10 @@ let dispatchAvailable = false;
 export function markContextDispatchAvailable() { dispatchAvailable = true; }
 export function hasContextDispatch() { return dispatchAvailable; }
 
-export function admitContextTurn(session, signal) { eligibleTurns.set(session, signal); }
+export function admitContextTurn(session, signal) {
+  eligibleTurns.set(session, signal);
+  stateFor(session);
+}
 export function forgetContextTurn(session) { eligibleTurns.delete(session); }
 
 function eligible(message, index, length) {
@@ -38,8 +45,37 @@ function stateFor(session) {
   const generation = session.surface.contentGeneration;
   if (existing?.generation === generation) return existing;
   const state = { generation, revision: (existing?.revision ?? -1) + 1, accepted: new Set(), pending: undefined };
+  if (!existing && typeof session.ownEvents === 'function') {
+    const events = session.ownEvents();
+    for (let i = events.length - 1; i >= 0; i--) {
+      const event = events[i];
+      if (event.type !== RECORD) continue;
+      const saved = pluginRecordOf(event)?.data;
+      if (saved?.version === 1 && saved.sessionId === session.id && saved.generation === generation
+        && Array.isArray(saved.ids) && saved.ids.length <= MAX_EDITS && saved.ids.every((id) => typeof id === 'string')
+        && new Set(saved.ids).size === saved.ids.length && typeof saved.provider === 'string' && typeof saved.model === 'string') {
+        state.accepted = new Set(saved.ids);
+        state.route = { provider: saved.provider, model: saved.model };
+      }
+      break;
+    }
+  }
   editsBySession.set(session, state);
   return state;
+}
+
+function commitEdit(session, state, request, ids) {
+  const route = { provider: request.provider, model: request.model };
+  if (typeof session.ownEvents === 'function') {
+    try {
+      appendPluginRecord(session, RECORD, { version: 1, sessionId: session.id,
+        generation: state.generation, ...route, ids: [...ids] });
+    } catch {
+      return;
+    }
+  }
+  state.accepted = ids;
+  state.route = route;
 }
 
 export function contextCandidates(session) {
@@ -53,7 +89,8 @@ export function contextCandidates(session) {
       || !(calls.get(message.toolCallId) < i)) continue;
     candidates.push({ id: message.id, characters: message.content[0].text.length, preview: message.content[0].text.slice(0, 160) });
   }
-  return { revision: state.revision, candidates, shortened: [...state.accepted], pending: Boolean(state.pending) };
+  return { revision: state.revision, candidates, shortened: [...state.accepted], pending: Boolean(state.pending),
+    lastRequest: state.lastRequest ?? null };
 }
 
 export function stageContextEdit(session, { action, revision, ids }, signal) {
@@ -81,8 +118,7 @@ function projectContextRequest(session, request) {
   const state = editsBySession.get(session);
   if (!state || state.generation !== session.surface.contentGeneration) return undefined;
   if (state.route && (state.route.provider !== request.provider || state.route.model !== request.model)) {
-    state.route = undefined;
-    state.accepted.clear();
+    commitEdit(session, state, request, new Set());
     state.pending = undefined;
     state.revision++;
     return undefined;
@@ -105,7 +141,10 @@ function projectContextRequest(session, request) {
     return Object.freeze({ ...message, content: Object.freeze([Object.freeze({ ...message.content[0], text: shortened })]) });
   });
   if (applied !== filter.size) {
-    if (!pending) return undefined;
+    if (!pending) {
+      commitEdit(session, state, request, new Set());
+      return undefined;
+    }
     state.pending = undefined;
     state.revision++;
     return projectContextRequest(session, request);
@@ -115,8 +154,7 @@ function projectContextRequest(session, request) {
     settle(accepted) {
       if (!pending || state.pending !== pending) return;
       if (accepted && state.generation === session.surface.contentGeneration) {
-        state.accepted = pending.ids;
-        state.route = { provider: request.provider, model: request.model };
+        commitEdit(session, state, request, pending.ids);
       }
       state.pending = undefined;
       state.revision++;
@@ -127,20 +165,32 @@ function projectContextRequest(session, request) {
 async function* streamContextRequest(session, request, stream) {
   const edit = projectContextRequest(session, request);
   let accepted = false;
+  let usage = null;
+  const started = performance.now();
   try {
     for await (const chunk of stream(edit?.request ?? request)) {
       if (chunk.type === 'finish') accepted = ['stop', 'tool-calls', 'max-tokens'].includes(chunk.reason?.kind);
+      if (chunk.type === 'usage') {
+        usage = Object.fromEntries(USAGE_FIELDS.map((field) => {
+          const value = chunk.usage?.[field];
+          return [field, Number.isSafeInteger(value) && value >= 0 ? value : null];
+        }));
+      }
       yield chunk;
     }
     edit?.settle(accepted && !request.signal?.aborted);
   } finally {
     edit?.settle(false);
+    const state = editsBySession.get(session);
+    if (state?.generation === session.surface.contentGeneration) {
+      state.lastRequest = { elapsedMs: Math.round(performance.now() - started), usage };
+    }
   }
 }
 
 export function dispatchContextRequest(session, request, stream) {
   const state = editsBySession.get(session);
-  if (!state || state.generation !== session.surface.contentGeneration || (!state.pending && !state.accepted.size)) {
+  if (!state || state.generation !== session.surface.contentGeneration) {
     return stream(request);
   }
   if (request.signal && eligibleTurns.get(session) !== request.signal) {

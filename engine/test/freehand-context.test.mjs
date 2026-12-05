@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
 import { Session } from '@deepseek-ai/dsh-session';
-import { contextCandidates, dispatchContextRequest, stageContextEdit } from '../runtime/freehand-context.mjs';
+import { admitContextTurn, contextCandidates, dispatchContextRequest, stageContextEdit } from '../runtime/freehand-context.mjs';
 import { patchInstalledModule } from '../runtime/package-compatibility.mjs';
 import { installModuleRedirects } from '../runtime/module-redirects.mjs';
 
@@ -58,14 +58,34 @@ test('a real DSH session derives the original tool result after a shorter reques
   const session = Session.create('freehand-context-test');
   for (const message of messages) {
     const type = message.role === 'tool' ? 'tool/result' : `${message.role}/message`;
-    session.append(type, { message, turn: 1, step: 1 }, { surfaceOp: 'append' });
+    const data = message.role === 'user' ? message : { message, turn: 1, step: 1 };
+    if (message.role === 'assistant') data.stream = [];
+    session.append(type, data, { surfaceOp: 'append' });
   }
   const original = session.snapshotEvents();
   assert.ok(stage(session, [result.id]).staged);
   const sent = await send(session, { provider: 'test', model: 'test', messages: session.deriveMessages() });
   assert.match(sent.messages[2].content[0].text, /Middle omitted/);
-  assert.equal(session.snapshotEvents(), original);
+  const saved = session.snapshotEvents();
+  assert.deepEqual(saved.slice(0, -1), original);
+  assert.equal(saved.at(-1).type, 'plugin:firefly/freehand-context');
   assert.equal(session.deriveMessages()[2].content[0].text, result.content[0].text);
+
+  const resumed = Session.create(session.id, saved, session.header);
+  const signal = new AbortController().signal;
+  admitContextTurn(resumed, signal);
+  assert.deepEqual(contextCandidates(resumed).shortened, [result.id]);
+  const request = { provider: 'test', model: 'test', messages: resumed.deriveMessages(), signal };
+  assert.match((await send(resumed, request)).messages[2].content[0].text, /Middle omitted/);
+  const resumedEvents = resumed.snapshotEvents();
+  assert.ok(stage(resumed, [result.id], 'restore').staged);
+  await send(resumed, request, 'error');
+  assert.deepEqual(resumed.snapshotEvents(), resumedEvents);
+  assert.deepEqual(contextCandidates(resumed).shortened, [result.id]);
+  assert.ok(stage(resumed, [result.id], 'restore').staged);
+  await send(resumed, request);
+  const restored = Session.create(resumed.id, resumed.snapshotEvents(), resumed.header);
+  assert.deepEqual(contextCandidates(restored).shortened, []);
 });
 
 test('failed and interrupted candidates leave the last accepted projection intact', async () => {
@@ -144,4 +164,19 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   const background = { ...next, signal: new AbortController().signal };
   hook({ agent, signal: background.signal, step: 1, messages: [createUserMessage({ source: { kind: 'heartbeat' }, content: [text('Check in')] })] }, () => {});
   assert.equal(await send(session, background), background);
+});
+
+test('experimental usage shows the last provider counters without inventing missing values', async () => {
+  const { session, request } = fixture();
+  const signal = new AbortController().signal;
+  admitContextTurn(session, signal);
+  const stream = dispatchContextRequest(session, { ...request(), signal }, async function* () {
+    yield { type: 'usage', usage: { inputTokens: 32, outputTokens: 5, cacheReadTokens: 0 } };
+    yield { type: 'finish', reason: { kind: 'stop' } };
+  });
+  for await (const _chunk of stream) { /* Drain the provider stream. */ }
+  const { lastRequest } = contextCandidates(session);
+  assert.ok(lastRequest.elapsedMs >= 0);
+  assert.deepEqual(lastRequest.usage, { inputTokens: 32, cacheReadTokens: 0,
+    cacheWriteTokens: null, outputTokens: 5, reasoningTokens: null, totalTokens: null });
 });
