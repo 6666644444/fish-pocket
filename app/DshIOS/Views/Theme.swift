@@ -3,37 +3,45 @@ import SwiftUI
 
 /// Design tokens (docs/design/README.md §3). Each is a Color Set in
 /// Assets.xcassets with a light and a dark value; views use only these names.
+///
+/// The colours are the asset catalogue's, read through UIKit: in an `ImageRenderer` on iOS 18,
+/// SwiftUI's own `Color("Ink")` finds nothing ("No color named 'Ink' found in asset catalog")
+/// and draws clear, so a shared picture of a conversation came out without its text.
 enum Palette {
-    static let background = Color("Background")
-    static let ink = Color("Ink")
+    static let background = named("Background")
+    static let ink = named("Ink")
     /// Links in replies: the system's link blue, in both appearances.
     static let link = Color(uiColor: .link)
-    static let onInk = Color("OnInk")
-    static let secondary = Color("TextSecondary")
+    static let onInk = named("OnInk")
+    static let secondary = named("TextSecondary")
     /// A swipe action's button. The system draws its label white, and the ink is near white in
     /// dark mode, which hid 归档 and 取消归档: there it is the secondary grey, as 置顶 is.
     static let swipe = Color(uiColor: UIColor { traits in
         UIColor(named: traits.userInterfaceStyle == .dark ? "TextSecondary" : "Ink") ?? .label
     })
-    static let faint = Color("TextFaint")
+    static let faint = named("TextFaint")
     /// Composer and command blocks.
-    static let field = Color("Field")
+    static let field = named("Field")
     /// Grouped lists and the terminal.
-    static let grouped = Color("Grouped")
+    static let grouped = named("Grouped")
     /// User bubbles, the search field, the selected row.
-    static let bubble = Color("Bubble")
+    static let bubble = named("Bubble")
     /// Secondary buttons (reject, restart).
-    static let control = Color("Control")
-    static let stroke = Color("Stroke")
-    static let running = Color("StatusRunning")
-    static let waiting = Color("StatusWaiting")
+    static let control = named("Control")
+    static let stroke = named("Stroke")
+    static let running = named("StatusRunning")
+    static let waiting = named("StatusWaiting")
     /// The one color of the drawn icons on 探索: the piece of each that says what it does.
-    static let spot = Color("Spot")
-    static let addedBackground = Color("DiffAddBackground")
-    static let added = Color("DiffAddText")
-    static let removedBackground = Color("DiffDeleteBackground")
-    static let removed = Color("DiffDeleteText")
-    static let scrim = Color("Scrim")
+    static let spot = named("Spot")
+    static let addedBackground = named("DiffAddBackground")
+    static let added = named("DiffAddText")
+    static let removedBackground = named("DiffDeleteBackground")
+    static let removed = named("DiffDeleteText")
+    static let scrim = named("Scrim")
+
+    private static func named(_ name: String) -> Color {
+        Color(uiColor: UIColor(named: name) ?? .label)
+    }
 }
 
 /// The appearance choice lives in the engine (`ui-theme.preference`, shared with the web and
