@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { Context } from '@deepseek-ai/cordis';
 import { entryListSchema } from '@deepseek-ai/cordis-plugin-include';
 import * as FishPocket from '../plugins/fish-pocket/index.mjs';
+import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
+import { admitContextTurn, contextCandidates, dispatchContextRequest, stageContextEdit } from '../runtime/freehand-context.mjs';
 
 const require = createRequire(import.meta.url);
 const yaml = require(require.resolve('js-yaml', { paths: [require.resolve('@deepseek-ai/cordis-plugin-include')] }));
@@ -408,4 +410,40 @@ test('a 402 from the gateway ends the turn with QUOTA', async () => {
   } finally {
     server.close();
   }
+});
+
+test('a projected request keeps tool-pair IDs and user turns on the actual Fish Pocket adapter wire', async () => {
+  const server = await gateway();
+  try {
+    const adapter = await mount(server.api, new Map([[REF, KEY]]));
+    const route = turn('off');
+    const prepared = await adapter.prepareCall(route.provider, route.model);
+    const text = (text) => ({ type: 'text', text });
+    const user = (body) => createUserMessage({ source: { kind: 'user' }, content: [text(body)] });
+    const result = createToolResultMessage({ callId: 'call_wire', isError: false,
+      content: [text(`${'a'.repeat(2300)}\nExact evidence 296\n${'b'.repeat(2300)}`)] });
+    const messages = [user('Read the report'), createAssistantMessage({ source: { provider: route.provider, model: route.model },
+      content: [{ type: 'tool-call', id: result.toolCallId, name: 'read', arguments: '{}' }] }), result,
+    ...Array.from({ length: 13 }, (_, i) => user(`Steering ${i}`))];
+    const session = { surface: { contentGeneration: 0 }, deriveMessages: () => messages };
+    const signal = new AbortController().signal;
+    const request = { ...route, messages, signal };
+    const collect = async (stream) => { for await (const _ of stream) { /* Drain SSE. */ } };
+    await collect(prepared.stream(request));
+    admitContextTurn(session, signal, 1);
+    assert.ok(stageContextEdit(session, { action: 'retain_excerpt', revision: contextCandidates(session).revision,
+      ids: [result.id], excerpt: 'Exact evidence 296' }, signal).staged);
+    await collect(dispatchContextRequest(session, request, (input) => prepared.stream(input), { turn: 1, step: 1 }));
+    const [base, changed] = server.requests.slice(-2).map(({ body }) => body);
+    assert.equal(base.messages.length, changed.messages.length);
+    const tool = changed.messages.findIndex(({ role }) => role === 'tool');
+    assert.ok(tool >= 0);
+    assert.equal(changed.messages[tool].tool_call_id, base.messages[tool].tool_call_id);
+    assert.equal(changed.messages[tool].tool_call_id, changed.messages[tool - 1].tool_calls[0].id);
+    const shortened = JSON.stringify(changed.messages[tool].content);
+    assert.match(shortened, /Exact evidence 296/);
+    assert.ok(shortened.length < JSON.stringify(base.messages[tool].content).length);
+    const remaining = ({ messages, ...body }) => ({ ...body, messages: messages.filter((_, i) => i !== tool) });
+    assert.deepEqual(remaining(base), remaining(changed));
+  } finally { server.close(); }
 });
