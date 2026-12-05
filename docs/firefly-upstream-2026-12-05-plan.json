@@ -1,0 +1,2447 @@
+{
+  "status": "review",
+  "base": "2c50ac7b6a4991e516ea2483582c707653508ef1",
+  "fork": "ad841fe64983011c2e98260b46f8011a7bb5c039",
+  "target": "5441a95af415b5d6c129493b9b656eea8c1acc24",
+  "tree": "a0ad7074ed00df5c2b47825fe23df453d087c5a7",
+  "conflicts": [
+    "app/DshIOS/BackgroundKeeper.swift",
+    "app/DshIOS/Models/AppModel.swift",
+    "app/DshIOS/Models/BotModel.swift",
+    "app/DshIOS/Views/BotChatView.swift",
+    "app/DshIOS/Views/BotDetailView.swift",
+    "app/DshIOS/Views/BotRoomReplies.swift",
+    "app/DshIOS/Views/BotRoomView.swift",
+    "app/DshIOS/Views/BotViews.swift",
+    "app/DshIOS/Views/ComposerView.swift",
+    "app/DshIOS/Views/ConversationShare.swift",
+    "app/DshIOS/Views/ConversationView.swift",
+    "app/DshIOS/Views/ExploreGlyph.swift",
+    "app/DshIOS/Views/ExploreTabView.swift",
+    "app/DshIOS/Views/MainView.swift",
+    "app/DshIOS/Views/MarkdownView.swift",
+    "app/Shared/Localizable.xcstrings",
+    "app/project.yml",
+    "engine/boot.mjs",
+    "engine/runtime/module-redirects.mjs"
+  ],
+  "overlap": [
+    "README.en.md",
+    "README.md",
+    "app/DshIOS/BackgroundKeeper.swift",
+    "app/DshIOS/Core/SupportPrompt.swift",
+    "app/DshIOS/Core/WhatsNew.swift",
+    "app/DshIOS/DshIOSApp.swift",
+    "app/DshIOS/Info.plist",
+    "app/DshIOS/Models/AppModel.swift",
+    "app/DshIOS/Models/BotModel.swift",
+    "app/DshIOS/Models/SessionModel.swift",
+    "app/DshIOS/NodeEngine.swift",
+    "app/DshIOS/PhoneControl/PhoneRecordingExport.swift",
+    "app/DshIOS/Remote/RemoteConversationView.swift",
+    "app/DshIOS/Views/AppIconPage.swift",
+    "app/DshIOS/Views/BotActivity.swift",
+    "app/DshIOS/Views/BotChatView.swift",
+    "app/DshIOS/Views/BotDetailView.swift",
+    "app/DshIOS/Views/BotMoreViews.swift",
+    "app/DshIOS/Views/BotRoomReplies.swift",
+    "app/DshIOS/Views/BotRoomView.swift",
+    "app/DshIOS/Views/BotTurnEvents.swift",
+    "app/DshIOS/Views/BotViews.swift",
+    "app/DshIOS/Views/ComposerPaste.swift",
+    "app/DshIOS/Views/ComposerView.swift",
+    "app/DshIOS/Views/ConversationShare.swift",
+    "app/DshIOS/Views/ConversationView.swift",
+    "app/DshIOS/Views/DrawerView.swift",
+    "app/DshIOS/Views/ExploreGlyph.swift",
+    "app/DshIOS/Views/ExploreTabView.swift",
+    "app/DshIOS/Views/MainView.swift",
+    "app/DshIOS/Views/MarkdownView.swift",
+    "app/DshIOS/Views/NativeCapabilitiesView.swift",
+    "app/DshIOS/Views/SettingsView.swift",
+    "app/DshIOS/Views/Theme.swift",
+    "app/DshIOS/Views/TurnTail.swift",
+    "app/Shared/Localizable.xcstrings",
+    "app/project.yml",
+    "docs/assets/architecture/app.svg",
+    "docs/assets/architecture/details.mjs",
+    "engine/boot.mjs",
+    "engine/ios.patch.yml",
+    "engine/main.mjs",
+    "engine/package-lock.json",
+    "engine/package.json",
+    "engine/runtime/module-redirects.mjs",
+    "engine/skills/ios-environment/SKILL.md",
+    "native/ios-native/ios_native.m"
+  ],
+  "dependencies": [
+    "app/project.yml",
+    "engine/package-lock.json",
+    "engine/package.json",
+    "engine/plugins/ios-host/pins.json"
+  ],
+  "versions": {
+    "@deepseek-ai/dsh": {
+      "before": "0.2.2-rc.4",
+      "after": "0.2.2-rc.5"
+    },
+    "@deepseek-ai/dsh-fs-patch": {
+      "before": null,
+      "after": "0.2.2-rc.5"
+    },
+    "@deepseek-ai/dsh-llm": {
+      "before": "0.2.2-rc.4",
+      "after": "0.2.2-rc.5"
+    },
+    "@deepseek-ai/dsh-ptc-runtime": {
+      "before": null,
+      "after": "0.2.2-rc.5"
+    },
+    "@deepseek-ai/dsh-sandbox-policy": {
+      "before": null,
+      "after": "0.2.2-rc.5"
+    },
+    "@deepseek-ai/dsh-scope": {
+      "before": "0.2.2-rc.4",
+      "after": "0.2.2-rc.5"
+    },
+    "@deepseek-ai/dsh-tool-executor-native": {
+      "before": null,
+      "after": "0.2.2-rc.5"
+    },
+    "@deepseek-ai/dsh-tool-executor-ptc": {
+      "before": null,
+      "after": "0.2.2-rc.5"
+    },
+    "@deepseek-ai/dsh-tools": {
+      "before": "0.2.2-rc.4",
+      "after": "0.2.2-rc.5"
+    },
+    "@deepseek-ai/dsh-typert-protocol": {
+      "before": "0.2.2-rc.4",
+      "after": "0.2.2-rc.5"
+    },
+    "@deepseek-ai/dsh-web": {
+      "before": "0.2.2-rc.4",
+      "after": "0.2.2-rc.5"
+    },
+    "ds-bot": {
+      "before": "0.3.8",
+      "after": "0.4.6"
+    },
+    "just-bash": {
+      "before": "3.6.0",
+      "after": "3.6.2"
+    }
+  },
+  "interfaces": [
+    "app/DshIOS/Browser/BrowserAbilities.swift",
+    "app/DshIOS/Browser/BrowserAgent.swift",
+    "app/DshIOS/Browser/BrowserTabs.swift",
+    "app/DshIOS/Browser/BrowserThumbnail.swift",
+    "app/DshIOS/Browser/GroupBrowsers.swift",
+    "app/DshIOS/Browser/GroupMembers.swift",
+    "app/DshIOS/Core/AppStoreApp.swift",
+    "app/DshIOS/Core/BareLinks.swift",
+    "app/DshIOS/Core/FishPocketAPI.swift",
+    "app/DshIOS/Core/SupportPrompt.swift",
+    "app/DshIOS/Core/UpdateChecker.swift",
+    "app/DshIOS/Core/WhatsNew.swift",
+    "app/DshIOS/Models/AccountModel.swift",
+    "app/DshIOS/Models/AppModel.swift",
+    "app/DshIOS/Models/BackgroundWork.swift",
+    "app/DshIOS/Models/BotModel.swift",
+    "app/DshIOS/Models/ComposerContext.swift",
+    "app/DshIOS/Models/ComposerModel.swift",
+    "app/DshIOS/Models/DataExport.swift",
+    "app/DshIOS/Models/DeskPetAgent.swift",
+    "app/DshIOS/Models/DeskPetLibrary.swift",
+    "app/DshIOS/Models/DeskPetPreviewServer.swift",
+    "app/DshIOS/Models/FishPocketAccount.swift",
+    "app/DshIOS/Models/FishPocketBilling.swift",
+    "app/DshIOS/Models/KuroWorkshop.swift",
+    "app/DshIOS/Models/SessionModel.swift",
+    "app/DshIOS/Models/SettingsMirror.swift",
+    "app/DshIOS/Models/ShellActions.swift",
+    "app/DshIOS/Models/ThinkingLevel.swift",
+    "app/DshIOS/Models/Timeline.swift",
+    "app/DshIOS/Models/TimelineFixture.swift",
+    "app/DshIOS/Models/VoiceChoices.swift",
+    "app/DshIOS/Models/VoiceMessages.swift",
+    "app/DshIOS/Models/VolcSpeech.swift",
+    "app/DshIOS/Native/AlarmProvider.swift",
+    "app/DshIOS/Remote/RemoteConversationView.swift",
+    "app/DshIOS/Remote/RemotePresence.swift",
+    "app/DshIOS/Remote/RemoteStore.swift",
+    "app/Shared/Localizable.xcstrings",
+    "docs/action-catalog.md",
+    "docs/export-format.md",
+    "docs/remote-control.md",
+    "docs/webui/parity.md",
+    "docs/webui/protocol.md",
+    "docs/webui/settings-plugins.md",
+    "docs/webui/shell.md",
+    "engine/boot.mjs",
+    "engine/ios.patch.yml",
+    "engine/main.mjs",
+    "engine/plugins/fish-pocket/index.mjs",
+    "engine/plugins/ios-call/index.mjs",
+    "engine/plugins/ios-host/pins.json",
+    "engine/plugins/ios-jobs/index.mjs",
+    "engine/plugins/ios-native/cli.mjs",
+    "engine/plugins/ios-native/index.mjs",
+    "engine/plugins/ios-native/tools.mjs",
+    "engine/plugins/ios-voice-message/index.mjs",
+    "engine/plugins/subprocess-ios/index.mjs",
+    "engine/runtime/action-command.mjs",
+    "engine/runtime/browser-cli.mjs",
+    "engine/runtime/child-process.mjs",
+    "engine/runtime/cli-arguments.mjs",
+    "engine/runtime/desk-pet.mjs",
+    "engine/runtime/device-cli.mjs",
+    "engine/runtime/direct.mjs",
+    "engine/runtime/module-redirects.mjs",
+    "engine/runtime/node-worker.mjs",
+    "engine/runtime/own-locks.mjs",
+    "engine/runtime/real-paths.mjs",
+    "engine/runtime/self-signal.cjs",
+    "engine/runtime/shell-core.mjs",
+    "engine/runtime/shell-pool.mjs",
+    "engine/runtime/shell-worker.mjs",
+    "engine/runtime/shell.mjs",
+    "engine/runtime/stale-copies.mjs",
+    "engine/runtime/stale-official.mjs",
+    "engine/runtime/web-fetch-default.mjs",
+    "engine/runtime/worker-defaults.mjs",
+    "engine/runtime/worker-main.mjs",
+    "engine/runtime/worker-stop.mjs",
+    "native/ios-native/DshDeskPetBridge.h",
+    "native/ios-native/caps_deskpet.m",
+    "native/ios-native/ios_native.m",
+    "native/root/binding.c"
+  ],
+  "manual": [
+    "CLAUDE.md",
+    "README.en.md",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+    "app/DshIOS/Assets.xcassets/AppIconGlobal.appiconset/AppIcon-Dark.png",
+    "app/DshIOS/Assets.xcassets/AppIconGlobal.appiconset/AppIcon-Tinted.png",
+    "app/DshIOS/Assets.xcassets/AppIconGlobal.appiconset/AppIcon.png",
+    "app/DshIOS/Assets.xcassets/AppIconGlobal.appiconset/Contents.json",
+    "app/DshIOS/Assets.xcassets/AppIconPreview/Global.imageset/Contents.json",
+    "app/DshIOS/Assets.xcassets/AppIconPreview/Global.imageset/Global.png",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-hop.imageset/Contents.json",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-hop.imageset/sprite.png",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-idle.imageset/Contents.json",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-idle.imageset/sprite.png",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-0.imageset/Contents.json",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-0.imageset/sprite.png",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-1.imageset/Contents.json",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-1.imageset/sprite.png",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-2.imageset/Contents.json",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-2.imageset/sprite.png",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-3.imageset/Contents.json",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-3.imageset/sprite.png",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-4.imageset/Contents.json",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-4.imageset/sprite.png",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-left.imageset/Contents.json",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-left.imageset/sprite.png",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-rest.imageset/Contents.json",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-rest.imageset/sprite.png",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-right.imageset/Contents.json",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-right.imageset/sprite.png",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-search.imageset/Contents.json",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-search.imageset/sprite.png",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-think.imageset/Contents.json",
+    "app/DshIOS/Assets.xcassets/DeskKuroCat-think.imageset/sprite.png",
+    "app/DshIOS/Assets.xcassets/ShareQRCode.imageset/Contents.json",
+    "app/DshIOS/Assets.xcassets/ShareQRCode.imageset/share-qr.png",
+    "app/DshIOS/Assets.xcassets/Symbols/fp.todo.fill.symbolset/Contents.json",
+    "app/DshIOS/Assets.xcassets/Symbols/fp.todo.fill.symbolset/fp.todo.fill.svg",
+    "app/DshIOS/Assets.xcassets/Symbols/fp.todo.symbolset/Contents.json",
+    "app/DshIOS/Assets.xcassets/Symbols/fp.todo.symbolset/fp.todo.svg",
+    "app/DshIOS/BackgroundKeeper.swift",
+    "app/DshIOS/Browser/BrowserAbilities.swift",
+    "app/DshIOS/Browser/BrowserAgent.swift",
+    "app/DshIOS/Browser/BrowserTabs.swift",
+    "app/DshIOS/Browser/BrowserThumbnail.swift",
+    "app/DshIOS/Browser/GroupBrowsers.swift",
+    "app/DshIOS/Browser/GroupMembers.swift",
+    "app/DshIOS/Call/CallSynthesizer.swift",
+    "app/DshIOS/Call/CustomVoiceSettings.swift",
+    "app/DshIOS/Call/TTS3Synthesizer.swift",
+    "app/DshIOS/Call/VoiceCall.swift",
+    "app/DshIOS/Call/VoiceCallSettings.swift",
+    "app/DshIOS/Core/AppStoreApp.swift",
+    "app/DshIOS/Core/BareLinks.swift",
+    "app/DshIOS/Core/FishPocketAPI.swift",
+    "app/DshIOS/Core/SupportPrompt.swift",
+    "app/DshIOS/Core/UpdateChecker.swift",
+    "app/DshIOS/Core/WhatsNew.swift",
+    "app/DshIOS/DshIOS-Bridging-Header.h",
+    "app/DshIOS/DshIOSApp.swift",
+    "app/DshIOS/EnginePaths.swift",
+    "app/DshIOS/Info.plist",
+    "app/DshIOS/KuroWorkshopRenderer/LICENSE",
+    "app/DshIOS/KuroWorkshopRenderer/index.html",
+    "app/DshIOS/KuroWorkshopRenderer/preview.html",
+    "app/DshIOS/KuroWorkshopRenderer/preview.js",
+    "app/DshIOS/KuroWorkshopRenderer/renderer.js",
+    "app/DshIOS/KuroWorkshopRenderer/scene.js",
+    "app/DshIOS/KuroWorkshopRenderer/spec.js",
+    "app/DshIOS/Models/AccountModel.swift",
+    "app/DshIOS/Models/AppModel.swift",
+    "app/DshIOS/Models/BackgroundWork.swift",
+    "app/DshIOS/Models/BotModel.swift",
+    "app/DshIOS/Models/ComposerContext.swift",
+    "app/DshIOS/Models/ComposerModel.swift",
+    "app/DshIOS/Models/DataExport.swift",
+    "app/DshIOS/Models/DeskPetAgent.swift",
+    "app/DshIOS/Models/DeskPetLibrary.swift",
+    "app/DshIOS/Models/DeskPetPreviewServer.swift",
+    "app/DshIOS/Models/FishPocketAccount.swift",
+    "app/DshIOS/Models/FishPocketBilling.swift",
+    "app/DshIOS/Models/KuroWorkshop.swift",
+    "app/DshIOS/Models/SessionModel.swift",
+    "app/DshIOS/Models/SettingsMirror.swift",
+    "app/DshIOS/Models/ShellActions.swift",
+    "app/DshIOS/Models/ThinkingLevel.swift",
+    "app/DshIOS/Models/Timeline.swift",
+    "app/DshIOS/Models/TimelineFixture.swift",
+    "app/DshIOS/Models/VoiceChoices.swift",
+    "app/DshIOS/Models/VoiceMessages.swift",
+    "app/DshIOS/Models/VolcSpeech.swift",
+    "app/DshIOS/Native/AlarmProvider.swift",
+    "app/DshIOS/NodeEngine.swift",
+    "app/DshIOS/PhoneControl/PhoneRecordingExport.swift",
+    "app/DshIOS/PrivacyInfo.xcprivacy",
+    "app/DshIOS/Remote/RemoteConversationView.swift",
+    "app/DshIOS/Remote/RemotePresence.swift",
+    "app/DshIOS/Remote/RemoteStore.swift",
+    "app/DshIOS/Views/ActivityPage.swift",
+    "app/DshIOS/Views/AgentPresetViews.swift",
+    "app/DshIOS/Views/AgentPresetsView.swift",
+    "app/DshIOS/Views/AppIconPage.swift",
+    "app/DshIOS/Views/BotActivity.swift",
+    "app/DshIOS/Views/BotCharacter.swift",
+    "app/DshIOS/Views/BotChatView.swift",
+    "app/DshIOS/Views/BotDetailView.swift",
+    "app/DshIOS/Views/BotErrors.swift",
+    "app/DshIOS/Views/BotMoreViews.swift",
+    "app/DshIOS/Views/BotReplyExtras.swift",
+    "app/DshIOS/Views/BotRoomDetail.swift",
+    "app/DshIOS/Views/BotRoomReplies.swift",
+    "app/DshIOS/Views/BotRoomView.swift",
+    "app/DshIOS/Views/BotSchedules.swift",
+    "app/DshIOS/Views/BotTeamSettings.swift",
+    "app/DshIOS/Views/BotTurnEvents.swift",
+    "app/DshIOS/Views/BotViewCard.swift",
+    "app/DshIOS/Views/BotViews.swift",
+    "app/DshIOS/Views/BotWorkPages.swift",
+    "app/DshIOS/Views/BrowserView.swift",
+    "app/DshIOS/Views/ComposerPaste.swift",
+    "app/DshIOS/Views/ComposerView.swift",
+    "app/DshIOS/Views/ConfigDocumentView.swift",
+    "app/DshIOS/Views/ConversationActivity.swift",
+    "app/DshIOS/Views/ConversationShare.swift",
+    "app/DshIOS/Views/ConversationView.swift",
+    "app/DshIOS/Views/DataExportPage.swift",
+    "app/DshIOS/Views/DeskPet.swift",
+    "app/DshIOS/Views/DeskPetGallery.swift",
+    "app/DshIOS/Views/DeskPetSettings.swift",
+    "app/DshIOS/Views/DeskPetTouchTracking.swift",
+    "app/DshIOS/Views/DrawerView.swift",
+    "app/DshIOS/Views/ExploreGlyph.swift",
+    "app/DshIOS/Views/ExploreTabView.swift",
+    "app/DshIOS/Views/FishPocketInvite.swift",
+    "app/DshIOS/Views/FishPocketRecordsPage.swift",
+    "app/DshIOS/Views/FishPocketViews.swift",
+    "app/DshIOS/Views/ImageViews.swift",
+    "app/DshIOS/Views/JobsView.swift",
+    "app/DshIOS/Views/KeepAliveSection.swift",
+    "app/DshIOS/Views/KuroCatKeys.swift",
+    "app/DshIOS/Views/KuroWorkshopScene.swift",
+    "app/DshIOS/Views/KuroWorkshopView.swift",
+    "app/DshIOS/Views/MainView.swift",
+    "app/DshIOS/Views/MarkdownView.swift",
+    "app/DshIOS/Views/MathFormula.swift",
+    "app/DshIOS/Views/ModelLineList.swift",
+    "app/DshIOS/Views/ModeratedNotice.swift",
+    "app/DshIOS/Views/NativeCapabilitiesView.swift",
+    "app/DshIOS/Views/OfficialPluginPages.swift",
+    "app/DshIOS/Views/QuotaNotice.swift",
+    "app/DshIOS/Views/SchedulesView.swift",
+    "app/DshIOS/Views/SessionLogExport.swift",
+    "app/DshIOS/Views/SettingsView.swift",
+    "app/DshIOS/Views/ShareAppPage.swift",
+    "app/DshIOS/Views/ShareQRCode.swift",
+    "app/DshIOS/Views/StorageCachePage.swift",
+    "app/DshIOS/Views/StorageDataPage.swift",
+    "app/DshIOS/Views/StorageFootprint.swift",
+    "app/DshIOS/Views/StoragePage.swift",
+    "app/DshIOS/Views/TerminalView.swift",
+    "app/DshIOS/Views/Theme.swift",
+    "app/DshIOS/Views/ToolCallView.swift",
+    "app/DshIOS/Views/ToolCards.swift",
+    "app/DshIOS/Views/TurnTail.swift",
+    "app/DshIOS/Views/VoiceSettings.swift",
+    "app/LiveActivity/Info.plist",
+    "app/ShareExtension/Info.plist",
+    "app/Shared/Localizable.xcstrings",
+    "app/UnitTests/BareLinksTests.swift",
+    "app/UnitTests/FishPocketBillingTests.swift",
+    "app/UnitTests/GroupMembersTests.swift",
+    "app/UnitTests/ThinkingLevelTests.swift",
+    "app/Watch/Assets.xcassets/AppIconGlobal.appiconset/AppIcon.png",
+    "app/Watch/Assets.xcassets/AppIconGlobal.appiconset/Contents.json",
+    "app/Watch/Info.plist",
+    "app/lldb/lldbinit",
+    "app/lldb/source_map.py",
+    "app/project.yml",
+    "docs/action-catalog.md",
+    "docs/architecture.md",
+    "docs/assets/architecture/app.svg",
+    "docs/assets/architecture/bridge.svg",
+    "docs/assets/architecture/commands.svg",
+    "docs/assets/architecture/details.mjs",
+    "docs/assets/architecture/voice.svg",
+    "docs/design/brand/make-icons.py",
+    "docs/export-format.md",
+    "engine/boot.mjs",
+    "engine/ios.patch.yml",
+    "engine/main.mjs",
+    "engine/notices/ds-bot.NOTICE",
+    "engine/package-lock.json",
+    "engine/package.json",
+    "engine/plugins/fish-pocket/index.mjs",
+    "engine/plugins/ios-call/index.mjs",
+    "engine/plugins/ios-host/pins.json",
+    "engine/plugins/ios-jobs/index.mjs",
+    "engine/plugins/ios-native/cli.mjs",
+    "engine/plugins/ios-native/index.mjs",
+    "engine/plugins/ios-native/tools.mjs",
+    "engine/plugins/ios-voice-message/index.mjs",
+    "engine/plugins/subprocess-ios/index.mjs",
+    "engine/runtime/action-command.mjs",
+    "engine/runtime/browser-cli.mjs",
+    "engine/runtime/child-process.mjs",
+    "engine/runtime/cli-arguments.mjs",
+    "engine/runtime/desk-pet.mjs",
+    "engine/runtime/device-cli.mjs",
+    "engine/runtime/direct.mjs",
+    "engine/runtime/module-redirects.mjs",
+    "engine/runtime/node-worker.mjs",
+    "engine/runtime/own-locks.mjs",
+    "engine/runtime/real-paths.mjs",
+    "engine/runtime/self-signal.cjs",
+    "engine/runtime/shell-core.mjs",
+    "engine/runtime/shell-pool.mjs",
+    "engine/runtime/shell-worker.mjs",
+    "engine/runtime/shell.mjs",
+    "engine/runtime/stale-copies.mjs",
+    "engine/runtime/stale-official.mjs",
+    "engine/runtime/web-fetch-default.mjs",
+    "engine/runtime/worker-defaults.mjs",
+    "engine/runtime/worker-main.mjs",
+    "engine/runtime/worker-stop.mjs",
+    "engine/skills/browser-cli/SKILL.md",
+    "engine/skills/desk-pet/SKILL.md",
+    "engine/skills/desk-pet/references/keyboard-format.md",
+    "engine/skills/desk-pet/references/skin-format.md",
+    "engine/skills/device/SKILL.md",
+    "engine/skills/device/references/device-capabilities.md",
+    "engine/skills/ios-environment/SKILL.md",
+    "engine/skills/ios-environment/references/device-capabilities.md",
+    "engine/skills/ios-environment/references/phone-control.md",
+    "engine/skills/mini-apps/SKILL.md",
+    "engine/test/browser-cli.test.mjs",
+    "engine/test/child-process.test.mjs",
+    "engine/test/desk-pet.test.mjs",
+    "engine/test/device-cli.test.mjs",
+    "engine/test/device-skill.test.mjs",
+    "engine/test/fish-pocket-route.test.mjs",
+    "engine/test/ios-call.test.mjs",
+    "engine/test/ios-environment.test.mjs",
+    "engine/test/ios-jobs.test.mjs",
+    "engine/test/ios-voice-message.test.mjs",
+    "engine/test/node-entry.test.mjs",
+    "engine/test/own-locks.test.mjs",
+    "engine/test/ptc.test.mjs",
+    "engine/test/real-paths.test.mjs",
+    "engine/test/self-signal.test.mjs",
+    "engine/test/shell-pool.test.mjs",
+    "engine/test/stale-copies.test.mjs",
+    "engine/test/stale-official.test.mjs",
+    "engine/test/subprocess-ios.test.mjs",
+    "engine/test/web-fetch-default.test.mjs",
+    "engine/test/worker-stop.test.mjs",
+    "native/ios-native/DshDeskPetBridge.h",
+    "native/ios-native/caps_deskpet.m",
+    "native/ios-native/ios_native.m",
+    "native/root/binding.c",
+    "scripts/draw-tab-symbols.swift",
+    "scripts/kurocat/renderer.patch",
+    "scripts/local-env.sh",
+    "scripts/make-share-qr.swift",
+    "scripts/sync-strings.sh",
+    "scripts/test-swift-units.sh",
+    "scripts/update-kurocat.sh"
+  ],
+  "upstream": [
+    {
+      "status": "M",
+      "file": "CLAUDE.md"
+    },
+    {
+      "status": "M",
+      "file": "README.en.md"
+    },
+    {
+      "status": "M",
+      "file": "README.md"
+    },
+    {
+      "status": "M",
+      "file": "THIRD_PARTY_NOTICES.md"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/AppIconGlobal.appiconset/AppIcon-Dark.png"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/AppIconGlobal.appiconset/AppIcon-Tinted.png"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/AppIconGlobal.appiconset/AppIcon.png"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/AppIconGlobal.appiconset/Contents.json"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/AppIconPreview/Global.imageset/Contents.json"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/AppIconPreview/Global.imageset/Global.png"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-hop.imageset/Contents.json"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-hop.imageset/sprite.png"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-idle.imageset/Contents.json"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-idle.imageset/sprite.png"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-0.imageset/Contents.json"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-0.imageset/sprite.png"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-1.imageset/Contents.json"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-1.imageset/sprite.png"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-2.imageset/Contents.json"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-2.imageset/sprite.png"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-3.imageset/Contents.json"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-3.imageset/sprite.png"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-4.imageset/Contents.json"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-keys-4.imageset/sprite.png"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-left.imageset/Contents.json"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-left.imageset/sprite.png"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-rest.imageset/Contents.json"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-rest.imageset/sprite.png"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-right.imageset/Contents.json"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-right.imageset/sprite.png"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-search.imageset/Contents.json"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-search.imageset/sprite.png"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-think.imageset/Contents.json"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/DeskKuroCat-think.imageset/sprite.png"
+    },
+    {
+      "status": "D",
+      "file": "app/DshIOS/Assets.xcassets/ShareQRCode.imageset/Contents.json"
+    },
+    {
+      "status": "D",
+      "file": "app/DshIOS/Assets.xcassets/ShareQRCode.imageset/share-qr.png"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/Symbols/fp.todo.fill.symbolset/Contents.json"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/Symbols/fp.todo.fill.symbolset/fp.todo.fill.svg"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/Symbols/fp.todo.symbolset/Contents.json"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Assets.xcassets/Symbols/fp.todo.symbolset/fp.todo.svg"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/BackgroundKeeper.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Browser/BrowserAbilities.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Browser/BrowserAgent.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Browser/BrowserTabs.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Browser/BrowserThumbnail.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Browser/GroupBrowsers.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Browser/GroupMembers.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Call/CallSynthesizer.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Call/CustomVoiceSettings.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Call/TTS3Synthesizer.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Call/VoiceCall.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Call/VoiceCallSettings.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Core/AppStoreApp.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Core/BareLinks.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Core/FishPocketAPI.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Core/SupportPrompt.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Core/UpdateChecker.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Core/WhatsNew.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/DshIOS-Bridging-Header.h"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/DshIOSApp.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/EnginePaths.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Info.plist"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/KuroWorkshopRenderer/LICENSE"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/KuroWorkshopRenderer/index.html"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/KuroWorkshopRenderer/preview.html"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/KuroWorkshopRenderer/preview.js"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/KuroWorkshopRenderer/renderer.js"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/KuroWorkshopRenderer/scene.js"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/KuroWorkshopRenderer/spec.js"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/AccountModel.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/AppModel.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Models/BackgroundWork.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/BotModel.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/ComposerContext.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/ComposerModel.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Models/DataExport.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Models/DeskPetAgent.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Models/DeskPetLibrary.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Models/DeskPetPreviewServer.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/FishPocketAccount.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/FishPocketBilling.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Models/KuroWorkshop.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/SessionModel.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/SettingsMirror.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/ShellActions.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Models/ThinkingLevel.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/Timeline.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/TimelineFixture.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/VoiceChoices.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/VoiceMessages.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/VolcSpeech.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Native/AlarmProvider.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/NodeEngine.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/PhoneControl/PhoneRecordingExport.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/PrivacyInfo.xcprivacy"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Remote/RemoteConversationView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Remote/RemotePresence.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Remote/RemoteStore.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/ActivityPage.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/AgentPresetViews.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/AgentPresetsView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/AppIconPage.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotActivity.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotCharacter.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotChatView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotDetailView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotErrors.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotMoreViews.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotReplyExtras.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotRoomDetail.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotRoomReplies.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotRoomView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotSchedules.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotTeamSettings.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotTurnEvents.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotViewCard.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotViews.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/BotWorkPages.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BrowserView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ComposerPaste.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ComposerView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ConfigDocumentView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ConversationActivity.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ConversationShare.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ConversationView.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/DataExportPage.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/DeskPet.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/DeskPetGallery.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/DeskPetSettings.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/DeskPetTouchTracking.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/DrawerView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ExploreGlyph.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ExploreTabView.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/FishPocketInvite.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/FishPocketRecordsPage.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/FishPocketViews.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ImageViews.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/JobsView.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/KeepAliveSection.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/KuroCatKeys.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/KuroWorkshopScene.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/KuroWorkshopView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/MainView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/MarkdownView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/MathFormula.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ModelLineList.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ModeratedNotice.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/NativeCapabilitiesView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/OfficialPluginPages.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/QuotaNotice.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/SchedulesView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/SessionLogExport.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/SettingsView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ShareAppPage.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/ShareQRCode.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/StorageCachePage.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/StorageDataPage.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/StorageFootprint.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/StoragePage.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/TerminalView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/Theme.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ToolCallView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ToolCards.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/TurnTail.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/VoiceSettings.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/LiveActivity/Info.plist"
+    },
+    {
+      "status": "M",
+      "file": "app/ShareExtension/Info.plist"
+    },
+    {
+      "status": "M",
+      "file": "app/Shared/Localizable.xcstrings"
+    },
+    {
+      "status": "A",
+      "file": "app/UnitTests/BareLinksTests.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/UnitTests/FishPocketBillingTests.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/UnitTests/GroupMembersTests.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/UnitTests/ThinkingLevelTests.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/Watch/Assets.xcassets/AppIconGlobal.appiconset/AppIcon.png"
+    },
+    {
+      "status": "A",
+      "file": "app/Watch/Assets.xcassets/AppIconGlobal.appiconset/Contents.json"
+    },
+    {
+      "status": "M",
+      "file": "app/Watch/Info.plist"
+    },
+    {
+      "status": "A",
+      "file": "app/lldb/lldbinit"
+    },
+    {
+      "status": "A",
+      "file": "app/lldb/source_map.py"
+    },
+    {
+      "status": "M",
+      "file": "app/project.yml"
+    },
+    {
+      "status": "A",
+      "file": "docs/action-catalog.md"
+    },
+    {
+      "status": "M",
+      "file": "docs/architecture.md"
+    },
+    {
+      "status": "M",
+      "file": "docs/assets/architecture/app.svg"
+    },
+    {
+      "status": "M",
+      "file": "docs/assets/architecture/bridge.svg"
+    },
+    {
+      "status": "M",
+      "file": "docs/assets/architecture/commands.svg"
+    },
+    {
+      "status": "M",
+      "file": "docs/assets/architecture/details.mjs"
+    },
+    {
+      "status": "M",
+      "file": "docs/assets/architecture/voice.svg"
+    },
+    {
+      "status": "M",
+      "file": "docs/design/brand/make-icons.py"
+    },
+    {
+      "status": "A",
+      "file": "docs/export-format.md"
+    },
+    {
+      "status": "M",
+      "file": "docs/remote-control.md"
+    },
+    {
+      "status": "M",
+      "file": "docs/webui/parity.md"
+    },
+    {
+      "status": "M",
+      "file": "docs/webui/protocol.md"
+    },
+    {
+      "status": "M",
+      "file": "docs/webui/settings-plugins.md"
+    },
+    {
+      "status": "M",
+      "file": "docs/webui/shell.md"
+    },
+    {
+      "status": "M",
+      "file": "engine/boot.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/ios.patch.yml"
+    },
+    {
+      "status": "M",
+      "file": "engine/main.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/notices/ds-bot.NOTICE"
+    },
+    {
+      "status": "M",
+      "file": "engine/package-lock.json"
+    },
+    {
+      "status": "M",
+      "file": "engine/package.json"
+    },
+    {
+      "status": "M",
+      "file": "engine/plugins/fish-pocket/index.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/plugins/ios-call/index.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/plugins/ios-host/pins.json"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/ios-jobs/index.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/ios-native/cli.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/plugins/ios-native/index.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/plugins/ios-native/tools.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/plugins/ios-voice-message/index.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/plugins/subprocess-ios/index.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/action-command.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/browser-cli.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/runtime/child-process.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/cli-arguments.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/desk-pet.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/device-cli.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/runtime/direct.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/runtime/module-redirects.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/runtime/node-worker.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/own-locks.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/runtime/real-paths.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/self-signal.cjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/shell-core.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/shell-pool.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/shell-worker.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/runtime/shell.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/stale-copies.mjs"
+    },
+    {
+      "status": "D",
+      "file": "engine/runtime/stale-official.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/web-fetch-default.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/runtime/worker-defaults.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/runtime/worker-main.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/worker-stop.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/skills/browser-cli/SKILL.md"
+    },
+    {
+      "status": "A",
+      "file": "engine/skills/desk-pet/SKILL.md"
+    },
+    {
+      "status": "A",
+      "file": "engine/skills/desk-pet/references/keyboard-format.md"
+    },
+    {
+      "status": "A",
+      "file": "engine/skills/desk-pet/references/skin-format.md"
+    },
+    {
+      "status": "A",
+      "file": "engine/skills/device/SKILL.md"
+    },
+    {
+      "status": "A",
+      "file": "engine/skills/device/references/device-capabilities.md"
+    },
+    {
+      "status": "M",
+      "file": "engine/skills/ios-environment/SKILL.md"
+    },
+    {
+      "status": "D",
+      "file": "engine/skills/ios-environment/references/device-capabilities.md"
+    },
+    {
+      "status": "M",
+      "file": "engine/skills/ios-environment/references/phone-control.md"
+    },
+    {
+      "status": "M",
+      "file": "engine/skills/mini-apps/SKILL.md"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/browser-cli.test.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/test/child-process.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/desk-pet.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/device-cli.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/device-skill.test.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/test/fish-pocket-route.test.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/test/ios-call.test.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/test/ios-environment.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/ios-jobs.test.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/test/ios-voice-message.test.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/test/node-entry.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/own-locks.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/ptc.test.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/test/real-paths.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/self-signal.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/shell-pool.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/stale-copies.test.mjs"
+    },
+    {
+      "status": "D",
+      "file": "engine/test/stale-official.test.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/test/subprocess-ios.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/web-fetch-default.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/worker-stop.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "native/ios-native/DshDeskPetBridge.h"
+    },
+    {
+      "status": "A",
+      "file": "native/ios-native/caps_deskpet.m"
+    },
+    {
+      "status": "M",
+      "file": "native/ios-native/ios_native.m"
+    },
+    {
+      "status": "M",
+      "file": "native/root/binding.c"
+    },
+    {
+      "status": "M",
+      "file": "scripts/draw-tab-symbols.swift"
+    },
+    {
+      "status": "A",
+      "file": "scripts/kurocat/renderer.patch"
+    },
+    {
+      "status": "M",
+      "file": "scripts/local-env.sh"
+    },
+    {
+      "status": "D",
+      "file": "scripts/make-share-qr.swift"
+    },
+    {
+      "status": "M",
+      "file": "scripts/sync-strings.sh"
+    },
+    {
+      "status": "M",
+      "file": "scripts/test-swift-units.sh"
+    },
+    {
+      "status": "A",
+      "file": "scripts/update-kurocat.sh"
+    }
+  ],
+  "forkChanges": [
+    {
+      "status": "M",
+      "file": ".github/workflows/ios-build.yml"
+    },
+    {
+      "status": "A",
+      "file": ".github/workflows/ios-ci.yml"
+    },
+    {
+      "status": "A",
+      "file": ".github/workflows/ios-ipa.yml"
+    },
+    {
+      "status": "A",
+      "file": ".github/workflows/upstream-check.yml"
+    },
+    {
+      "status": "A",
+      "file": "DECISIONS.md"
+    },
+    {
+      "status": "A",
+      "file": "NOTICE"
+    },
+    {
+      "status": "A",
+      "file": "OPEN_QUESTIONS.md"
+    },
+    {
+      "status": "M",
+      "file": "README.en.md"
+    },
+    {
+      "status": "M",
+      "file": "README.md"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Assets.xcassets/AppIcon.appiconset/AppIcon-Dark.png"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Assets.xcassets/AppIcon.appiconset/AppIcon-Tinted.png"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Assets.xcassets/AppIconPreview/Default.imageset/Default.png"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Assets.xcassets/LaunchMark.imageset/LaunchMark-Dark@2x.png"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Assets.xcassets/LaunchMark.imageset/LaunchMark-Dark@3x.png"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Assets.xcassets/LaunchMark.imageset/LaunchMark@2x.png"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Assets.xcassets/LaunchMark.imageset/LaunchMark@3x.png"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/BackgroundKeeper.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Core/HomeScreenShortcut.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Core/StreamMux.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Core/SupportPrompt.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Core/WhatsNew.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/DshIOSApp.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Info.plist"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Learning/DataViews.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Learning/DeepTutorViews.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Learning/DoclingPDF.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Learning/KnowledgeAPI.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Learning/KnowledgePDFImport.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Learning/KnowledgeViews.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Learning/LearningAPI.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Learning/LearningModeViews.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Learning/LearningSkillsViews.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Learning/LearningViews.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Learning/MinerUPDF.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Learning/PhotoQuizPage.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Learning/QuizViews.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Learning/ResearchViews.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Learning/ReviewViews.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/AppModel.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/BotModel.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Models/HeartbeatBotBindings.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Models/MoodBotBindings.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/PluginInstallTask.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/PluginPins.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Models/SessionModel.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/NodeEngine.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/PhoneControl/PhoneRecordingExport.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/PhoneControl/PhoneRecordingViews.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Remote/RemoteConversationView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Remote/RemoteSessionModel.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/ShareTargetsWriter.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/AnimatedPicture.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/AppIconPage.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotActivity.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotChatView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotDetailView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotEarlierParts.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotEditPages.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotIMPage.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotMoreViews.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/BotPreviewList.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotRoomReplies.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotRoomView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotTurnEvents.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/BotViews.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/ChatFishSettings.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/ChatFishToneFlavorSettings.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/ChatFishToneSettings.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/ChatHeartbeatSettings.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/ChatMemeWikiSettings.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/ChatMoodOrnament.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/ChatMoodSettings.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/ChatPluginPresets.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/ChatPluginSettings.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ComposerPaste.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ComposerView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ConversationShare.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ConversationView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/DrawerView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ExploreGlyph.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ExploreTabView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ImageGenSettings.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/MainView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/MarkdownView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/NativeCapabilitiesView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/PluginStoreView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/PluginsView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/QuoteViews.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/SelectableText.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/SettingsView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/ShortcutsGuidePage.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/SupportDialog.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/Theme.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOS/Views/TimelineCollectionView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/TurnTail.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/Views/WatchSetupPage.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/DshIOS/WidgetSnapshotWriter.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOSTests/AppGroupTests.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOSTests/AppVersionTests.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOSTests/ChatMoodSnapshotTests.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOSTests/ChatTextLayoutTests.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOSTests/KnowledgeAPITests.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOSTests/LearningAPITests.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOSTests/LearningDataAPITests.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOSTests/LearningOwnerTests.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOSTests/PluginPinsTests.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOSTests/QuizAPITests.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOSTests/ResearchAPITests.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOSTests/ReviewTests.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/DshIOSTests/ShareTargetsTests.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/LiveActivity/DshLiveActivity.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/LiveActivity/NewConversationControl.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/LiveActivity/NewConversationWidget.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/LiveActivity/ReviewWidget.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/LiveActivity/SessionsWidget.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/LiveActivity/WebWidget.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/LiveActivity/WidgetSupport.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/ShareExtension/ShareView.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/Shared/AppGroup.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/Shared/CallActivity.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/Shared/DshLink.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/Shared/Localizable.xcstrings"
+    },
+    {
+      "status": "M",
+      "file": "app/Shared/NewConversationIntent.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/Shared/OpenWebIntent.swift"
+    },
+    {
+      "status": "A",
+      "file": "app/Shared/ReviewCatalog.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/Shared/ShareInbox.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/Shared/WidgetSnapshot.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/Watch/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+    },
+    {
+      "status": "M",
+      "file": "app/Watch/Localizable.xcstrings"
+    },
+    {
+      "status": "M",
+      "file": "app/Watch/Views/HomeView.swift"
+    },
+    {
+      "status": "M",
+      "file": "app/project.yml"
+    },
+    {
+      "status": "A",
+      "file": "docs/PLAN.md"
+    },
+    {
+      "status": "M",
+      "file": "docs/assets/architecture/app.svg"
+    },
+    {
+      "status": "M",
+      "file": "docs/assets/architecture/details.mjs"
+    },
+    {
+      "status": "M",
+      "file": "docs/assets/architecture/engine.svg"
+    },
+    {
+      "status": "A",
+      "file": "docs/design/brand/firefly/README.md"
+    },
+    {
+      "status": "A",
+      "file": "docs/design/brand/firefly/firefly-icon-dawn.png"
+    },
+    {
+      "status": "A",
+      "file": "docs/design/brand/firefly/firefly-source-night.png"
+    },
+    {
+      "status": "M",
+      "file": "engine/boot.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/ios.patch.yml"
+    },
+    {
+      "status": "M",
+      "file": "engine/main.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/package-lock.json"
+    },
+    {
+      "status": "M",
+      "file": "engine/package.json"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/chat-plugin-policy.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/companion-bridge.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/deeptutor-tools.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/dsbot.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/embed.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/gbk-table.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/index.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/kb.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/mode-tool.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/modes.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/pdf.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/portable.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/quiz-photo.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/quiz-tool.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/quiz.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/research-config.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/research-tool.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/research.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/skills.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/store.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/webtext.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/plugins/learning/wire.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/chat-plugin-install.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/chat-plugin-repairs.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/chat-plugin-support.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/fish-video-download.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/runtime/module-redirects.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/runtime/package-compatibility.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/runtime/python/boot.py"
+    },
+    {
+      "status": "M",
+      "file": "engine/runtime/recovery.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/skills/deep-research/SKILL.md"
+    },
+    {
+      "status": "M",
+      "file": "engine/skills/ios-environment/SKILL.md"
+    },
+    {
+      "status": "M",
+      "file": "engine/skills/ios-environment/references/plugins.md"
+    },
+    {
+      "status": "A",
+      "file": "engine/skills/learning-mastery/SKILL.md"
+    },
+    {
+      "status": "A",
+      "file": "engine/skills/learning-qa/SKILL.md"
+    },
+    {
+      "status": "A",
+      "file": "engine/skills/learning-quiz/SKILL.md"
+    },
+    {
+      "status": "A",
+      "file": "engine/skills/learning-socratic/SKILL.md"
+    },
+    {
+      "status": "A",
+      "file": "engine/skills/learning-solve/SKILL.md"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/chat-plugin-install.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/chat-plugin-policy.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/companion-bridge.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/fish-video-download.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/learning-deeptutor.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/learning-embed.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/learning-kb.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/learning-modes.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/learning-native-parity.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/learning-plugin.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/learning-portable.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/learning-quiz.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/learning-research-config.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/learning-research-parity.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/learning-research-tool.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/learning-research.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/learning-skills.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/learning-store.test.mjs"
+    },
+    {
+      "status": "A",
+      "file": "engine/test/learning-team.test.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/test/module-redirects.test.mjs"
+    },
+    {
+      "status": "M",
+      "file": "engine/test/recovery.test.mjs"
+    },
+    {
+      "status": "M",
+      "file": "native/ios-native/caps_nlp.m"
+    },
+    {
+      "status": "M",
+      "file": "native/ios-native/caps_notify.m"
+    },
+    {
+      "status": "M",
+      "file": "native/ios-native/caps_vision.m"
+    },
+    {
+      "status": "M",
+      "file": "native/ios-native/ios_native.m"
+    },
+    {
+      "status": "M",
+      "file": "native/python/python.c"
+    },
+    {
+      "status": "A",
+      "file": "native/root/test/learning-sqlite.mjs"
+    },
+    {
+      "status": "A",
+      "file": "native/root/test/python-packages.mjs"
+    },
+    {
+      "status": "M",
+      "file": "scripts/build-engine.sh"
+    },
+    {
+      "status": "A",
+      "file": "scripts/build-python-packages.sh"
+    },
+    {
+      "status": "A",
+      "file": "scripts/bundle-chat-plugins.py"
+    },
+    {
+      "status": "M",
+      "file": "scripts/fetch-python.sh"
+    },
+    {
+      "status": "A",
+      "file": "scripts/sync-upstream.sh"
+    },
+    {
+      "status": "A",
+      "file": "scripts/test-learning-sim.sh"
+    },
+    {
+      "status": "A",
+      "file": "scripts/test-python-sim.sh"
+    }
+  ]
+}
