@@ -1313,7 +1313,6 @@ struct MainView: View {
             pushedConversation(id)
         case .bot(let botRoute):
             botPage(botRoute)
-                .environment(\.splitSidebar, SplitSidebar(makeRoom: makeRoomForWorkbench, toggle: nil))
                 .environment(\.workbenchInSheet, usesTabs && ThisDevice.isDuo)
         }
     }
