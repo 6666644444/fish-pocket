@@ -38,9 +38,13 @@ final class WidgetSnapshotWriter {
     }
 
     /// A setting or the current workspace changed: both live outside the model.
-    func refresh() {
+    func refresh(immediately: Bool = false) {
         guard let app else { return }
         apply(Self.snapshot(of: app))
+        if immediately, wanted != written {
+            pendingWrite?.cancel()
+            write()
+        }
     }
 
     private func observe() {

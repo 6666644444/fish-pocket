@@ -27,7 +27,7 @@ settings:
     # Changing it sends the TestFlight public beta back through review: a beta build bumps the build number.
     # App Store and GitHub releases do bump it, or the update check never sees them.
     MARKETING_VERSION: "1.2.2"
-    CURRENT_PROJECT_VERSION: "12"
+    CURRENT_PROJECT_VERSION: "13"
     # UI strings: SwiftUI literals and String(localized:) go to the String Catalog at build time.
     SWIFT_EMIT_LOC_STRINGS: YES
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
@@ -154,10 +154,16 @@ targets:
         basedOnDependencyAnalysis: false
         script: |
           set -e
-          source "$PROJECT_DIR/../vendor/python/rooted/Python.xcframework/build/utils.sh"
+          framework=../vendor/python/rooted/Python.xcframework
+          source "$PROJECT_DIR/$framework/build/utils.sh"
           # Unsigned builds (CI) still need a valid identity for codesign: ad hoc.
           export EXPANDED_CODE_SIGN_IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
-          install_python ../vendor/python/rooted/Python.xcframework
+          install_python "$framework"
+          packages="$PROJECT_DIR/$framework/$SLICE_FOLDER/native-packages-arm64"
+          test -d "$packages"
+          mkdir -p "$CODESIGNING_FOLDER_PATH/python/native-packages"
+          rsync -a --delete "$packages/" "$CODESIGNING_FOLDER_PATH/python/native-packages/"
+          process_dylibs "$framework" python/native-packages
     info:
       path: DshIOS/Info.plist
       properties:
@@ -230,8 +236,8 @@ targets:
           NSAllowsArbitraryLoadsInWebContent: true
         # BackgroundKeeper: silent audio when 设置 → 后台运行 →「静音音频」 is on (the default),
         # and continued-processing tasks while sessions run when「任务续跑」 is on (iOS 26, off by default).
-        UIBackgroundModes: [audio]
-        BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).task.*"]
+        UIBackgroundModes: [audio, fetch]
+        BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).task.*", "$(PRODUCT_BUNDLE_IDENTIFIER).refresh"]
         # Agent status on the lock screen and in the Dynamic Island (LiveActivityController).
         NSSupportsLiveActivities: true
         # fishpocket://session/<id>, fishpocket://new and the rest (Shared/DshLink.swift); `dsh` only

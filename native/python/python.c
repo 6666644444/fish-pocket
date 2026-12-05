@@ -82,13 +82,24 @@ typedef struct Process {
   // The engine's teardown hook holds a reference until it runs or the exit callback removes it.
   bool hooked;
   bool fromEngine;  // the engine started it, so no Python parent reaps it
+  bool native;      // this command uses the persistent interpreter for bundled extensions
 
   struct Process *next;
+  struct Process *nativeNext;
 } Process;
 
 static pthread_mutex_t tableLock = PTHREAD_MUTEX_INITIALIZER;
 static Process *table;
 static int nextPid = 20000;
+static pthread_mutex_t nativeLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t nativeReady = PTHREAD_COND_INITIALIZER;
+static Process *nativeHead;
+static Process *nativeTail;
+static bool nativeWorkerStarted;
+// Only the dedicated worker accesses this state. lxml must stay loaded in the
+// same interpreter, on the same thread, for all native commands in this app run.
+static PyThreadState *nativeState;
+static bool nativeUnavailable;
 
 static void retain(Process *process) {
   pthread_mutex_lock(&process->lock);
@@ -248,6 +259,7 @@ static int boot(Process *process) {
       setItem(spec, "cafile", text(settings.cafile ? settings.cafile : "")) != 0 ||
       setItem(spec, "pid", PyLong_FromLong(process->pid)) != 0 ||
       setItem(spec, "ppid", PyLong_FromLong(process->parent)) != 0 ||
+      setItem(spec, "native", PyBool_FromLong(process->native)) != 0 ||
       setItem(spec, "fds", Py_BuildValue("(iii)", process->fds[0], process->fds[1], process->fds[2])) != 0) {
     Py_XDECREF(spec);
     PyErr_Clear();
@@ -308,24 +320,33 @@ static int runInterpreter(Process *process, bool *abandoned) {
     report(process->fds[2], initError);
     return 1;
   }
-  PyThreadState *bridge = PyThreadState_New(mainInterpreter);
-  PyEval_RestoreThread(bridge);
-  PyInterpreterConfig config = {
-      .use_main_obmalloc = 0,
-      .allow_fork = 0,
-      .allow_exec = 0,
-      .allow_threads = 1,
-      .allow_daemon_threads = 1,
-      .check_multi_interp_extensions = 1,
-      .gil = PyInterpreterConfig_OWN_GIL,
-  };
-  PyThreadState *state = NULL;
-  PyStatus status = Py_NewInterpreterFromConfig(&state, &config);
-  if (PyStatus_Exception(status)) {
-    report(process->fds[2], status.err_msg ? status.err_msg : "cannot create an interpreter");
-    PyThreadState_Clear(bridge);
-    PyThreadState_DeleteCurrent();
+  if (process->native && nativeUnavailable) {
+    report(process->fds[2], "a native Python command left a thread running; reopen Firefly to use native Python again");
     return 1;
+  }
+  PyThreadState *bridge = NULL;
+  PyThreadState *state = process->native ? nativeState : NULL;
+  if (state != NULL) {
+    PyEval_RestoreThread(state);
+  } else {
+    bridge = PyThreadState_New(mainInterpreter);
+    PyEval_RestoreThread(bridge);
+    PyInterpreterConfig config = {
+        .use_main_obmalloc = process->native,
+        .allow_fork = 0,
+        .allow_exec = 0,
+        .allow_threads = 1,
+        .allow_daemon_threads = 1,
+        .check_multi_interp_extensions = !process->native,
+        .gil = process->native ? PyInterpreterConfig_SHARED_GIL : PyInterpreterConfig_OWN_GIL,
+    };
+    PyStatus status = Py_NewInterpreterFromConfig(&state, &config);
+    if (PyStatus_Exception(status)) {
+      report(process->fds[2], status.err_msg ? status.err_msg : "cannot create an interpreter");
+      PyThreadState_Clear(bridge);
+      PyThreadState_DeleteCurrent();
+      return 1;
+    }
   }
   // The main interpreter's GIL is released; this one's is held.
   pthread_mutex_lock(&process->lock);
@@ -353,15 +374,20 @@ static int runInterpreter(Process *process, bool *abandoned) {
   pthread_mutex_unlock(&process->lock);
   PyEval_RestoreThread(saved);
 
-  if (otherThreads(state, false) == 0) {
+  *abandoned = otherThreads(state, false) != 0;
+  if (process->native) {
+    nativeUnavailable = *abandoned;
+    nativeState = PyEval_SaveThread();
+  } else if (!*abandoned) {
     Py_EndInterpreter(state);
   } else {
-    *abandoned = true;
     PyEval_SaveThread();
   }
-  PyEval_RestoreThread(bridge);
-  PyThreadState_Clear(bridge);
-  PyThreadState_DeleteCurrent();
+  if (bridge != NULL) {
+    PyEval_RestoreThread(bridge);
+    PyThreadState_Clear(bridge);
+    PyThreadState_DeleteCurrent();
+  }
   return code;
 }
 
@@ -450,6 +476,19 @@ static void *runProcess(void *value) {
   return NULL;
 }
 
+static void *runNativeQueue(void *unused) {
+  (void)unused;
+  for (;;) {
+    pthread_mutex_lock(&nativeLock);
+    while (nativeHead == NULL) pthread_cond_wait(&nativeReady, &nativeLock);
+    Process *process = nativeHead;
+    nativeHead = process->nativeNext;
+    if (nativeHead == NULL) nativeTail = NULL;
+    pthread_mutex_unlock(&nativeLock);
+    runProcess(process);
+  }
+}
+
 static char **copyStrings(char **strings, int count) {
   char **copy = calloc((size_t)count + 1, sizeof *copy);
   for (int i = 0; copy != NULL && i < count; i++) {
@@ -467,6 +506,12 @@ static char **copyStrings(char **strings, int count) {
  */
 static Process *start(int argc, char **argv, int envc, char **env, const char *cwd, const char *executable, int parent,
                       const int fds[3], napi_threadsafe_function onExit) {
+  bool native = argc > 1 && strcmp(argv[1], "--native") == 0;
+  // A compatibility command cannot wait on another job scheduled to its own worker.
+  if (native && parent != 0) {
+    errno = ENOTSUP;
+    return NULL;
+  }
   Process *process = calloc(1, sizeof *process);
   if (process == NULL) return NULL;
   pthread_mutex_init(&process->lock, NULL);
@@ -481,6 +526,7 @@ static Process *start(int argc, char **argv, int envc, char **env, const char *c
   memcpy(process->fds, fds, sizeof process->fds);
   process->onExit = onExit;
   process->fromEngine = onExit != NULL;
+  process->native = native;
   if (process->argv == NULL || process->env == NULL || process->cwd == NULL || process->executable == NULL) {
     process->references = 1;
     release(process);
@@ -499,7 +545,23 @@ static Process *start(int argc, char **argv, int envc, char **env, const char *c
   pthread_attr_setstacksize(&attributes, 16 * 1024 * 1024);
   pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
   pthread_t thread;
-  int failure = pthread_create(&thread, &attributes, runProcess, process);
+  int failure = 0;
+  if (native) {
+    pthread_mutex_lock(&nativeLock);
+    if (!nativeWorkerStarted) {
+      failure = pthread_create(&thread, &attributes, runNativeQueue, NULL);
+      nativeWorkerStarted = failure == 0;
+    }
+    if (failure == 0) {
+      if (nativeTail == NULL) nativeHead = process;
+      else nativeTail->nativeNext = process;
+      nativeTail = process;
+      pthread_cond_signal(&nativeReady);
+    }
+    pthread_mutex_unlock(&nativeLock);
+  } else {
+    failure = pthread_create(&thread, &attributes, runProcess, process);
+  }
   pthread_attr_destroy(&attributes);
   if (failure != 0) {
     unlist(process);

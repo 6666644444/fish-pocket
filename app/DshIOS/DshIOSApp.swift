@@ -37,6 +37,9 @@ struct DshIOSApp: App {
                 .onAppear { engine.start() }
         }
         .commands { ShellCommands() }
+        .backgroundTask(.appRefresh(BackgroundKeeper.refreshIdentifier)) {
+            await BackgroundKeeper.shared.refreshAppContent()
+        }
         .onChange(of: scenePhase) { _, phase in
             // Shared from another app, but the link did not bring the app up: it is taken now.
             if phase == .active, let id = ShareInbox.waiting().first {

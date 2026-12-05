@@ -11,7 +11,7 @@
 // notes.list|get|create|update|delete|search, memories.list|get|create|update|delete|clear,
 // status, and from M2 settings.get|update, modes.list, sessions.getMode|setMode|list,
 // skills.list|get|create|update|delete, and from M3 kb.status, kb.documents.list|get|import|delete,
-// kb.chunks.get, kb.vectors.pending|put|clear, kb.search and kb.parse.cloud (not implemented).
+// kb.chunks.get, kb.vectors.pending|put|clear, kb.search and kb.parse.cloud.
 //
 // A session the app put in a learning mode gets, at the first step of each turn, one note
 // with the mode's instructions and a few learning memories (modes.mjs). Other sessions are
@@ -22,7 +22,7 @@
 // so an engine start never waits on it or fails because of it; it closes when the plugin
 // is disposed.
 import { LearningError, LearningStore, libraryFile, SCHEMA_VERSION } from './store.mjs';
-import { extractPdfBuffer } from './pdf.mjs';
+import { extractPdfBuffer, MAX_PDF_BYTES } from './pdf.mjs';
 import { researchPauseReason, researchResult } from './research.mjs';
 import { MODES, MODE_IDS, botSections, learnerTextOf, leftSections, memberSections, modeInstructions, noteMessage, noteSections, pickMemories, teacherSections, userTextOf } from './modes.mjs';
 import { TeamIndex, learningOwner, learningTurn, ownerKey, teamFile } from './dsbot.mjs';
@@ -53,6 +53,24 @@ function summary(store) {
 }
 
 export const ROUTE = '/api/learning';
+
+async function parseKnowledgePDF(params) {
+  const data = typeof params?.data === 'string' ? params.data.trim() : '';
+  const raw = data || (typeof params?.base64 === 'string' ? params.base64.trim() : '');
+  if (!raw) throw new LearningError('unsupported', 'reading scanned PDFs requires non-empty base64 PDF data');
+  if (raw.length > Math.ceil(MAX_PDF_BYTES / 3) * 4) throw new LearningError('invalid', 'PDF data exceeds the 20 MB limit');
+  const maxPages = 200;
+  try {
+    const parsed = await extractPdfBuffer(Buffer.from(raw, 'base64'), { ocr: true, maxPages, maxOcrPages: 80 });
+    const inspectedPages = Math.min(parsed.pageCount, maxPages);
+    const readable = new Set(parsed.pages.filter((page) => page.text).map((page) => page.page));
+    const emptyPages = Array.from({ length: inspectedPages }, (_, i) => i + 1).filter((page) => !readable.has(page));
+    return { text: parsed.text, pageCount: parsed.pageCount, ocrPages: parsed.ocrPages,
+      backend: parsed.backend, title: parsed.title, emptyPages, unprocessedPages: parsed.pageCount - inspectedPages };
+  } catch (error) {
+    throw new LearningError('unsupported', error?.message ?? 'failed to extract PDF text');
+  }
+}
 
 /** method → what it does with the library (`store`), the skill folder (`skills`) and the parameters. */
 export const METHODS = {
@@ -141,10 +159,16 @@ export const METHODS = {
   'kb.collections.delete': ({ store }, p) => store.deleteCollection(p),
   'kb.documents.list': ({ store }) => store.listDocuments(),
   'kb.documents.get': ({ store }, p) => store.getDocument(p),
-  'kb.documents.import': ({ store, index }, p) => {
-    const document = store.importDocument(p);
+  'kb.documents.import': async ({ store, index }, p) => {
+    const hasText = typeof p.text === 'string' && p.text.trim().length > 0;
+    const pdf = p.kind === 'pdf' && !hasText && (p.data || p.base64) ? await parseKnowledgePDF(p) : null;
+    const document = store.importDocument(pdf ? {
+      ...p, kind: pdf.ocrPages ? 'ocr' : 'pdf', text: pdf.text,
+    } : p);
     index();
-    return document;
+    return pdf ? {
+      ...document, pageCount: pdf.pageCount, emptyPages: pdf.emptyPages, unprocessedPages: pdf.unprocessedPages,
+    } : document;
   },
   'kb.documents.delete': ({ store }, p) => store.deleteDocument(p),
   'kb.chunks.get': ({ store }, p) => store.getChunk(p),
@@ -167,27 +191,7 @@ export const METHODS = {
   },
   // Scanned PDFs: decode base64 PDF bytes via local PDFKit + VisionKit OCR (on iOS) or unpdf.
   // Returns `unsupported` when bytes are missing or contain no extractable text without OCR.
-  'kb.parse.cloud': async (_ctx, p) => {
-    const raw = typeof p?.data === 'string' ? p.data.trim() : typeof p?.base64 === 'string' ? p.base64.trim() : '';
-    if (!raw) throw new LearningError('unsupported', 'reading scanned PDFs requires non-empty base64 PDF data');
-    try {
-      const buf = Buffer.from(raw, 'base64');
-      const parsed = await extractPdfBuffer(buf, { ocr: true });
-      if (!parsed.text || !parsed.text.trim()) {
-        throw new LearningError('unsupported', 'no text could be extracted from this PDF');
-      }
-      return {
-        text: parsed.text,
-        pageCount: parsed.pageCount,
-        ocrPages: parsed.ocrPages,
-        backend: parsed.backend,
-        title: parsed.title,
-      };
-    } catch (err) {
-      if (err instanceof LearningError) throw err;
-      throw new LearningError('unsupported', err?.message ?? 'failed to extract PDF text');
-    }
-  },
+  'kb.parse.cloud': (_ctx, p) => parseKnowledgePDF(p),
   // M4: the question bank and the mistake book. The model saves and grades through the
   // learning_quiz tool; the app lists, redoes and deletes through these routes.
   'quiz.questions.list': ({ store }, p) => store.listQuestions(p),

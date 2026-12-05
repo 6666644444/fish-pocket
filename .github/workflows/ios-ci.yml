@@ -92,7 +92,7 @@ jobs:
           path: |
             vendor/python/ios
             vendor/python/rooted
-          key: python-${{ hashFiles('scripts/fetch-python.sh') }}
+          key: python-${{ hashFiles('scripts/fetch-python.sh', 'scripts/build-python-packages.sh') }}
 
       - name: Fetch Python
         if: steps.python.outputs.cache-hit != 'true'
@@ -214,6 +214,12 @@ jobs:
         env:
           SIM_DEVICE: ${{ steps.sim.outputs.udid }}
         run: scripts/test-learning-sim.sh
+
+      - name: Python packages on NodeMobile
+        timeout-minutes: 5
+        env:
+          SIM_DEVICE: ${{ steps.sim.outputs.udid }}
+        run: bash scripts/test-python-sim.sh
 
       - name: Upload test results
         if: failure()

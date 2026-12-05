@@ -177,6 +177,7 @@ struct ConversationView: View {
                     TimelineFoot(sessionId: sessionId, jobs: jobs, browserShown: browserBeside, chips: !blank && hasTools)
                         .id(Self.bottomId)
                 }
+                .background(TimelineScrollAttachment(box: scrollBox))
             }
             // Until the first read answers; a conversation known to be blank shows its own start.
             // The fade is the overlay's alone: animating the timeline's arrival would carry it past
@@ -193,13 +194,7 @@ struct ConversationView: View {
             .onChange(of: model.loaded) { _, loaded in
                 if loaded { scrollState.atBottom = true; scrollToBottom(proxy, animated: false) }
             }
-            .environment(\.timelineScroll, TimelineScroll(scrollBox, top: timelineTop) { id in
-                Task { @MainActor in
-                    // The rows above have to be laid out before their height can be kept.
-                    try? await Task.sleep(for: .milliseconds(60))
-                    proxy.scrollTo(id, anchor: .top)
-                }
-            })
+            .environment(\.timelineScroll, TimelineScroll(scrollBox, top: timelineTop, height: timelineSize.height))
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { timelineTop = $0 }
             .onGeometryChange(for: CGSize.self) { $0.size } action: { timelineSize = $0 }
             .modifier(TimelineAnchor())
@@ -895,35 +890,105 @@ private struct TimelineBottomFollow: ViewModifier {
 
 /// Lets a row keep the reader's place after the rows above it change.
 struct TimelineScroll: Equatable {
-    /// The scroll view's latest way to do it. The closure is made again on every pass of the
-    /// conversation's body; in a box that stays the same, it no longer changes the environment
-    /// of every row of the timeline each time.
     final class Box {
-        var keep: (String) -> Void = { _ in }
+        weak var scrollView: UIScrollView?
+        private var observation: NSKeyValueObservation?
+        private var adjustment: UUID?
+
+        @MainActor
+        func preservePosition() {
+            guard let scrollView else { return }
+            let height = scrollView.contentSize.height
+            let offset = scrollView.contentOffset.y
+            let id = UUID()
+            adjustment = id
+            observation = scrollView.observe(\.contentSize, options: [.new]) { [weak self, weak scrollView] _, _ in
+                // A content-size notification can arrive inside layout. Restore after UIKit
+                // has finished laying out the new rows and adjusting its own anchor.
+                DispatchQueue.main.async {
+                    guard let self, let scrollView, self.scrollView === scrollView, self.adjustment == id else { return }
+                    let delta = scrollView.contentSize.height - height
+                    guard abs(delta) > 0.5 else { return }
+                    self.clearAdjustment(id)
+                    let inset = scrollView.adjustedContentInset
+                    let minimum = -inset.top
+                    let maximum = max(minimum, scrollView.contentSize.height - scrollView.bounds.height + inset.bottom)
+                    let y = min(maximum, max(minimum, offset + delta))
+                    if abs(scrollView.contentOffset.y - y) > 0.5 {
+                        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: y), animated: false)
+                    }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.clearAdjustment(id) }
+        }
+
+        @MainActor
+        private func clearAdjustment(_ id: UUID) {
+            guard adjustment == id else { return }
+            adjustment = nil
+            observation = nil
+        }
     }
 
     private let box: Box
     /// Where the visible timeline starts on screen, below the top bar.
     let top: CGFloat
+    let height: CGFloat
 
     /// Outside a timeline. Every such value shares one box, so the environment's default is
     /// the same value each time it is read.
     init() {
         box = Self.unset
         top = 0
+        height = 0
     }
 
     private static let unset = Box()
 
-    init(_ box: Box, top: CGFloat, keep: @escaping (String) -> Void) {
-        box.keep = keep
+    init(_ box: Box, top: CGFloat, height: CGFloat) {
         self.box = box
         self.top = top
+        self.height = height
     }
 
-    func keep(_ id: String) { box.keep(id) }
+    @MainActor
+    func preservePosition() { box.preservePosition() }
 
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.box === rhs.box && lhs.top == rhs.top }
+    func containsVertically(_ frame: CGRect) -> Bool {
+        height > 0 && frame.maxY > top && frame.minY < top + height
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.box === rhs.box && lhs.top == rhs.top && lhs.height == rhs.height }
+}
+
+struct TimelineScrollAttachment: UIViewRepresentable {
+    let box: TimelineScroll.Box
+
+    func makeUIView(context: Context) -> Probe {
+        let view = Probe()
+        view.box = box
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: Probe, context: Context) {}
+
+    final class Probe: UIView {
+        weak var box: TimelineScroll.Box?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            var parent = superview
+            while let current = parent {
+                if let scrollView = current as? UIScrollView {
+                    box?.scrollView = scrollView
+                    return
+                }
+                parent = current.superview
+            }
+        }
+    }
 }
 
 extension EnvironmentValues {
@@ -1353,19 +1418,18 @@ private struct LoadOlderTrigger: View {
         ProgressView()
             .controlSize(.small)
             .frame(maxWidth: .infinity, minHeight: 36)
-            .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY > scroll.top } action: { inView = $0 }
+            .onGeometryChange(for: Bool.self) {
+                scroll.containsVertically($0.frame(in: .global))
+            } action: { inView = $0 }
             // Again for each page: one that leaves the top in view needs the next.
             .task(id: "\(inView)-\(model.items.first?.id ?? "")") {
                 guard inView else { return }
                 // The first layout has this in view until the bottom anchor takes hold.
                 try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled else { return }
-                let anchor = model.items.first.map(model.rowId)
                 // Its own task: scrolling on must not cancel the request halfway.
                 Task {
-                    await model.loadOlder()
-                    // Keep the row the reader was on in place instead of jumping to the new top.
-                    if let anchor { scroll.keep(anchor) }
+                    await model.loadOlder(beforePrepending: scroll.preservePosition)
                 }
             }
             .accessibilityLabel("正在加载更早的消息")

@@ -54,13 +54,13 @@ function formatPages(pages) {
 }
 
 /** Tier 1: iOS native PDFKit + VisionKit OCR via `ios-native` (`vision.pdf`). */
-async function extractWithIosNative(buffer, { ocr = true, maxPages = 200, caps = capabilities, call = invoke } = {}) {
+async function extractWithIosNative(buffer, { ocr = true, maxPages = 200, maxOcrPages = 40, caps = capabilities, call = invoke } = {}) {
   const ops = caps?.()?.vision;
   if (!Array.isArray(ops) || !ops.includes('pdf')) return null;
   const tmpFile = path.join(os.tmpdir(), `dsh-pdf-${crypto.randomBytes(8).toString('hex')}.pdf`);
   try {
     await fs.writeFile(tmpFile, buffer);
-    const res = await call('vision', 'pdf', { path: tmpFile, ocr, maxPages }, 'learning');
+    const res = await call('vision', 'pdf', { path: tmpFile, ocr, maxPages, maxOcrPages }, 'learning');
     if (!res || !Array.isArray(res.pages)) return null;
     const pages = res.pages.map((p) => ({
       page: Number(p.page) || 1,

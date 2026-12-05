@@ -4,21 +4,30 @@ import XCTest
 
 final class ChatTextLayoutTests: XCTestCase {
     @MainActor
-    func testOutsideTapCanDismissButTextControlsAndHandleMarginCannot() {
-        let bounds = CGRect(x: 0, y: 0, width: 200, height: 80)
-        let outside = CGPoint(x: 240, y: 100)
-        let textView = UITextView()
-        let inner = UIView()
-        textView.addSubview(inner)
+    func testPrependingHistoryPreservesTheVisibleOffset() async {
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        scroll.contentSize = CGSize(width: 320, height: 1000)
+        scroll.contentOffset = CGPoint(x: 0, y: 132)
+        let timeline = TimelineScroll.Box()
+        timeline.scrollView = scroll
+        timeline.preservePosition()
+
+        scroll.contentSize.height += 270
+        await withCheckedContinuation { (settled: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { settled.resume() }
+        }
+
+        XCTAssertEqual(scroll.contentOffset.y, 402, accuracy: 0.5)
+    }
+
+    @MainActor
+    func testPlainTapDismissesAwayFromSelectionHandles() {
         let handle = CGRect(x: 80, y: 70, width: 2, height: 10)
-        XCTAssertTrue(ActiveTextSelectionCoordinator.shouldDismiss(at: outside, bounds: bounds, hitsNear: [handle], hit: UIView()))
-        XCTAssertFalse(ActiveTextSelectionCoordinator.shouldDismiss(at: outside, bounds: bounds, hitsNear: [], hit: inner))
-        XCTAssertFalse(ActiveTextSelectionCoordinator.shouldDismiss(at: outside, bounds: bounds, hitsNear: [], hit: UIButton()))
+        XCTAssertTrue(ActiveTextSelectionCoordinator.shouldDismiss(at: CGPoint(x: 240, y: 100), handles: [handle]))
+        XCTAssertTrue(ActiveTextSelectionCoordinator.shouldDismiss(at: CGPoint(x: 30, y: 30), handles: [handle]))
+        XCTAssertTrue(ActiveTextSelectionCoordinator.shouldDismiss(at: .zero, handles: [.null]))
         XCTAssertFalse(ActiveTextSelectionCoordinator.shouldDismiss(
-            at: CGPoint(x: 80, y: 88), bounds: bounds, hitsNear: [handle], hit: UIView()
-        ))
-        XCTAssertTrue(ActiveTextSelectionCoordinator.shouldDismiss(
-            at: CGPoint(x: 160, y: 88), bounds: bounds, hitsNear: [handle], hit: UIView()
+            at: CGPoint(x: 80, y: 88), handles: [handle]
         ))
     }
 

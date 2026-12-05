@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { METHODS } from '../plugins/learning/index.mjs';
 import { LearningStore } from '../plugins/learning/store.mjs';
 import { extractPdfBuffer, renderPdfView } from '../plugins/learning/pdf.mjs';
 import { runResearch, validateReportOutput } from '../plugins/learning/research.mjs';
@@ -70,6 +71,23 @@ function fakeCredentials(initial = {}) {
     },
   };
 }
+
+test('knowledge import can extract and index supplied PDF bytes, with unreadable pages reported', async (t) => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  let indexed = false;
+  const document = await METHODS['kb.documents.import']({ store, index: () => { indexed = true; } }, {
+    kind: 'pdf',
+    title: 'PDF import',
+    base64: makeMinimalPdf(['Quadratic functions have a vertex.', '']).toString('base64'),
+  });
+
+  assert.equal(indexed, true);
+  assert.equal(document.pageCount, 2);
+  assert.deepEqual(document.emptyPages, [2]);
+  assert.equal(document.unprocessedPages, 0);
+  assert.equal(store.searchKnowledge({ query: 'vertex' }).results[0].documentId, document.id);
+});
 
 test('P0: fetchPage extracts multi-page network PDF via bundled unpdf, supports pageRange/query & caching', async () => {
   const pdfBuf = makeMinimalPdf([

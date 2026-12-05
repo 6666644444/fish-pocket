@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import { planPython, startPython } from './runtime/python/index.mjs';
+import { collect } from './runtime/native-process.mjs';
+
+async function python(args, env = {}) {
+  const cwd = '/home/dsh';
+  const plan = planPython(['python3', ...args], { cwd, env });
+  assert.ok(plan, 'the bundled Python runtime is available');
+  const result = await collect(startPython({ ...plan, cwd }), {}, (text) => text);
+  assert.equal(result.exitCode, 0, result.stderr);
+  return result.stdout.trim();
+}
+
+assert.equal(await python(['-c', 'print("regular")']), 'regular');
+const programs = await Promise.all([
+  python(['--native', '-c', `
+import io, os
+from PIL import Image
+from lxml import etree
+payload = io.BytesIO()
+Image.new('RGB', (2, 3), 'red').save(payload, 'PNG')
+assert Image.open(payload).getpixel((0, 0)) == (255, 0, 0)
+assert etree.fromstring(b'<root>first</root>').xpath('string()') == 'first'
+os.environ['NATIVE_LEAK_TEST'] = 'set'
+print('packed')
+`]),
+  python(['--native', '-c', `
+import os, sys
+from PIL import Image
+from lxml import etree, objectify
+assert sys.argv == ['-c']
+assert 'NATIVE_LEAK_TEST' not in os.environ
+assert Image.new('L', (1, 1)).size == (1, 1)
+assert objectify.fromstring(b'<root><item>2</item></root>').item == 2
+sheet = etree.XML(b'<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/"><out>ok</out></xsl:template></xsl:stylesheet>')
+assert etree.XSLT(sheet)(etree.XML(b'<root/>')).getroot().text == 'ok'
+print('repeated')
+`]),
+]);
+assert.deepEqual(programs, ['packed', 'repeated']);
+assert.equal(await python(['-c', 'print("regular again")']), 'regular again');
+console.log('Pillow and lxml run repeatedly from the simulator app bundle');

@@ -49,19 +49,14 @@ final class ActiveTextSelectionCoordinator: NSObject, UIGestureRecognizerDelegat
         activeView = view
         if let previous { reset(previous) }
         detachOutsideTap()
-        var parent = view.superview
-        while let current = parent {
-            if let scrollView = current as? UIScrollView, scrollView.isScrollEnabled {
-                let tap = UITapGestureRecognizer(target: self, action: #selector(didTapOutside))
-                tap.cancelsTouchesInView = false
-                tap.delaysTouchesEnded = false
-                tap.delegate = self
-                scrollView.addGestureRecognizer(tap)
-                outsideTap = tap
-                break
-            }
-            parent = current.superview
-        }
+        guard let window = view.window else { return }
+        let tap = UITapGestureRecognizer(target: self, action: #selector(didTapToDismiss(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        window.addGestureRecognizer(tap)
+        outsideTap = tap
     }
 
     func didClear(in view: UITextView) {
@@ -83,28 +78,24 @@ final class ActiveTextSelectionCoordinator: NSObject, UIGestureRecognizerDelegat
         outsideTap = nil
     }
 
-    @objc private func didTapOutside() { clearSelection() }
+    @objc private func didTapToDismiss(_ tap: UITapGestureRecognizer) {
+        if tap === outsideTap { clearSelection() }
+    }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard let activeView else { return false }
+        let point = touch.location(in: activeView)
+        // Most taps are far from either handle. Measuring carets can trigger text layout.
+        guard activeView.bounds.insetBy(dx: -16, dy: -16).contains(point) else { return true }
         let handles = activeView.selectedTextRange.map {
             [activeView.caretRect(for: $0.start), activeView.caretRect(for: $0.end)]
         } ?? []
-        return Self.shouldDismiss(
-            at: touch.location(in: activeView), bounds: activeView.bounds, hitsNear: handles, hit: touch.view
-        )
+        return Self.shouldDismiss(at: point, handles: handles)
     }
 
-    static func shouldDismiss(at point: CGPoint, bounds: CGRect, hitsNear handles: [CGRect], hit: UIView?) -> Bool {
+    static func shouldDismiss(at point: CGPoint, handles: [CGRect]) -> Bool {
         // Handles can extend beyond the text view. Only reserve space at the actual endpoints.
-        guard !bounds.contains(point),
-              !handles.contains(where: { $0.insetBy(dx: -16, dy: -16).contains(point) }) else { return false }
-        var view = hit
-        while let current = view {
-            if current is UITextView || current is UIControl { return false }
-            view = current.superview
-        }
-        return true
+        !handles.contains { !$0.isNull && !$0.isInfinite && $0.insetBy(dx: -16, dy: -16).contains(point) }
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
@@ -112,10 +103,10 @@ final class ActiveTextSelectionCoordinator: NSObject, UIGestureRecognizerDelegat
     }
 
     private func reset(_ view: UITextView) {
+        view.selectedTextRange = nil
         for interaction in view.interactions {
             (interaction as? UIEditMenuInteraction)?.dismissMenu()
         }
-        view.selectedTextRange = nil
         if view.isFirstResponder {
             view.resignFirstResponder()
         }

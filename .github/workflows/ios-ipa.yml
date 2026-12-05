@@ -63,7 +63,7 @@ jobs:
           path: |
             vendor/python/ios
             vendor/python/rooted
-          key: python-${{ hashFiles('scripts/fetch-python.sh') }}
+          key: python-${{ hashFiles('scripts/fetch-python.sh', 'scripts/build-python-packages.sh') }}
 
       - name: Fetch Python
         if: steps.python.outputs.cache-hit != 'true'
@@ -166,6 +166,7 @@ jobs:
               notes="$notes\n    $new"
             done < <(find "$dir" -name Info.plist -not -path '*/Frameworks/*' -not -path '*/python/*')
             $pb -c "Add :BGTaskSchedulerPermittedIdentifiers: string $new_id.task.*" "$dir/Info.plist" 2>/dev/null || true
+            $pb -c "Add :BGTaskSchedulerPermittedIdentifiers: string $new_id.refresh" "$dir/Info.plist"
           }
 
           # Only build the free Apple ID IPA (Sideloadly and the like): IDs of our own, which a free

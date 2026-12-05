@@ -5,6 +5,7 @@ import SwiftUI
 /// newest page first, each page oldest to newest.
 struct BotEarlierParts: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.timelineScroll) private var scroll
     let sessionId: String
     @State private var items: [JSON] = []
     @State private var cursor: JSON = .null
@@ -28,7 +29,8 @@ struct BotEarlierParts: View {
                 .disabled(loading)
             }
             if failed { Text("没能读出更早的对话").font(.caption).foregroundStyle(Palette.removed).frame(maxWidth: .infinity) }
-            ForEach(Array(merged.enumerated()), id: \.offset) { _, item in row(item) }
+            // Keep the existing rows' identities when a page is inserted before them.
+            ForEach(Array(merged.reversed().enumerated().reversed()), id: \.offset) { _, item in row(item) }
             if opened && !items.isEmpty { divider(String(localized: "以下是现在的对话")) }
         }
     }
@@ -54,6 +56,7 @@ struct BotEarlierParts: View {
         if !cursor.isNull { payload["cursor"] = cursor }
         do {
             let page = try await app.botTeam.call("earlier", .object(payload))
+            scroll.preservePosition()
             items = page["items"].array + items
             cursor = page["cursor"]
             opened = true

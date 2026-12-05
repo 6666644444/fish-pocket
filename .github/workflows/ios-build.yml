@@ -64,7 +64,7 @@ jobs:
           path: |
             vendor/python/ios
             vendor/python/rooted
-          key: python-${{ hashFiles('scripts/fetch-python.sh') }}
+          key: python-${{ hashFiles('scripts/fetch-python.sh', 'scripts/build-python-packages.sh') }}
 
       - name: Fetch Python
         if: steps.python.outputs.cache-hit != 'true'

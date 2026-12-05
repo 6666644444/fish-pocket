@@ -24,6 +24,7 @@ final class BackgroundKeeper {
     static let continuedKey = "continuedProcessing"
     /// Matches `BGTaskSchedulerPermittedIdentifiers` in project.yml.
     private static let taskPrefix = (Bundle.main.bundleIdentifier ?? "com.wsw.dsh-ios") + ".task"
+    static let refreshIdentifier = (Bundle.main.bundleIdentifier ?? "com.wsw.dsh-ios") + ".refresh"
 
     /// Silent audio.
     var enabled: Bool { UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true }
@@ -96,6 +97,7 @@ final class BackgroundKeeper {
             leaving = false
             guard !inBackground else { return }
             inBackground = true
+            scheduleAppRefresh()
             beginGrace()
             if enabled && !callActive { audio.start() }
             poll()
@@ -106,6 +108,27 @@ final class BackgroundKeeper {
             if leaving { startContinued() }
             Task { await refresh?() }
         }
+    }
+
+    // MARK: App refresh
+
+    private func scheduleAppRefresh() {
+        guard UIApplication.shared.backgroundRefreshStatus == .available else { return }
+        let request = BGAppRefreshTaskRequest(identifier: Self.refreshIdentifier)
+        request.earliestBeginDate = Date.now.addingTimeInterval(30 * 60)
+        do {
+            try BGTaskScheduler.shared.submit(request)
+        } catch {
+            print("[background-refresh] could not schedule: \(error)")
+        }
+    }
+
+    func refreshAppContent() async {
+        scheduleAppRefresh()
+        guard !Task.isCancelled, let refresh else { return }
+        await refresh()
+        guard !Task.isCancelled else { return }
+        WidgetSnapshotWriter.shared.refresh(immediately: true)
     }
 
     // MARK: Grace period

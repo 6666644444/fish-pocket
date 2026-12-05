@@ -269,7 +269,7 @@ test('a schema 3 library opens at the latest schema with its data intact', () =>
   store.close();
 });
 
-test('routes: import and search over HTTP; scanned PDFs answer 422 unsupported', async () => {
+test('routes: import and search over HTTP; PDFs without text or bytes answer 422', async () => {
   const routes = new Map();
   const ctx = {
     effect: (run) => run(),

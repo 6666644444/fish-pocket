@@ -357,7 +357,7 @@ final class SessionModel {
 
     /// Read the page before the oldest loaded event (C-11). Smaller pages keep the non-lazy
     /// timeline responsive while scrolling up; turn jumps still ask for larger batches (`anchor`).
-    func loadOlder(minMessages: Int = 30) async {
+    func loadOlder(minMessages: Int = 30, beforePrepending: (@MainActor () -> Void)? = nil) async {
         guard hasMoreHistory, !loadingOlder, let first = events.first?["seq"].int else { return }
         loadingOlder = true
         defer { loadingOlder = false }
@@ -372,8 +372,10 @@ final class SessionModel {
             // A snapshot arriving meanwhile replaced the window; this page no longer joins it.
             guard events.first?["seq"].int == first else { return }
             let page = reply["records"].array.map { $0["event"] }.filter { ($0["seq"].int ?? first) < first }
+            let more = reply["hasMore"].bool ?? false
+            if !page.isEmpty || !more { beforePrepending?() }
             events.insert(contentsOf: page, at: 0)
-            hasMoreHistory = reply["hasMore"].bool ?? false
+            hasMoreHistory = more
             refold(running: timeline.running)
             publishTimeline()
         } catch {

@@ -527,15 +527,18 @@ final class RemoteSessionModel: Identifiable {
         if next != rows { rows = next }
     }
 
-    func loadOlder() async {
+    func loadOlder(beforePrepending: (@MainActor () -> Void)? = nil) async {
         guard hasOlder, !loadingOlder, let client, let before = items.first?.orderSeq else { return }
         loadingOlder = true
         defer { loadingOlder = false }
         do {
             let value = try await client.get("\(path)/timeline", query: ["mode": "history", "beforeOrderSeq": String(before), "limit": "100"])
             guard value["sessionId"].string == id else { return }
-            merge(value["items"].array.compactMap(RemoteItem.init), history: true)
-            hasOlder = value["hasMore"].bool ?? false
+            let page = value["items"].array.compactMap(RemoteItem.init)
+            let more = value["hasMore"].bool ?? false
+            if !page.isEmpty || !more { beforePrepending?() }
+            merge(page, history: true)
+            hasOlder = more
             rebuild()
         } catch {
             report(error)

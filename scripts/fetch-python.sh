@@ -44,4 +44,5 @@ done
 for binary in "$framework"/ios-*/Python.framework/Python "$framework"/ios-*/lib-*/python3.15/lib-dynload/*.so; do
   install_name_tool -change /usr/lib/libSystem.B.dylib @rpath/DshRoot.framework/DshRoot "$binary" 2>/dev/null
 done
+bash "$root/scripts/build-python-packages.sh" "$framework"
 echo "Python.xcframework ready: $dir/ios, $dir/rooted"

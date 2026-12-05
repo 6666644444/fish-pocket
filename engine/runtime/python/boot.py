@@ -33,18 +33,61 @@ class _Exit(BaseException):
 
 
 def main(spec):
+    if spec['native']:
+        return _native_command(spec)
+    return _run_process(spec)
+
+
+def _native_command(spec):
+    # These packages keep C-level state and stay imported in the dedicated interpreter.
+    # Restore the command's Python arguments and streams before servicing the next one.
+    attributes = ('argv', 'path', 'warnoptions', '_xoptions', 'executable', '_base_executable',
+                  'prefix', 'exec_prefix', 'flags', 'dont_write_bytecode',
+                  'stdin', 'stdout', 'stderr', '__stdin__', '__stdout__', '__stderr__')
+    saved = {name: getattr(sys, name) for name in attributes}
+    saved.update(argv=sys.argv.copy(), path=sys.path.copy(), warnoptions=sys.warnoptions.copy(),
+                 _xoptions=sys._xoptions.copy())
+    environment = os.environ.copy()
+    previous_main = sys.modules.get('__main__')
+    import site
+    user_site = site.ENABLE_USER_SITE
+    site_prefixes = site.PREFIXES.copy()
+    import warnings
+    filters = warnings.filters.copy()
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(sys._stdlib_dir)), 'native-packages'))
+    try:
+        return _run_process(spec)
+    finally:
+        for name, value in saved.items():
+            setattr(sys, name, value)
+        if previous_main is not None:
+            sys.modules['__main__'] = previous_main
+        else:
+            sys.modules.pop('__main__', None)
+        os.environ.clear()
+        os.environ.update(environment)
+        site.ENABLE_USER_SITE = user_site
+        site.PREFIXES[:] = site_prefixes
+        warnings.filters[:] = filters
+        warnings._filters_mutated()
+
+
+def _run_process(spec):
     global _spec
     _spec = spec
     unbuffered = 'PYTHONUNBUFFERED' in (e.split('=', 1)[0] for e in spec['env'])
     _streams(spec['fds'], unbuffered)
     _environ(spec['env'])
-    _frameworks(spec['bundle'])
+    if not spec['native'] or not getattr(sys, '_dsh_native_patched', False):
+        _frameworks(spec['bundle'])
+        _ssl_certificates(spec['cafile'])
+        _after_import('sqlite3', _sqlite_paths)
+        _after_import('pip._vendor.distlib.scripts', _launchers)
+        if spec['native']:
+            sys._dsh_native_patched = True
     _process(spec)
-    _ssl_certificates(spec['cafile'])
-    _after_import('sqlite3', _sqlite_paths)
-    _after_import('pip._vendor.distlib.scripts', _launchers)
     _subprocess()
-    code = _run(spec['argv'][1:], spec['executable'])
+    code = _run(spec['argv'][2 if spec['native'] else 1:], spec['executable'])
     return _finish(code)
 
 
@@ -645,7 +688,13 @@ def _call(run):
 def _finish(code):
     """What the interpreter does after the program: join its threads, run atexit, flush."""
     try:
-        if 'threading' in sys.modules:
+        if _spec['native'] and 'threading' in sys.modules:
+            import threading
+            current = threading.current_thread()
+            for thread in threading.enumerate():
+                if thread is not current and not thread.daemon:
+                    thread.join()
+        elif 'threading' in sys.modules:
             sys.modules['threading']._shutdown()
     except KeyboardInterrupt:
         code = 130

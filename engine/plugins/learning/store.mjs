@@ -1203,8 +1203,7 @@ export class LearningStore {
 
   /**
    * Store a document as its chunks. `text` is the document's text: the file itself for
-   * txt and md, what the app extracted with PDFKit for a pdf. A pdf with no text (a scan)
-   * is refused as `unsupported`: reading scans needs a cloud parser, which is not built.
+   * txt and md, or the text already extracted by PDFKit or OCR for a PDF.
    */
   importDocument({ title, kind, text: body, sourceName = '', collectionId = null }) {
     const name = text(title, 'title', LIMITS.title).trim();
@@ -1214,7 +1213,7 @@ export class LearningStore {
     const colId = collectionId === null || collectionId === undefined ? null : id(collectionId, 'collectionId');
     const content = text(body, 'text', LIMITS.document).replace(/\r\n?/g, '\n');
     if (!content.trim()) {
-      if (kind === 'pdf') throw new LearningError('unsupported', 'this PDF has no text layer (a scan?); reading scanned PDFs is not supported yet');
+      if (kind === 'pdf') throw new LearningError('unsupported', 'no text was supplied or extracted for this PDF');
       throw new LearningError('invalid', 'the document has no text');
     }
     const chunks = chunkText(content, { markdown: kind === 'md' });

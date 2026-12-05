@@ -14,6 +14,7 @@ struct RemoteConversationView: View {
     @State private var model: RemoteSessionModel?
     @State private var atBottom = true
     @State private var timelineTop: CGFloat = 0
+    @State private var timelineHeight: CGFloat = 0
     @State private var detail: TimelineDetail?
     @State private var actionsBox = ConversationActions.Box()
     @State private var scrollBox = TimelineScroll.Box()
@@ -71,14 +72,11 @@ struct RemoteConversationView: View {
                         .modifier(LinkOpening())
                     Color.clear.frame(height: 1).id(Self.bottomId)
                 }
+                .background(TimelineScrollAttachment(box: scrollBox))
             }
-            .environment(\.timelineScroll, TimelineScroll(scrollBox, top: timelineTop) { id in
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(60))
-                    proxy.scrollTo(id, anchor: .top)
-                }
-            })
+            .environment(\.timelineScroll, TimelineScroll(scrollBox, top: timelineTop, height: timelineHeight))
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { timelineTop = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { timelineHeight = $0 }
             .modifier(TimelineAnchor())
             .modifier(BottomFollow(atBottom: $atBottom) { scrollToBottom(proxy, animated: $0) })
             .scrollDismissesKeyboard(.immediately)
@@ -472,15 +470,15 @@ private struct RemoteLoadOlder: View {
         ProgressView()
             .controlSize(.small)
             .frame(maxWidth: .infinity, minHeight: 36)
-            .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY > scroll.top } action: { inView = $0 }
+            .onGeometryChange(for: Bool.self) {
+                scroll.containsVertically($0.frame(in: .global))
+            } action: { inView = $0 }
             .task(id: "\(inView)-\(model.rows.first?.id ?? "")") {
                 guard inView else { return }
                 try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled else { return }
-                let anchor = model.rows.first?.id
                 Task {
-                    await model.loadOlder()
-                    if let anchor { scroll.keep(anchor) }
+                    await model.loadOlder(beforePrepending: scroll.preservePosition)
                 }
             }
             .accessibilityLabel("正在加载更早的消息")
