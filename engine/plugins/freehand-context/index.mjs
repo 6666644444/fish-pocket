@@ -1,6 +1,7 @@
 import os from 'node:os';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { TeamIndex, teamFile } from '../../runtime/bot-compatibility.mjs';
+import { freehandTurnMode } from '../../runtime/freehand-admission.mjs';
 import { previewWorkspaceChanges } from '../../runtime/freehand-workspace.mjs';
 import {
   activeContextTurnSignal, admitContextTurn, contextCandidates, forgetContextTurn, hasContextDispatch,
@@ -34,19 +35,23 @@ export default class FreehandContext {
     // Explicit development opt-in until provider and task-level comparisons pass.
     if (config.enabled !== true) return;
     const team = new TeamIndex(() => teamFile(process.env.DSH_HOME || os.homedir()));
+    const measurement = { measureBot: config.measureBot === true, measureGroup: config.measureGroup === true };
     const ordinary = ({ agent }) => agent.session.header?.origin !== 'subagent'
       && !(agent.session.header?.delegationDepth > 0) && !team.ownerOf(agent.session.id);
     ctx.on('session/event', (session, event) => {
       if (event.type !== 'turn/end') return;
-      settleContextTurn(session, event.data);
+      const meter = settleContextTurn(session, event.data);
+      if (meter && config.logMetrics === true) {
+        const owner = team.ownerOf(session.id);
+        ctx.logger.info('freehand-turn %s %s', owner?.kind ?? 'conversation', JSON.stringify(meter));
+      }
     });
     ctx.on('tools/execute', (execution, next) => measureContextToolDispatch(execution.agent?.session, next));
     ctx.on('agent/pre-step', ({ agent, messages, signal, turn, step }, next) => {
       if (step === 1) {
         forgetContextTurn(agent.session);
-        if (ordinary({ agent }) && messages.some((message) => message.source?.kind === 'user')) {
-          admitContextTurn(agent.session, signal, turn);
-        }
+        const mode = freehandTurnMode(agent.session, team.ownerOf(agent.session.id), messages, measurement);
+        if (mode) admitContextTurn(agent.session, signal, turn, mode);
       }
       return next();
     });

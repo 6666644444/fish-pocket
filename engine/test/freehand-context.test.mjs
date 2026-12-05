@@ -3,12 +3,48 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
 import { Session } from '@deepseek-ai/dsh-session';
-import { admitContextTurn, contextCandidates, dispatchContextRequest, measureContextToolBatch, settleContextTurn, stageContextEdit } from '../runtime/freehand-context.mjs';
+import { activeContextTurnSignal, admitContextTurn, contextCandidates, contextTurnMeter, dispatchContextRequest, measureContextToolBatch, settleContextTurn, stageContextEdit } from '../runtime/freehand-context.mjs';
+import { freehandTurnMode } from '../runtime/freehand-admission.mjs';
 import { patchInstalledModule } from '../runtime/package-compatibility.mjs';
 import { installModuleRedirects } from '../runtime/module-redirects.mjs';
 
 const text = (value) => ({ type: 'text', text: value });
 const user = (value) => createUserMessage({ source: { kind: 'user' }, content: [text(value)] });
+
+test('Bot and group metering stays opt-in and rejects replay, work, memory and other relays', () => {
+  const privateChat = { kind: 'bot' };
+  const member = { kind: 'member', roomId: 'r' };
+  const flags = { measureBot: true, measureGroup: true };
+  const source = { kind: 'bot', form: 'relay', role: 'room', roomId: 'r', userOriginated: true };
+  const relay = (overrides = {}, body = 'This round so far (oldest first):\nUser: Hello') => ({
+    role: 'user', source: { ...source, ...overrides }, content: [text(body)],
+  });
+  assert.equal(freehandTurnMode({}, privateChat, [user('Hello')]), undefined);
+  assert.equal(freehandTurnMode({}, privateChat, [user('Hello')], flags), 'meter');
+  assert.equal(freehandTurnMode({}, member, [relay()]), undefined);
+  assert.equal(freehandTurnMode({}, member, [relay()], flags), 'meter');
+  for (const overrides of [{ askedBy: 'b' }, { resumed: true }, { resumedUpstream: true }, { retried: true },
+    { deferred: true }, { work: 'w' }, { resultRef: 'w' }, { silent: true }, { userOriginated: false },
+    { roomId: 'other' }, { form: 'snapshot' }, { kind: 'heartbeat' }]) {
+    assert.equal(freehandTurnMode({}, member, [relay(overrides)], flags), undefined);
+  }
+  assert.equal(freehandTurnMode({}, member, [relay({}, 'Quoted history:\nUser: Hello')], flags), undefined);
+  assert.equal(freehandTurnMode({}, { kind: 'task' }, [user('Hello')], flags), undefined);
+  assert.equal(freehandTurnMode({ header: { delegationDepth: 1 } }, privateChat, [user('Hello')], flags), undefined);
+});
+
+test('meter-only admission preserves the original request even when a previous edit exists', async () => {
+  const { session, result, request } = fixture();
+  assert.ok(stage(session, [result.id]).staged);
+  await send(session, request());
+  const signal = new AbortController().signal;
+  admitContextTurn(session, signal, 2, 'meter');
+  const original = { ...request(), signal };
+  assert.equal(await send(session, original), original);
+  assert.equal(contextTurnMeter(session).attempts, 1);
+  assert.equal(activeContextTurnSignal(session), undefined);
+  assert.deepEqual(contextCandidates(session).shortened, [result.id]);
+});
 
 function fixture() {
   const callId = 'call-1';

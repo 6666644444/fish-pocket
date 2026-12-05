@@ -147,3 +147,6 @@
       name: ./plugins/freehand-context/index.mjs
       config:
         enabled: false
+        measureBot: false
+        measureGroup: false
+        logMetrics: false

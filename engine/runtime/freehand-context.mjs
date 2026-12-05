@@ -18,17 +18,17 @@ export function markContextDispatchAvailable() { dispatchAvailable = true; }
 export function hasContextDispatch() { return dispatchAvailable; }
 export function activeContextTurnSignal(session) {
   const signal = eligibleTurns.get(session);
-  return signal?.aborted ? undefined : signal;
+  return signal?.aborted || metersBySession.get(session)?.mode !== 'edit' ? undefined : signal;
 }
 
-export function admitContextTurn(session, signal, turn) {
+export function admitContextTurn(session, signal, turn, mode = 'edit') {
   eligibleTurns.set(session, signal);
-  metersBySession.set(session, { signal, turn, started: performance.now(), attempts: 0, retries: 0,
+  metersBySession.set(session, { signal, turn, mode, started: performance.now(), attempts: 0, retries: 0,
     finished: 0, failed: 0, cancelled: 0, modelElapsedMs: 0, lastPosition: undefined,
     toolBatches: 0, toolCallsRequested: 0, toolBatchElapsedMs: 0,
     toolDispatches: 0, toolDispatchElapsedMs: 0, shellJobs: 0, shellQueueElapsedMs: 0, shellJobsCancelledInQueue: 0,
     usage: Object.fromEntries(USAGE_FIELDS.map((field) => [field, { total: 0, reported: 0 }])) });
-  stateFor(session);
+  if (mode === 'edit') stateFor(session);
 }
 export function forgetContextTurn(session) {
   eligibleTurns.delete(session);
@@ -52,12 +52,15 @@ function meterView(meter) {
     })) };
 }
 
+export function contextTurnMeter(session) { return meterView(metersBySession.get(session)); }
+
 export function settleContextTurn(session, { turn, reason }) {
   const meter = metersBySession.get(session);
   if (meter && meter.turn === turn && meter.ended === undefined) {
     meter.ended = performance.now();
     meter.outcome = reason?.kind ?? null;
     if (eligibleTurns.get(session) === meter.signal) eligibleTurns.delete(session);
+    if (meter.attempts > 0) return meterView(meter);
   }
 }
 
@@ -173,7 +176,7 @@ export function contextCandidates(session) {
     candidates.push({ id: message.id, characters: message.content[0].text.length, preview: message.content[0].text.slice(0, 160) });
   }
   return { revision: state.revision, candidates, shortened: [...state.accepted], pending: Boolean(state.pending),
-    lastRequest: state.lastRequest ?? null, turnMeter: meterView(metersBySession.get(session)) };
+    lastRequest: state.lastRequest ?? null, turnMeter: contextTurnMeter(session) };
 }
 
 export function stageContextEdit(session, { action, revision, ids }, signal) {
@@ -246,8 +249,8 @@ function projectContextRequest(session, request) {
 }
 
 async function* streamContextRequest(session, request, stream, position) {
-  const edit = projectContextRequest(session, request);
   const meter = metersBySession.get(session);
+  const edit = meter?.mode === 'meter' ? undefined : projectContextRequest(session, request);
   const count = meter && request.signal === meter.signal && request.signal && !request.signal.aborted;
   if (count) {
     meter.attempts++;
@@ -300,6 +303,11 @@ async function* streamContextRequest(session, request, stream, position) {
 }
 
 export function dispatchContextRequest(session, request, stream, position) {
+  const meter = metersBySession.get(session);
+  if (meter?.mode === 'meter') {
+    return request.signal && eligibleTurns.get(session) === request.signal
+      ? streamContextRequest(session, request, stream, position) : stream(request);
+  }
   const state = request.signal && eligibleTurns.get(session) === request.signal
     ? stateFor(session) : editsBySession.get(session);
   if (!state || state.generation !== session.surface.contentGeneration) {
