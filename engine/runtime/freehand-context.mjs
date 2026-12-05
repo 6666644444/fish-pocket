@@ -1,5 +1,6 @@
 // Model-selected request projection. DSH retains the original events and tools.
 import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 const RECORD = 'plugin:firefly/freehand-context';
 const RECENT_MESSAGES = 12;
@@ -10,6 +11,7 @@ const USAGE_FIELDS = ['inputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'out
 const editsBySession = new WeakMap();
 const eligibleTurns = new WeakMap();
 const metersBySession = new WeakMap();
+const activeToolBatches = new AsyncLocalStorage();
 let dispatchAvailable = false;
 
 export function markContextDispatchAvailable() { dispatchAvailable = true; }
@@ -20,6 +22,7 @@ export function admitContextTurn(session, signal) {
   metersBySession.set(session, { signal, started: performance.now(), attempts: 0, retries: 0,
     finished: 0, failed: 0, cancelled: 0, modelElapsedMs: 0, lastPosition: undefined,
     toolBatches: 0, toolCallsRequested: 0, toolBatchElapsedMs: 0,
+    toolDispatches: 0, toolDispatchElapsedMs: 0, shellJobs: 0, shellQueueElapsedMs: 0, shellJobsCancelledInQueue: 0,
     usage: Object.fromEntries(USAGE_FIELDS.map((field) => [field, { total: 0, reported: 0 }])) });
   stateFor(session);
 }
@@ -34,6 +37,9 @@ function meterView(meter) {
     toolBatches, toolCallsRequested, toolBatchElapsedMs } = meter;
   return { attempts, retries, finished, failed, cancelled, modelElapsedMs: Math.round(modelElapsedMs),
     toolBatches, toolCallsRequested, toolBatchElapsedMs: Math.round(toolBatchElapsedMs),
+    toolDispatches: meter.toolDispatches, toolDispatchElapsedMs: Math.round(meter.toolDispatchElapsedMs),
+    shellJobs: meter.shellJobs, shellQueueElapsedMs: Math.round(meter.shellQueueElapsedMs),
+    shellJobsCancelledInQueue: meter.shellJobsCancelledInQueue,
     elapsedMs: Math.round((meter.ended ?? performance.now()) - meter.started),
     turnOutcome: meter.outcome ?? null,
     usage: Object.fromEntries(USAGE_FIELDS.map((field) => {
@@ -53,15 +59,43 @@ export function settleContextTurn(session, { turn, reason }) {
 export function measureContextToolBatch(session, signal, size, run) {
   const meter = metersBySession.get(session);
   if (!meter || meter.signal !== signal) return run();
-  return runMeasuredBatch(meter, size, run);
+  return runMeasuredBatch(session, meter, size, run);
 }
 
-async function runMeasuredBatch(meter, size, run) {
+async function runMeasuredBatch(session, meter, size, run) {
   const started = performance.now();
   meter.toolBatches++;
   meter.toolCallsRequested += size;
+  const batch = { session, meter, open: true };
+  try { return await activeToolBatches.run(batch, run); }
+  finally {
+    batch.open = false;
+    meter.toolBatchElapsedMs += performance.now() - started;
+  }
+}
+
+export function measureContextToolDispatch(session, run) {
+  const batch = activeToolBatches.getStore();
+  if (!batch?.open || batch.session !== session) return run();
+  return runMeasuredToolDispatch(batch.meter, run);
+}
+
+async function runMeasuredToolDispatch(meter, run) {
+  const started = performance.now();
+  meter.toolDispatches++;
   try { return await run(); }
-  finally { meter.toolBatchElapsedMs += performance.now() - started; }
+  finally { meter.toolDispatchElapsedMs += performance.now() - started; }
+}
+
+// Capture the submitting batch, since the eventual worker may be released by another conversation.
+export function captureShellQueueMeter(session) {
+  const batch = activeToolBatches.getStore();
+  if (!batch?.open || batch.session !== session) return undefined;
+  return (elapsedMs, cancelledInQueue) => {
+    batch.meter.shellJobs++;
+    batch.meter.shellQueueElapsedMs += elapsedMs;
+    if (cancelledInQueue) batch.meter.shellJobsCancelledInQueue++;
+  };
 }
 
 function eligible(message, index, length) {

@@ -9,6 +9,7 @@ import { threadId } from 'node:worker_threads';
 import { defineCommand } from 'just-bash';
 import { ShellPool } from '../runtime/shell-pool.mjs';
 import { currentActionCaller, withActionCaller } from '../runtime/action-command.mjs';
+import { admitContextTurn, contextCandidates, measureContextToolBatch, measureContextToolDispatch } from '../runtime/freehand-context.mjs';
 
 const tmp = fs.realpathSync(os.tmpdir());
 const opts = (extra = {}) => ({ cwd: tmp, env: { PATH: '/bin:/usr/bin', HOME: tmp }, replaceEnv: true, ...extra });
@@ -17,6 +18,45 @@ const LOOP = 'i=0; while [ $i -lt 30000 ]; do i=$((i+1)); done; echo $i';
 
 /** A pool whose engine commands are these, by name. */
 const poolWith = (commands, options) => new ShellPool({ engineCommands: () => new Map(commands.map((c) => [c.name, c])), ...options });
+
+test('worker queue time and cancelled jobs belong to the submitting turn', async () => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const hold = defineCommand('hold', async () => {
+    entered.resolve();
+    await release.promise;
+    return { stdout: '', stderr: '', exitCode: 0 };
+  });
+  const pool = poolWith([hold], { max: 1 });
+  const session = { surface: { contentGeneration: 0 }, deriveMessages: () => [] };
+  const signal = new AbortController().signal;
+  const cancel = new AbortController();
+  try {
+    admitContextTurn(session, signal);
+    const occupied = pool.exec(undefined, 'hold', opts());
+    await entered.promise;
+    const submit = (script, jobSignal) => measureContextToolBatch(session, signal, 1, () =>
+      measureContextToolDispatch(session, () => withActionCaller({ agent: { session } }, () =>
+        pool.exec(undefined, script, opts({ signal: jobSignal })))));
+    const next = submit('echo next', signal);
+    const cancelled = submit('echo never', cancel.signal);
+    assert.equal(pool.waiting.length, 2);
+    cancel.abort();
+    assert.equal((await cancelled).exitCode, 124);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release.resolve();
+    await occupied;
+    assert.equal((await next).stdout, 'next\n');
+    const { turnMeter } = contextCandidates(session);
+    assert.equal(turnMeter.toolDispatches, 2);
+    assert.equal(turnMeter.shellJobs, 2);
+    assert.equal(turnMeter.shellJobsCancelledInQueue, 1);
+    assert.ok(turnMeter.shellQueueElapsedMs >= 15);
+  } finally {
+    release.resolve();
+    await pool.close();
+  }
+});
 
 test('a computing script holds neither this thread nor another script', async () => {
   const pool = new ShellPool();

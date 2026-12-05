@@ -30,6 +30,7 @@ import { Worker } from 'node:worker_threads';
 import { createCommandContext } from 'just-bash';
 import { PRELOAD } from './real-paths.mjs';
 import { currentActionCaller, withActionCaller } from './action-command.mjs';
+import { captureShellQueueMeter } from './freehand-context.mjs';
 import { hostCommands, shell } from './shell.mjs';
 import { normalizeWritable, shellFs, writableKey } from './shell-core.mjs';
 
@@ -87,13 +88,15 @@ export class ShellPool {
   exec(writable, script, options = {}) {
     writable = normalizeWritable(writable);
     const { signal, ...rest } = options;
+    const owner = currentActionCaller();
     const job = {
       id: this.nextRun++,
       script,
       options: rest,
       writable,
       // The conversation running the script, for device, browser… (action-command.mjs).
-      owner: currentActionCaller(),
+      owner,
+      queueMeter: captureShellQueueMeter(owner?.agent?.session),
       calls: new Map(),
       hosted: [],
       signal,
@@ -107,6 +110,7 @@ export class ShellPool {
       const worker = this.take();
       if (worker) this.start(worker, job);
       else {
+        job.queuedAt = performance.now();
         this.waiting.push(job);
         this.log(`#${job.id} ${firstWord(script)} waits for a worker: all ${this.workers.size} busy, ${this.waiting.length} waiting`);
       }
@@ -143,6 +147,8 @@ export class ShellPool {
     worker.job = job;
     job.worker = worker;
     job.started = performance.now();
+    job.queueMeter?.(job.queuedAt === undefined ? 0 : job.started - job.queuedAt, false);
+    job.queueMeter = undefined;
     worker.ref();
     worker.postMessage({ run: { id: job.id, script: job.script, options: job.options, writable: job.writable } });
   }
@@ -231,6 +237,8 @@ export class ShellPool {
   finish(job, result) {
     if (job.settled) return;
     job.settled = true;
+    if (job.queuedAt !== undefined) job.queueMeter?.(performance.now() - job.queuedAt, true);
+    job.queueMeter = undefined;
     clearTimeout(job.graceTimer);
     const took = ms(job.created);
     if (this.trace || took >= this.slowMs) {
