@@ -11,20 +11,35 @@ enum CallSignal {
     case turnEnded(failed: Bool)
 }
 
-/// The voices a call can speak in: Volcengine's 豆包语音合成模型 2.0 voices that suit a
-/// conversation. The name is Volcengine's own and stays as it is in every language.
+/// The voices a call can speak in: Volcengine's preset voices that suit a
+/// conversation, then the ones the user added (`CustomVoices`). A preset's name is Volcengine's
+/// own and stays as it is in every language; an added one is named by the user.
 struct CallVoice: Identifiable, Hashable {
+    /// Volcengine's speaker id.
     let id: String
-    let name: String
-    let female: Bool
-    let english: Bool
+    var name: String
+    var female = false
+    var english = false
+    /// The synthesis resource the voice belongs to, which the connection names
+    /// (`X-Api-Resource-Id`): a cloned voice is on 声音复刻's, not on synthesis 2.0's.
+    var resource = VolcCredential.synthesisResource
+    /// Added by the user: a voice cloned with Volcengine's 声音复刻, or any other their key can
+    /// use. Only their own API Key reaches it: a cloned voice belongs to the account that made it,
+    /// and the Fish Pocket relay speaks with the service's.
+    var custom = false
+    var synthesis3 = false
 
     var kind: String {
+        if custom { return CustomVoiceResource.title(of: resource) }
         if english { return female ? String(localized: "英语女声") : String(localized: "英语男声") }
         return female ? String(localized: "女声") : String(localized: "男声")
     }
 
-    static let all: [CallVoice] = [
+    /// Every voice to pick from: the presets, then the ones added.
+    @MainActor
+    static var all: [CallVoice] { presets + presets3 + CustomVoices.shared.voices }
+
+    static let presets: [CallVoice] = [
         CallVoice(id: "zh_female_vv_uranus_bigtts", name: "Vivi", female: true, english: false),
         CallVoice(id: "zh_female_xiaohe_uranus_bigtts", name: "小何", female: true, english: false),
         CallVoice(id: "zh_male_m191_uranus_bigtts", name: "云舟", female: false, english: false),
@@ -41,10 +56,20 @@ struct CallVoice: Identifiable, Hashable {
         CallVoice(id: "en_male_tim_uranus_bigtts", name: "Tim", female: false, english: true),
     ]
 
+    // These ids are listed separately by Volcengine for Seed TTS 3.0.
+    static let presets3: [CallVoice] = [
+        CallVoice(id: "multi_female_tuanzi_v3_uranus_bigtts", name: "团子 3.0", female: true, synthesis3: true),
+        CallVoice(id: "multi_male_m191_v3_uranus_bigtts", name: "云舟 3.0", synthesis3: true),
+        CallVoice(id: "multi_male_taocheng_v3_uranus_bigtts", name: "小天 3.0", synthesis3: true),
+        CallVoice(id: "multi_female_sarah_v3_uranus_bigtts", name: "Sarah 3.0", female: true, english: true, synthesis3: true),
+    ]
+
     private static let key = "callVoice"
 
+    /// The default voice. One added and since removed is no longer found: then the first preset.
+    @MainActor
     static var chosen: CallVoice {
-        get { all.first { $0.id == UserDefaults.standard.string(forKey: key) } ?? all[0] }
+        get { all.first { $0.id == UserDefaults.standard.string(forKey: key) } ?? presets[0] }
         set { UserDefaults.standard.set(newValue.id, forKey: key) }
     }
 }
@@ -219,12 +244,14 @@ final class VoiceCall {
     /// Nobody has talked for a while: the call ends at this moment unless the user speaks or
     /// says to go on.
     private(set) var idleDeadline: Date?
+    /// She has asked whether anyone is there; once she is done asking, the wait for an answer starts.
+    @ObservationIgnored private var askedIfThere = false
 
     @ObservationIgnored let app: AppModel
     @ObservationIgnored private var session: SessionModel?
     @ObservationIgnored private var audio: CallAudio?
     @ObservationIgnored private var recognizer: CallRecognizer?
-    @ObservationIgnored private var synthesizer: CallSynthesizer?
+    @ObservationIgnored private var synthesizer: (any CallSpeechSynthesizer)?
     @ObservationIgnored private var renewal: Task<Void, Never>?
     @ObservationIgnored private var reconnectNotice: Task<Void, Never>?
     @ObservationIgnored private var noticeExpiry: Task<Void, Never>?
@@ -295,7 +322,7 @@ final class VoiceCall {
         recognizer.onEvent = { [weak self] event in Task { @MainActor in self?.recognized(event) } }
         self.recognizer = recognizer
 
-        let synthesizer = CallSynthesizer(credential: credential, voice: VoiceChoices.shared.callVoice(sessionId: sessionId, botId: botId).id)
+        let synthesizer = CallSynthesizer.make(credential: credential, voice: VoiceChoices.shared.callVoice(sessionId: sessionId, botId: botId))
         synthesizer.onEvent = { [weak self] event in Task { @MainActor in self?.synthesized(event) } }
         synthesizer.warmUp()
         self.synthesizer = synthesizer
@@ -521,11 +548,6 @@ final class VoiceCall {
     /// 继续通话: the user is there after all.
     func keepTalking() {
         Haptics.select()
-        // Her question stops if it is still being asked.
-        if phase == .speaking, !inTurn, !armed {
-            stopSpeaking()
-            phase = .listening
-        }
         stillHere()
     }
 
@@ -533,7 +555,8 @@ final class VoiceCall {
 
     /// Volcengine bills recognition by the sound sent to it, so a call left open bills all night
     /// whether anyone talks or not. After this long with nothing heard from the user while she is
-    /// neither working on an answer nor speaking, she asks whether anyone is there.
+    /// neither working on an answer nor speaking, she asks whether anyone is there, in her own words
+    /// (a turn the engine starts for it), and the call ends if nobody answers.
     private static var idleLimit: TimeInterval {
         #if DEBUG
         // `-dshCallIdle 10`: ask after ten seconds, to try it.
@@ -574,25 +597,26 @@ final class VoiceCall {
             lastActivity = now
             return
         }
+        // She has asked and is done asking: the answer has this long to come.
+        if askedIfThere {
+            log("asked: waiting for an answer")
+            idleDeadline = now.addingTimeInterval(Self.idleGrace)
+            Haptics.warning()
+            return
+        }
         guard now.timeIntervalSince(lastActivity) >= Self.idleLimit else { return }
         log("nobody talked for \(Int(Self.idleLimit)) s: asking")
-        idleDeadline = now.addingTimeInterval(Self.idleGrace)
-        Haptics.warning()
-        // Said by the synthesis directly; the conversation does not see it.
-        if let synthesizer, reply == nil, !inTurn, !armed {
-            let id = synthesizer.begin()
-            reply = id
-            replyMade = false
-            sentence = 0
-            unheard = [:]
-            synthesizer.say(String(localized: "还在吗？没声音的话我先挂了"), reply: id)
-            synthesizer.end(reply: id)
-        }
+        askedIfThere = true
+        // The engine wakes the model with a message the timeline does not show; its answer is
+        // spoken like any other.
+        post("idle", ["sessionId": sessionId])
+        expectAnswer()
     }
 
     /// The user spoke or touched the call: the quiet starts again from now.
     private func stillHere() {
         lastActivity = Date()
+        askedIfThere = false
         guard idleDeadline != nil else { return }
         log("someone is there: the call goes on")
         idleDeadline = nil
@@ -612,13 +636,18 @@ final class VoiceCall {
     }
 
     private func report(active: Bool) {
+        post("state", ["sessionId": sessionId, "active": active])
+    }
+
+    /// `POST /api/ios-call/<path>` (`engine/plugins/ios-call`), without waiting for it.
+    private func post(_ path: String, _ body: [String: Any]) {
         let client = app.client
-        let sessionId = sessionId
+        let data = try? JSONSerialization.data(withJSONObject: body)
         Task.detached {
-            var request = client.request(client.origin.appendingPathComponent("api/ios-call/state"))
+            var request = client.request(client.origin.appendingPathComponent("api/ios-call/\(path)"))
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "content-type")
-            request.httpBody = try? JSONSerialization.data(withJSONObject: ["sessionId": sessionId, "active": active])
+            request.httpBody = data
             request.timeoutInterval = 10
             _ = try? await client.session.data(for: request)
         }
@@ -706,12 +735,17 @@ final class VoiceCall {
     private func deliver(_ text: String) {
         guard let session else { return }
         lastUserText = text
-        replyText = ""
-        armed = true
-        phase = .thinking
         // Sent like a message typed into the conversation (its bubble shows at once); while the
         // stopped turn winds down it waits in the queue.
         session.composer.send(prompt: text)
+        expectAnswer()
+    }
+
+    /// A turn is on its way: she thinks until it starts, then speaks it.
+    private func expectAnswer() {
+        replyText = ""
+        armed = true
+        phase = .thinking
         recognizer?.setContext(context())
         watchdog?.cancel()
         watchdog = Task { [weak self] in
@@ -788,7 +822,8 @@ final class VoiceCall {
             if unheard.values.allSatisfy({ $0 == 0 }) { doneSpeaking() }
         case .failed(let id, let error):
             log("synthesis failed (\(String(describing: id))): \(error.localizedDescription)")
-            if error as? CallError == .synthesisRefused {
+            // Refusals: every reply of the call would fail the same way.
+            if let refusal = error as? CallError, [.synthesisRefused, .synthesis3Refused, .customVoiceRefused, .customVoiceMismatch, .customVoiceNeedsOwnKey].contains(refusal) {
                 fail(error.localizedDescription)
                 return
             }
@@ -895,7 +930,9 @@ struct SpeakableStream {
 extension CallError: Equatable {
     static func == (lhs: CallError, rhs: CallError) -> Bool {
         switch (lhs, rhs) {
-        case (.synthesisRefused, .synthesisRefused), (.noKey, .noKey), (.noAnswer, .noAnswer): true
+        case (.synthesisRefused, .synthesisRefused), (.synthesis3Refused, .synthesis3Refused), (.noKey, .noKey), (.noAnswer, .noAnswer),
+             (.customVoiceRefused, .customVoiceRefused), (.customVoiceMismatch, .customVoiceMismatch),
+             (.customVoiceNeedsOwnKey, .customVoiceNeedsOwnKey): true
         case let (.synthesis(a, b), .synthesis(c, d)): a == c && b == d
         case let (.microphone(a), .microphone(b)): a == b
         default: false

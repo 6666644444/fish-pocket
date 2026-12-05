@@ -556,9 +556,11 @@ Web 客户端行为：点击「登录」同步 `window.open("about:blank")` 预�
 |---|---|---|
 | MS-01 | 输入框模型按钮 / `/model`：按提供商分组（DeepSeek 账号第一、DeepSeek 第二）、>4 个模型显示搜索（不区分大小写子序列匹配，前缀优先）、选模型后可选推理等级（无元数据则无该行；`effort.providerDefault`「Default」）；未选/不在目录 → 「请选择模型」 | `session/modelCatalog()` → `{default:{provider,model,reasoningEffort?}, routableProviders[], groups:[{id,name,models:[{id,name,description?,reasoning?:{efforts:[{id,name,description?}], defaultEffort?}}]}], failures:[{id,name,message}]}` |
 | MS-02 | 选择应用到下一个请求，并后台保存为默认 | `session/selectModel({sessionId, provider, model, reasoningEffort?})` → `{selected}`；错误「模型操作失败：{message}」；会话被其它 DSH 占用 `error.sessionInUse` |
-| MS-03 | 目录刷新触发 | 事件 `llm/adapters-updated`、`settings/document-updated`、`credentials/record-updated(key)`、`credentials/reference-updated(ref)`；失败组「{name} 加载失败：{message}」+「重新加载」 |
+| MS-03 | 目录刷新触发 | 事件 `llm/adapters-updated`、`llm/models-updated`、`settings/document-updated`、`credentials/record-updated(key)`、`credentials/reference-updated(ref)`；整个页面共用一份目录，刷新期间保留旧值；失败组「{name} 加载失败：{message}」+「重新加载」 |
 
 iOS：输入栏 `Menu`（分组 `Section`），>4 个时用 `.sheet` + `.searchable`；推理等级二级 `Picker`。
+
+iOS：新会话顶栏显示的默认模型，只在目录事件停下 0.8 秒、再读一次还是它时才换（`ModelCatalog`）。DS Bot 把成员会话切到 Bot 的模型时，DSH 会顺手把它存成默认，DS Bot 随即改回，不等就会一闪而过（#452）。App 自己改的（会话里换模型、「默认模型」页、一键全部使用 Fish Pocket）立即显示。
 
 ---
 

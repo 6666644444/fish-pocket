@@ -50,6 +50,12 @@ struct SessionSummary: Identifiable, Hashable {
     }
 
     var displayTitle: String { title?.isEmpty == false ? title! : String(localized: "新会话") }
+
+    /// A session the engine just made, before the list is read again: blank, as every new one is
+    /// (what the web puts in its list at the same moment).
+    init(placeholder id: String) {
+        self.init(["sessionId": .string(id), "updatedAt": .number(Date().timeIntervalSince1970 * 1000), "blank": true, "agentAvailable": true])
+    }
 }
 
 /// A shell toast: short text, an optional tone icon and a button on the right (「已归档」「撤销」).
@@ -147,6 +153,11 @@ final class AppModel {
     var archiveRequest: ArchiveRequest?
     var renameRequest: RenameRequest?
     var newSessionRequest: NewSessionRequest?
+    /// New conversations on their way (`MainView.newConversation`), from the tap until the page
+    /// shows or it fails: the 新会话 buttons turn into a spinner meanwhile, so a busy engine is not
+    /// a tap that seemed to do nothing.
+    var sessionStarts = 0
+    var startingSession: Bool { sessionStarts > 0 }
     /// Start a session on a computer (the root view presents the sheet).
     var remoteSessionRequest: RemoteSessionTarget?
     /// Open the remote-control page: sign in, or the account's computers (the root view consumes it).
@@ -175,6 +186,8 @@ final class AppModel {
     var shortcutsRequest: UUID?
     /// The drawer's 我的应用 row: the shell opens the page.
     var miniAppsRequest: UUID?
+    /// The drawer's 活动 row: the shell opens the page.
+    var todoRequest: UUID?
     /// A credential step to open (set through `requestCredentials`; the root view consumes it).
     var credentialRequest: (step: CredentialStep, token: UUID)?
     /// The session in the main view, kept by the root view (unread completions skip it).
@@ -187,6 +200,8 @@ final class AppModel {
     private(set) var scheduleCatalog: [JSON] = []
     /// How many tasks the automation page lists, ended ones included; nil before the first read.
     private(set) var scheduleCount: Int?
+    /// Every session's running or stopping background jobs (`followJobs`).
+    private(set) var liveJobs: [JobRow] = []
     /// `$events` is up (a `ready` arrived and the stream has not ended).
     private(set) var connected = false
     /// Bumped on every `ready`: a new connection generation, after which every
@@ -198,9 +213,22 @@ final class AppModel {
 
     @ObservationIgnored private var workspaceTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    /// The one full read of the list out now (`refreshSessions`); a caller that comes while it is
+    /// out waits for it and one more read after.
+    @ObservationIgnored private var listRead: Task<Void, Never>?
+    @ObservationIgnored private var listRereadPending = false
+    /// Every change made to `sessions` while a full read is out, laid over its answer: a read that
+    /// left before an event or a session made here cannot undo it (the web's list mutations).
+    @ObservationIgnored private var changesDuringRead: [ListChange]?
+    @ObservationIgnored private var listSyncTask: Task<Void, Never>?
+    /// Sessions a status event named that the list did not have: read once for each, not per event.
+    @ObservationIgnored private var unknownAsked: Set<String> = []
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var controlTask: Task<Void, Never>?
     @ObservationIgnored private var scheduleTask: Task<Void, Never>?
+    @ObservationIgnored private var jobsTask: Task<Void, Never>?
+    /// The chat-app connections the background keeper last heard of (`followChatApps`).
+    @ObservationIgnored private var chatAppIds: [String] = []
     @ObservationIgnored private var eventsClientId: String?
     /// `api-session/status` from `$events`: the live running flag, which wins over
     /// `session/list` (that one can read idle while a tool call runs).
@@ -234,12 +262,17 @@ final class AppModel {
         do {
             try await client.authenticate()
             _ = try? await client.call("workspace/initializeDefault")
+            // The list is read whole once the engine's events reach here and kept by them after, as
+            // the web keeps it: read before, what changed until the stream opened would be missed.
+            followRemoteEvents()
+            let ready = ContinuousClock.now + .seconds(3)
+            while !connected, ContinuousClock.now < ready { try? await Task.sleep(for: .milliseconds(20)) }
             await refreshSessions()
             await reloadTheme()
             followWorkspaces()
             followControl()
-            followRemoteEvents()
             followScheduleCatalog()
+            followJobs()
             account.follow()
             Task {
                 await fishPocket.start()
@@ -247,8 +280,11 @@ final class AppModel {
             }
             botTeam.start()
             Task { await self.plugins.refresh(revision: self.revision("plugin-manager/changed")) }
+            followChatApps()
             VoiceMessageSync.shared.attach(self)
-            BackgroundKeeper.shared.attach { [weak self] in await self?.refreshSessions() }
+            // Off screen the list keeps following the engine's events; the keeper only needs to
+            // hear what is running now and then.
+            BackgroundKeeper.shared.attach { [weak self] in self?.reportRunning() }
             LiveActivityController.shared.attach(self)
             WidgetSnapshotWriter.shared.attach(self)
             ShareTargetsWriter.shared.attach(self)
@@ -396,36 +432,219 @@ final class AppModel {
         UserDefaults.standard.set(theme?["value"]["preference"].string ?? "system", forKey: ThemePreference.key)
     }
 
+    // MARK: Session list
+
+    /// The list is read whole on connecting (and on reconnecting, or when a page asks), and between
+    /// reads kept by the engine's events and by what this client does, change by change, as the web
+    /// keeps it (`dsh-api-session-controller`'s session manager): reading it again after every turn
+    /// read every session's file each time, on the engine's one thread, and held up whatever came next.
     func refreshSessions() async {
+        if let listRead {
+            listRereadPending = true
+            await listRead.value
+            return
+        }
+        let task = Task {
+            repeat {
+                listRereadPending = false
+                await readSessionList()
+            } while listRereadPending
+        }
+        listRead = task
+        await task.value
+        listRead = nil
+    }
+
+    private func readSessionList() async {
+        changesDuringRead = []
+        defer { changesDuringRead = nil }
         do {
             let value = try await client.call("session/list", ["_request": [:]])
             var next: [String: SessionSummary] = [:]
             for item in value["items"].array {
                 var summary = SessionSummary(item)
                 if let running = runningStatus[summary.id] { summary.running = running }
-                if let old = sessions[summary.id] { observeRunning(summary.id, from: old.running, to: summary.running) }
                 next[summary.id] = summary
+            }
+            for change in changesDuringRead ?? [] { change.apply(to: &next) }
+            for (id, summary) in next {
+                if let old = sessions[id] { observeRunning(id, from: old.running, to: summary.running) }
             }
             // Only mutate observed properties when values actually changed; Swift's @Observable
             // notifies subscribers on every write, even when old == new.
             let nextUnread = completionUnread.intersection(next.keys)
             if completionUnread != nextUnread { completionUnread = nextUnread }
             if sessions != next { sessions = next }
-            childSessions = Dictionary(grouping: next.values.filter { $0.isSubagent && $0.parentId != nil }, by: { $0.parentId ?? "" })
-                .mapValues { $0.sorted { $0.updatedAt < $1.updatedAt }.map(\.id) }
-            reportRunning()
+            sessionsChanged()
         } catch is CancellationError {
-            // Superseded by a newer refresh.
         } catch let error as URLError where error.code == .cancelled {
         } catch {
             showToast(error.localizedDescription, tone: .warning)
         }
+        listSyncTask?.cancel()
         syncListed()
         await loadMissingTitles()
     }
 
+    /// One change to the list, from an engine event or from this client.
+    fileprivate enum ListChange {
+        /// `api-session/added`: the engine's summary of a session it attached (a new one, one
+        /// opened, its Agent coming or going).
+        case upsert(SessionSummary)
+        /// A session this client just made, before the engine says more of it.
+        case placeholder(SessionSummary)
+        case remove(String)
+        case status(String, running: Bool, agentAvailable: Bool)
+        /// A message from the person (`api-session/activity`): the list's order follows these.
+        case activity(String, Date)
+        /// Sent to, or found to be past blank: it shows in the list from now on.
+        case engaged(String)
+        case title(String, String)
+
+        var sessionId: String {
+            switch self {
+            case .upsert(let summary), .placeholder(let summary): summary.id
+            case .remove(let id), .status(let id, _, _), .activity(let id, _), .engaged(let id), .title(let id, _): id
+            }
+        }
+
+        /// The web's `applyMutation`.
+        func apply(to list: inout [String: SessionSummary]) {
+            switch self {
+            case .upsert(let summary), .placeholder(let summary):
+                guard var existing = list[summary.id] else {
+                    list[summary.id] = summary
+                    return
+                }
+                // Blank only lowers: a late `added` from before the first send never hides the row again.
+                existing.blank = existing.blank && summary.blank
+                if case .upsert = self {
+                    existing.agentAvailable = summary.agentAvailable
+                    existing.running = summary.running
+                    existing.migrationRequired = summary.migrationRequired
+                    if summary.title?.isEmpty == false { existing.title = summary.title }
+                    if !summary.projections.isNull { existing.projections = summary.projections }
+                }
+                if existing.cwd == nil { existing.cwd = summary.cwd }
+                if existing.parentId == nil { existing.parentId = summary.parentId }
+                if !existing.isSubagent { existing.isSubagent = summary.isSubagent }
+                list[summary.id] = existing
+            case .remove(let id):
+                list[id] = nil
+            case .status(let id, let running, let agentAvailable):
+                guard var summary = list[id] else { return }
+                summary.running = running
+                summary.agentAvailable = agentAvailable
+                // Running shows the row; it does not make it durable history.
+                if running { summary.blank = false }
+                list[id] = summary
+            case .activity(let id, let time):
+                if let summary = list[id], time > summary.updatedAt { list[id]?.updatedAt = time }
+            case .engaged(let id):
+                if list[id]?.blank == true { list[id]?.blank = false }
+            case .title(let id, let title):
+                list[id]?.title = title
+            }
+        }
+    }
+
+    /// Apply one change now, and keep it for the full read that is out, if one is.
+    private func record(_ change: ListChange) {
+        changesDuringRead?.append(change)
+        var next = sessions
+        change.apply(to: &next)
+        guard next != sessions else { return }
+        let id = change.sessionId
+        if let old = sessions[id]?.running, let running = next[id]?.running, old != running {
+            observeRunning(id, from: old, to: running)
+        }
+        if next[id] == nil { completionUnread.remove(id) }
+        sessions = next
+        sessionsChanged()
+    }
+
+    /// What is derived from `sessions` whenever it changes.
+    private func sessionsChanged() {
+        let children = Dictionary(grouping: sessions.values.filter { $0.isSubagent && $0.parentId != nil }, by: { $0.parentId ?? "" })
+            .mapValues { $0.sorted { $0.updatedAt < $1.updatedAt }.map(\.id) }
+        if children != childSessions { childSessions = children }
+        reportRunning()
+    }
+
+    /// The lists hear of an event's change a moment later, once what is animating into the open
+    /// conversation is in place: a session starting or stopping lands among a turn's first frames.
+    private func scheduleListSync() {
+        listSyncTask?.cancel()
+        listSyncTask = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            await arrivalLanded()
+            guard !Task.isCancelled else { return }
+            syncListed()
+        }
+    }
+
     private func syncListed() {
         if listed != sessions { listed = sessions }
+    }
+
+    // MARK: List changes from the engine and from this client
+
+    private func handleListEvent(_ event: String, _ args: [JSON]) {
+        switch event {
+        case "api-session/added":
+            guard let summary = args.first, !summary.isNull, summary["sessionId"].string != nil else { return }
+            var added = SessionSummary(summary)
+            if let running = runningStatus[added.id] { added.running = running }
+            record(.upsert(added))
+        case "api-session/removed":
+            guard let id = args.first?.string, let summary = sessions[id] else { return }
+            // A subagent's session stays on as part of its parent's history. One still in a
+            // workspace is still on disk: its Agent let go of it, which is no reason to drop the row.
+            if summary.isSubagent || workspaces.contains(where: { $0.sessionIds.contains(id) }) {
+                runningStatus[id] = false
+                record(.status(id, running: false, agentAvailable: false))
+            } else {
+                record(.remove(id))
+            }
+        case "api-session/activity":
+            guard let id = args.first?.string, let time = args.dropFirst().first?.double else { return }
+            record(.activity(id, Date(timeIntervalSince1970: time / 1000)))
+        default:
+            return
+        }
+        scheduleListSync()
+    }
+
+    /// The first message went out from here: the row shows before the engine says so.
+    func noteEngaged(_ id: String) {
+        guard sessions[id]?.blank == true else { return }
+        record(.engaged(id))
+        scheduleListSync()
+    }
+
+    /// A session this client made (`session/create`, `session/fork`), in the list at once.
+    func notePlaceholder(_ id: String, cwd: String? = nil, title: String? = nil) {
+        guard !id.isEmpty else { return }
+        var summary = SessionSummary(placeholder: id)
+        summary.cwd = cwd
+        record(.placeholder(summary))
+        if let title { record(.title(id, title)) }
+        syncListed()
+    }
+
+    /// `session/rename` succeeded: the title it settled on, without reading the list again.
+    func noteRenamed(_ id: String, to title: String) {
+        record(.title(id, title))
+        setControl(id, "title", .string(title))
+        syncListed()
+    }
+
+    /// `sessionListMetadata` from a session's projections says whether it is past blank; the list's
+    /// own flag can be stale (the web lets the projection win the same way).
+    private func noteListMetadata(_ id: String, _ metadata: JSON?) {
+        guard let metadata, metadata["blank"].bool == false, sessions[id]?.blank == true else { return }
+        record(.engaged(id))
+        scheduleListSync()
     }
 
     /// Read one session's projections; no Agent is resumed.
@@ -462,6 +681,7 @@ final class AppModel {
                         let nextCatalog = value.array
                         if scheduleCatalog != nextCatalog { scheduleCatalog = nextCatalog }
                         if scheduleCount != nextCatalog.count { scheduleCount = nextCatalog.count }
+                        reportRunning()
                     } else {
                         try? await Task.sleep(for: .seconds(5))
                     }
@@ -471,8 +691,48 @@ final class AppModel {
         }
     }
 
-    /// What keeps the app alive off screen: the engine's running sessions, and the sessions on
-    /// a computer that the phone answers for while they work or wait (to hear how they end).
+    /// Every session's live background jobs (`/api/ios-jobs`, engine/plugins/ios-jobs): the
+    /// engine answers when the set changes, so this loop hears a dev server start or stop
+    /// even in a session nobody has open.
+    private func followJobs() {
+        jobsTask?.cancel()
+        jobsTask = Task {
+            var revision: Int?
+            while !Task.isCancelled {
+                var components = URLComponents(url: client.origin.appendingPathComponent("api/ios-jobs"), resolvingAgainstBaseURL: false)!
+                if let revision { components.queryItems = [URLQueryItem(name: "after", value: String(revision))] }
+                var request = client.request(components.url!)
+                request.timeoutInterval = 60
+                do {
+                    let (data, _) = try await client.session.data(for: request)
+                    let value = try JSONDecoder().decode(JSON.self, from: data)
+                    revision = value["revision"].int
+                    let jobs = value["jobs"].array.map(JobRow.init)
+                    if jobs != liveJobs {
+                        liveJobs = jobs
+                        reportRunning()
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                    revision = nil
+                    try? await Task.sleep(for: .seconds(5))
+                }
+            }
+        }
+    }
+
+    /// A chat app connected, switched off or removed (Bot settings → 聊天软件) changes what keeps
+    /// the app alive; the Bot team's state is followed for it.
+    private func followChatApps() {
+        let ids = withObservationTracking { chatAppLinks.map(\.id) } onChange: { [weak self] in
+            Task { @MainActor in self?.followChatApps() }
+        }
+        guard ids != chatAppIds else { return }
+        chatAppIds = ids
+        reportRunning()
+    }
+
+    /// The work the 活动 tab lists changed: the background keeper hears it (BackgroundWork.swift).
     private func reportRunning() {
         let running = sessions.values.filter(\.running)
         // 我的应用: an app the agent changed is published once its turn is over.
@@ -481,12 +741,8 @@ final class AppModel {
             MiniAppPublisher.agentBusy = busy
             if !busy { MiniAppStore.shared.refresh() }
         }
-        BackgroundKeeper.shared.update(running: running.map { $0.isSubagent ? String(localized: "子智能体") : title(of: $0.id) }
-            + remote.attention.map(\.displayTitle))
+        BackgroundKeeper.shared.update(running: runningWork.map(\.title), keepAlive: keepsAppAlive)
     }
-
-    /// The followed sessions on a computer started or stopped working (`RemotePresence`).
-    func remoteWorkChanged() { reportRunning() }
 
     /// Rows without cached projections carry no title; read them once (no agent is resumed).
     private func loadMissingTitles() async {
@@ -508,12 +764,12 @@ final class AppModel {
         syncListed()
     }
 
-    /// Session rows change with every turn; coalesce refreshes requested in bursts.
-    func scheduleRefresh() {
+    /// A full read soon, for a session the events named that the list does not have; requests in a
+    /// burst share one.
+    private func scheduleRefresh() {
         refreshTask?.cancel()
         refreshTask = Task {
             try? await Task.sleep(for: .milliseconds(400))
-            // A turn's end asks for this as its reply fades in: the list waits for it too.
             await arrivalLanded()
             guard !Task.isCancelled else { return }
             await refreshSessions()
@@ -573,7 +829,6 @@ final class AppModel {
         default:
             break
         }
-        scheduleRefresh()
     }
 
     /// Per-session projections for every visible session: a baseline, then the keys each event changed.
@@ -593,12 +848,15 @@ final class AppModel {
                             }
                             for (id, values) in projections {
                                 for (key, value) in values { setControl(id, key, value) }
+                                noteListMetadata(id, values["sessionListMetadata"])
                             }
                         case "projection":
                             // One frame per committed event, with every key it changed: `changes: [{key, val}]`.
                             if let id = frame["sessionId"].string {
                                 for change in frame["changes"].array {
-                                    if let key = change["key"].string { setControl(id, key, change["val"]) }
+                                    guard let key = change["key"].string else { continue }
+                                    setControl(id, key, change["val"])
+                                    if key == "sessionListMetadata" { noteListMetadata(id, change["val"]) }
                                 }
                             }
                         default:
@@ -651,6 +909,8 @@ final class AppModel {
             eventsClientId = frame["clientId"].string
             connected = true
             generation += 1
+            // Read before any page asks: a conversation opened now names its model in its first frame.
+            Task { await ModelCatalog.shared.load(app: self) }
             if reconnect { await refreshSessions() }
             await cordis.refresh(app: self)
         case "waterfall":
@@ -675,14 +935,19 @@ final class AppModel {
             let args = frame["args"].array
             guard let id = args.first?.string, let running = args.dropFirst().first?.bool else { return }
             runningStatus[id] = running
-            if let old = sessions[id]?.running, old != running {
-                observeRunning(id, from: old, to: running)
-                sessions[id]?.running = running
-                reportRunning()
-                // The lists hear of it with the read this asks for (`listed`).
+            if sessions[id] != nil {
+                record(.status(id, running: running, agentAvailable: true))
+                // The lists hear of it a moment later (`listed`).
+                scheduleListSync()
+            } else if unknownAsked.insert(id).inserted {
                 scheduleRefresh()
             }
-            if sessions[id] == nil { scheduleRefresh() }
+        case "emit" where frame["event"].string?.hasPrefix("api-session/") == true:
+            let event = frame["event"].string ?? ""
+            eventCount(event).value += 1
+            let args = frame["args"].array
+            handleListEvent(event, args)
+            for listener in listeners.values { listener(event, args) }
         case "emit" where frame["event"].string?.hasPrefix("deepseek-account/") == true:
             account.handle(event: frame["event"].string ?? "")
         case "emit":
@@ -731,17 +996,78 @@ final class AppModel {
     /// A new conversation in `workspace`; a blank session already there is reused
     /// (the engine hands it back while it is still blank), so opening "new" twice adds nothing.
     /// `agentPreset` binds the new session to a preset; only a blank session already on it is reused.
+    ///
+    /// As the web does, the new session goes into `sessions` as soon as the engine names it, and a
+    /// second ask for the same workspace and preset while the first is out waits for it instead of
+    /// making another (`connecting` in the web's navigation). A busy engine answers late or not at
+    /// all; past `createDeadline` it is an error to show, not a tap that did nothing.
     func createSession(in workspace: Workspace, agentPreset: String? = nil) async throws -> String {
+        if let pending = creating[workspace.id], pending.agentPreset == agentPreset {
+            return try await pending.task.value
+        }
+        let token = UUID()
+        let task = Task { try await makeSession(in: workspace, agentPreset: agentPreset) }
+        creating[workspace.id] = (token, agentPreset, task)
+        defer { if creating[workspace.id]?.token == token { creating[workspace.id] = nil } }
+        return try await task.value
+    }
+
+    /// New conversations on their way, by workspace.
+    @ObservationIgnored private var creating: [String: (token: UUID, agentPreset: String?, task: Task<String, Error>)] = [:]
+
+    private func makeSession(in workspace: Workspace, agentPreset: String?) async throws -> String {
         var request: [String: JSON] = ["workspaceId": .string(workspace.id)]
+        // The web's choice of a blank one to hand the engine: in this workspace, at its folder, not
+        // archived, and on the preset asked for when the list knows the one it is on.
         let reusable = workspace.sessionIds.first { id in
-            guard let summary = sessions[id], summary.blank, !archived.contains(id) else { return false }
-            return agentPreset == nil || presetId(of: id) == agentPreset
+            guard let summary = sessions[id], summary.blank, !archived.contains(id),
+                  (summary.cwd ?? workspace.path) == workspace.path else { return false }
+            guard let agentPreset, let listed = presetId(of: id) else { return true }
+            return listed == agentPreset
         }
         if let reusable { request["sessionId"] = .string(reusable) }
         if let agentPreset { request["agentPreset"] = .string(agentPreset) }
-        let value = try await client.call("session/create", ["request": .object(request)])
-        await refreshSessions()
-        return value["sessionId"].string ?? ""
+        let client = self.client, arguments: JSON = ["request": .object(request)]
+        let value = try await withThrowingTaskGroup(of: JSON.self) { group in
+            group.addTask {
+                #if DEBUG
+                // `-dshCreateDelay 8`: the engine answers eight seconds late, to see the wait.
+                let delay = UserDefaults.standard.double(forKey: "dshCreateDelay")
+                if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+                #endif
+                return try await client.call("session/create", arguments)
+            }
+            group.addTask {
+                try await Task.sleep(for: Self.createDeadline)
+                throw EngineError(code: "TIMEOUT", message: String(localized: "引擎正忙，没有及时回应"), detail: .null)
+            }
+            defer { group.cancelAll() }
+            return try await group.next()!
+        }
+        let id = value["sessionId"].string ?? ""
+        notePlaceholder(id, cwd: workspace.path)
+        // The engine would not take the blank one named: the list thought it blank, and it is not
+        // (it has been written to since). Its projections say what it is now (the web's `createNamed`).
+        if let reusable, reusable != id {
+            Task {
+                guard await refreshProjections(of: reusable) else { return }
+                let values = projectionCache[reusable] ?? .null
+                if let title = values["title"].string, !title.isEmpty { record(.title(reusable, title)) }
+                noteListMetadata(reusable, values["sessionListMetadata"])
+            }
+        }
+        return id
+    }
+
+    /// How long a new conversation waits for the engine. Long enough for one that is still
+    /// loading its plugins after a restart, which is when it is slowest to answer.
+    private static var createDeadline: Duration {
+        #if DEBUG
+        // `-dshCreateDeadline 5`: give up after five seconds, to see the failure.
+        let seconds = UserDefaults.standard.double(forKey: "dshCreateDeadline")
+        if seconds > 0 { return .seconds(seconds) }
+        #endif
+        return .seconds(30)
     }
 
     /// A `{en, zh?…}` display string in the reader's language (plain strings pass through).

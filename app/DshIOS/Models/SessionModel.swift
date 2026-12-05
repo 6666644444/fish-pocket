@@ -16,6 +16,22 @@ final class SessionModel {
     private(set) var hasItems = false
     private(set) var live: [AssistantBlock] = []
     private(set) var running = false
+    private(set) var deskPetCompletion: Int?
+    private(set) var deskPetLiveAfter = -1
+    @ObservationIgnored private var seenDeskPetCompletion = -1
+    func consumeDeskPetCompletion(_ seq: Int) -> Bool {
+        guard seq > seenDeskPetCompletion else { return false }
+        seenDeskPetCompletion = seq
+        return true
+    }
+
+    var deskPetWorking: Bool {
+        running || !queued.isEmpty || !composer.pending.isEmpty
+    }
+
+    func clearDeskPetCompletion() {
+        if deskPetCompletion != nil { deskPetCompletion = nil }
+    }
     private(set) var title: String?
     private(set) var todos: [TodoItem] = []
     /// Rows of the `userQuestions` projection that continued unanswered.
@@ -74,6 +90,8 @@ final class SessionModel {
     @ObservationIgnored private var followTask: Task<Void, Never>?
     @ObservationIgnored private var projectionTask: Task<Void, Never>?
     @ObservationIgnored private var liveAttempt: String?
+    /// The turn and step of the live attempt, from its `start` frame: they name its thinking.
+    @ObservationIgnored private var liveStep: (turn: Int?, step: Int?) = (nil, nil)
     @ObservationIgnored private var livePartials: [Int: (kind: String, text: String, toolId: String?, toolName: String?)] = [:]
     /// Pending publish of `live`: chunks arrive per token, the view redraws at most this often.
     @ObservationIgnored private var livePublish: Task<Void, Never>?
@@ -108,6 +126,7 @@ final class SessionModel {
 
     func start() {
         guard followTask == nil else { return }
+        noteBlankOrigin()
         followTask = Task { [weak self] in
             while let self, !Task.isCancelled {
                 do {
@@ -127,6 +146,25 @@ final class SessionModel {
                     }
                 } catch {
                     if Task.isCancelled { return }
+                    if (error as? EngineError)?.code == "session/not-found" {
+                        if self.subagentAddress == nil, self.app.botTeam.teamSessionIds.contains(self.sessionId) {
+                            // The Bot team's: ds-bot knows its Bots and groups by these ids, so another
+                            // conversation in its place would leave the chat as broken. A Bot's chat is
+                            // made again under its own id (BotModel.restoreChat).
+                            if await self.app.botTeam.restoreChat(self.sessionId) { continue }
+                        } else if await self.replaceLostBlank() {
+                            // A blank conversation the engine lost while it was on screen (the engine
+                            // restarted as it was being made: the first launch of an update installs its
+                            // plugins and restarts twice) gives way to a new one, and nothing shows.
+                            self.followTask = nil
+                            return
+                        }
+                        // Gone for good: said once. Asking again every second brought the alert back
+                        // each time it was closed.
+                        self.error = error.localizedDescription
+                        self.followTask = nil
+                        return
+                    }
                     // The engine refusing the stream is worth saying. A dropped connection is not: the
                     // engine restarting (after a plugin change) drops it, it is followed again in a
                     // second, and the shell's banner speaks for a connection that stays down.
@@ -136,6 +174,35 @@ final class SessionModel {
             }
         }
         refreshProjections()
+    }
+
+    /// Where this conversation was made while the list knows it as blank: what `replaceLostBlank`
+    /// makes its successor in.
+    @ObservationIgnored private var blankOrigin: (workspaceId: String, agentPreset: String?)?
+
+    private func noteBlankOrigin() {
+        guard subagentAddress == nil, let summary = app.sessions[sessionId], summary.blank,
+              let workspace = app.workspace(of: sessionId) else { return }
+        blankOrigin = (workspace.id, app.presetId(of: sessionId))
+    }
+
+    /// The blank conversation the engine no longer has, replaced by a new blank one in the same
+    /// workspace and preset, with its draft; the windows showing it show the new one
+    /// (`blankConversationReplaced`). Not made again under the same id: the workspace still lists
+    /// that id from before, takes it as already checked, and drops it from its members on the next
+    /// write, so the conversation is in no workspace. Not when something was sent in it: that is
+    /// not a blank conversation lost, and replacing it would hide the loss.
+    private func replaceLostBlank() async -> Bool {
+        guard let origin = blankOrigin, composer.pending.isEmpty,
+              !items.contains(where: { if case .user = $0 { true } else { false } }) else { return false }
+        blankOrigin = nil
+        await app.refreshSessions()
+        guard let workspace = app.workspaces.first(where: { $0.id == origin.workspaceId }),
+              let made = try? await app.createSession(in: workspace, agentPreset: origin.agentPreset),
+              !made.isEmpty, made != sessionId else { return false }
+        if let draft = DraftStore.shared.read(sessionId) { DraftStore.shared.write(draft, for: made) }
+        NotificationCenter.default.post(name: .blankConversationReplaced, object: nil, userInfo: ["lost": sessionId, "made": made])
+        return true
     }
 
     func stop() {
@@ -158,6 +225,8 @@ final class SessionModel {
             // A long turn's start can lie before the window: the session list still knows it runs.
             refold(running: app.sessions[sessionId]?.running ?? false)
             cursor = frame["cursor"].int ?? -1
+            deskPetLiveAfter = cursor
+            if PetDefaults.isEnabled { clearDeskPetCompletion() }
             applyProjections(frame["projections"]["values"])
             resetLive()
             snapshotThrough = timeline.items.reduce(0) { last, item in if case .user(let seq, _, _, _) = item { max(last, seq) } else { last } }
@@ -171,6 +240,14 @@ final class SessionModel {
             composer.observe(event)
             events.append(event)
             if timeline.apply(event) { publishTimeline() } else { publishTimelineState() }
+            if PetDefaults.isEnabled {
+                switch event["type"].string {
+                case "turn/start", "agent/inbox/spliced": clearDeskPetCompletion()
+                case "turn/end":
+                    deskPetCompletion = event["data"]["reason"]["kind"].string == "completed" ? seq : nil
+                default: break
+                }
+            }
             // Live only: recording what the agent does in other apps starts and stops with its turn.
             if subagentAddress == nil {
                 PhoneRecorder.shared.observe(event, session: sessionId, request: items.lastUserText)
@@ -203,7 +280,6 @@ final class SessionModel {
             switch event["type"].string {
             case "turn/end", "session/title", "tool/result", "user/message", "turn/start":
                 refreshProjections()
-                app.scheduleRefresh()
             default:
                 break
             }
@@ -218,8 +294,10 @@ final class SessionModel {
     private func applyStream(_ frame: JSON) {
         switch frame["type"].string {
         case "start":
+            if PetDefaults.isEnabled { clearDeskPetCompletion() }
             resetLive()
             liveAttempt = frame["attemptId"].string
+            liveStep = (frame["turn"].int, frame["step"].int)
             running = true
         case "chunk":
             guard frame["attemptId"].string == liveAttempt else { return }
@@ -264,7 +342,9 @@ final class SessionModel {
             let partial = livePartials[index]!
             switch partial.kind {
             case "text": return .text(id: "live-\(index)", text: partial.text)
-            case "reasoning": return .reasoning(id: "live-\(index)", text: partial.text)
+            case "reasoning":
+                let id = AssistantBlock.reasoningId(turn: liveStep.turn, step: liveStep.step, index: index)
+                return .reasoning(id: id ?? "live-\(index)", text: partial.text)
             default:
                 let args = (try? JSONDecoder().decode(JSON.self, from: Data(partial.text.utf8))) ?? .null
                 return .tool(ToolCall(id: partial.toolId ?? "live-\(index)", name: partial.toolName ?? "…", arguments: args, rawArguments: partial.text))
@@ -276,6 +356,7 @@ final class SessionModel {
         livePublish?.cancel()
         livePublish = nil
         liveAttempt = nil
+        liveStep = (nil, nil)
         livePartials = [:]
         if !live.isEmpty { live = [] }
     }
@@ -482,7 +563,7 @@ final class SessionModel {
     /// `session/prompt` as the web sends it: attachments before the text, the
     /// client's request id (it comes back as `source.rpcId` on the durable message).
     func prompt(content: [JSON], steer: Bool, requestId: String) async throws {
-        await modelCatalog?.adoptRoutableModel(self)
+        await modelCatalog?.adoptRoutableModel(self, app: app)
         if let subagentAddress {
             try await client.call("subagents/prompt", ["request": [
                 "requestId": .string(requestId),
@@ -493,6 +574,8 @@ final class SessionModel {
             ]])
             return
         }
+        // The list shows the conversation from its first message, before the engine says so.
+        app.noteEngaged(sessionId)
         try await client.call("session/prompt", ["request": [
             "requestId": .string(requestId),
             "sessionId": .string(sessionId),
@@ -713,6 +796,8 @@ final class SessionModel {
         if let effort { request["reasoningEffort"] = .string(effort) }
         try await client.call("session/selectModel", ["request": .object(request)])
         modelSelection = (provider, model, effort)
+        // The engine saves a pick as the default new sessions start on: 新会话 shows it now.
+        ModelCatalog.shared.adoptDefault((provider, model, effort))
         refreshProjections()
     }
 
@@ -777,4 +862,11 @@ extension [TimelineItem] {
         for item in reversed() { if case .user(_, let text, _, _) = item { return text } }
         return nil
     }
+}
+
+extension Notification.Name {
+    /// A blank conversation the engine lost while it was on screen gave way to a new one
+    /// (`userInfo`: `lost`, `made`). Not a property of `AppModel`: the engine restart that lost it
+    /// brought a new `AppModel`, and the page's `SessionModel` still holds the one before.
+    static let blankConversationReplaced = Notification.Name("dsh.blankConversationReplaced")
 }

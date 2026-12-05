@@ -16,7 +16,9 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { PRELOAD } from './runtime/real-paths.mjs';
 import { placeNodeEntry } from './runtime/node-entry.mjs';
+import { removeOwnLocks } from './runtime/own-locks.mjs';
 import { disableThirdParty } from './runtime/safe-mode.mjs';
+import { stopWorker } from './runtime/worker-stop.mjs';
 import {
   backupFolder, checkpointChanges, editSetting, resetSettings, restoreCheckpoint, saveCheckpoint, settingsFiles,
 } from './runtime/recovery.mjs';
@@ -120,6 +122,9 @@ console.log(`[dsh-ios] node ${process.version} ${process.platform}/${process.arc
 let engine;
 let restarting = false;
 let crashes = 0;
+/// How long a running engine gets to stop before its worker is cut off. DSH bounds its
+/// own shutdown at 5 s and then exits anyway; this is for a worker that still does not.
+const STOP_GRACE_MS = 8000;
 /// The start a crashed worker waits for, which a restart replaces.
 let retry;
 /// A boot that fails this many times running is not going to come up by trying again:
@@ -128,6 +133,10 @@ const GIVE_UP_AFTER = 3;
 
 function start() {
   fs.rmSync(urlFile, { force: true });
+  // No engine runs now: a lock recording this process is one an engine cut off while it
+  // held it, and would keep every next one from starting (runtime/own-locks.mjs).
+  const leftover = removeOwnLocks(dirs.DSH_HOME);
+  if (leftover.length > 0) console.log(`[dsh-ios] removed locks a stopped engine left: ${leftover.map(shown).join(', ')}`);
   published = false;
   phase = 'starting';
   thirdPartyStarting = false;
@@ -170,9 +179,23 @@ async function restart(reason) {
   restarting = true;
   clearTimeout(retry);
   console.log(`[dsh-ios] restarting engine${reason ? ` (${reason})` : ''}`);
-  await engine.terminate();
+  await stop();
   restarting = false;
   start();
+}
+
+/// Stop the worker the way a desktop dsh stops on SIGTERM, so that it writes out what it holds
+/// (runtime/worker-stop.mjs). Plugin changes restart a running engine, the first launch's among
+/// them, as ds-bot makes the main Bot. One that has not come up is only cut off: that is the
+/// launch screen's recovery, and a boot that has not started DSH would not hear it.
+async function stop() {
+  if (phase === 'running') {
+    const { outcome, ms } = await stopWorker(engine, { grace: STOP_GRACE_MS });
+    console.log(outcome === 'late'
+      ? `[dsh-ios] engine did not stop in ${STOP_GRACE_MS} ms; cutting it off`
+      : `[dsh-ios] engine stopped in ${ms} ms`);
+  }
+  await engine.terminate();
 }
 
 /// `~/…` for the paths the app shows: what the agent and the user both know them by.

@@ -112,14 +112,14 @@ struct MarkdownView: View {
     private func view(for block: MarkdownBlock, useCache: Bool) -> some View {
         switch block {
         case .heading(let level, let text):
-            inline(text, level == 1 ? .title2 : level == 2 ? .title3 : .headline, useCache: useCache)
+            flowing(text, level == 1 ? .title2 : level == 2 ? .title3 : .headline, useCache: useCache)
                 .font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
                 .padding(.top, 4)
         case .paragraph(let text):
             if let linked = MiniAppCard.linkedApp(text) {
                 MiniAppCard(id: linked.id, title: linked.title)
             } else {
-                inline(text, useCache: useCache)
+                flowing(text, useCache: useCache)
             }
         case .list(let items, let ordered):
             VStack(alignment: .leading, spacing: 4) {
@@ -128,7 +128,7 @@ struct MarkdownView: View {
                         Text(item.checked.map { $0 ? "☑︎" : "☐" } ?? (ordered ? "\(item.number ?? index + 1)." : "•"))
                             .foregroundStyle(Palette.secondary)
                             .monospacedDigit()
-                        inline(item.text, useCache: useCache || index < items.count - 1)
+                        flowing(item.text, useCache: useCache || index < items.count - 1)
                     }
                     .padding(.leading, CGFloat(item.indent) * 14)
                 }
@@ -136,7 +136,7 @@ struct MarkdownView: View {
         case .quote(let text):
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 1.5).fill(Palette.stroke).frame(width: 3)
-                inline(text, useCache: useCache).foregroundStyle(Palette.secondary)
+                flowing(text, useCache: useCache).foregroundStyle(Palette.secondary)
             }
         case .code(let language, let code):
             if language == "schemaJson", let node = GenUIView.parse(code) {
@@ -168,8 +168,31 @@ struct MarkdownView: View {
         }
     }
 
+    /// Running text, as `inline`. A formula that no line can hold (nowhere in it to break) would run
+    /// past the edge, cut off: then the passage is set as wide as that formula and scrolls sideways,
+    /// as a table or a displayed formula too wide for the screen does.
+    @ViewBuilder
+    private func flowing(_ text: String, _ style: UIFont.TextStyle = .body, useCache: Bool) -> some View {
+        let content = useCache ? MarkdownCache.inline(text) : MarkdownCache.render(text)
+        let widest = MathText.widest(content, size: UIFont.preferredFont(forTextStyle: style).pointSize, dark: colorScheme == .dark)
+        if widest == 0 {
+            inline(content, style)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                inline(content, style).frame(idealWidth: widest, alignment: .leading)
+                SidewaysScroll {
+                    inline(content, style).frame(width: widest, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
     private func inline(_ text: String, _ style: UIFont.TextStyle = .body, useCache: Bool) -> some View {
-        var string = useCache ? MarkdownCache.inline(text) : MarkdownCache.render(text)
+        inline(useCache ? MarkdownCache.inline(text) : MarkdownCache.render(text), style)
+    }
+
+    private func inline(_ content: AttributedString, _ style: UIFont.TextStyle) -> some View {
+        var string = content
         if linksFiles && !fileMentions.isEmpty { string = Self.linkMentions(string, fileMentions) }
         if linkScope?.isRemote == true { string = Self.linkRemotePaths(string) }
         // Links are blue, as in every chat app; the app's own tint is the text's ink.
@@ -289,7 +312,7 @@ enum MarkdownCache {
             string[run.range].backgroundColor = Palette.bubble
             string[run.range].font = .system(.callout, design: .monospaced)
         }
-        linkify(&string)
+        BareLinks.link(&string)
         // A link is blue text on nothing, in the reply's own font, even an address written as code.
         for run in string.runs where run.link != nil {
             string[run.range].backgroundColor = nil
@@ -304,24 +327,6 @@ enum MarkdownCache {
 
     private static func parse(_ text: String) -> AttributedString {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
-    }
-
-    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-
-    /// Foundation's parser only links `[text](url)` and `<url>`; replies
-    /// usually print bare addresses (`http://localhost:5173`, often in inline
-    /// code), so http(s) URLs not already linked become links too.
-    private static func linkify(_ string: inout AttributedString) {
-        let plain = String(string.characters)
-        guard let detector, plain.range(of: "http", options: .caseInsensitive) != nil else { return }
-        for match in detector.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
-            guard let url = match.url, let range = Range(match.range, in: plain),
-                  plain[range].lowercased().hasPrefix("http://") || plain[range].lowercased().hasPrefix("https://") else { continue }
-            let lower = string.characters.index(string.startIndex, offsetBy: plain.distance(from: plain.startIndex, to: range.lowerBound))
-            let upper = string.characters.index(lower, offsetBy: plain[range].count)
-            guard !string[lower..<upper].runs.contains(where: { $0.link != nil }) else { continue }
-            string[lower..<upper].link = url
-        }
     }
 }
 
@@ -349,6 +354,8 @@ struct BrowserLinks: Equatable {
     let origin: URL
     /// The workbench shows that browser beside the conversation, so the page opens there.
     var beside = false
+    /// A group chat's links: its browser switches between the group's own and its members'.
+    var roomId: String?
 }
 
 extension EnvironmentValues {
@@ -384,7 +391,7 @@ struct LinkOpening: ViewModifier {
             // not full screen: a glance at a page, with the chat still showing behind it.
             .sheet(isPresented: Binding(get: { browser != nil }, set: { if !$0 { browser = nil } })) {
                 if let browser {
-                    FullScreenBrowser(model: browser) { self.browser = nil }
+                    FullScreenBrowser(model: browser, roomId: browserLinks?.roomId) { self.browser = nil }
                         .presentationDragIndicator(.visible)
                 }
             }

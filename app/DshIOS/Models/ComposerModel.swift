@@ -192,6 +192,38 @@ final class ComposerModel {
     @ObservationIgnored let app: AppModel
 
     var text: String { didSet { if text != oldValue { persistDraft() } } }
+    private(set) var kuroCatStroke = KuroCatStroke()
+    private(set) var deskPetInputRevision = 0
+
+    func recordDeskPetInput() {
+        if PetDefaults.isEnabled { deskPetInputRevision &+= 1 }
+    }
+    @ObservationIgnored private var hardwareStroke: (key: KuroCatKey, time: ContinuousClock.Instant)?
+
+    func showKuroCatKey(_ key: KuroCatKey) {
+        recordDeskPetInput()
+        guard PetDefaults.kuroCatEnabled else { return }
+        hardwareStroke = (key, .now)
+        kuroCatStroke.append(key)
+    }
+
+    func showKuroCatCompositionKeys(_ keys: [KuroCatKey]) {
+        for key in keys { showKuroCatTextKey(key) }
+    }
+
+    func showKuroCatTextKey(_ key: KuroCatKey) {
+        guard PetDefaults.kuroCatEnabled else { return }
+        let stroke = hardwareStroke
+        hardwareStroke = nil
+        if let stroke, stroke.key == key, stroke.time.duration(to: .now) < .milliseconds(80) { return }
+        kuroCatStroke.append(key)
+    }
+
+    func editDraft(_ value: String) {
+        guard value != text else { return }
+        text = value
+        recordDeskPetInput()
+    }
     /// Text quoted from the conversation, in the order added. Each is sent as a blockquote ahead of
     /// the text (`MessageQuotes.compose`) and kept with the draft (C-92).
     private(set) var quotes: [String] = [] { didSet { if quotes != oldValue { persistDraft() } } }
@@ -320,16 +352,20 @@ final class ComposerModel {
     }
 
     /// Queued messages, without the ones still showing as this client's transcript echo.
-    var queueRows: [QueueRow] { inboxRows("next-turn") }
+    /// Answers to a question wait there too: they are not these.
+    var queueRows: [QueueRow] { inboxRows("next-turn") { $0 != "user-question-reply" } }
 
-    /// Messages steered into the running turn, waiting for its current step to end (a long
-    /// command can hold them a while). Answers to a question wait there too: they are not these.
-    var steerRows: [QueueRow] { inboxRows("next-step") }
+    /// Messages the user steered into the running turn, waiting for its current step to end (a
+    /// long command can hold them a while). Only the user's own, as the web shows them: the engine
+    /// leaves its notes for the model in this lane too (a permission or working-directory change,
+    /// plan mode), to go with the next message, and those are neither the user's words nor theirs
+    /// to withdraw.
+    var steerRows: [QueueRow] { inboxRows("next-step") { $0 == "user" } }
 
-    private func inboxRows(_ lane: String) -> [QueueRow] {
+    private func inboxRows(_ lane: String, shows: (String?) -> Bool) -> [QueueRow] {
         let inTranscript = Set(pending.filter { $0.placement == .transcript }.map(\.id))
         return projection("inbox")[lane].array.compactMap { item in
-            if item["source"]["kind"].string == "user-question-reply" { return nil }
+            guard shows(item["source"]["kind"].string) else { return nil }
             if let rpc = item["source"]["rpcId"].string, inTranscript.contains(rpc) { return nil }
             let content = item["content"].array
             let texts = content.filter { $0["type"].string == "text" }.compactMap { $0["text"].string }
@@ -502,6 +538,7 @@ final class ComposerModel {
             app.bubbleRises()
         }
         pending.append(submission)
+        if PetDefaults.isEnabled { session?.clearDeskPetCompletion() }
         // Sending the restored text consumes the failures it held.
         if restoredText != nil { failedDrafts.removeAll(); restoredText = nil; restoredQuotes = [] }
         sendSeq += 1

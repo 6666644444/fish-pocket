@@ -106,6 +106,7 @@ struct RootView: View {
     /// A `fishpocket://` link, held here because a widget can launch the app: the main view
     /// is not up until the engine is, and follows it then.
     @State private var link: LinkRequest?
+    @State private var petFile: URL?
     private let connection = EngineConnection.shared
     private let inbox = LinkInbox.shared
 
@@ -113,6 +114,10 @@ struct RootView: View {
         content
             .background(WindowAppearance(style: ThemePreference.style(themePreference)))
             .onOpenURL { url in
+                if url.isFileURL, KuroWorkshop.Kind(rawValue: url.pathExtension.lowercased()) != nil {
+                    petFile = url
+                    return
+                }
                 // The call's own link brings its screen back over whatever is open.
                 if DshLink(url: url) == .call { CallCenter.shared.expand(); return }
                 if let parsed = DshLink(url: url) { follow(LinkRequest(link: parsed)) }
@@ -161,6 +166,18 @@ struct RootView: View {
                 if let app = connection.app {
                     MainView(session: session, link: $link)
                         .environment(app)
+                        .task(id: petFile) {
+                            guard let file = petFile else { return }
+                            defer { if petFile == file { petFile = nil } }
+                            do {
+                                let asset = try await KuroWorkshop.asset(at: file)
+                                let library = DeskPetLibrary.shared
+                                let preview = try await library.prepareImport(asset)
+                                try Task.checkCancellation()
+                                library.importPreview = preview
+                            } catch is CancellationError { }
+                            catch { app.showToast(error.localizedDescription, tone: .warning) }
+                        }
                 } else {
                     StartupView(message: String(localized: "正在连接…"))
                 }
@@ -285,7 +302,7 @@ private struct EngineTrouble: View {
                 Button("复制报告") { copyToPasteboard(report()) }
                     .buttonStyle(.capsule(repair == nil ? .primary : .secondary, height: 44))
                 if FileManager.default.fileExists(atPath: logFile.path) {
-                    ShareLink(item: logFile) { Text("分享日志") }
+                    ShareButton({ [logFile] }) { Text("分享日志") }
                         .buttonStyle(.capsule(.secondary, height: 44))
                 }
             }

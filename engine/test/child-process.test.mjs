@@ -126,6 +126,19 @@ test('workers default to untracked fds, explicit options win', async () => {
   assert.equal(await new Promise((r) => w.on('exit', r)), 0);
 });
 
+test('a worker keeps its own repeated options next to the preload', async () => {
+  const { installWorkerDefaults } = await import('../runtime/worker-defaults.mjs');
+  installWorkerDefaults();
+  const { Worker } = await import('node:worker_threads');
+  const dir = tmp();
+  for (const name of ['a', 'b']) fs.writeFileSync(path.join(dir, `${name}.cjs`), `globalThis.${name} = 1;`);
+  const w = new Worker('require("node:worker_threads").parentPort.postMessage([globalThis.a, globalThis.b])', {
+    eval: true,
+    execArgv: ['--require', path.join(dir, 'a.cjs'), '--require', path.join(dir, 'b.cjs')],
+  });
+  assert.deepEqual(await new Promise((resolve, reject) => { w.once('message', resolve); w.once('error', reject); }), [1, 1]);
+});
+
 test('spawnSync runs shell, node and pnpm synchronously', () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'f.txt'), 'b\na\n');
@@ -178,11 +191,87 @@ test('a descriptor that cannot be written loses the output, not the child', asyn
   }
 });
 
+/**
+ * Run `body` the way the app does on an iPhone: the sandbox refuses to open
+ * /dev/fd/N, and `dup` (when given) stands for native/root's dup().
+ */
+async function onDevice(dup, body) {
+  const { openSync } = fs;
+  const linked = process._linkedBinding;
+  fs.openSync = function (file, ...rest) {
+    if (String(file).startsWith('/dev/fd/')) throw Object.assign(new Error(`EPERM: operation not permitted, open '${file}'`), { code: 'EPERM' });
+    return openSync.call(this, file, ...rest);
+  };
+  process._linkedBinding = (name) => (name === 'dsh_root' && dup ? { dup } : linked.call(process, name));
+  const uncaught = [];
+  const record = (error) => uncaught.push(error);
+  process.on('uncaughtException', record);
+  try {
+    return { ...(await body()), uncaught };
+  } finally {
+    process.off('uncaughtException', record);
+    fs.openSync = openSync;
+    process._linkedBinding = linked;
+  }
+}
+
+/**
+ * billion-context starting its proxy: open a log, spawn with it as stdout and
+ * stderr, close it at once. Whatever the engine opens next gets the freed number;
+ * here a file standing for one. Returns what each file holds afterwards.
+ */
+async function spawnAndCloseLog(dir) {
+  const log = path.join(dir, 'proxy.log');
+  const other = path.join(dir, 'other.jsonl');
+  const fd = fs.openSync(log, 'a');
+  let child;
+  try {
+    child = cp.spawn('node', ['-e', 'setTimeout(() => console.log("proxy up"), 100)'], { cwd: dir, stdio: ['ignore', fd, fd], detached: true });
+  } finally {
+    fs.closeSync(fd);
+  }
+  const reused = fs.openSync(other, 'a');
+  fs.writeSync(reused, 'mine\n');
+  const [code] = await new Promise((r) => child.on('exit', (...a) => r(a)));
+  await new Promise((r) => setTimeout(r, 50));
+  fs.closeSync(reused);
+  return { code, log: fs.readFileSync(log, 'utf8'), other: fs.readFileSync(other, 'utf8') };
+}
+
+test('on a device, a descriptor the caller closes at once is held with dup() and the output reaches its file', async () => {
+  const { openSync } = fs;
+  const copied = [];
+  const dup = (fd) => { copied.push(fd); return openSync(`/dev/fd/${fd}`, fs.constants.O_WRONLY); };
+  const result = await onDevice(dup, () => spawnAndCloseLog(tmp()));
+  assert.equal(copied.length, 1);
+  assert.equal(result.code, 0);
+  assert.equal(result.log, 'proxy up\n');
+  assert.equal(result.other, 'mine\n');
+  assert.deepEqual(result.uncaught, []);
+});
+
+test('a descriptor that cannot be copied loses the output, never writes it where its number goes next', async () => {
+  const result = await onDevice(undefined, () => spawnAndCloseLog(tmp()));
+  assert.equal(result.code, 0);
+  assert.equal(result.log, '');
+  assert.equal(result.other, 'mine\n');
+  assert.deepEqual(result.uncaught, []);
+});
+
 test('our own stdout and stderr given as descriptors go through our streams', async () => {
   const dir = tmp();
   const seen = { stdout: '', stderr: '' };
   const originals = { stdout: process.stdout.write, stderr: process.stderr.write };
-  for (const name of ['stdout', 'stderr']) process[name].write = (chunk) => { seen[name] += Buffer.from(chunk).toString(); return true; };
+  // Only the children's lines are kept: the test runner reports the previous test
+  // on stdout meanwhile, and swallowing that would drop it from the results.
+  for (const name of ['stdout', 'stderr']) {
+    process[name].write = function (chunk, ...rest) {
+      const text = Buffer.from(chunk).toString();
+      if (!/to-out|to-err|sync-out/.test(text)) return originals[name].call(this, chunk, ...rest);
+      seen[name] += text;
+      return true;
+    };
+  }
   try {
     const child = cp.spawn('node', ['-e', 'console.log("to-out"); console.error("to-err")'], { cwd: dir, stdio: ['ignore', process.stderr, 1] });
     await new Promise((r) => child.on('close', r));
@@ -213,6 +302,24 @@ test('spawnSync reports missing commands and timeouts without throwing', () => {
   assert.equal(missing.status, null);
   const slow = cp.spawnSync('sleep', ['5'], { timeout: 200 });
   assert.equal(slow.error.code, 'ETIMEDOUT');
+});
+
+test('spawnSync writes to the descriptors it is given, and one it cannot write loses only the output', () => {
+  const dir = tmp();
+  const target = path.join(dir, 'sync.log');
+  const fd = fs.openSync(target, 'w');
+  try {
+    assert.equal(cp.spawnSync('/bin/bash', ['-c', 'echo out; echo err >&2'], { stdio: ['ignore', fd, fd] }).status, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  assert.deepEqual(fs.readFileSync(target, 'utf8').split('\n').filter(Boolean).sort(), ['err', 'out']);
+  const readOnly = fs.openSync(target, 'r');
+  try {
+    assert.equal(cp.spawnSync('node', ['-e', 'console.log("lost")'], { stdio: ['ignore', readOnly, readOnly] }).status, 0);
+  } finally {
+    fs.closeSync(readOnly);
+  }
 });
 
 test('execSync / execFileSync return stdout and throw on failure like Node', () => {

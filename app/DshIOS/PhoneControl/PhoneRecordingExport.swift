@@ -247,14 +247,8 @@ enum PhoneRecordingExport {
             }
         }
 
-        /// The home-screen icon. "AppIcon" by name is not always loadable at run time; the
-        /// bundle's own icon file is.
-        static var appIcon: UIImage? {
-            if let image = UIImage(named: "AppIcon") { return image }
-            let icons = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any]
-            let primary = icons?["CFBundlePrimaryIcon"] as? [String: Any]
-            return (primary?["CFBundleIconFiles"] as? [String])?.last.flatMap { UIImage(named: $0) }
-        }
+        /// The home-screen icon.
+        static var appIcon: UIImage? { AppStoreApp.icon }
 
         static func clock(_ seconds: Double) -> String {
             let s = max(Int(seconds), 0)

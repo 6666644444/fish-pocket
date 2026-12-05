@@ -85,13 +85,14 @@
 # what it has). Applied after the profile layer, this
 # config replaces the profile's `bot` config. Without ds-bot installed, the
 # loader only warns that `bot` is absent.
-# Two things 0.3.8 turns on by itself stay off, as they were before it:
-# - memoryTidy: every half hour it has a model merge and move entries of the
-#   memories that changed. That spends the user's key or credits unasked, and the
-#   app has no screen for its undo (`memory-tidy-undo`).
+# Firefly keeps paid background memory tidying off by default. The upstream memory UI still
+# shows and can undo existing tidy batches. Ordinary recall and updates remain available.
+# What DS Bot turns on by itself that stays off here:
 # - commandShield: it replaces every DSH slash command in a Bot's chat with an
 #   English refusal. The app already hides the ones a Bot must not run
 #   (BotComposer.hiddenCommands); the shield would only break /export there.
+# - telemetry (0.4): usage pings to DS Bot's collector once the user agrees in a
+#   prompt the app never shows; off like the official collectors above.
 - id: bot
   name: ds-bot
   config:
@@ -100,6 +101,7 @@
     mainRole: ''
     memoryTidy: false
     commandShield: false
+    telemetry: false
 
 - insert:
     - id: subprocess-ios
@@ -118,6 +120,10 @@
     # (hold-to-talk, replies read aloud), sent with the stored DeepSeek key.
     - id: ios-speech
       name: ./plugins/ios-speech/index.mjs
+    # Every live background job across sessions, for the app's 活动 tab and for
+    # keeping the app running off screen while a dev server is up.
+    - id: ios-jobs
+      name: ./plugins/ios-jobs/index.mjs
     # Voice calls from the app's call screen: a session on a call gets a note for the
     # model each turn (answer briefly, aloud). The audio itself never reaches the engine.
     - id: ios-call

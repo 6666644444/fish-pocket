@@ -1,30 +1,5 @@
 import SwiftUI
 
-/// PTC (`ptc`) is held back on iOS: its only tool, `run_code`, asks the subprocess provider
-/// for a control pipe the iOS provider cannot supply, so every call fails before any code
-/// runs (#171). Only the entries are hidden — the preset still exists, so a session already
-/// in it keeps opening. Drop this once `subprocess-ios` carries that channel.
-enum PtcMode {
-    static let id = "ptc"
-    static let hidden = true
-
-    static func isHidden(_ presetId: String?) -> Bool { hidden && presetId == id }
-
-    /// A new-task default left on PTC from before it was held back moves to Standard, or
-    /// every new session would start in a mode that cannot run a tool.
-    /// True when it moved the default.
-    @MainActor
-    @discardableResult
-    static func leaveIfDefault(_ app: AppModel, current: String) async -> Bool {
-        guard isHidden(current) else { return false }
-        let ns = "agent-preset-registry"
-        return (try? await app.settings.update(ns, patch: ["selectedDefault": "standard"], expectedRevision: app.settings.namespace(ns)?["revision"].int)) != nil
-    }
-}
-
-/// Presets whose entries iOS does not offer, as a default or for a new session.
-func presetHeldBack(_ presetId: String?) -> Bool { PtcMode.isHidden(presetId) }
-
 /// The Agent preset roster (`agentPresets/list`) with the display copy the web keeps
 /// for shipped presets: a preset that publishes no name is one of these.
 @MainActor
@@ -51,23 +26,32 @@ final class AgentPresetCatalog {
     private(set) var fallback = ""
     private(set) var codingTools = true
 
-    var visible: [Option] { options.filter { (codingTools || !$0.needsCodingTools) && !presetHeldBack($0.id) } }
+    var visible: [Option] { options.filter { codingTools || !$0.needsCodingTools } }
 
     func name(of id: String) -> String { options.first { $0.id == id }?.name ?? id }
 
-    func load(_ client: EngineClient) async {
+    /// The roster changes with the settings document (presets defined there) and with plugins
+    /// (presets they ship).
+    static func revision(_ app: AppModel) -> Int { app.revision("settings/document-updated", "plugin-manager/changed") }
+
+    /// One roster for every conversation (`app.agentPresets`), read again when it may have changed.
+    func load(app: AppModel) async {
+        let client = app.client
         // An engine without the registry answers `gateway/invocation-unavailable`: an empty roster.
-        guard let value = try? await client.call("agentPresets/list") else { return }
-        let presets = value["presets"].array
-        options = presets.filter { $0["broken"].isNull }.map(Option.init)
-        fallback = presets.first { $0["isDefault"].bool == true }?["id"].string ?? presets.first?["id"].string ?? ""
-        if let describe = try? await client.call("settings/describe"),
-           let enabled = describe["namespaces"].array.first(where: { $0["ns"].string == "ui-settings" })?["value"]["enabled"].bool {
+        if let value = await app.catalogs.roster.value(at: Self.revision(app), read: { try? await client.call("agentPresets/list") }) {
+            let presets = value["presets"].array
+            let next = presets.filter { $0["broken"].isNull }.map(Option.init)
+            if next != options { options = next }
+            let first = presets.first { $0["isDefault"].bool == true }?["id"].string ?? presets.first?["id"].string ?? ""
+            if first != fallback { fallback = first }
+        }
+        await app.settings.refresh(revision: app.settingsRevision)
+        if let enabled = app.settings.namespace("ui-settings")?["value"]["enabled"].bool, enabled != codingTools {
             codingTools = enabled
         }
     }
 
-    fileprivate nonisolated static func shippedCopy(_ id: String) -> (name: String, description: String)? {
+    nonisolated static func shippedCopy(_ id: String) -> (name: String, description: String)? {
         switch id {
         case "standard": (String(localized: "标准模式"), String(localized: "处理代码、文件和资料，适合大多数任务。Agent 会按需使用检索、编辑和终端等工具。"))
         case "ptc": (String(localized: "PTC 模式"), String(localized: "包含标准模式的所有能力，更适合批量调用工具，并对结果进行筛选、整理、去重、统计或汇总的任务。"))
@@ -76,6 +60,11 @@ final class AgentPresetCatalog {
         default: nil
         }
     }
+}
+
+extension AppModel {
+    /// The connection's one Agent preset roster.
+    var agentPresets: AgentPresetCatalog { sharedModel(&SharedModelKey.agentPresets) { AgentPresetCatalog() } }
 }
 
 /// The preset chip beside the workspace chip on a new session (`AgentPresetSeat`); the
@@ -113,13 +102,8 @@ struct AgentPresetChip: View {
         }
         .sheet(isPresented: $choosing) { AgentPresetSheet(catalog: catalog, chosen: chosen, select: select) }
         .task(id: "\(sessionId)-\(app.revision("agent-preset/selected", "settings/document-updated"))") {
-            await catalog.load(app.client)
-            await PtcMode.leaveIfDefault(app, current: catalog.fallback)
+            await catalog.load(app: app)
             await readCurrent()
-            // A blank session that took PTC as its default before it was held back.
-            if PtcMode.isHidden(chosen), let standard = catalog.options.first(where: { $0.id == "standard" }) {
-                _ = await select(standard)
-            }
         }
     }
 

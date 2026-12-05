@@ -29,11 +29,8 @@ struct DrawerView: View {
 
     /// The pages of the 会话 tab's stack (`MainView`).
     enum Route: Hashable {
-        case session(String)
-
-        var session: String? {
-            if case .session(let id) = self { id } else { nil }
-        }
+        /// The conversation `MainView` has open (`pushedSession`): one page for whichever it is.
+        case conversation
     }
 
     @Environment(AppModel.self) private var app
@@ -45,6 +42,9 @@ struct DrawerView: View {
     let rowFrames: DrawerRowFrames
     /// The plugin store is what the window shows beside the sidebar.
     var pluginsSelected = false
+    /// The window shows `selection` beside the list. Not while the Bot pages or the plugin store
+    /// stand in its place: its row is not marked then, as if two places were open at once.
+    var selectionShown = true
     let select: (String) -> Void
     let newConversation: (Workspace) -> Void
     let openSettings: () -> Void
@@ -56,6 +56,7 @@ struct DrawerView: View {
     /// Open a session in a window of its own, where the system has windows.
     var openInWindow: ((String) -> Void)?
     var style = Style.sidebar
+    var onReviseDeskPet: ((StoredDeskPet.CreationOrigin) -> Void)?
 
     @AppStorage("dsh.drawer.groupBy") private var groupBy = GroupBy.workspace
     /// Groups the user opened or closed, as JSON `{workspaceId: Bool}`.
@@ -75,6 +76,7 @@ struct DrawerView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var removingWorkspace: Workspace?
     @State private var showNewWorkspace = false
+    @State private var showDeskPet = false
 
     private static let ungrouped = ""
     private static let baseRows = 5
@@ -106,6 +108,16 @@ struct DrawerView: View {
             Text("文件夹和会话都会保留，会话移到「未分组」。")
         }
         .sheet(isPresented: $showNewWorkspace) { NewWorkspaceView() }
+        .sheet(isPresented: $showDeskPet) {
+            SheetStack {
+                DeskPetSettingsPage(onCreate: { showDeskPet = false }, onRevise: { origin in
+                    showDeskPet = false
+                    onReviseDeskPet?(origin)
+                })
+            }
+            .settingsStyle()
+            .sheetNotices()
+        }
     }
 
     private var sidebar: some View {
@@ -114,7 +126,10 @@ struct DrawerView: View {
                 BotDrawerEntry()
                     .padding(.top, 4)
                     .plainRow()
+                // As on the tab bar: 活动 after Bot, then what 探索 holds.
+                todoRow
                 modelSettingsRow
+                deskPetRow
                 pluginsRow
                 miniAppsRow
                 phoneControlRow
@@ -179,9 +194,9 @@ struct DrawerView: View {
             ToolbarItem(placement: .topBarTrailing) { viewMenu(compact: true) }
             ToolbarItem(placement: .topBarTrailing) {
                 newConversationControl {
-                    Image(systemName: "square.and.pencil")
+                    NewSessionIcon(starting: app.startingSession)
                 }
-                .accessibilityLabel("新会话")
+                .accessibilityLabel(app.startingSession ? Text("正在新建会话") : Text("新会话"))
             }
         }
     }
@@ -321,7 +336,7 @@ struct DrawerView: View {
         if remote.signedIn, !remote.devices.isEmpty {
             Menu {
                 Button { startLocalConversation() } label: { Label("在本机", systemImage: "iphone") }
-                    .disabled(app.workspaces.isEmpty)
+                    .disabled(app.workspaces.isEmpty || app.startingSession)
                 Section("在电脑上") {
                     ForEach(remote.devices) { device in
                         Button { app.remoteSessionRequest = RemoteSessionTarget(deviceId: device.id) } label: {
@@ -337,18 +352,19 @@ struct DrawerView: View {
         } else {
             Button(action: startLocalConversation) { label() }
                 .buttonStyle(.plain)
-                .disabled(app.workspaces.isEmpty)
+                .disabled(app.workspaces.isEmpty || app.startingSession)
                 .opacity(app.workspaces.isEmpty ? 0.4 : 1)
         }
     }
 
     private var newConversationLabel: some View {
         HStack(spacing: 8) {
-            Image(systemName: "square.and.pencil")
+            NewSessionIcon(starting: app.startingSession)
             Text("新会话").lineLimit(1).fixedSize()
         }
         .font(.callout.weight(.semibold))
         .foregroundStyle(Palette.onInk)
+        .tint(Palette.onInk)
         .padding(.horizontal, 18)
         .frame(minHeight: 46)
         .background(Palette.ink, in: Capsule())
@@ -420,6 +436,26 @@ struct DrawerView: View {
         .plainRow()
     }
 
+    /// 活动 (the tab bar's tab): what is under way on this phone; it says how much.
+    private var todoRow: some View {
+        // Alarms need iOS 26, and this row is an iPad's before iOS 18: none to count.
+        let count = app.runningWork.count + app.liveJobs.count + app.armedSchedules.count + app.chatAppLinks.count + app.openBrowsers.count
+        return Button { Haptics.tap(); app.todoRequest = UUID() } label: {
+            HStack(spacing: 12) {
+                Image("fp.todo").font(.callout).foregroundStyle(Palette.ink).frame(width: 22)
+                Text(ActivityPage.title).font(.subheadline).foregroundStyle(Palette.ink)
+                Spacer()
+                Text(count == 0 ? String(localized: "后台运行的事") : String(localized: "\(count) 项")).font(.footnote).foregroundStyle(Palette.secondary)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, 2)
+        .plainRow()
+    }
+
     /// 我的应用: the small tools and games the agent made, which open without the engine.
     private var miniAppsRow: some View {
         Button { Haptics.tap(); app.miniAppsRequest = UUID() } label: {
@@ -437,6 +473,22 @@ struct DrawerView: View {
         .padding(.bottom, 2)
         .plainRow()
         .task { miniApps.refresh() }
+    }
+
+    private var deskPetRow: some View {
+        Button { Haptics.tap(); showDeskPet = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "pawprint").font(.callout).frame(width: 22)
+                Text("桌宠").font(.subheadline)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Palette.ink)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .plainRow()
     }
 
     /// 操控手机: the agent taps and reads other apps through iCTRL, which the user installs
@@ -770,7 +822,7 @@ struct DrawerView: View {
 
     /// A tap folds the group; holding it starts a session there or manages the workspace.
     private func groupHeader(_ group: SessionGroup, open: Bool) -> some View {
-        let holdsCurrent = selection.map { id in group.rows.contains { $0.id == id } } ?? false
+        let holdsCurrent = marked.map { id in group.rows.contains { $0.id == id } } ?? false
         let offline = group.device?.online == false
         return Button {
             Haptics.select()
@@ -887,6 +939,10 @@ struct DrawerView: View {
     private func isExpanded(_ group: SessionGroup) -> Bool {
         expansion[group.id] ?? true
     }
+
+    /// The session whose row is marked as the one open: `selection`, while it is on screen.
+    /// The list still keeps it in view (`shownCount`, `revealSelection`) when it is not.
+    private var marked: String? { selectionShown ? selection : nil }
 
     /// The group whose rows show the current session. A new conversation is blank and
     /// in none until its first message, when it shows up here.
@@ -1134,7 +1190,7 @@ struct DrawerView: View {
     /// A session: status mark, title (and the small line under it), then a waiting label or the relative time.
     /// An archived row does not open, as on the web: it offers to come back instead.
     private func row(_ session: SessionSummary, indent: Bool = false, subtitle: String? = nil, phoneTag: Bool = false) -> some View {
-        let current = session.id == selection
+        let current = session.id == marked
         let archived = app.isArchived(session.id)
         let twoLine = subtitle != nil || phoneTag
         return Button {
@@ -1236,7 +1292,7 @@ struct DrawerView: View {
     /// computer is away is dimmed: it opens, but only to its history.
     private func remoteRow(_ session: RemoteSession, indent: Bool = false, machine: Bool = false, detail: String?) -> some View {
         let id = RemoteStore.selection(session.id)
-        let current = id == selection
+        let current = id == marked
         return Button {
             if session.archived {
                 app.showToast(String(localized: "取消归档后才能查看"), tone: .warning, actions: [
@@ -1516,6 +1572,20 @@ extension View {
             toolbar { DefaultToolbarItem(kind: .search, placement: .bottomBar) }
         } else {
             self
+        }
+    }
+}
+
+/// The 新会话 buttons' icon, a spinner in its place while a new conversation is on its way
+/// (`AppModel.startingSession`): a busy engine shows as a wait, not as a tap that did nothing.
+struct NewSessionIcon: View {
+    let starting: Bool
+
+    var body: some View {
+        // The icon keeps its room, so the bar does not shift as they swap.
+        ZStack {
+            Image(systemName: "square.and.pencil").opacity(starting ? 0 : 1)
+            if starting { ProgressView().controlSize(.small) }
         }
     }
 }

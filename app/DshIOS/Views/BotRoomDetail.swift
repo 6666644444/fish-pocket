@@ -11,6 +11,7 @@ struct RoomDetailView: View {
     @State private var confirmingFullAccess = false
     @State private var draftingGoal = false
     @State private var confirmingGoalStop = false
+    @State private var avatarOpen = false
     @State private var schedules: BotSchedules
 
     init(roomId: String) {
@@ -26,7 +27,17 @@ struct RoomDetailView: View {
                     List {
                         Section {
                             VStack(spacing: 8) {
-                                RoomAvatar(room: room, size: 88)
+                                // A tap on it gives the group a photo of its own.
+                                Button { avatarOpen = true } label: {
+                                    RoomAvatar(room: room, size: 88)
+                                        .overlay(alignment: .bottomTrailing) {
+                                            Image(systemName: "pencil").font(.system(size: 12, weight: .bold)).foregroundStyle(.primary)
+                                                .frame(width: 28, height: 28).background(Color(.secondarySystemGroupedBackground), in: Circle())
+                                                .overlay(Circle().stroke(Color(.systemGroupedBackground), lineWidth: 2))
+                                        }
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("更换群头像")
                                 Text("\(room.members.count) 个 Bot").font(.subheadline).foregroundStyle(.secondary)
                             }
                             .frame(maxWidth: .infinity)
@@ -41,7 +52,7 @@ struct RoomDetailView: View {
                         Section {
                             NavigationLink { BotFolderPage(target: .room(room.id)) } label: {
                                 LabeledContent {
-                                    Text(room.json["workDir"].string.map { ($0 as NSString).lastPathComponent } ?? String(localized: "各用自己的")).lineLimit(1)
+                                    Text(BotFolderPage.summary(workDir: room.workDir, extra: room.extraDirs, none: String(localized: "各用自己的"))).lineLimit(1)
                                 } label: { Label("工作文件夹", systemImage: "folder") }
                             }
                             if team.team["memory"].bool != false {
@@ -55,6 +66,7 @@ struct RoomDetailView: View {
                     }
                     .groupedList()
                     .sheet(isPresented: $adding) { RoomAddMembersSheet(roomId: room.id) }
+                    .sheet(isPresented: $avatarOpen) { RoomAvatarSheet(roomId: room.id) }
                     .botSchedules(schedules, app: app)
                     .sheet(isPresented: $draftingGoal) { GoalDraftSheet(roomId: room.id) }
                     .alert("让群里的 Bot 都用完全权限？", isPresented: $confirmingFullAccess) {

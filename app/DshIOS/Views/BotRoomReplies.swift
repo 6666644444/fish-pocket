@@ -146,6 +146,10 @@ struct RoomRelayView: View {
         case "RATE_LIMIT", "RATE_LIMITED": String(localized: "请求太频繁")
         case "NETWORK", "TIMEOUT": String(localized: "网络不通")
         case "CONTENT_REFUSED": String(localized: "内容没有通过 DeepSeek 的安全审核")
+        case "INPUT_CONTENT_BLOCKED": String(localized: "模型服务拦下了这次的输入")
+        case "CONTEXT_WINDOW_EXCEEDED": String(localized: "对话太长，模型的上下文装不下了")
+        case "TURN_PAUSED_LOOP": String(localized: "工具调用一直失败或在重复，先停下了")
+        case "TURN_PAUSED_SWITCH_LIMIT": String(localized: "连着换了好几段对话，先暂停了")
         default: text.flatMap { $0.isEmpty ? nil : String($0.prefix(120)) } ?? String(localized: "运行出错了（\(code ?? "?")）")
         }
     }

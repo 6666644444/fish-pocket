@@ -55,7 +55,7 @@ struct ConfigDocumentView: View {
                 }
             } else {
                 ToolbarItem(placement: .topBarTrailing) {
-                    ShareLink(item: file)
+                    Button { presentShareSheet([file]) } label: { Label("分享", systemImage: "square.and.arrow.up") }
                 }
             }
         }

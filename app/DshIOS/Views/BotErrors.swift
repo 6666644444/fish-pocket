@@ -32,6 +32,7 @@ enum BotErrorText {
         (#"Auto review applies to one Session only"#, { _ in String(localized: "自动审查只能用在单个会话上，不能设成 Bot 或群聊的权限") }),
         (#"This Bot has not called a model yet"#, { _ in String(localized: "这个 Bot 还没开始对话，先正常发一条消息") }),
         (#"Nothing kept closed for this Bot"#, { _ in String(localized: "这个 Bot 没有封存的内容") }),
+        (#"Choose a model API for automatic memory review"#, { _ in String(localized: "先给自动记忆选一个模型") }),
         // Groups
         (#"A group chat needs at least two Bots"#, { _ in String(localized: "群聊至少要两个 Bot") }),
         (#"A group chat holds at most (\d+) Bots"#, { String(localized: "群聊最多 \($0[1]) 个 Bot") }),
@@ -98,6 +99,9 @@ enum BotErrorText {
         (#"No capability named (.+)\."#, { String(localized: "找不到叫 \($0[1]) 的能力") }),
         (#"Packs can include only|refers to an unavailable capability"#, { _ in String(localized: "组合里只能放已保存的 MCP 服务和技能") }),
         // Scheduled tasks
+        (#"is due now and can.t be paused"#, { _ in String(localized: "这个任务已经到点了，不能暂停") }),
+        (#"chat has ended\. Delete the task"#, { _ in String(localized: "这个任务所在的对话已经结束，删掉后重新建一个") }),
+        (#"The task just changed"#, { _ in String(localized: "任务刚刚有变动，再试一次") }),
         (#"Automation tasks are off in DSH"#, { _ in String(localized: "自动化任务没有开启") }),
         (#"Give the task a name"#, { _ in String(localized: "给任务起个名字") }),
         (#"Say what the Bot should do"#, { _ in String(localized: "写下要 Bot 做什么") }),
@@ -124,6 +128,8 @@ enum BotErrorText {
         (#"it looks like a key, token, password"#, { _ in String(localized: "这条内容像是密钥或证件号，记忆里不保存这类信息") }),
         (#"cannot be restored|not a change that can be restored|not in the change log|cannot be (put back|taken out)"#, { _ in String(localized: "这条改动撤销不了") }),
         (#"already has \d+ topics"#, { _ in String(localized: "记忆的主题已经到上限了，记到已有的主题里") }),
+        (#"That tidy is not the latest one"#, { _ in String(localized: "这次整理已经不是最近一次了，撤销不了") }),
+        (#"has changed since that tidy"#, { _ in String(localized: "这次整理之后记忆又改过，不能整批撤销了") }),
         // Looks
         (#"[Aa]vatar image is too large"#, { _ in String(localized: "头像图片太大了") }),
         (#"avatar library holds at most (\d+) photos"#, { String(localized: "头像库最多存 \($0[1]) 张照片") }),

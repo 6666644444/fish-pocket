@@ -115,7 +115,7 @@ struct QuotaNotice: View {
         defer { switching = false }
         func offered() -> ModelChoice? { catalog.catalog.first { $0.id == FishPocketAPI.provider }?.models.first }
         // Signing in just now offers its models only once the catalog is read again.
-        if offered() == nil { await catalog.loadCatalog(model) }
+        if offered() == nil { await catalog.loadCatalog(app: app, force: true) }
         guard let choice = offered() else {
             model.toast(String(localized: "没能切换到 Fish Pocket，请稍后再试。"))
             return

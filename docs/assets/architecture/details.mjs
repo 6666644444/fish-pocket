@@ -136,7 +136,7 @@ function render(diagram) {
 function commands() {
   const caller = { x: 190, y: 20, w: 520, h: 60, kind: 'eng', title: '谁要跑命令', lines: ['Agent 的 bash 工具 · 插件起的子进程 · Node 里的 child_process'] };
   const sub = { x: 190, y: 120, w: 520, h: 60, kind: 'low', title: '`subprocess-ios`', lines: ['换掉 DSH 的 ctx.subprocess，按命令分给三种执行方式'] };
-  const bash = { x: 40, y: 230, w: 260, h: 96, kind: 'low', title: 'just-bash 解释器', lines: ['`engine/runtime/shell.mjs`', 'shell 脚本和 Unix 命令', '遇到 node、python 也转给右边'] };
+  const bash = { x: 40, y: 230, w: 260, h: 96, kind: 'low', title: 'just-bash 解释器', lines: ['`engine/runtime/shell-pool.mjs`', '一个脚本一个 Worker，不占引擎线程', 'node、git、device 回引擎线程跑'] };
   const worker = { x: 320, y: 230, w: 260, h: 96, kind: 'low', title: 'Worker 线程', lines: ['`engine/runtime/direct.mjs`', 'node · pnpm · .bin 脚本'] };
   const linked = { x: 600, y: 230, w: 260, h: 96, kind: 'low', title: '链进 App 的程序', lines: ['`native-programs.mjs`', 'python3 · pip · ffmpeg'] };
   const w6 = (820 - 5 * 12) / 6;
@@ -151,7 +151,7 @@ function commands() {
   const root = { x: 40, y: 490, w: 820, h: 60, kind: 'os', title: '共用一层路径视图 native/root', lines: ['/home/dsh · /tmp · /opt/dsh：看到的文件和引擎完全一样'] };
   return {
     h: 570,
-    label: '一条命令怎么跑：subprocess-ios 把命令分给 just-bash、Worker 线程和链进 App 的程序，全部共用 native/root 路径视图',
+    label: '一条命令怎么跑：subprocess-ios 把命令分给 just-bash（一个脚本一个 Worker）、Worker 线程和链进 App 的程序，全部共用 native/root 路径视图',
     boxes: [caller, sub, bash, worker, linked, builtin, git, open, shims, py, ff, root],
     edges: [
       edge(caller, sub),
@@ -169,16 +169,16 @@ function commands() {
 }
 
 function bridge() {
-  const tools = { x: 40, y: 30, w: 240, h: 76, kind: 'eng', title: 'ios-native 插件登记的工具', lines: ['calendar · health · photos', 'browser · maps …'] };
-  const cmd = { x: 40, y: 136, w: 240, h: 60, kind: 'low', title: 'open · xdg-open', lines: ['just-bash 里的命令'] };
+  const tools = { x: 40, y: 30, w: 240, h: 76, kind: 'eng', title: 'ios-native 插件登记的定义', lines: ['模型只看到常驻的 notify', '其余经下面的命令调用'] };
+  const cmd = { x: 40, y: 128, w: 240, h: 76, kind: 'low', title: 'device · browser · open', lines: ['just-bash 里的命令', '还有 desk-pet · end-call'] };
   const third = { x: 40, y: 226, w: 240, h: 60, kind: 'ext', title: '第三方插件', lines: ['够得到，但不承诺'] };
   const addon = { x: 340, y: 96, w: 230, h: 120, kind: 'bridge', title: '原生 addon', lines: ['`native/ios-native`', '权限 · 写策略 · 使用记录', '检查全在这里，JS 不做决定'] };
   const page = { x: 340, y: 270, w: 230, h: 60, kind: 'app', title: 'App 的「本机能力」页', lines: ['开关 · 使用记录'] };
   const fw = { x: 630, y: 30, w: 230, h: 76, kind: 'os', title: 'iOS 系统框架', lines: ['EventKit · HealthKit · Photos', 'Vision · CoreLocation …'] };
-  const app = { x: 630, y: 150, w: 230, h: 118, kind: 'app', title: 'App（Swift）', lines: ['要界面或 Swift 框架的交给它', '浏览器 BrowserAgent', '写操作确认 NativeBridge', '闹钟 · 天气'] };
+  const app = { x: 630, y: 150, w: 230, h: 118, kind: 'app', title: 'App（Swift）', lines: ['要界面或 Swift 框架的交给它', '浏览器 BrowserAgent', '写操作确认 NativeBridge', '闹钟 · 天气 · 通话 · 桌宠'] };
   return {
     h: 350,
-    label: '本机桥：工具和 open 命令都经过原生 addon，addon 管权限和记录，再调 iOS 系统框架，要界面的交给 App',
+    label: '本机桥：device、browser、desk-pet、open 等命令和常驻的 notify 工具都经过原生 addon，addon 管权限和记录，再调 iOS 系统框架，要界面的交给 App',
     boxes: [tools, cmd, third, addon, page, fw, app],
     edges: [
       edge(tools, addon, { from: 'r', to: 'l', toAt: 0.2, via: 310 }),
@@ -229,7 +229,7 @@ function appLayer() {
   const watch = { x: col(3), y: sysY, w: w4, h: 60, kind: 'low', title: '手表 App', lines: ['`app/Watch`'] };
   const state = { x: 56, y: 228, w: 788, h: 56, kind: 'app', title: '把状态交给系统扩展', lines: ['App Group 里的快照和列表（会话 · Bot · Mini Apps · 分享目标）· WatchConnectivity'] };
   const rowY = 304;
-  const views = { x: col(0), y: rowY, w: w4, h: 60, kind: 'app', title: 'SwiftUI 界面', lines: ['`app/DshIOS/Views`'] };
+  const views = { x: col(0), y: rowY, w: w4, h: 60, kind: 'app', title: 'SwiftUI 界面', lines: ['会话 · 探索 · 本地桌宠'] };
   const models = { x: col(1), y: rowY, w: w4, h: 60, kind: 'app', title: '状态模型', lines: ['SessionModel · BotModel…'] };
   const client = { x: col(2), y: rowY, w: w4, h: 60, kind: 'app', title: 'EngineClient', lines: ['HTTP + 一条 WebSocket'] };
   const web = { x: col(3), y: rowY, w: w4, h: 60, kind: 'app', title: '网页版（备用入口）', lines: ['WKWebView'] };
@@ -292,17 +292,17 @@ function miniApps() {
 function voice() {
   const mic = { x: 40, y: 92, w: 110, h: 60, kind: 'app', title: '麦克风' };
   const aec = { x: 180, y: 92, w: 160, h: 60, kind: 'app', title: '回声消除 AEC3', lines: ['`native/aec3`'] };
-  const asr = { x: 386, y: 92, w: 168, h: 60, kind: 'ext', title: '流式识别' };
+  const asr = { x: 386, y: 92, w: 168, h: 60, kind: 'ext', title: '流式识别 2.0' };
   const send = { x: 640, y: 92, w: 220, h: 60, kind: 'app', title: '像输入框一样发消息', lines: ['SessionModel'] };
   const engine = { x: 640, y: 252, w: 220, h: 60, kind: 'eng', title: '引擎跑一轮' };
-  const tts = { x: 386, y: 252, w: 168, h: 60, kind: 'ext', title: '流式合成' };
+  const tts = { x: 386, y: 252, w: 168, h: 60, kind: 'ext', title: '流式合成', lines: ['按音色选 2.0 或 3.0'] };
   const speaker = { x: 180, y: 252, w: 160, h: 60, kind: 'app', title: 'CallSpeaker 播放' };
   const vm = { x: 330, y: 400, w: 280, h: 60, kind: 'eng', title: 'ios-voice-message 插件', lines: ['语音消息：App 画成气泡，点了才合成'] };
   const call = { x: 640, y: 400, w: 220, h: 60, kind: 'eng', title: 'ios-call 插件', lines: ['告诉模型这是通话'] };
   return {
     h: 480,
     label: '语音：麦克风经回声消除送流式识别，一句说完发给引擎，回答的文字流送流式合成再播放；识别和合成由用户选自己的火山 Key 直连或 Fish Pocket 中转',
-    groups: [{ x: 370, y: 20, w: 200, h: 340, title: '语音服务（二选一）', note: '自己的火山 Key 或 Fish Pocket 中转' }],
+    groups: [{ x: 370, y: 20, w: 200, h: 340, title: '语音服务（二选一）', note: '火山直连或 Fish Pocket 中转' }],
     boxes: [mic, aec, asr, send, engine, tts, speaker, vm, call],
     edges: [
       edge(mic, aec, { from: 'r', to: 'l' }),

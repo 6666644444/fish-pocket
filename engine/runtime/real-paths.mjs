@@ -6,13 +6,14 @@
 // scripts/check-root-imports.sh notices a new std::filesystem entry point in Node.
 //
 // Every thread needs this: main.mjs imports it, and each worker preloads it
-// (PRELOAD, added by worker-defaults.mjs and node-worker.mjs).
+// (PRELOAD, added by worker-defaults.mjs and node-worker.mjs). Each worker also
+// requires self-signal.cjs: a Node child's signal to itself ends only the child.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { syncBuiltinESMExports } from 'node:module';
 
-export const PRELOAD = [`--import=${import.meta.url}`];
+export const PRELOAD = [`--import=${import.meta.url}`, `--require=${fileURLToPath(new URL('./self-signal.cjs', import.meta.url))}`];
 
 const isPath = (value) => typeof value === 'string' || Buffer.isBuffer(value) || value instanceof URL;
 const text = (value) => (value instanceof URL ? fileURLToPath(value) : String(value));

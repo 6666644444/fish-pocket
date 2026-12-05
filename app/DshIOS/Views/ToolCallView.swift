@@ -128,17 +128,25 @@ enum ToolStyle {
         case "job_list", "job_output", "job_kill": return "gearshape.2"
         case "run_code", "workflow", "ralph": return "chevron.left.forwardslash.chevron.right"
         // ds-bot's team tools.
-        case "message_bot", "list_bots", "list_bot_models": return "arrow.up.message"
+        case "message_bot", "delegate_work", "list_bots", "list_bot_models": return "arrow.up.message"
+        case "answer_work": return "arrowshape.turn.up.left"
+        case "cancel_work": return "xmark.circle"
+        case "note_bot": return "note.text"
         case "stop_bot": return "stop.circle"
         case "create_bot", "update_bot": return "person.badge.plus"
-        case "create_group", "update_group", "delete_group", "post_to_group", "read_group_chat", "group_relay", "group_goal": return "person.2"
-        case "ask_user": return "questionmark.bubble"
+        case "create_group", "update_group", "delete_group", "post_to_group", "read_group_chat", "group_relay", "group_goal", "group_task": return "person.2"
+        case "group_todo": return "checklist"
+        case "read_own_chat": return "text.bubble"
+        case "ask_user", "ask_back": return "questionmark.bubble"
         case "show_view": return "rectangle.on.rectangle"
-        case "remember", "forget", "recall": return "brain"
+        case "remember", "forget", "recall", "bot_remember", "bot_forget", "bot_recall": return "brain"
         case "request_secret", "list_secrets": return "key"
-        case "request_connector", "list_connectors": return "point.3.connected.trianglepath.dotted"
+        case "request_connector", "list_connectors", "retry_connector": return "point.3.connected.trianglepath.dotted"
         case "mail_send", "mail_search", "mail_read": return "envelope"
-        case "list_capabilities", "save_capability", "delete_capability": return "puzzlepiece"
+        case "list_capabilities", "save_capability", "delete_capability", "attach_capability", "detach_capability", "use_pack", "drop_pack": return "puzzlepiece"
+        case "read_browser": return "safari"
+        case "read_document": return "doc.text.viewfinder"
+        case "prepare_ds_bot_issue": return "ladybug"
         // dsh-image-gen.
         case "generate_image", "generate_images": return "photo.badge.plus"
         case "edit_image": return "wand.and.stars"
@@ -165,13 +173,20 @@ enum ToolStyle {
         "session_event_read": String(localized: "读取事件"), "session_event_search": String(localized: "搜索事件"), "session_event_trace": String(localized: "追踪事件"),
         "session_search": String(localized: "搜索会话"), "session_trace": String(localized: "追踪会话"),
         "message_bot": String(localized: "给 Bot 发消息"), "stop_bot": String(localized: "让 Bot 停下"), "list_bots": String(localized: "查看团队"), "list_bot_models": String(localized: "查看可用模型"),
+        "delegate_work": String(localized: "交给 Bot 去做"), "ask_back": String(localized: "向 Bot 提问"), "answer_work": String(localized: "回答 Bot"),
+        "cancel_work": String(localized: "取消交出去的事"), "note_bot": String(localized: "给 Bot 留话"),
         "create_bot": String(localized: "创建 Bot"), "update_bot": String(localized: "修改 Bot"),
         "create_group": String(localized: "创建群聊"), "update_group": String(localized: "修改群聊"), "delete_group": String(localized: "删除群聊"), "post_to_group": String(localized: "在群里发言"),
         "read_group_chat": String(localized: "看群聊记录"), "group_relay": String(localized: "群聊发言"), "group_goal": String(localized: "推进群目标"),
+        "group_todo": String(localized: "更新群待办"), "group_task": String(localized: "更新群任务"), "read_own_chat": String(localized: "翻自己的聊天记录"),
         "ask_user": String(localized: "提问"), "show_view": String(localized: "展示卡片"),
         "remember": String(localized: "记下来"), "forget": String(localized: "从记忆里去掉"), "recall": String(localized: "翻记忆"),
+        "bot_remember": String(localized: "记下来"), "bot_forget": String(localized: "从记忆里去掉"), "bot_recall": String(localized: "翻记忆"),
         "request_secret": String(localized: "请求密钥"), "list_secrets": String(localized: "查看密钥"), "request_connector": String(localized: "请求连接服务"), "list_connectors": String(localized: "查看连接器"),
+        "retry_connector": String(localized: "重新连接服务"),
         "mail_send": String(localized: "发邮件"), "list_capabilities": String(localized: "查看能力"), "save_capability": String(localized: "保存能力"), "delete_capability": String(localized: "删除能力"),
+        "attach_capability": String(localized: "装上能力"), "detach_capability": String(localized: "卸下能力"), "use_pack": String(localized: "加载能力组合"), "drop_pack": String(localized: "卸下能力组合"),
+        "read_browser": String(localized: "读取浏览器页面"), "read_document": String(localized: "识别文档"), "prepare_ds_bot_issue": String(localized: "准备问题反馈"),
         "generate_image": String(localized: "生成图片"), "generate_images": String(localized: "批量生成图片"), "edit_image": String(localized: "编辑图片"),
         "find_inspiration": String(localized: "查找灵感"), "canvas_state": String(localized: "查看画布"), "view_canvas": String(localized: "查看画布选区"),
         "terminal_open": String(localized: "创建终端"), "terminal_read": String(localized: "读取终端"), "terminal_list": String(localized: "查看终端"), "terminal_signal": String(localized: "发送终端信号"), "terminal_close": String(localized: "关闭终端"),
@@ -267,11 +282,20 @@ private struct ToolDetail: View {
         switch call.displayName {
         case "bash", "pwsh":
             TerminalCard(call: call, status: row.exit, state: row.state, cwd: row.cwd)
+        case "run_code":
+            if (call.arguments["code"].string ?? "").isEmpty, (call.result ?? "").isEmpty, call.subCalls.isEmpty {
+                generic
+            } else {
+                RunCodeCard(call: call, cwd: row.cwd)
+            }
         case "read":
             if row.state == .ok, let read = ReadMeta(call.meta) { ReadCard(call: call, read: read) } else { generic }
         case "read_image":
-            ReadImageCard(call: call)
-            if row.state != .ok { generic }
+            if !call.resultImages.isEmpty || (row.state == .ok && (!call.meta["path"].isNull || !call.arguments["file_path"].isNull)) {
+                ReadImageCard(call: call)
+            } else {
+                generic
+            }
         case "write", "write_file", "edit", "str_replace", "str_replace_editor", "multi_edit", "create":
             if let lines = row.diff, row.state != .error, row.state != .stopped {
                 DiffCard(call: call, lines: lines)
@@ -281,9 +305,9 @@ private struct ToolDetail: View {
         case "grep", "glob":
             if row.state == .ok, let search = SearchMeta(call.meta) { SearchCard(search: search, recovery: call.result ?? "") } else { generic }
         case "web_search":
-            if row.state == .ok, !call.meta.isNull { WebSearchCard(meta: call.meta) } else { generic }
+            if row.state == .ok, let search = WebSearchCard(call.meta) { search } else { generic }
         case "web_fetch":
-            if row.state == .ok, !call.meta.isNull { WebFetchCard(meta: call.meta) } else { generic }
+            if row.state == .ok, let page = WebFetchCard(call.meta) { page } else { generic }
         case "todo_write":
             if row.state == .error || row.state == .stopped { generic } else { TodoDiffCard(diff: TodoDiff(call: call)) }
         case "ask_user_question":
@@ -300,6 +324,10 @@ private struct ToolDetail: View {
     @ViewBuilder
     private var generic: some View {
         if !row.argumentsText.isEmpty { OutputBlock(title: "参数", text: row.argumentsText) }
+        // `error.reason` is what a card may show beyond the result text (C-60).
+        if call.isError, let reason = call.errorReason, !reason.isEmpty {
+            OutputBlock(title: "错误", text: reason, tint: Palette.removed)
+        }
         if let result = call.result, !result.isEmpty {
             OutputBlock(title: call.isError ? "错误" : "结果", text: result, tint: call.isError ? Palette.removed : nil)
         }

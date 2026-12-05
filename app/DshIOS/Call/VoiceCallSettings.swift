@@ -41,7 +41,7 @@ struct VoiceCallSettingsPage: View {
     private var voices: some View {
         Section {
             CallVoiceLink(voice: $voice) {
-                Text("回答用这个声音念出来，是豆包语音合成模型 2.0 的音色。试听也按火山引擎的价格计费；通话中改了声音，下一通电话生效。")
+                Text("试听按火山引擎的价格计费；通话中改了声音，下一通电话生效。")
             }
         }
         .groupedRow()
@@ -64,28 +64,62 @@ struct CallVoiceLink<Footer: View>: View {
     }
 }
 
-/// Every voice, each one heard before picking it.
+/// Every voice, each one heard before picking it: the presets, then the ones the user added.
 struct CallVoiceListPage<Footer: View>: View {
     @Binding var voice: CallVoice
     let purpose: VoicePreview.Purpose
     @ViewBuilder let footer: () -> Footer
     @State private var preview = VoicePreview.shared
+    @State private var custom = CustomVoices.shared
+    @State private var speech = VolcSpeech.shared
 
     var body: some View {
         List {
+            TTS3VoiceSection(selected: voice.id, purpose: purpose) { voice = $0 }
             Section {
-                ForEach(CallVoice.all) { item in
-                    CallVoiceRow(voice: item, selected: voice == item, purpose: purpose) { voice = item }
+                ForEach(CallVoice.presets) { item in
+                    CallVoiceRow(voice: item, selected: voice.id == item.id, purpose: purpose) { voice = item }
                 }
+            } header: {
+                if speech.synthesis3Enabled || voice.synthesis3 { Text(verbatim: "TTS 2.0") }
             } footer: {
                 footer()
             }
             .groupedRow()
+            CustomVoiceSection(selected: voice.id, purpose: purpose) { voice = $0 }
         }
         .groupedList()
         .navigationTitle("声音")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: speech.credential) { await speech.refreshSynthesis3() }
+        // An added voice renamed or removed: the one picked follows, or goes back to the first.
+        .onChange(of: custom.voices) { voice = CallVoice.all.first { $0.id == voice.id } ?? CallVoice.presets[0] }
         .onDisappear { preview.stop() }
+    }
+}
+
+private struct TTS3VoiceSection: View {
+    let selected: String?
+    var purpose: VoicePreview.Purpose = .call
+    let select: (CallVoice) -> Void
+    @State private var speech = VolcSpeech.shared
+
+    var body: some View {
+        let voices = speech.synthesis3Enabled ? CallVoice.presets3 : CallVoice.presets3.filter { $0.id == selected }
+        if !voices.isEmpty {
+            Section {
+                ForEach(voices) { item in
+                    CallVoiceRow(voice: item, selected: selected == item.id, purpose: purpose) { select(item) }
+                }
+            } header: {
+                Text(verbatim: "TTS 3.0")
+            } footer: {
+                if speech.route == .ownKey {
+                    Text("使用自己的 API Key 时，请先在火山引擎控制台开通豆包语音合成模型 3.0。")
+                }
+            }
+            .groupedRow()
+        }
     }
 }
 
@@ -98,6 +132,7 @@ struct CallVoiceRow: View {
     let select: () -> Void
     @State private var speech = VolcSpeech.shared
     @State private var preview = VoicePreview.shared
+    @State private var previewError: String?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -120,7 +155,13 @@ struct CallVoiceRow: View {
             .buttonStyle(.plain)
             Button {
                 Haptics.tap()
-                if preview.playing == voice.id { preview.stop() } else { preview.play(voice, for: purpose) }
+                if preview.playing == voice.id {
+                    preview.stop()
+                } else if voice.synthesis3 {
+                    preview.play(voice, for: purpose, onFailure: { previewError = $0.localizedDescription })
+                } else {
+                    preview.play(voice, for: purpose)
+                }
             } label: {
                 Group {
                     if preview.loading == voice.id {
@@ -137,6 +178,11 @@ struct CallVoiceRow: View {
             .buttonStyle(.plain)
             .disabled(!speech.configured || CallCenter.shared.active)
             .accessibilityLabel(preview.playing == voice.id ? Text("停止试听") : Text("试听"))
+        }
+        .alert("错误", isPresented: Binding(get: { previewError != nil }, set: { if !$0 { previewError = nil } })) {
+            Button("好", role: .cancel) { previewError = nil }
+        } message: {
+            Text(verbatim: previewError ?? "")
         }
     }
 }
@@ -157,6 +203,10 @@ struct VoicePickerPage: View {
         let readingPicked = choices.readingVoice(of: owner)
         let callPicked = choices.callVoice(of: owner)
         let readsWithVolcengine = preferences.readingSource == .volcengine
+        let showsTTS3 = speech.synthesis3Enabled || callPicked?.synthesis3 == true
+        let callDefault = DefaultVoiceRow(current: CallVoice.chosen.name, selected: callPicked == nil) {
+            choices.setCallVoice(nil, for: owner)
+        }
         List {
             if !readsWithVolcengine { Section {
                 DefaultVoiceRow(current: VoicePreferences.shared.readingVoice.title, selected: readingPicked == nil) {
@@ -180,15 +230,26 @@ struct VoicePickerPage: View {
                 }
             }
             .groupedRow() }
-            Section {
-                DefaultVoiceRow(current: CallVoice.chosen.name, selected: callPicked == nil) {
-                    choices.setCallVoice(nil, for: owner)
+            if showsTTS3 {
+                Section {
+                    callDefault
+                } header: {
+                    Text(readsWithVolcengine ? "通话和朗读" : "通话")
                 }
-                ForEach(CallVoice.all) { item in
-                    CallVoiceRow(voice: item, selected: callPicked == item) { choices.setCallVoice(item, for: owner) }
+                .groupedRow()
+                TTS3VoiceSection(selected: callPicked?.id) { choices.setCallVoice($0, for: owner) }
+            }
+            Section {
+                if !showsTTS3 { callDefault }
+                ForEach(CallVoice.presets) { item in
+                    CallVoiceRow(voice: item, selected: callPicked?.id == item.id) { choices.setCallVoice(item, for: owner) }
                 }
             } header: {
-                Text(readsWithVolcengine ? "通话和朗读" : "通话")
+                if showsTTS3 {
+                    Text(verbatim: "TTS 2.0")
+                } else {
+                    Text(readsWithVolcengine ? "通话和朗读" : "通话")
+                }
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     switch owner {
@@ -210,11 +271,13 @@ struct VoicePickerPage: View {
                 }
             }
             .groupedRow()
+            CustomVoiceSection(selected: callPicked?.id) { choices.setCallVoice($0, for: owner) }
         }
         .groupedList()
         .navigationTitle("声音")
         .navigationBarTitleDisplayMode(.inline)
         // One voice heard at a time.
+        .task(id: speech.credential) { await speech.refreshSynthesis3() }
         .onChange(of: preview.loading) { _, voice in
             if voice != nil, trying != nil { reading.stop(); trying = nil }
         }
@@ -312,7 +375,11 @@ final class VoicePreview {
     private(set) var playing: String?
     private(set) var loading: String?
 
-    @ObservationIgnored private var synthesizer: CallSynthesizer?
+    @ObservationIgnored private var synthesizer: (any CallSpeechSynthesizer)?
+    /// Told once whether the voice could be heard: nil with its first sound, else what went wrong.
+    @ObservationIgnored private var onResult: ((Error?) -> Void)?
+    @ObservationIgnored private var onFailure: ((Error) -> Void)?
+    @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var engine: AVAudioEngine?
     @ObservationIgnored private var player: AVAudioPlayerNode?
     @ObservationIgnored private var pending = 0
@@ -322,9 +389,16 @@ final class VoicePreview {
 
     private init() {}
 
-    func play(_ voice: CallVoice, for purpose: Purpose = .call) {
+    /// Hear `voice`. `onResult`, when given, is told whether any of it could be heard.
+    func play(_ voice: CallVoice, for purpose: Purpose = .call, onFailure: ((Error) -> Void)? = nil,
+              onResult: ((Error?) -> Void)? = nil) {
         stop()
-        guard let credential = VolcSpeech.shared.credential else { return }
+        self.onFailure = onFailure
+        self.onResult = onResult
+        guard let credential = VolcSpeech.shared.credential else {
+            report(CallError.noKey)
+            return
+        }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
             try AVAudioSession.sharedInstance().setActive(true)
@@ -337,14 +411,21 @@ final class VoicePreview {
             self.engine = engine
             self.player = player
         } catch {
+            report(error)
             stop()
             return
         }
         playing = voice.id
         loading = voice.id
         made = false
-        let synthesizer = CallSynthesizer(credential: credential, voice: voice.id)
-        synthesizer.onEvent = { [weak self] event in Task { @MainActor in self?.handle(event) } }
+        let synthesizer = CallSynthesizer.make(credential: credential, voice: voice)
+        let identity = ObjectIdentifier(synthesizer)
+        synthesizer.onEvent = { [weak self] event in
+            Task { @MainActor in
+                guard let self, let active = self.synthesizer, ObjectIdentifier(active) == identity else { return }
+                self.handle(event)
+            }
+        }
         self.synthesizer = synthesizer
         let reply = synthesizer.begin()
         let line = switch (purpose, voice.english) {
@@ -355,9 +436,22 @@ final class VoicePreview {
         }
         synthesizer.say(line, reply: reply)
         synthesizer.end(reply: reply)
+        if onResult != nil || onFailure != nil {
+            // No sound and no refusal: Volcengine is not answering.
+            watchdog = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(15))
+                guard let self, !Task.isCancelled, self.loading != nil else { return }
+                self.report(CallError.noAnswer)
+                self.stop()
+            }
+        }
     }
 
     func stop() {
+        onResult = nil
+        onFailure = nil
+        watchdog?.cancel()
+        watchdog = nil
         synthesizer?.close()
         synthesizer = nil
         player?.stop()
@@ -378,15 +472,25 @@ final class VoicePreview {
         switch event {
         case .audio(_, let pcm):
             loading = nil
+            report(nil)
             schedule(pcm)
         case .finished:
             made = true
+            if loading != nil { report(VoiceMessageError.empty) }
             if pending == 0 { stop() }
-        case .failed:
+        case .failed(_, let error):
+            report(error)
             stop()
         default:
             break
         }
+    }
+
+    private func report(_ error: Error?) {
+        let onResult = onResult
+        self.onResult = nil
+        onResult?(error)
+        if let error { onFailure?(error) }
     }
 
     private func schedule(_ pcm: Data) {

@@ -1,6 +1,7 @@
 // ctx.subprocess for iOS: there is no fork/exec, so every "process" runs in
 // this Node process. Shell scripts and Unix commands go through just-bash (a
-// bash interpreter written in TypeScript) over the real filesystem; commands
+// bash interpreter written in TypeScript) over the real filesystem, each in a
+// shell worker of its own (runtime/shell-pool.mjs); commands
 // that just start a Node program (node, pnpm, npx, .bin shims — see
 // runtime/direct.mjs) run as worker threads, and the programs the app links
 // (Python, ffmpeg: runtime/native-programs.mjs) on threads of their own, all
@@ -18,8 +19,11 @@ import {
   scrubbedParentEnv,
 } from '@deepseek-ai/dsh-subprocess';
 import { CONFINE } from '../sandbox-ios/index.mjs';
-import { BIN, COMMANDS, planArgv, shell, stringEnv } from '../../runtime/shell.mjs';
+import { BIN, COMMANDS, planArgv, stringEnv } from '../../runtime/shell.mjs';
+import { execShell } from '../../runtime/shell-pool.mjs';
 import { planDirect } from '../../runtime/direct.mjs';
+import { scopeOf } from '@deepseek-ai/dsh-scope';
+import { withActionCaller } from '../../runtime/action-command.mjs';
 import { startNodeWorker } from '../../runtime/node-worker.mjs';
 import { drained, planNative, startNative } from '../../runtime/native-programs.mjs';
 import { LineEditor, keys } from '../../runtime/line-editor.mjs';
@@ -133,11 +137,12 @@ export class IosSubprocessRuntime extends SubprocessRuntime {
     const onAbort = () => abort.abort();
     spec.signal?.addEventListener('abort', onAbort, { once: true });
 
-    const served = direct ? this.runDirect(direct, spec, stdin, out, err, abort.signal) : native ? this.runNative(native, spec, stdin, out, err, abort.signal) : undefined;
+    const started = direct ? this.runDirect(direct, spec, stdin, out, err, abort.signal) : undefined;
+    const served = started ? started.done : native ? this.runNative(native, spec, stdin, out, err, abort.signal) : undefined;
     const done = served ? served.finally(() => spec.signal?.removeEventListener('abort', onAbort)) : (async () => {
       const input = await stdin.text;
       try {
-        const result = await shell(plan.writable).exec(plan.scriptFromStdin ? input : plan.script, {
+        const result = await execShell(plan.writable, plan.scriptFromStdin ? input : plan.script, {
           ...(plan.args ? { args: plan.args } : {}),
           ...(plan.scriptFromStdin ? {} : { stdin: input }),
           cwd: spec.cwd,
@@ -163,7 +168,7 @@ export class IosSubprocessRuntime extends SubprocessRuntime {
       stdin: stdin.stream,
       stdout: out.stream,
       stderr: err.stream,
-      control: undefined,
+      control: started?.control,
       collected: {
         ...(out.collector ? { stdout: out.collector } : {}),
         ...(err.collector ? { stderr: err.collector } : {}),
@@ -183,14 +188,28 @@ export class IosSubprocessRuntime extends SubprocessRuntime {
   }
 
   /** Run a planned Node program as a worker, streaming its output into the sinks. */
-  async runDirect(direct, spec, stdin, out, err, signal) {
+  runDirect(direct, spec, stdin, out, err, signal) {
     if (direct.version) {
       out.write(Buffer.from(`${process.version}\n`));
       out.end();
       err.end();
-      return { exitCode: 0, signal: null };
+      return { done: Promise.resolve({ exitCode: 0, signal: null }) };
     }
-    const child = startNodeWorker({ ...direct, cwd: spec.cwd, env: direct.env, stdin: true });
+    let child;
+    try {
+      child = startNodeWorker({
+        ...direct,
+        cwd: spec.cwd,
+        env: direct.env,
+        stdin: true,
+        // PTC's `run_code` asks for this; the worker's fd 7 is served over its port.
+        control: spec.stdio.control === 'pipe',
+      });
+    } catch (error) {
+      out.end();
+      err.end();
+      return { done: Promise.reject(error) };
+    }
     if (stdin.stream) stdin.stream.pipe(child.stdin);
     else child.stdin.end(typeof spec.stdio.stdin === 'object' ? spec.stdio.stdin.data : undefined);
     const drained = Promise.all([child.stdout, child.stderr].map((stream) => new Promise((resolve) => stream.once('end', resolve))));
@@ -198,12 +217,16 @@ export class IosSubprocessRuntime extends SubprocessRuntime {
     child.stderr.on('data', (chunk) => err.write(chunk));
     const stop = () => child.worker.terminate();
     signal.addEventListener('abort', stop, { once: true });
-    const code = await child.exited;
-    await Promise.race([drained, new Promise((resolve) => setTimeout(resolve, 100))]);
-    signal.removeEventListener('abort', stop);
-    out.end();
-    err.end();
-    return signal.aborted ? { exitCode: null, signal: 'SIGTERM' } : { exitCode: code, signal: null };
+    const done = (async () => {
+      const code = await child.exited;
+      await Promise.race([drained, new Promise((resolve) => setTimeout(resolve, 100))]);
+      signal.removeEventListener('abort', stop);
+      out.end();
+      err.end();
+      if (signal.aborted) return { exitCode: null, signal: 'SIGTERM' };
+      return child.signal ? { exitCode: null, signal: child.signal } : { exitCode: code, signal: null };
+    })();
+    return { control: child.control, done };
   }
 
   /** Run a planned process of a linked program, streaming its output into the sinks. */
@@ -233,6 +256,8 @@ export class IosSubprocessRuntime extends SubprocessRuntime {
 
   /** A line-editing terminal whose lines run through just-bash, keeping cwd and exported variables between lines. */
   async spawnTerminal(spec) {
+    const agent = scopeOf(this.ctx);
+    const owner = agent && { agent, agents: this.ctx.get('agents'), tools: this.ctx.get('tools') };
     const output = new PassThrough();
     let cwd = spec.cwd;
     let env = stringEnv({ ...scrubbedParentEnv(), ...spec.env });
@@ -255,7 +280,8 @@ export class IosSubprocessRuntime extends SubprocessRuntime {
       current = new AbortController();
       revision++;
       try {
-        const result = await shell().exec(`${text}\nprintf '\\0%s' "$PWD"`, { cwd, env, replaceEnv: true, signal: current.signal });
+        const result = await withActionCaller(owner && { ...owner, signal: current.signal }, () =>
+          execShell(undefined, `${text}\nprintf '\\0%s' "$PWD"`, { cwd, env, replaceEnv: true, signal: current.signal }));
         const marker = result.stdout.lastIndexOf('\0');
         const shown = marker >= 0 ? result.stdout.slice(0, marker) : result.stdout;
         // just-bash reports PWD without its leading slash when rooted at /.

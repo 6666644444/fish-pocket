@@ -5,11 +5,14 @@
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parentPort } from 'node:worker_threads';
 import { installChildProcess } from './runtime/child-process.mjs';
+import { useShellWorkers } from './runtime/shell-pool.mjs';
 import { installModuleRedirects } from './runtime/module-redirects.mjs';
 import { installWorkerDefaults } from './runtime/worker-defaults.mjs';
 import { installSegmenter } from './runtime/intl-segmenter.mjs';
 import { installTextDecoder } from './runtime/text-decoder.mjs';
+import { answerStop } from './runtime/worker-stop.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -56,6 +59,9 @@ installWorkerDefaults();
 // No processes on iOS: child_process runs node/pnpm as worker threads and
 // everything else through the in-process shell (runtime/).
 installChildProcess();
+// Scripts run in shell workers, not on this thread, which every conversation
+// shares (runtime/shell-pool.mjs).
+useShellWorkers();
 // Native addons the engine imports (e.g. flock) resolve to JS stand-ins.
 installModuleRedirects();
 
@@ -64,23 +70,28 @@ if (process.env.DSH_IOS_DEBUG === '1') {
   startDebugInbox(path.join(process.env.DSH_IOS_DATA, 'debug'));
 }
 
+// main.mjs replaces this worker to restart the engine, and first asks it to stop: the
+// SIGTERM a desktop dsh gets, which DSH answers by winding down and exiting.
+answerStop(parentPort);
+
 process.on('uncaughtException', (error) => console.error('[dsh-ios] uncaught', error));
 process.on('unhandledRejection', (error) => console.error('[dsh-ios] unhandled rejection', error));
 
-// Old copies of DSH's own packages that plugins left in the profile, before DSH reads it:
-// after an app update they shadow the shipped ones and keep sessions from coming up
-// (runtime/stale-official.mjs). Every start, since a plugin install can bring one back.
+// Old copies of DSH's own packages and of the builtin plugins in the profile, before DSH
+// reads it: after an app update they shadow the shipped ones, keeping sessions from coming
+// up or running an old DS Bot (runtime/stale-copies.mjs). Every start, since a plugin
+// install can bring one back.
 try {
-  const { removeStaleOfficial } = await import('./runtime/stale-official.mjs');
-  const removed = await removeStaleOfficial({
+  const { removeStaleCopies } = await import('./runtime/stale-copies.mjs');
+  const removed = await removeStaleCopies({
     profile: path.join(process.env.DSH_HOME, 'profiles', 'web'),
     engineModules: path.join(here, 'node_modules'),
   });
   if (removed.length > 0) {
-    console.log(`[dsh-ios] removed old DSH packages from the profile: ${removed.map(({ name, found, shipped }) => `${name}@${found} (app ships ${shipped})`).join(', ')}`);
+    console.log(`[dsh-ios] removed old copies from the profile: ${removed.map(({ name, found, shipped }) => `${name}@${found} (app ships ${shipped})`).join(', ')}`);
   }
 } catch (error) {
-  console.error('[dsh-ios] old DSH packages not checked', error);
+  console.error('[dsh-ios] old copies in the profile not checked', error);
 }
 
 // Full access for new sessions, as a default the user can change (runtime/permission-default.mjs).
@@ -120,6 +131,19 @@ try {
   if (defaults.defaultTone) process.env.FIREFLY_DEFAULT_BOT_TONE = '1';
 } catch (error) {
   console.error('[firefly] chat plugins could not be prepared', error);
+}
+
+// Web fetch over plain HTTP, not DS Bot's `auto`, as a default the user can change (runtime/web-fetch-default.mjs).
+try {
+  const { seedWebFetchDefault } = await import('./runtime/web-fetch-default.mjs');
+  const outcome = await seedWebFetchDefault({
+    home: process.env.DSH_HOME,
+    marker: path.join(process.env.DSH_HOME, '.ios-web-fetch-default'),
+    installAnchor: path.join(here, 'node_modules/@deepseek-ai/dsh/package.json'),
+  });
+  if (outcome !== 'done') console.log(`[dsh-ios] web fetch default: ${outcome}`);
+} catch (error) {
+  console.error('[dsh-ios] web fetch default not set', error);
 }
 
 process.argv = [

@@ -78,6 +78,8 @@ final class BrowserPage: NSObject {
         configuration.applicationNameForUserAgent = Self.safariMobileSuffix
         // 我的应用, so the agent can look at an app it made: `fishapp://<id>/`.
         configuration.setURLSchemeHandler(MiniAppServer.preview, forURLScheme: MiniAppServer.scheme)
+        // A desk pet the agent is making, drawn as the app draws it: `fishpet://preview/`.
+        configuration.setURLSchemeHandler(DeskPetPreviewServer.shared, forURLScheme: DeskPetPreviewServer.scheme)
         configuration.userContentController.add(
             BrowserPresence.Listener(presence), contentWorld: Self.agentWorld, name: BrowserPresence.Listener.name)
         webView = WKWebView(frame: .zero, configuration: configuration)
@@ -357,6 +359,10 @@ final class BrowserPage: NSObject {
             guard let host = url.host(), MiniApp.validId(host) else { return .failure(.invalid) }
             return .success(url)
         }
+        if scheme == DeskPetPreviewServer.scheme {
+            guard url.host() == DeskPetPreviewServer.host else { return .failure(.invalid) }
+            return .success(url)
+        }
         guard scheme == "http" || scheme == "https" else { return .failure(.unsupportedScheme) }
         guard let host = url.host(), !host.isEmpty else { return .failure(.invalid) }
         if sameOrigin(url, applicationOrigin) { return .failure(.applicationOrigin) }
@@ -467,6 +473,7 @@ struct WorkbenchBrowser: View {
 private struct BrowserPageView: View {
     let model: BrowserModel
     @Bindable var page: BrowserPage
+    @Environment(\.browserPreviewRoom) private var previewRoom
     @FocusState private var editing: Bool
     @State private var confirmingClear = false
     @State private var showingTabs = false
@@ -585,11 +592,13 @@ private struct BrowserPageView: View {
                 Label("在系统浏览器中打开", systemImage: "safari")
             }
             .disabled(page.page == nil)
-            if let url = page.page { ShareLink("分享", item: url) }
+            if let url = page.page {
+                Button { presentShareSheet([url]) } label: { Label("分享", systemImage: "square.and.arrow.up") }
+            }
             Divider()
             // The way back for the chat's picture the user closed (`BrowserPreviewSetting`). A menu's
             // own checkmark: the window's switch style draws it greyed out here.
-            Toggle(isOn: Binding(get: { model.previewShown }, set: { model.showPreview($0) })) {
+            Toggle(isOn: previewSwitch) {
                 Label("在聊天中显示预览", systemImage: "pip")
             }
             .toggleStyle(.automatic)
@@ -605,6 +614,14 @@ private struct BrowserPageView: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("更多")
+    }
+
+    /// A group chat has one switch for all its browsers (`GroupPreviews`); elsewhere it is the browser's.
+    private var previewSwitch: Binding<Bool> {
+        if let previewRoom {
+            return Binding(get: { GroupPreviews.shared.isShown(previewRoom) }, set: { GroupPreviews.shared.show($0, room: previewRoom) })
+        }
+        return Binding(get: { model.previewShown }, set: { model.showPreview($0) })
     }
 
     private func button(_ icon: String, _ label: LocalizedStringKey, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -827,12 +844,21 @@ private struct TabCount: View {
 /// The browser opened from the chat (full screen, or as a sheet for a link in a reply): the page alone, without the workbench's other tabs.
 struct FullScreenBrowser: View {
     let model: BrowserModel
+    /// A group chat's: a row over the page switches between its members' browsers and its own.
+    var roomId: String?
     let close: () -> Void
+    @Environment(AppModel.self) private var app
+    /// The browser picked in that row; until then, the one it opened on.
+    @State private var picked: BrowserModel?
 
     var body: some View {
+        let browsers = roomId.map { GroupBrowsers.list(roomId: $0, in: app) } ?? []
+        let shown = picked ?? model
         NavigationStack {
-            WorkbenchBrowser(model: model)
-                .navigationTitle(Self.site(model.url) ?? String(localized: "浏览器"))
+            WorkbenchBrowser(model: shown)
+                .id(ObjectIdentifier(shown))
+                .environment(\.browserPreviewRoom, roomId)
+                .navigationTitle(Self.site(shown.url) ?? String(localized: "浏览器"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.visible, for: .navigationBar)
                 .toolbar {
@@ -841,6 +867,12 @@ struct FullScreenBrowser: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(action: close) { Image(systemName: "chevron.down") }
                             .accessibilityLabel("收起浏览器")
+                    }
+                }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    // One browser alone needs no switch.
+                    if browsers.count > 1 || (browsers.count == 1 && browsers[0].model !== shown) {
+                        BrowserOwnerRow(browsers: browsers, room: roomId.flatMap(app.botTeam.room), shown: shown) { picked = $0 }
                     }
                 }
         }
@@ -896,6 +928,65 @@ private struct BrowserWebView: UIViewRepresentable {
             webView.frame = bounds
             addSubview(webView)
             setNeedsLayout()
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// The group chat a browser on screen was opened from: the chat's picture of it has one switch
+    /// for the whole group (`GroupPreviews`).
+    @Entry var browserPreviewRoom: String?
+}
+
+/// A group chat's browsers, one capsule each, over the page: the group's own and each member's that
+/// has been used, the one shown filled. A green dot: that one's agent is at work there.
+private struct BrowserOwnerRow: View {
+    @Environment(AppModel.self) private var app
+    let browsers: [GroupBrowser]
+    let room: RoomInfo?
+    let shown: BrowserModel
+    let pick: (BrowserModel) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(browsers) { browser in
+                    let on = browser.model === shown
+                    Button {
+                        Haptics.select()
+                        pick(browser.model)
+                    } label: {
+                        HStack(spacing: 6) {
+                            OwnerFace(owner: browser.owner, room: room, size: 24)
+                            Text(name(of: browser.owner)).font(.subheadline.weight(.medium)).lineLimit(1)
+                            if browser.busy {
+                                Circle().fill(Palette.running).frame(width: 7, height: 7)
+                            }
+                        }
+                        .foregroundStyle(on ? Palette.onInk : Palette.ink)
+                        .padding(.leading, 5)
+                        .padding(.trailing, 12)
+                        .frame(height: 34)
+                        .background(on ? Palette.ink : Palette.field, in: Capsule())
+                        .hitTarget()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 2)
+        }
+        .padding(.bottom, 6)
+        .background(Palette.background)
+        .overlay(alignment: .bottom) { Palette.stroke.frame(height: 0.5) }
+    }
+
+    /// The group's own goes by the group's name.
+    private func name(of owner: GroupBrowser.Owner) -> String {
+        switch owner {
+        case .group: room.map { app.botTeam.name(of: $0) } ?? String(localized: "浏览器")
+        case .member(_, let name): name
         }
     }
 }

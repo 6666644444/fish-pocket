@@ -36,7 +36,7 @@ struct AccountNotification: Identifiable, Hashable {
 @Observable
 final class AccountModel {
     /// The engine build this client speaks for; account methods require it in `client`.
-    static let clientVersion = "0.2.2-rc.4"
+    static let clientVersion = "0.2.2-rc.5"
 
     @ObservationIgnored private let client: EngineClient
     @ObservationIgnored private let mux: StreamMux
@@ -381,6 +381,9 @@ struct TurnFailure {
             message = reason.isEmpty
                 ? String(localized: "内容没有通过 DeepSeek 的安全审核，模型拒绝回答。")
                 : String(localized: "内容没有通过 DeepSeek 的安全审核，模型拒绝回答：\(reason)")
+        // ds-bot pauses a Bot whose tools keep failing or repeating, or that keeps moving to new parts.
+        case "TURN_PAUSED_LOOP": message = String(localized: "工具调用一直失败或在重复，先停下了。")
+        case "TURN_PAUSED_SWITCH_LIMIT": message = String(localized: "连着换了好几段对话还没停下，先暂停了。")
         default: message = raw.isEmpty ? String(localized: "本轮运行失败") : raw
         }
     }

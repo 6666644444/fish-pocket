@@ -1,7 +1,7 @@
 import SafariServices
 import SwiftUI
 
-/// Settings: only what people come here for (插件, 自动化, 后台运行: 静音音频, 任务续跑, 小组件), then
+/// Settings: only what people come here for (插件, 自动化, 后台保活 (`KeepAliveSection`), 小组件), then
 /// the rarely touched 外观, App 图标 and 语言. The accounts, models, voice, 生图 and the default
 /// access mode are 模型设置, a page of their own (`ModelSettingsPage`). Developer pages sit behind 高级, versions and
 /// engine status behind 关于, and 已归档会话 on its own below them. 本机能力 (under 连接器) and 远程控制 are on the 探索 tab (in the sidebar on an iPad before iOS 18), not here.
@@ -51,11 +51,8 @@ private struct SettingsList: View {
     @EnvironmentObject private var engine: NodeEngine
     @Environment(\.openSession) private var openSession
     @State private var engineVersion: String?
-    @AppStorage(BackgroundKeeper.enabledKey) private var keepAlive = true
-    @State private var confirmingKeepAliveOff = false
     @State private var languageChoice = AppLanguage.chosen ?? "system"
     @State private var languageChanged = false
-    @AppStorage(BackgroundKeeper.continuedKey) private var continuedProcessing = false
     @AppStorage(WidgetSnapshotWriter.showTitlesKey) private var widgetTitles = true
     /// Pushed from the 探索 tab rather than the root of the sheet (`SettingsView.pushed`).
     let pushed: Bool
@@ -86,30 +83,7 @@ private struct SettingsList: View {
                 }
             }
 
-            Section {
-                // Turning it off asks first: without it the system may end the engine in the background.
-                Toggle(isOn: Binding(get: { keepAlive }, set: { on in
-                    if on { keepAlive = true } else { confirmingKeepAliveOff = true }
-                })) {
-                    Label("静音音频", systemImage: "speaker.slash")
-                }
-                // The system's continued-processing task exists from iOS 26 only.
-                if #available(iOS 26.0, *) {
-                    Toggle(isOn: $continuedProcessing) { Label("任务续跑", systemImage: "hourglass") }
-                }
-            } header: {
-                Text("后台运行")
-            } footer: {
-                Text(backgroundFooter)
-            }
-            .onChange(of: keepAlive) { BackgroundKeeper.shared.settingsChanged() }
-            .onChange(of: continuedProcessing) { BackgroundKeeper.shared.settingsChanged() }
-            .alert("关闭静音音频？", isPresented: $confirmingKeepAliveOff) {
-                Button("取消", role: .cancel) {}
-                Button("关闭", role: .destructive) { keepAlive = false }
-            } message: {
-                Text("离开 App 时\(turnsOffScreen)，之后引擎可能被系统暂停，自动化和开发服务器会中断。")
-            }
+            KeepAliveSection()
 
             Section {
                 Toggle(isOn: $widgetTitles) { Label("显示会话标题", systemImage: "eye") }
@@ -156,12 +130,15 @@ private struct SettingsList: View {
                 NavigationLink { AboutPage(engineVersion: engineVersion) } label: { row("关于", "info.circle", aboutValue) }
             }
 
-            // Out of the sessions list: a tap there is to open a conversation, and an archived one does not open.
+            // What the app keeps, and the sessions taken out of the list: both are about the data
+            // on this phone rather than about running the agent.
             Section {
+                NavigationLink { StoragePage() } label: { row("存储空间", "internaldrive") }
                 NavigationLink { DrawerView.archive() } label: {
                     let count = DrawerView.archivedCount(app)
                     row("已归档会话", "archivebox", count > 0 ? "\(count)" : "")
                 }
+                NavigationLink { DataExportPage() } label: { row("导出 Bot", "square.and.arrow.up") }
             }
 
             // On the 探索 tab when there is one; an iPad before iOS 18 has 设置 as a sheet and no such tab.
@@ -190,26 +167,6 @@ private struct SettingsList: View {
         } label: {
             Label(title, systemImage: icon)
         }
-    }
-
-    /// 任务续跑 is on and available (BackgroundKeeper's continued task needs iOS 26).
-    private var continuesTurns: Bool {
-        guard #available(iOS 26.0, *) else { return false }
-        return continuedProcessing
-    }
-
-    /// What happens to in-flight turns without silent audio.
-    private var turnsOffScreen: String {
-        continuesTurns
-            ? String(localized: "进行中的任务会继续跑完（系统显示进度，可随时停止）")
-            : String(localized: "进行中的任务最多再跑约 30 秒")
-    }
-
-    private var backgroundFooter: String {
-        guard keepAlive else { return String(localized: "离开 App 后，\(turnsOffScreen)，之后引擎可能被系统暂停。") }
-        return continuesTurns
-            ? String(localized: "离开 App 后播放无声音频，任务、自动化和开发服务器都不停，会多耗一些电。音频被来电等打断时，进行中的任务仍会继续跑完。")
-            : String(localized: "离开 App 后播放无声音频，任务、自动化和开发服务器都不停。会多耗一些电。")
     }
 
     private func load() async {
@@ -297,13 +254,15 @@ private struct AboutPage: View {
     @Environment(AppModel.self) private var app
     @EnvironmentObject private var engine: NodeEngine
     let engineVersion: String?
-    @State private var storage: Int64?
 
     var body: some View {
         List {
             Section { EngineCard() }
             Section {
-                LabeledContent("引擎", value: "DeepSeek Harness")
+                Link(destination: AppLinks.harness) {
+                    LabeledContent("引擎", value: "DeepSeek Harness")
+                }
+                .foregroundStyle(Palette.ink)
                 if let engineVersion { LabeledContent("引擎版本", value: engineVersion) }
                 if let bot = app.botTeam.installedPackage {
                     Link(destination: BotModel.projectURL) {
@@ -324,12 +283,10 @@ private struct AboutPage: View {
             }
             Section {
                 LabeledContent("连接状态", value: app.connected ? String(localized: "已连接") : String(localized: "重新连接中"))
-                LabeledContent("存储", value: storage.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "…")
             }
         }
         .navigationTitle("关于")
         .navigationBarTitleDisplayMode(.inline)
-        .task { storage = await Self.storageSize() }
     }
 
     private static var appVersion: String {
@@ -339,17 +296,6 @@ private struct AboutPage: View {
         return build.map { "\(version) (\($0))" } ?? version
     }
 
-    /// The engine's data and its workspaces.
-    nonisolated private static func storageSize() async -> Int64 {
-        await Task.detached(priority: .utility) {
-            var total: Int64 = 0
-            guard let walker = FileManager.default.enumerator(at: EnginePaths.data, includingPropertiesForKeys: [.totalFileAllocatedSizeKey]) else { return 0 }
-            while let url = walker.nextObject() as? URL {
-                total += Int64((try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
-            }
-            return total
-        }.value
-    }
 }
 
 /// 全部设置: every settings namespace, by topic.
@@ -551,7 +497,7 @@ private struct EngineLogView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { load() } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("刷新")
-                ShareLink(item: file)
+                Button { presentShareSheet([file]) } label: { Label("分享", systemImage: "square.and.arrow.up") }
             }
         }
         .onAppear { load() }

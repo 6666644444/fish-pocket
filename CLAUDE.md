@@ -8,6 +8,19 @@
 - 图都不手改 SVG：总图改 `docs/assets/architecture.mjs`，子图改 `docs/assets/architecture/details.mjs`（框的位置、文字、连线都在里面），跑 `node docs/assets/architecture.mjs` 重新生成（每张一个白底 SVG，不做深色版），自己看一眼渲染结果（文字有没有出框、线有没有交叉）再提交。
 - 新的 Agent 可用命令或本机工具，按那份文档「内嵌 CLI 和本机桥」一节判断归在哪：命令自己跑完的是内嵌运行时，入口是命令或工具、实现落到 iOS 框架或 App 的是本机桥，两种都在底层。
 
+## 大陆版和国际版
+
+App Store 上有两个 App：大陆版（`com.wsw.dsh-ios`，ICP 备案在它上面）和国际版「Fish Pocket Global」（`com.wsw.fishpocket.global`）。它们是同一个 App，代码和仓库是同一套，功能一样，只是 Bundle ID 不同。
+
+- `app/project.yml` 把 App、灵动岛、分享扩展、手表四个 target 写成模板（`targetTemplates`），每个版本各生成一组。大陆版是 `DshIOS`、`DshLiveActivity`、`DshShare`、`DshWatch`，用工程级的设置，scheme `DshIOS`；国际版是同名加 `Global` 的一组，套设置组 `GlobalEdition`，scheme `DshIOSGlobal`。两组只差 `DSH_BUNDLE_ID`（扩展、手表在它后面加后缀）、`DSH_APP_STORE_ID`、`DSH_DISPLAY_NAME`、`DSH_APP_ICON`、`DSH_APP_GROUP`、`DSH_URL_SCHEME`、`DSH_LEGACY_URL_SCHEME`。
+- 国际版在主屏幕上叫「Fish Pocket Global」，主图标是珊瑚色的大肥鱼（`AppIconGlobal`，手机和手表各一份，由 `docs/design/brand/make-icons.py` 生成），装在同一台手机上能和大陆版分开。换图标页里「大肥鱼」显示的是本版本的主图标；代码里要用主图标的图时用 `AppStoreApp.iconName` / `iconImage`，不要写死 `"AppIcon"`。
+- 国际版有自己的 App Group 和链接前缀 `fishpocketglobal`，不注册旧的 `dsh`（老用户的图标和快捷指令指向大陆版）。两个版本能装在同一台手机上，数据互不相通。
+- **为什么是两组 target，不是一个 target 两套配置**：Xcode Cloud 按 App target 认 App，一个 target 只对应一个 App Store App，建工作流时只看 Release 配置的 Bundle ID。Xcode Cloud 上每个版本一条工作流，各选自己的 scheme。
+- **改 target 的东西改模板**（源码目录、依赖、Info.plist、权限），两个版本一起变；只给一个版本的值，大陆版放工程级 `settings`，国际版放 `GlobalEdition`。`DshRoot`、`DshAec3` 两个版本共用一份。动了模板或工程级设置后，对比一下大陆版四个 target 改前改后的 `xcodebuild -showBuildSettings`，确认大陆版没被带着变。
+- 代码要知道自己是哪个 App Store App 时（更新检查、评价和分享用的 App Store 页面、分享海报的二维码），用 `Core/AppStoreApp.swift`：它从构建设置读 Bundle ID 和 App Store ID，不读运行时的 Bundle ID，侧载的包会被重签成别的 ID。不要在代码里再写死哪个版本的 ID。分享海报的二维码按它现场生成，不是图片素材。
+- **积分两个版本通用**：同一个 Fish Pocket 账号，余额、订阅是一份。App Store 的商品 ID 只属于一个 App，国际版的积分包和订阅用自己的商品 ID，后端按 `/v1/products` 请求头 `x-client-bundle`（签名的 Bundle ID）给它国际版的 ID，收到国际版的交易时换回大陆版的商品处理。商品 ID 对照表和开关写在后端的 API 说明里。以后加积分包或订阅档位，两个 App 在 App Store Connect 上都要建。
+- **发给 Fish Pocket 服务的每个请求都带 `x-client-bundle`**（签名的 Bundle ID，`FishPocketAPI.clientBundle`）：`FishPocketHTTP` 和语音中转的握手自动带上；引擎的 `fish-pocket` 线路从环境变量 `FISH_POCKET_CLIENT_BUNDLE` 读到它，对话和读模型列表时带上。后端靠它记下每个请求来自哪个 App，签发 runtime key 时也记下，引擎拿 key 发的请求（对话、生图）按 key 记的算。除了记录，后端只按它决定一件事：给这个版本哪些对话模型（见「模型选择」）。以后新加直连服务的请求，也要带上它。
+
 ## 「新功能」弹窗：每次发版怎么更新内容
 
 用户升级后第一次打开 App，会弹出一个「新功能」页面；设置 → 关于 → 新功能 也能再看。内容全部写在 `app/DshIOS/Core/WhatsNew.swift` 的 `releases` 里，弹出逻辑不用改。
@@ -91,6 +104,16 @@
 - **GitHub 的编译检查**在合进 `main` 或 `release` 的 PR 上跑，合进 `main` 后再跑一次；推到 `release` 不跑，因为推上去的都是检查过的提交。
 - **GitHub 的编译检查用 Xcode 27.2**（`.github/workflows/ios-build.yml`，运行器是 `xcode-27`），和本机、Xcode Cloud 是同一代。它停在旧版本时出过一次事：本机和 Xcode Cloud 都能编的代码，旧编译器报「无法在合理时间内完成类型检查」。本机升级 Xcode 后，把工作流里的版本一起改；README「快速开始」里写的最低 Xcode 版本也跟着它走，因为没有别的地方验证更老的版本。
 
+## 本地编译缓存
+
+Debug 构建共用一份编译缓存（`app/project.yml` 的 `configs: Debug`），放在 Xcode 自己的默认位置 `~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex`，上限 20G。新开的 worktree 第一次编译时，别的 checkout 编过的直接拿来用，不用把源码全部再编一遍。Release（Xcode Cloud 的归档）不开。GitHub 的编译检查编的是 Debug，缓存也开着，但每次都是新机器、不做映射，实测冷编译开不开缓存耗时差不多。
+
+- **跨 worktree 命中要靠路径映射。**缓存按编译命令算键，命令里带着 checkout 的绝对路径就对不上。`scripts/local-env.sh` 的 `local_build_cache` 用环境变量打开映射：`app/` 映射成 `/^src`，`native/`、`vendor/` 映射成 `/^native`、`/^vendor`（这两条写在 `project.yml`）。用环境变量而不用工程设置，是因为工程设置管不到 SwiftPM 包：包的模块文件里带着绝对路径，依赖它的主 App 就全部不命中。`run-sim.sh`、`run-device.sh`、`sync-strings.sh` 都会调它；**手写 `xcodebuild` 时先 `source scripts/local-env.sh; local_env_load "$PWD"`**（顺带加载 `.env.local`），不然只能命中这个 checkout 自己以前编过的。
+- 实测（冷编译 `DshIOS` 模拟器版）：不开缓存 348 CPU 秒、45 秒；另一个 worktree 编过之后是 56 CPU 秒、23 秒，同时在跑的编译进程从十几个降到 2 个。
+- **映射过的构建，调试信息里的源码路径是 `/^src/...` 这样的前缀。**用 lldb 调试时先 `command source app/lldb/lldbinit`，它把这几个前缀映射回当前 checkout，按文件和行号下断点、列源码才正常。从 Xcode 里点运行的构建没有这些环境变量，路径是真实的，Xcode 的断点照常用。
+- **编译参数里不要带 checkout 的绝对路径**，带了各 checkout 的键就不同。`-fmacro-prefix-map`（不让 `__FILE__` 带出家目录）因此只在 Release 加（`DSH_MACRO_PREFIX_MAP`），映射过的 Debug 构建里 `__FILE__` 是 `/^native/...`。新加的源码目录不在 `app/`、`native/`、`vendor/` 下时，在 `project.yml` 的两条 `*_OTHER_PREFIX_MAPPINGS` 里加映射，`app/lldb/source_map.py` 里加回去。
+- 查命中：给 `xcodebuild` 加 `COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES`，日志里每个编译任务后面是 `Cache hit` 或 `Cache miss`。缓存出了问题或要腾空间，直接删掉那个目录，下次编译重建。
+
 ## 引擎或插件升级后的回归
 
 **只要动了 `@deepseek-ai/dsh` 或 ds-bot 的版本，就必须在模拟器上把主体流程走一遍**，不能只跑单测和编译。它们的改动会从引擎接口、客户端槽位、插件装配一路影响到原生页面，单测和编译都看不出来：升到 0.2.2-rc.3 和 ds-bot 0.3.8 那次，单测全绿、编译通过，群聊里成员的回复却整轮不显示。
@@ -119,7 +142,9 @@
 它按标准的 skill 格式分成两层，免得每次加载都把三万字全塞给模型：
 
 - `SKILL.md`：每次加载都会读到的主文件。放随时要查的东西：有哪些命令、缺的命令用什么代替、shell 的行为、文件布局、Node、Python、包管理、git。
-- `references/`：篇幅大、只在特定任务里才用得上的专题，Agent 按主文件的指引再去读。现在有 `plugins.md`（写或改 DSH 插件之前读）和 `device-capabilities.md`（用本机能力之前读）。
+- `references/`：篇幅大、只在特定任务里才用得上的专题，Agent 按主文件的指引再去读。现在有 `plugins.md`（写或改 DSH 插件之前读）和 `phone-control.md`（操作别的 App 之前读）。
+
+本机能力（`device` 命令）有自己的小 skill `engine/skills/device/`，不放在这里：主文件两万字，模型为了跑一条 `device` 命令把它整篇读进历史，实测比命令本身省下的还多。`device/SKILL.md` 只有一张能力表（能力、动作、用途）和不读也必须知道的规则，细节在它的 `references/device-capabilities.md`。`engine/test/device-skill.test.mjs` 检查这张表和 `ios-native` 登记的能力、动作一一对应。
 
 拆出去的专题，主文件里要留一段：一句话说清是什么、什么时候去读哪个文件（写成 `references/<名字>.md`），再加上不读也必须知道的硬规则。Agent 没读子文档时，只知道主文件里的内容。App 里技能目录映射在只读的 `/opt/dsh/` 下，Agent 读得到。
 
@@ -132,7 +157,7 @@
 - Node 和包管理：`scripts/fetch-nodejs-mobile.sh` 的 Node 版本、pnpm 版本、`engine/runtime/node-worker.mjs`、`engine/shims`（比如 `sharp` 替身支持的方法）。
 - 文件系统布局：`native/root`、`app/DshIOS/EnginePaths.swift`、`engine/main.mjs` 里的 `HOME`、`TMPDIR`、工作区位置。
 - 插件在原生界面和网页版里的可见范围，以及设置里相关入口的名字（`references/plugins.md`，主文件里的摘要也要对得上）。
-- 本机能力增减、改名或行为变化（`references/device-capabilities.md`，主文件里列的工具名也要跟着改）。
+- 本机能力增减、改名或行为变化（`engine/skills/device/` 的能力表和 `references/device-capabilities.md`）。
 
 改完跑 `cd engine && node --test test/ios-environment.test.mjs`：它检查 frontmatter、description 不超过 500 字、「Commands that exist」里列的每个命令都真实存在，以及主文件里提到的子文档和 `references/` 下的文件一一对应。在没有 git 原生插件的机器上（比如 Linux），`git` 会被报成不存在，这一项可以忽略；macOS 上先跑 `scripts/build-git-addon.sh`。
 
@@ -147,15 +172,25 @@
 - 公式图平时按文字颜色染色显示。带自己颜色的（`\color`、`\colorbox`，以及 KaTeX 标红的不支持命令）一律交给 KaTeX，按原色显示，深色模式另画一份；彩色底框里没指定颜色的字，按底色深浅选深色或浅色墨水。
 - KaTeX 的文件在 `Math/KaTeX`，由 `scripts/build-katex.sh` 生成并提交。**升级 `@deepseek-ai/dsh` 后看一眼网页版用的 KaTeX 版本**（`dsh-web-frontend/dist/assets/vendor-*.js` 里的 `"0.x.y"`），变了就改脚本里的版本重跑，更新 `THIRD_PARTY_NOTICES.md`，再用 `-dshOpen timeline` 看一遍样例里的公式，iOS 17 也看（字体没加载完时 iOS 17 会漏画字符）。
 
+## 模型的工具列表：整个会话固定不变
+
+工具定义排在每次请求的最前面，中途哪怕增减一个，后面的整段对话都要按未命中价重读一遍。陪伴用户常常一个会话用很久，几十万 token 的历史断一次缓存，比工具定义本身贵得多。所以我们自己注入的东西照这三条做（DSH 和 DS Bot 自带的不动）：
+
+- **工具列表在会话里不变。**一个工具出不出现，只能看在会话里不会变的条件（设置开关、群聊、子智能体）。每轮都可能变的条件（通话中、这一轮从 IM 来）不决定出不出现，而是在调用时拒绝。
+- **本机能力走命令，不做成工具。**手机能力是 `bash` 里的 `device` 命令，浏览器是 `browser` 命令，模型从 skill 目录里的一句话知道有它们，用到时再看帮助。例外只有「模型做决定时必须看得到、否则会被别的工具抢走」的小能力，比如 `notify`（不然「20 分钟后提醒我」会被 `schedule_create` 抢走），它们常驻在列表里。见 `docs/action-catalog.md`。
+- **一次性的提示只加一次。**加进历史的东西以后每次请求都要带着，不要每轮重复加（比如通话提示）。
+
+改工具描述、加减常驻工具都会让所有老会话断一次缓存，攒在同一个版本里改。
+
 ## 浏览器能力
 
-Agent 用的 `browser` 工具有哪些动作、各要什么参数、给模型看的说明，全写在 `app/DshIOS/Browser/BrowserCatalog.swift` 一处：引擎按它生成工具（`describe`），原生层按它放行动作，参数也按它检查。
+Agent 通过 `bash` 里的 `browser` 命令操作工作台浏览器（用法在 `browser-cli` Skill），不是一个模型看得到的工具，原因见「模型的工具列表」一节。`browser` 有哪些动作、各要什么参数、给模型看的说明，全写在 `app/DshIOS/Browser/BrowserCatalog.swift` 一处：引擎按它生成定义（`describe`）和命令的帮助，原生层按它放行动作，参数也按它检查。
 
 - 加一个浏览器能力：在 `BrowserCatalog` 里登记动作和参数，在 `BrowserAgent.perform` 里接上实现（多数写在 `BrowserAbilities.swift`）。引擎的 `tools.mjs` 和 `caps_browser.m` 都不用改。
 - 返回值里带 `image: {data, mediaType}` 的，引擎会自动存成附件给模型看；会出图的动作在清单里标 `image`，引擎先确认模型能看图再执行。
 - 注入网页的脚本（`scripts/page-controller/entry.js`）改了要跑 `scripts/build-page-controller.sh` 重新打包，产物 `PageController.js` 一起提交。
 - 新动作在聊天里的显示文字在 `ToolCards.swift` 的 `browserLine`，没写的会直接显示动作名。
-- 改完照「内置 skill」一节更新 ios-environment skill。
+- 改完照「内置 skill」一节更新 `browser-cli` 和 ios-environment 两份 skill。
 
 ## Mini Apps（小应用）
 
@@ -234,7 +269,9 @@ App 的链接前缀是 `fishpocket://`（`DSH_URL_SCHEME`）。早先用的 `dsh
 
 - **选模型和选推理档位是一步**：点有档位的模型，档位以胶囊排在这一行下面，点档位就一起选好并关掉；当前模型的档位默认展开。试过把档位做成顶栏旁边单独的胶囊、做成标题菜单里和「模型」并列的一行，用户都不要。Bot 也一样，不再单独有「思考强度」页。
 - **卡片朴素**：只有连接方式的名字和模型行，不放图标、按连接方式筛选的胶囊、「添加连接方式」入口。Fish Pocket 和别的卡片结构一样，没登录时卡里是一行普通黑字的「登录 Fish Pocket ›」，不加描边、大按钮、红字；唯一的强调色是选中它的模型时的对勾。
+- **Fish Pocket 的模型由服务端下发**（`engine/plugins/fish-pocket`）：引擎读服务的 `GET /v1/models`，每个模型自带名称、上下文、输出上限、能不能看图、思考档位和请求写法（`compat`，不写就是 DeepSeek 的写法）；没写上下文的条目（生图模型）不是对话模型，跳过。服务按 `x-client-bundle` 给两个版本各自的模型，加模型、换模型都不用发版。列表存在 `$DSH_IOS_DATA/fish-pocket-models.json`，下次启动先用它，从没读到过时用内置的 `deepseek-flash`；目录被读到时，上次读满一小时（读失败后五分钟）或者运行时密钥换了就重读，请求了不认识的模型先重读一次（一分钟最多一次）。读到新列表发 `llm/models-updated`，模型列表和 Bot 的模型页跟着刷新。
 - **默认模型**：在会话里换模型，引擎会顺手存成新会话的默认（`session/selectModel`，和网页版一样）。「模型设置」里另有「默认模型」一组（会话、Bot），不要做成任由输入的文本框（`agent-default-model` 的 schema 是三个字符串，网页版本身不生成这个表单，「全部设置」里也不列它）。
+- **新会话顶栏的默认模型等它停稳才换**（`ModelCatalog`，#452）：DS Bot 每次把自己的会话切到 Bot 的模型，DSH 都会顺手把它存成默认，DS Bot 零点几秒后再改回，引擎一重启群里每个成员各来一次。别的地方改的默认，要等目录事件停下 0.8 秒、再读一次还是它才显示；App 自己改的（`SessionModel.applyModel`、`SettingsMirror` 写 `agent-default-model`）立即显示。以后新加改默认模型、又不经过 `SettingsMirror` 的入口，自己调 `ModelCatalog.shared.adoptDefault`（登录 DeepSeek 账号后的 `session/initializeDefaultModel` 没接，等它停稳，约晚 1 秒）。
 
 ## Bot：只用 DS Bot 的后端
 
@@ -244,7 +281,9 @@ Bot 功能的后台是内置的 ds-bot 插件，版本锁定在 `engine/plugins/
 - 它网页版的设计只作参考借鉴。原生界面要自己设计，交互做得比它更好，不照搬它的布局和流程。
 - ds-bot 网页版能做的事，都要用原生界面做。网页版入口可以保留，但只作为次要的备用入口，不能让用户依赖它完成主要操作。
 - 群聊每一轮的回复不在 `group_relay` 的工具结果里：0.3.8 起结果只给出这一轮在群聊账本里的位置（`{from, anchor}`），回复用 `group-rows` 读（`BotModel.loadRows`），群自己的会话这一轮随即结束，成员是否还在干活看 `group-rows` 返回的 `active`。升级前的轮次结果里仍带着 `replies`，两种都要认。
-- 它的 peer 依赖全是 `*`，而 npm 上 `@deepseek-ai/dsh-llm`、`dsh-scope`、`dsh-tools`、`dsh-web`、`dsh-typert-protocol` 的 `latest` 标签还停在 `0.0.1-rc.x` 占位版。所以 `engine/package.json` 用 `overrides` 把它们钉成引擎自己的 DSH 版本；升级 `@deepseek-ai/dsh` 时这几行要一起改，否则会装出一棵顶层是占位版的树。
+- 它的 peer 依赖全是 `*`，而 npm 上这些 `@deepseek-ai/dsh-*` 包的 `latest` 标签停在 `0.0.1-rc.x` 占位版或 alpha 版。所以 `engine/package.json` 用 `overrides` 把它们全部钉成引擎自己的 DSH 版本；升级 `@deepseek-ai/dsh` 时这几行要一起改，DS Bot 新增了 peer 也要补进去，否则会装出一棵顶层是占位版的树，或者混进 alpha 版的包、安装直接报 `ERESOLVE`。
+- **配置目录里自己装的旧 DS Bot，启动时删掉。**内置之前（2026-11-10 以前）有人从插件商店把 ds-bot 装进了自己的 web 配置，这份副本比 App 带的先被找到：插件管理器读的是 App 那份的配置项，代码却从配置目录里加载，于是跑的是旧版 DS Bot，原生页面要的接口它没有，0.4.6 新加的 `web-fetch-auto` 也因为旧版没有 `ds-bot/web-fetch` 起不来（引擎日志里的「1 entry did not activate」）。发版测试用的都是新装的模拟器，看不出来。所以引擎每次启动时，把配置目录里版本和 App 带的不一样的内置插件（`pins.json` 里标 `builtin` 的）连同配置 `package.json` 里的依赖一起删掉，和 DSH 官方包的旧副本是同一处（`engine/runtime/stale-copies.mjs`）；同版本的留着。钉死的版本挡掉了其他版本的安装，所以这样的副本只会是更早钉过的旧版。以后加内置插件自动受这条管。
+- **网页获取默认是 `http`「本机直接获取」，不跟 DS Bot。**DS Bot 0.4.6 起把它改成自己的 `auto`，在假 IP 代理后面每次都失败（实测 Shadowrocket：它给同一个网站回一个 198.18 的 IPv4 和一个同址的 IPv6，DS Bot 认得前者是代理地址、把后者当内网，判成「一半公网一半内网」拒掉），它退回浏览器的办法在 iOS 上也没有。引擎第一次启动时把 `http` 写进配置文件里 `web` 那一行（`engine/runtime/web-fetch-default.mjs`），配置里已经有用户自己设的就不动。不能写进 `ios.patch.yml`：它压在设置写入的那一层上面，用户在设置里换的提供方就永远不生效了。升级 DS Bot 后看一眼它对 `web` 的默认改没改。
 
 ## Fish Pocket 账号的订阅和积分明细
 
@@ -254,6 +293,7 @@ Fish Pocket 账号除了积分包，还卖自动续期订阅（`Models/FishPocke
 - **审核要求写在购买处**：订阅的名字、周期、价格写在每个档位和底部按钮上，按钮下面注明每月自动续费、可在 App Store 取消。订阅说明（自动续费、怎么取消）和「恢复购买 · 隐私政策 · 用户协议（EULA，用 Apple 的标准协议）」放在整页最底部（积分包、规则和账号卡片之后），完整显示，不要挪走或折叠。「恢复购买」在页底和账号卡片里各有一个。
 - **购买带 `appAccountToken`**（`/v1/me` 给的，按账号生成），服务端靠它认出还没兑换过的订阅属于谁。兑换和积分包走同一个接口，`Transaction.updates` 里的续期也照此兑换；服务端回 409 表示订阅属于别的账号，直接 finish，不再每次启动重试。
 - **已有订阅时不再列出订阅商品**，只显示当前档位、每月额度、下次续费或到期时间和「管理订阅」（系统的 `manageSubscriptionsSheet`），换档、取消都在 App Store 的页面里做。
+- **「积分能用来」里对话那一行跟着服务端的模型走**（`FishPocketUses`，数据是 `/v1/products` 的 `rates`，服务端按版本给）：一个模型写它的名字和 1 积分约多少 Token；几个模型时只写个数和前两个名字，突出能随时切换，不逐个列模型和换算。购买页要简洁，以后加模型也不要在这里展开。
 - **积分明细按类型显示**：`/v1/usage` 每天和月合计带 `breakdown`（对话、生图、语音识别、语音合成）时，多出「对话 · 语音 · 生图 积分」和张数、分钟、字数两行，只有对话的日子和老服务端照旧只显示 Token 那行。解析在 `Models/FishPocketBilling.swift`，`scripts/test-swift-units.sh` 会测。
 - **一键全部使用 Fish Pocket**（`Models/FishPocketEverywhere.swift`）：把新会话的默认模型（`agent-default-model`）、新 Bot 的默认模型（改回跟随会话）、语音输入、朗读和语音消息、语音通话的接入方式、生图一次改成 Fish Pocket。只改全局默认，会话和 Bot 自己选过的模型、声音不动；要用户点了、确认了才改，不在登录、购买后自动改，也不弹窗问。入口留在登录、购买会经过的页面上，登录后、还没全部切换时才出现：模型设置「Fish Pocket 账号」那一行下面；Fish Pocket 账号页余额下面（各处的登录最后都落在这一页）；积分用完时打开的购买页（`FishPocketPage(topUp:)`）在积分包下面，先买再切。以后新加能用 Fish Pocket 积分的功能，把它的全局默认也加进 `apply` 和 `applied`。
 - **本地试购买**：`app/StoreKit/FishPocket.storekit` 有积分包和 Go、Plus 两个占位订阅，Xcode 里选 `DshIOS StoreKit` scheme 运行就用它，不用沙盒账号。这样买到的交易不是 App Store 签的，服务端会拒（App 照常 finish），所以只用来看界面和流程；正式价格、商品以 App Store Connect 和服务端为准，占位价改了不用同步到这里。
@@ -273,7 +313,7 @@ Fish Pocket 账号除了积分包，还卖自动续期订阅（`Models/FishPocke
 
 Bot 没有照片时显示的角色是 App 自己画的，形状和动作都写在 `app/DshIOS/Views/BotCharacter.swift` 里，不取自 ds-bot 的网页版。
 
-- **形状名沿用后端的**：`BotCharacter.all` 里每个角色的 `id` 是 ds-bot 存在 Bot 上的形状名（`avatar.shape`，如 `star`、`kitty`）。后端新增了形状名，就在这里补画一个同名的；没画的名字会按 Bot 的 id 从 `friendly` 里挑一个顶上。同一个形状名在 App 和网页版里画法不同，这是有意的。
+- **形状名沿用后端的**：`BotCharacter.all` 里每个角色的 `id` 是 ds-bot 存在 Bot 上的形状名（`avatar.shape`，如 `star`、`kitty`）。后端新增了形状名，就在这里补画一个同名的；没画的名字会按 Bot 的 id 从 `friendly` 里挑一个顶上，所以 `friendly` 不再增减，否则老 Bot 顶上的形象会变；新建 Bot 的随机初始形象从 `starters`（`friendly` 加上后补画的）里挑。同一个形状名在 App 和网页版里画法不同，这是有意的。
 - **加一个形状**：用 `Draw` 里的积木（圆、圆角矩形、圆角多边形、平滑曲线，`join` 合并、`subtracting` 挖洞）在 100×100 的格子里拼出轮廓，再给出两眼的位置和大小。眼睛要整个落在轮廓里。
 - **动作**：`Pose.make` 按状态（思考、搜索、干活、交接、等待、有事找用户）算出当下的姿态。改动作只改这里。
 - 只有传了 `live: true` 的头像会动（列表、标题栏、详情页、聊天尾部的状态行）；聊天记录里的头像保持静止，免得长对话同时跑几十个动画。系统开了「减弱动态效果」时全部静止。
@@ -284,15 +324,16 @@ Bot 没有照片时显示的角色是 App 自己画的，形状和动作都写�
 
 - **两种接入方式，用户自己选，不自动切换**（模型设置里语音几页的「接入方式」，语音输入和朗读页把它并进了服务的选项，`VolcSpeech.route`）：自己的火山 API Key，声音直接在手机和火山之间走；或者 Fish Pocket 账号，连 Fish Pocket 服务器的语音中转（`/v1/speech/recognition`、`/v1/speech/synthesis`，带运行时密钥），由服务器换上自己的火山 Key 转发，按用量扣积分。火山只有长期有效的 API Key，没有给客户端用的临时凭证，所以只能中转。中转原样转发火山的帧，握手之后两种方式的协议完全一样，差别都在 `VolcCredential`（`Models/VolcSpeech.swift`）：握手地址和头、握手被拒（中转的 401、402、429、503）和中途关闭码（4402 余额用完）怎么说给用户。不要按登录状态或有没有 Key 替用户选，一条失败了也不换另一条重试。
 - **音频走 Ogg Opus**（`Models/OggOpus.swift`，系统的 Opus 编解码，Ogg 封装自己写）：识别上行 16 kHz、约 24 kbps，首包 `"format": "ogg"`；合成下行要 `ogg_opus`（只有 48 kHz，码率 64 kbps），App 解码成 24 kHz PCM 再交给播放和回声消除，对外的 `.audio` 事件仍是 PCM。字节数只有 PCM 的十分之一到四分之一，中转服务器的带宽靠这个撑。每条连接一个编码器（重连后先发头页），合成的每个会话一个解码器。
+- **自定义音色**（`CustomVoices`，界面在 `Call/CustomVoiceSettings.swift`，#363）：每个「声音」列表在预置音色下面有「自定义音色」一节，通话、朗读、语音消息和 Bot、会话单独选的声音共用这一份，只存在本机。用户填火山的音色 ID（声音复刻出的 `S_` 开头，或语音合成 2.0 里没列出的音色）和它所属的资源：「声音复刻 2.0」`seed-icl-2.0`、「声音复刻 1.0」`seed-icl-1.0`、「语音合成 2.0」`seed-tts-2.0` 三个固定选项，或「其他」自己填（按并发计费之类）；试听出了声才能保存，填错的 ID、没开通的复刻在这里就报出来。合成连接的资源头（`X-Api-Resource-Id`）按音色给，预置音色仍是 `seed-tts-2.0`。**只走自己的 API Key**：复刻的声音属于复刻它的那个火山账号，Fish Pocket 中转用服务自己的账号和固定资源，所以中转线路下这一节变灰，选着自定义音色时合成直接报错（`CallError.customVoiceNeedsOwnKey`），不替用户换成预置音色。删掉的自定义音色查不到，选过它的默认和 Bot、会话都回到默认。
 
 - **判断交给火山，不加规则**：一句话说没说完是火山识别的分句（`definite`），附和、打断也只看火山认出了什么字（单独一个「嗯」它不出字）。不加附和词表、打断词表，也不在 App 里跑判停模型；火山以后升级了直接受益。火山的判停只看静音时长，不懂语义，半句停久了会被切开，这是已知限制。
 - **一轮怎么走**（`VoiceCall`）：火山认定一句说完，就像输入框发消息一样发进对话；回答的文字一边流出来一边喂给合成（`SessionModel.callListener`），火山自己切句、边合成边返回；用户开口（火山认出了字）就停掉播放、取消合成和这一轮，新的话作为下一条消息。只念回答正文，工具调用和思考不念。
 - **AI 主动挂断**：模型先用文字道别，再跑 `end-call`（经本机能力 `call.end` 到 `VoiceCall.endAfterSpeaking`）：之后的文字不念，道别念完就挂（「对方已挂断」），道别时用户开口就接着聊。用法写在 `ios-call` 的通话提示里。
-- **告诉模型这是通话**：引擎插件 `engine/plugins/ios-call` 给通话中的会话每轮第一步加一条隐藏的提示（简短口语、不出 Markdown、别调 `speak`），和时间上下文一样是单独来源的消息，时间线不显示。App 每 30 秒续一次，90 秒没续就失效，App 崩了也不会让以后的回合以为还在通话。
+- **告诉模型这是通话**：引擎插件 `engine/plugins/ios-call` 在通话开始后的第一轮加一条隐藏的提示（简短口语、不出 Markdown、不发语音消息），和时间上下文一样是单独来源的消息，时间线不显示。提示留在历史里，同一通电话后面的轮次不再加；被压缩掉了才补一条，挂断后的第一轮加一句「通话结束了」。App 每 30 秒续一次，90 秒没续就失效，App 崩了也不会让以后的回合以为还在通话。
 - **声音**（`CallAudio`）：一个音频引擎同时收音和放音，她说话时麦克风一直开着，回声由 App 自己的回声消除去掉（见下一条）。通话期间后台照常（`audio` 后台模式），`BackgroundKeeper` 的静音音频让开；朗读和按住说话在通话中不可用。
 - **开始时像打电话，之后和别的 App 混放**（`CallAudio.configureSession`）：先用不混放的会话激活，正在放的音乐、视频随之停下（不然它们进麦克风，回声消除只认得她自己的声音，会被识别成用户在说话），激活后再把会话改成 `.mixWithOthers`，这样通话中用户自己去别的 App 放视频、音乐，两边一起出声，不会把通话打断（#317）。挂断时 `notifyOthersOnDeactivation`，开头停下的音乐会接着放。通话中外放别的 App 的声音仍会进麦克风、可能打断她，这是用户自己选的，戴耳机就没事。电话、FaceTime、Siri、闹钟这类仍会打断：通话先暂停，提示「通话被系统暂停，结束后自动继续」；打断结束时系统给了 `shouldResume` 才重新接上音频，没给（用户转去放别的了）或接不上就照旧挂断。暂停期间「没人说话自动挂断」照常计时，暂停太久（比如接了个长电话）照样会挂。
 - **界面**：跟 App 的设计语言走（单色加一种朱红 `Palette.spot`，跟随 App 的浅色 / 深色）。中间偏上是大头像（Bot 是它自己的形象，普通会话是 App 的形象），两个人的声音和「在想」都由它周围一圈短刻度表现（`CallDial`）：安静时是一圈淡淡的细点，她说话时刻度变朱红、按声音长短不一地伸出去，用户说话时是墨色；刻度跟着一个个字的起落走（音量来了立刻伸出、停顿时缩回，字头再多弹一下，整圈也跟着往外鼓），不只是整体音量大小，用户嫌只随音量大小起伏「不动感」，在想时刻度不动、一束亮光绕圈扫过，接通中刻度从顶端一格格亮起。以前的朱红模糊光晕用户嫌丑，换掉了，别再用模糊光晕。头像本身只有 Bot 选了内置画的形象时才会呼吸、跟着她说话起伏；照片（用户上传的图、内置的大肥鱼）一动不动，用户嫌照片弹来弹去难看；下面是名字和状态，底部三个圆按钮，有事要用户处理时按钮上方出一张卡片。没有声线和字幕：这两样都试过，用户嫌丑、嫌乱，去掉了，以后别加回来。通话页是独立的窗口，盖在所有弹窗之上；最小化后是可拖动的悬浮小头像（`CallBubbleWindow`），不挤占页面布局。
-- **没人说话自动挂断**：火山识别按上传的音频时长计费（流式识别 2.0 后付费 1 元/小时），通话开着就一直在计费，忘了挂会计一整晚。所以「在听」（她不在想、不在说）的状态下，火山连续 3 分钟没认出用户说的字，她就念一句固定的「还在吗？没声音的话我先挂了」（直接走合成，不发给模型），按钮上方出现「没听到声音，30 秒后挂断 · 继续通话」；这 30 秒里用户一开口、点「继续通话」或点静音、扬声器，就接着聊，否则挂断，结束页和提示条写明原因（`VoiceCall` 的 `checkIdle`）。她在想或在说时不计时，长任务不会被挂断。Debug 版用 `-dshCallIdle 10` 把 3 分钟改成 10 秒来试。
+- **没人说话自动挂断**：火山识别按上传的音频时长计费（流式识别 2.0 后付费 1 元/小时），通话开着就一直在计费，忘了挂会计一整晚。所以「在听」（她不在想、不在说）的状态下，火山连续 3 分钟没认出用户说的字，App 就请引擎叫醒模型（`/api/ios-call/idle`）：`ios-call` 插件照计划任务的做法往会话里排一条来源为 `voice-call-idle` 的消息（时间线不显示），模型照上下文用自己的话问一句用户还在不在，看得出对方已经走了就道别并 `end-call`；问的这句是普通回复，照常念出来、留在对话里，Bot 用的是自己的语气。她问完回到「在听」，按钮上方出现「没听到声音，30 秒后挂断 · 继续通话」；这 30 秒里用户一开口、点「继续通话」或点静音、扬声器，就接着聊，否则挂断。一段沉默只问一次，不会循环问，结束页和提示条写明原因（`VoiceCall` 的 `checkIdle`）。她在想或在说时不计时，长任务不会被挂断。Debug 版用 `-dshCallIdle 10` 把 3 分钟改成 10 秒来试。
 - **灵动岛和锁屏**：通话期间有自己的实时活动（`Shared/CallActivity.swift`、`LiveActivity/CallLiveActivity.swift`），显示状态和时长，带静音、结束按钮（`LiveActivityIntent`，在 App 进程里执行）。会话运行的实时活动在通话期间让开。
 - **回声**：用 WebRTC 的回声消除 AEC3（`CallEchoCanceller`，源码在 `native/aec3`，由 `scripts/vendor-aec3.sh` 从官方发布包挑出，App 自己编译），不用系统的通话音频处理：会话模式是 `.default`，不开 voice processing，拿原始麦克风。处理后的声音才送火山识别，用户音量也按它算。不按文字比对丢回声，不在她说话时静音或停麦（这些是工程补丁，用户明确不要）。
   - **参照和对齐照作者的小程序做法**：回答不交给系统播放器，由 `CallSpeaker` 按自己的时钟（已渲染的样本数）放：每 20 ms 把下一段（最多半秒）放到时钟上，最多提前半秒，同一段样本连同位置登记给消除器作参照；还没放上去的留在 `CallAudio` 里，打断时直接丢，已放的从当前位置截掉。麦克风每到一批就读一次时钟，最后一帧对齐读数，往前每帧早 10 ms，处理每帧前把参照喂到它那一刻。两路声音都不裁不补，延迟由 AEC3 自己找。消除器内核 48 kHz，参照 24 kHz、麦克风 16 kHz 在里面重采样。每通电话建一个，跨轮保留学到的回声路径。
@@ -309,8 +350,8 @@ Bot 没有照片时显示的角色是 App 自己画的，形状和动作都写�
 
 AI 可以像微信那样回一条语音：对话里是一个语音气泡，点了才念。引擎不出声音，插件 `engine/plugins/ios-voice-message` 只提供 `send_voice_message` 工具（参数是要念的文字，发完这一轮就结束）；App 把这个工具调用画成气泡（`VoiceMessageBubble`），点的时候合成、播放（`Models/VoiceMessages.swift`）。
 
-- **在哪能发由用户定，什么时候发由 AI 定**：探索 → 模型设置 → 朗读和语音消息（和朗读同一页，在朗读的设置下面），会话和 Bot 聊天各一个开关，Bot 默认开、会话默认关（会话里多是干活）。下面那段「什么时候发」是给 AI 的规则，用户可以改，默认写的是闲聊时偶尔发、干活不发、用户要就发。App 连上引擎、开关或规则变了、Bot 列表变了、合成服务变了时，把这些发给插件，插件存在 `$DSH_IOS_DATA/voice-message.json`，引擎重启后照旧。不允许的地方工具根本不出现，模型看不到。
-- **永远不发的地方**：群聊（成员的话从 ds-bot 的群聊账本读，工具调用不在里面）、子智能体、语音通话中、IM 渠道（微信、Telegram 等）发来的消息开的那一轮（ds-bot 只往回转文字），以及没有可用合成服务时。
+- **在哪能发由用户定，什么时候发由 AI 定**：探索 → 模型设置 → 朗读和语音消息（和朗读同一页，在朗读的设置下面），会话和 Bot 聊天各一个开关，Bot 默认开、会话默认关（会话里多是干活）。下面那段「什么时候发」是给 AI 的规则，用户可以改，默认写的是闲聊时偶尔发、干活不发、用户要就发。App 连上引擎、开关或规则变了、Bot 列表变了、合成服务变了时，把这些发给插件，插件存在 `$DSH_IOS_DATA/voice-message.json`，引擎重启后照旧。开关关着的地方工具根本不出现，模型看不到；开着的地方它在整个会话里一直在（见「模型的工具列表」）。
+- **永远不发的地方**：群聊（成员的话从 ds-bot 的群聊账本读，工具调用不在里面）、子智能体，以及没有可用合成服务时，这几处工具不出现。语音通话中、IM 渠道（微信、Telegram 等）发来的消息开的那一轮（ds-bot 只往回转文字），工具照样在列表里，调用时拒绝并让模型改用文字：这两个条件每轮都可能变，让工具跟着出现、消失会打断缓存。
 - **合成和朗读用同一家**：用户在「朗读和语音消息」页选的服务（`VoicePreferences.readingSource`，`SynthesisVoice.chosen` 直接取 `reading`），同一个 Bot 念回复和发语音是同一个声音。火山用通话的声音，接入方式（自己的 Key 或 Fish Pocket 账号）和通话共用；DeepSeek 用朗读的声音。选的那家没接好就算没有可用合成服务，不改用另一家；一家失败就报错，不换另一家重念：同一个对话里声音突然变了很割裂。
 - **声音跟着 Bot 和会话走**：用的是这个 Bot 或会话在「声音」页里单独选的通话声音（火山）或朗读声音（DeepSeek），没选才用全局的（`VoiceChoices`）。缓存按声音区分，改了声音会重新合成。
 - **边合成边播**：第一次点时一边合成一边播放，播完存成缓存里的 WAV，再点立刻播；秒数在合成完之前按字数估。试过「语音到达时先合成好再出气泡」，等得太久，用户不要。
@@ -329,17 +370,18 @@ AI 可以像微信那样回一条语音：对话里是一个语音气泡，点�
 
 ## 首页布局：系统的自适应 Tab
 
-iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是 `sidebarAdaptable`（`MainView.tabLayout`）：「会话 · Bot · 探索」三个 Tab，模型设置、设置和 Mini Apps 都是探索页的一页：模型设置和 Mini Apps 从页面最上面的「通用」「创作」两组进入（`ModelSettingsPage`、`MiniAppsPage`），设置从探索页右上角的齿轮进入（`SettingsView(pushed: true)`），窄屏在底部，宽屏由系统放到顶部或换成侧边栏，Duo 展开时是右侧的竖条。宽窄切换（Duo 开合、iPad 拖窗口）不换布局，Tab 保持不变。iOS 17 的 iPhone 用同样三个 Tab，只是换成旧写法（`TabView` 加 `.tabItem`，`MainView.phoneTabLayout`），Tab 栏始终在底部，页面和行为与 iOS 18 起的一致。iOS 17 的 iPad 仍是旧布局：常驻侧边栏，窄窗口是抽屉（`DrawerView` 的 `sidebar` 样式，`MainView.split` / `drawerLayout`）；旧写法的 Tab 栏在 iPad 上也只能放底部，所以没改。iPhone Duo 只有 iOS 27，不涉及旧版本。
+iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是 `sidebarAdaptable`（`MainView.tabLayout`）：「会话 · Bot · 活动 · 探索」四个 Tab，模型设置、设置和 Mini Apps 都是探索页的一页：模型设置和 Mini Apps 从页面最上面的「通用」「创作」两组进入（`ModelSettingsPage`、`MiniAppsPage`），设置从探索页右上角的齿轮进入（`SettingsView(pushed: true)`），窄屏在底部，宽屏由系统放到顶部或换成侧边栏，Duo 展开时是右侧的竖条。宽窄切换（Duo 开合、iPad 拖窗口）不换布局，Tab 保持不变。iOS 17 的 iPhone 用同样四个 Tab，只是换成旧写法（`TabView` 加 `.tabItem`，`MainView.phoneTabLayout`），Tab 栏始终在底部，页面和行为与 iOS 18 起的一致。iOS 17 的 iPad 仍是旧布局：常驻侧边栏，窄窗口是抽屉（`DrawerView` 的 `sidebar` 样式，`MainView.split` / `drawerLayout`）；旧写法的 Tab 栏在 iPad 上也只能放底部，所以没改。iPhone Duo 只有 iOS 27，不涉及旧版本。
 
 - **iPhone 只支持竖屏**（`app/project.yml` 的 `UISupportedInterfaceOrientations`，iPad 四个方向照旧）。大屏 iPhone 横屏时会话 Tab 是分栏，会话页旁边的工作台在 iOS 26 起用的是系统的 inspector；切到别的 Tab 再转回竖屏，后台那个 inspector 在系统的转屏动画里被重排，App 闪退（`UISplitViewController internal inconsistency: unexpected column dimension for resizing`，栈里没有我们的代码）。横屏用得少，所以直接不支持。Duo 展开时系统不理会方向锁，照样会转，走长一点的路径（开过工作台、切过 Bot Tab、回过主屏）再转屏同样闪退，所以 Duo 上完全不用 inspector，工作台在会话旁边自己占一栏（`WorkbenchBeside` 的 `inspector`，和 iOS 26 以前的 iPad 同一套）。iPad 转屏、拖窄窗口按同样的长路径实测不会触发。不要再把 iPhone 横屏打开，要开先解决这个闪退。
-- **从一条会话换到另一条，不要原地替换导航栈里的那一页。**会话 Tab 窄屏时，在会话里点「新会话」（或分叉、从通知打开别的会话），把 `sessionsPath` 从 `[旧会话]` 直接换成 `[新会话]`，真机上（iPhone 14 Pro Max、iOS 27.2.1）有时不重画，旧页面一直留在屏幕上，新页面要等别的操作触发刷新才出来，看起来像点了没反应；模拟器上没出现过。现在是先把新会话推到上面、显示出来后再把下面的旧会话去掉（`MainView.showInTabs`），返回仍回到列表。
+- **从一条会话换到另一条，导航栈不动，只换页里的内容。**会话 Tab 窄屏时推入的是固定的一页（`DrawerView.Route.conversation`），显示的是 `MainView.pushedSession`；在会话里点「新会话」（或分叉、从通知打开别的会话）只改 `pushedSession`，返回仍回到列表（`MainView.showInTabs`）。动导航栈的几种做法都试过，都不行：每条会话一页、把 `[旧会话]` 原地换成 `[新会话]`，真机上（iPhone 14 Pro Max、iOS 27.2.1）有时不重画，旧页面一直留着，像点了没反应；先推入新会话、再去掉下面的旧会话，去掉时系统会播一次返回动画，新页面闪出去又回来，不带动画则新页面被重建、空白一下；把下面那页换成列表的替身、返回后再清掉，清的那一步系统的栈没跟上，之后返回会落到空白页。会话页在会话已在列表里时，出现前就同步接上会话（`ConversationView.hold`），所以原地换内容时不会先空白一帧。
 - **会话 Tab**：窄屏是列表，点开会话推入新页面；宽屏是列表和会话并排的分栏（`sessionsSplit`），没有选中时自动开一个空白会话，和旧分栏一样。这层分栏照旧分栏的规矩：列宽固定、从 27.1 起保留系统侧栏按钮（`systemSidebarButton`，否则 Duo 会卡死）、Duo 半开时避开折痕（`PastTheFold`）。
 - **新增一个全局入口**（像插件、连接器、操控手机、远程控制、网页版这类），要同时加到 `ExploreTabView` 和 `DrawerView` 侧边栏的那几行里：后者是 iOS 17 上 iPad 的入口，漏了 iOS 17 的 iPad 用户就找不到。
 - **文案和给模型的说明里写入口位置时**，写成「探索 → …（iOS 17 的 iPad 上在侧边栏）」。原生拒绝消息（`native/ios-native`）和 ios-environment skill 里用的是英文 "the app's Explore tab (in the sidebar on an iPad before iOS 18)"。
-- **iPhone Duo 开合时 Tab 界面按尺寸重建**（`tabLayout` 上的 `.id(ThisDevice.isDuo ? sizeClass : nil)`）。Duo 展开后，右侧那一列同时放 Tab 栏和导航栏按钮，系统只在 Tab 界面创建时安排这一列：合着启动、再展开，会话一侧的新会话和工作台按钮会丢。重建不丢状态，因为 Tab、各 Tab 的导航路径和当前会话都存在外层。
+- **iPhone Duo 开合时 Tab 界面按尺寸重建**（`tabLayout` 上的 `.id(ThisDevice.isDuo ? layoutWidth : nil)`）。Duo 展开后，右侧那一列同时放 Tab 栏和导航栏按钮，系统只在 Tab 界面创建时安排这一列：合着启动、再展开，会话一侧的新会话和工作台按钮会丢。重建不丢状态，因为 Tab、各 Tab 的导航路径、当前会话和哪些会话开着工作台都存在外层：开着的工作台记在 `OpenWorkbenches`，重建出来的会话页按它重新打开，再按工作台的规则重新判断放在旁边还是弹出；关着的不会被打开。
 - **iPadOS 18 的顶部 Tab 栏会盖住分栏的导航栏**：全宽页面系统会自己把标题挪到第二行，分栏（会话 Tab 的列表和对话）不会，标题、模型选择器、左上角按钮都被挡住。所以 iOS 18–25 的 iPad 上，Tab 栏浮在顶部时会话和 Bot 的分栏整体下移一行（`MainView` 的 `BelowFloatingTabBar`，改的是 UIKit 分栏控制器的安全区，SwiftUI 的 inset、padding 挪不动这层导航栏），切成侧边栏时再收回。iOS 26 起系统自己处理。以后在 Tab 里再放分栏，也要套上它。
 - **iPadOS 27 给分栏让出顶部 Tab 栏有两种摆法，要固定成一种。**某个 Tab 第一次显示时，系统把整个分栏放在 Tab 栏下面；切走再切回来，改成分栏顶到 Tab 栏底下、两栏的导航栏各自下移。前一种会零碎地变成后一种：收起左侧列表、弹出带键盘的表单之后，两栏的标题行先各自下移一行，分栏却还停在 Tab 栏下面，于是标题行整体低一行，要切一次 Tab 才恢复。`BelowFloatingTabBar` 在 iOS 27 上发现页面处在前一种时，让它重算一次安全区，直接进入后一种（`SplitBelowTabBar.settle`）。iPadOS 26.4 上没有这个现象，所以只在 iOS 27 起这样做。
 - **iPadOS 26 起，竖屏把 Tab 栏展开成侧边栏再收回后，分栏两栏的导航栏会留在 Tab 栏下面。**竖屏时侧边栏是盖在页面上的浮层，收回后系统没有再把两栏的导航栏往下挪：标题、模型选择器、左上角按钮被 Tab 栏盖住，切 Tab 不恢复，要把左侧列表收起再展开才好（iPadOS 26.4 和 27.2 都有）。在这个侧边栏里点选一个还没显示过的 Tab，它一出来也是这样。横屏时侧边栏是并排的第三栏，没有这个问题。`BelowFloatingTabBar` 发现自己所在的那一栏处在这种状态时（Tab 栏浮在顶部，它的高度既不在页面的安全区里，也不在这一栏的安全区里），让页面重算一次安全区（`SplitBelowTabBar` 的 `uncover`）。侧边栏还在收回的途中重算不起作用，所以隔一小会儿再试，连续无效到一定次数就停。
+- **iPadOS 26 的分栏列表是从 Tab 栏下面开始的浮动面板，系统却还把 Tab 栏的高度算进它的安全区**：列表的标题比会话的标题低一行，上面空着一条（iPadOS 26.5 横竖屏都有；iPadOS 27 的列表不是浮动面板，和会话一样顶到 Tab 栏底下，没有这个问题）。`SplitBelowTabBar` 发现这一栏的顶边已经不高于别的栏导航栏下移到的位置时，把多给的那段安全区去掉（`unpad`），这一栏又顶上去时还回来；同一种情况也不再当成被 Tab 栏盖住（`clear`），免得 `uncover` 又把它挪下去。
 - **会话页交给整个窗口的东西，不能每次重算都是新的。**iPadOS 18 和 26 上，分栏右侧的会话页只要重设一次这类东西，从左侧列表弹出的表单（新建 Bot、团队设置等）就会被整个重建：填的内容清空、键盘收回。键盘弹出本身就会让会话页重算一次，所以表单里的输入框根本点不进去；回复流式输出时也一样。已知两类：`focusedSceneValue` 发布的菜单命令（`WindowCommands`、`WorkbenchCommands`，闭包放进固定的盒子，只在真正影响菜单的值变化时才算变）；并排工作台用的 `.inspector`（`WorkbenchBeside` 只接收稳定的状态，自己构建页面，不接收会话页每次新建的闭包）。`@AppStorage` 的绑定不算稳定的状态：会话页每重算一次它就是新的，`UserDefaults` 里随便哪个键一写，用到它的页面也跟着重算。工作台的标签原先就是这样传进 `.inspector` 的，于是任意一轮回复结束时（那一刻会往 `UserDefaults` 记一次轮数），不在前台的会话 Tab 里那个会话页重设了工作台，Bot Tab 上新开的表单被重建；现在它是会话页自己的 `@State`，手动读写 `UserDefaults`（`WorkbenchTab.last`）。以后给会话页加 `focusedSceneValue`、`.inspector` 这类修饰时照此处理，并在 iPadOS 18 和 26 上验证：先到会话 Tab 打开一个会话，再到 Bot Tab 选中一个聊天，打开「新建 Bot」，在名字框里打字，然后让任意会话回复完一轮，字还在。
 - **iOS 18 的 iPhone 上，深浅色切换后 Tab 栏的按钮和背景不跟着变。**Tab 栏自己换成了新外观，它的子视图却还是旧的（调试器里看到的，没人给它们设覆盖）：从深色切回浅色，没选中的图标是深色模式的灰、几乎看不见，角标是深色模式的红，有列表滚到下面时（探索页）整条 Tab 栏是深色底；切 Tab 不恢复，只有重启 App 才好。`TabBarAppearanceFollower` 在每次深浅色变化后检查，子视图和 Tab 栏不一致就把 Tab 栏的外观设成另一种再改回来，逼 UIKit 重新下发，中间不绘制。iOS 26 起和 iPad 上没有这个问题，iOS 17 不用 `Tab`。改 Tab 栏时在 iOS 18 的 iPhone 上切一次深→浅确认。
 - **导航栈外面的环境值不要跟着它的路径变。**探索页原来按路径给整个栈设设置页的样式（`systemLists`），推入设置的同一次更新里样式也变了：iOS 17、18 上从别的 Tab 刚切回探索页时，点齿轮会把设置页推两次。现在先换样式、下一轮再推入，回到根页后再换回（`ExploreTabView.settingsLook`）。下级页的样式只能从栈上拿，挂在目的页上传不到它推出的页面。
@@ -347,8 +389,53 @@ iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是
 - **分栏左侧的列表不用系统的选中（`List(selection:)`）。**列表拿到焦点后（切走 Tab 再切回来），系统用主色画选中行，而主色是写名字用的墨色：深色模式下整行变白、名字看不见。Bot 列表在并排时每行是一个按钮，自己设置选中的路由，选中行的底色用 `listRowBackground` 画（`BotHomeView.row`、`pickedFill`），和会话列表的做法一样。并排时每一行从一开始就给底色，没选中的给透明，不给 nil：行建好以后才第一次出现的底色，列表只画一次就不再更新，切换深浅色后选中行会停在原来的外观。不要用给列表改主色的办法去盖系统的选中色，主色会漏到同一栏的工具栏按钮上（iOS 18 上「⋯」会看不见）。
 - 窄屏时会话、Bot 聊天、群聊推入后 Tab 栏照样显示，输入框在它上面，所以聊天页底部不要再放别的东西（「内容由 AI 生成」放在标题下面，Bot 和群聊接在标题第二行后面，见 `AILabelledSubtitle`）。iPhone 上 Tab 栏只显示图标，文字只给读屏用；iPad 保留文字，因为 iPadOS 顶部的 Tab 栏只显示文字。
 - **分栏左侧的列表栏里不要放会推入页面的链接，也不要给这一栏套 `NavigationStack`。**左栏没有自己的栈时，`NavigationLink(value:)` 推出的页面会被系统放进右侧会话栏，那里没有返回按钮，点左侧会话也换不回来（#284，「已归档」原来就是这样）。给左栏套一层栈也不行：在 iPadOS 18 上，从推入的页面返回后，左栏会多出系统侧栏按钮，`toolbar(removing:)` 去不掉；用它把列表收起再展开，标题、视图菜单、新会话按钮会一直消失到重启。原地换内容也有坑：二级页还在时分栏被重建（窗口变窄、切走 Tab），列表随后才出现，iPadOS 18 会把列表的搜索框收进导航栏。所以「已归档」挪进了设置（「设置 → 已归档会话」，`DrawerView.archive()`），左栏只放会话列表。以后需要二级页面，放到设置或探索页这类有自己导航栈的地方；真要放进左栏，在 iPadOS 18 上验证：进出几次、收起展开列表、横竖来回转、切 Tab 再切回来，看标题行和搜索框是否都在。
+- **工作台放不放在会话旁边，按分栏实际给的宽度算，不按窗口宽度。**规则只有一处（`ConversationView.swift` 的 `WorkbenchRoom`），会话 Tab、Bot Tab 和 iOS 17 iPad 的分栏共用：量出分栏本身和左侧列表的宽度，工作台 420、会话至少留 320。列表旁边放得下就并排；放不下、但列表让开后放得下，列表就让开，工作台关掉或宽度又够了时列表自己回来（用户自己收起的不回来）；让开也不够，工作台就改成弹出层。以前按窗口宽度 1100 判断，算不进 iPadOS 26 起横屏时 Tab 栏展开成的侧边栏（它自己占一栏）：iPad Pro 11 横屏窗口 1210，列表旁边只剩 610，系统的 inspector 放不下，盖在了会话上。台前调度、分屏把窗口变窄时也是这样。不要改回按窗口宽度判断；要调只调 `workbench`、`conversation` 两个数，调完把 iOS 17、18、26、27 的 iPad（横竖屏、Tab 侧边栏开合）、Duo 三种姿态和 iPhone 都重新验一遍。另外几条：
+  - Tab 栏展开成的侧边栏，App 不替用户收起。iPadOS 26、27 上，展开它、展开着转到横屏、列表在旁边时转回竖屏，这几种情况下 inspector 在那一刻放不下，系统会先自己把它关掉，轮不到列表让开。iPadOS 27 上收起它时系统也会关掉 inspector，哪怕收起后放得下（iPadOS 26 不会）：系统关 inspector 在分栏变宽、列表回来之前。这些都是系统行为，App 不会再把它打开：转屏途中去抢 inspector，正是 iPhone 横屏、Duo 闪退的那一类问题。
+  - 列表为工作台让开后，用户自己点按钮或从边缘拉出列表，工作台立即关掉（`SplitSidebar.listBack`），否则会话被挤成一条，工作台被推出窗口。
+  - iPadOS 18 转屏时（两个方向都是）系统自己把列表放回来，这时窗口已经是新宽度，分栏还没重新量。`MainView.listMoved` 按「窗口 0.5 秒内刚变过宽度」认出是系统放的：不关工作台，等分栏量好后让会话按规则再判一次（`SplitSidebar.resized`），需要时列表再让开。不能改成过一会儿再判断是不是用户拉的：iPadOS 17 上，工作台还开着时用户拉出的列表显示不出来，必须当场关。
+  - 列表宽度只认 280～360，即这一栏本身的宽度范围（`ListWidth`）：iPadOS 18 建分栏时会把列表短暂量成整个分栏的宽度，记下来就以为列表占满了。`ListWidth` 要套在 `navigationSplitViewColumnWidth` 里面（先写它，再写列宽）：套在外面，列宽传不到分栏，系统改用自己的宽度，Duo 半开时列表一直伸到折痕，标题也跟着偏。
+  - 工作台换位置（旁边 ⇄ 弹出、Duo 开合）时，同一个终端会有新旧两个视图同时连着。引擎只把输入交给最后连上的那个，它断开后谁也拿不回来；旧视图要是最后连上、随即关掉，留下的终端就成了只读。所以带着输入关掉的终端视图把输入交还给 App 里还开着的同一终端的最新视图（`TerminalConnection.reclaim`），两秒内它发现自己只读就重新连一次。
+  - 只有在屏幕上的会话能让列表让开或回来（`inFront`）：Bot 聊天推在群聊上面时由上面那页管。App 离开屏幕后，分栏会在后台按别的宽度重画，这期间沿用离开时的结果（`roomsOnLeaving`），否则回到 App 时列表会先走一趟，工作台也变成弹出层。
 - **并排在会话旁边的面板（工作台）不要自带 `NavigationStack`。**它已经在会话所在的导航栈里，再套一层会被 SwiftUI 并进外层的栈，连路径一起接管：外层是 Bot 页那种定类型路径时，路径下次变化就闪退（`AnyNavigationPath.Error.comparisonTypeMismatch`，TestFlight 上 iPad 的闪退就是它）；不闪退的布局里，之后推入的页面不显示。面板里的下级页面用 `NavigationLink { 页面 }` 直接推到会话的栈上，不用按值跳转（`NavigationLink(value:)`），值的类型和外层路径对不上。弹出层里的面板是另一棵视图树，可以有自己的栈（`WorkbenchView.beside`）。
 - **iOS 17 的 iPad 分栏详情栏里轮流出现的几个栈，路径要是同一种。**详情栏按状态放插件、Bot、会话三个栈之一，系统把它们当成同一个栈，换栈时会比较前后两个路径：Bot 栈带 `[BotRoute]` 路径、另两个不带路径时类型对不上，App 闪退（`AnyNavigationPath.Error.comparisonTypeMismatch`；在 Bot 页点侧边栏里另一条会话必现）。所以 Bot 栈在这里把路径包成 `NavigationPath` 交给系统（`MainView.botStackInSplit`）。路径同类之后，系统换栈时会把上一个栈里用链接推入的页面留下来（插件下级页盖在 Bot 列表上），所以换栈时先把详情栏退回根页（`SplitDetail.popToRoot`）。以后往详情栏里再加一个栈，也照这两条做，并在 iPadOS 17 上验证：Bot 页点另一条会话；插件下级页开着时点「Bot」。
+
+## 主色是墨色：系统按「主色底」画的地方要自己管
+
+App 的主色（`AccentColor`）是墨色：浅色模式近黑，深色模式近白。系统有不少地方拿主色填底，再在上面写白字或标签色的字，这是按系统蓝那样的中间色设计的。换成墨色以后，深色模式就成了白底白字，浅色模式有时是黑底黑字。深色模式反复出问题，都是这一个原因：
+
+- 已经处理的：滑动操作的按钮（`Palette.swipe`）、开关（`AppSwitchStyle`）、分栏列表的选中行（不用 `List(selection:)`，见上一节）、iPad 侧边栏里键盘焦点所在的行（`MainView.swift` 的 `SidebarFocusFill`，把墨色的底换成 `#767676` 的中灰，白字、黑字在上面的对比度都过 4.5）。
+- 侧边栏这一处只在接了键盘或触控板、焦点进了侧边栏时出现，iPadOS 18、26、27 都有，深浅两种外观都有。模拟器给不出这个焦点，平时自测看不到，要在接键盘的 iPad 上按方向键看。侧边栏的行在状态变化时不会再问代理，所以只能设和状态无关的颜色转换。
+- 会踩到的：`.borderedProminent`、`UIButton.Configuration.filled()`（主色底白字），弹窗的首选按钮（`preferredAction`，SwiftUI 里是 `.keyboardShortcut(.defaultAction)`）。现在用到的几处都自己给了底色和字色，以后新用照 `CapsuleButtonStyle` 自己指定，弹窗不设首选按钮。
+
+新用一个系统控件，或者用到系统的选中、焦点样式时，深浅两种外观都看一眼选中、按下、焦点三种状态。
+
+## 分享面板：不用 `ShareLink`
+
+iOS 17、18 上，弹出页（sheet、全屏页）里的 `ShareLink` 会从窗口的根控制器弹分享面板，而根控制器正在弹着这个弹出页，系统拒绝，点了没反应（#295 导出日志、#139 工具栏菜单）。iOS 26 起正常，但同一页在一种布局里是弹出页、另一种里是推入的，所以 App 里一律不用 `ShareLink`，都走 `Views/Theme.swift` 的 `presentShareSheet`：它从最上面那层弹。
+
+- 页面上的按钮用 `ShareButton`：iPad 上分享面板指向这个按钮，转屏时跟着走。
+- 菜单、长按菜单、工具栏里没有自己的视图，用普通 `Button { presentShareSheet(...) }`，iPad 上分享面板在页面中间、不带箭头。
+- 要分享的内容在点按时才生成（文件写进临时目录）；分享单独一张图时包成 `SharedImage`，否则面板顶部是个空白占位。
+- 改了分享相关的东西，在 iOS 17、18 的 iPhone 上从弹出页里点一次，再在 iPad 上看面板指向对不对。冷启动的模拟器第一次弹分享面板要等几秒（系统的分享服务在启动），不是没反应。
+
+## 「活动」Tab 与后台保活
+
+「活动」（以前叫「待办」，代码里仍是 `tab.todo`、`fp.todo`、`-dshOpen todo`）列出 Agent 在这台手机上有哪些事，分两类。页面是 `ActivityPage.swift`。
+
+- **要引擎在后台继续运行的**：后台任务（开发服务器这类，经引擎插件 `engine/plugins/ios-jobs` 一次读全部会话的）、开启的自动化、连着的聊天软件（Bot 设置 → 聊天软件，ds-bot 的 IM 桥在引擎里跑，App 被挂起就收不到消息），以及进行中的会话（含子智能体、Bot、群聊）。这一类就是后台保活的唯一依据（`app/DshIOS/Models/BackgroundWork.swift`）：有内容且「静音音频」开着时，`BackgroundKeeper` 在后台播放静音音频；清单空了 75 秒后停掉音频，让系统照常挂起 App。语音通话期间不放静音音频（通话自己的音频会话让 App 保持运行），通话结束后清单还有内容才恢复。
+- **不用 App 一直运行、列出来方便找的**：Bot 和群聊等你处理的事（DS Bot 的 `inbox`：审批、提问、要密钥、要连接、待发的邮件、停下的交接和群聊等，`BotModel.inbox`；点一行打开那个 Bot 或群聊，电脑上的不列）、打开的浏览器（离开 App 网页暂停，回来接着用，点开是浏览器）、App 设的闹钟（AlarmKit，iOS 26 起；到点由系统响铃，但系统「时钟」App 里看不到它们，所以列在这里，可以左滑删除）。它们不进 `keepsAppAlive`，每节的脚注写明不需要 App 一直运行。
+
+- **只算必须本机引擎活着才能进行的事。** 远程控制的会话在电脑上跑，不算；回到 App 时刷新就行。
+- **页面按「多了也一屏看得完」排**（用户定的方案，别改回一项一行全列出）：最上面的状态卡只有一句标题说离开后会不会保持运行，不带说明，进行中的会话和连着的聊天软件是卡里的胶囊（「N 个会话进行中」「微信 → 大肥鱼」），不单独成节：会话列表和 Bot 页里本来就看得到会话。下面先是「等你处理」，再按用户定的先后：闹钟、自动化、打开的浏览器、后台任务。「等你处理」按 DS Bot 给的顺序（先要你决定的，再是要你处理的，同类里等得最久的在前）列前三项，多了是「全部 N 项」，点进本页自己的完整列表。闹钟、自动化、后台任务各只列最近的三项，多了是一行「全部 N 个…」：闹钟和后台任务点进本页自己的完整列表（超过 6 项出搜索框），自动化点进自动化任务页、默认筛「已开启」。浏览器是横着滑的一排缩略图卡片。闹钟按下次响的先后排（正在响的最前），自动化按下次运行，后台任务新的在上。
+- **页面上少放说明文字**（用户嫌复杂删过一次）：状态卡下面不加脚注，空页只有一句「等你处理的事、闹钟、自动化、打开的浏览器和后台任务，都会列在这里。」，「后台保活」开关只放在设置里，不在本页重复。
+- **后台任务放最后，而且运行满 5 秒才列出来**（`ShownJobs`）：Agent 跑的命令大多一两秒就完，一闪而过的行会让页面跳，用户也来不及看。列出来的任务结束时，这一行变灰写「已结束」，停约两秒再淡出，不会在手指底下突然消失。只是显示规则：保活照样按全部后台任务算。
+- 后台任务和浏览器下面是一个写着所在会话、Bot 或群聊的胶囊，点了跳过去，免得用户忘了这件事是谁起的（`AppModel.place(of:)`、`place(ofBrowser:)`，子智能体的算到发起它的会话上，显示会话标题，不显示子智能体的任务描述）。
+- **长相跟探索页走**（用户嫌原来的黑底图标块、剪贴板 Tab 图标难看）：Tab 图标是自己画的 `fp.todo`（圆角方块加对勾，和会话、Bot 的图标同一个脚本 `scripts/draw-tab-symbols.swift` 生成，大小、圆度对齐它们；改名「活动」后先不换），最上面的状态用探索页的画笔画（`ExploreGlyph` 的 `asleep` 月亮、`awake` 慢慢转的太阳、`paused` 带橙点的月亮），标题和其他 Tab 一样是小标题。命令用等宽字，浏览器带页面缩略图，闹钟照「时钟」App 排成大号时间。
+- 以后新增一种要在后台继续跑的东西，加进 `BackgroundWork.swift` 的清单和「活动」页的一节，不要在 `BackgroundKeeper` 里另开判断，否则页面上说的和实际保活对不上。新的一节也照「最近三项 + 全部 N 个」的做法，不要一项一行全铺开。
+- 以后加不需要保活的类别，照「等你处理」、浏览器、闹钟的做法在页面上单独一节，不进 `keepsAppAlive`。
+- **「后台保活」三个开关**（用户定的，`KeepAliveSection`，只在设置里）：「仅在有未完成任务或计划时」（`backgroundKeepAliveOnDemand`，默认开）管什么时候保活，关掉就是没事也一直放静音音频；「静音音频」（沿用最早的 `backgroundKeepAlive`，默认开）管用什么办法，关掉前先确认，它关着时第一个开关变灰；「任务续跑」（iOS 26 起）照旧，它本来就只为离开时还在跑的会话提交。「活动」页顶上的状态卡按同样的规则说会不会保持运行。不要再合成一个开关。
+- 连着聊天软件时，「后台保活」的说明里写明它们要 App 保持运行才收得到消息，关「静音音频」前的确认里也点名提醒（`chatAppsNote`、`chatAppsOffWarning`）。
+- 后台挂起只能在真机上看准，模拟器不按真机的规矩挂起 App。Debug 版把保活的每一步写进文档目录的 `keepalive-diagnostics.log`（用 `devicectl device copy from --domain-type appDataContainer` 取），在后台时每 10 秒一行 `awake`，行间的长空档就是被挂起的时间。真机上不方便造真实任务时，用启动参数 `-dshKeepAliveProbe "<离开后几秒>,<持续几秒>"` 代替「活动」清单（`0,0` 表示一直没事），比如 `15,60` 专门验证「离开时没事、宽限期内来了事、在后台补开音频」这条路径。用 `devicectl device process launch … com.wsw.dsh-ios -- -dshKeepAliveProbe 15,60` 启动，App 的参数前要有 `--`；每次启动日志先记一行 `launched pid=… probe=…`，据此分清是哪一次启动。真机可能同时被别的会话装包测试，装包会结束正在测的 App，日志里突然断掉先看是不是这个。
 
 ## 连接器对谁生效
 
@@ -368,6 +455,16 @@ iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是
 - **ds-bot 新增了连接器时**，在表里补一行，否则它显示成通用的拼图块、说明是英文。新的中文说明要照「文案翻译」的步骤补齐各语言。
 - **导入一个新图标**：从 Simple Icons 的 npm 包里取 `icons/<名字>.svg` 的那一条路径，写成 24×24 的单路径 SVG，配一个模板渲染的 `Contents.json`（照现有的抄）；品牌色在它的 `data/simple-icons.json` 里。只读这两处的数据，不要运行包里的脚本。换了 Simple Icons 的版本，记得改 `THIRD_PARTY_NOTICES.md` 里的版本号。
 - 近乎纯黑的品牌色（GitHub、Notion、Vercel）在深色模式下会自动反成白底黑标，不用单独处理。
+
+## 导出 Bot
+
+「设置 → 导出 Bot」（`DataExportPage`、`Models/DataExport.swift`）把选中的 Bot（人设、形象、声音、记忆、私聊）写成一个 `.fishpocket` 文件，用分享面板交出去，可以存进「文件」，也可以交给登记了这种文件的 App。格式写在 `docs/export-format.md`，类型 `com.wsw.fishpocket.export` 在 `app/project.yml` 里声明。
+
+- **格式是对外的约定**：别的 App 照它读，所以改格式先改文档。只加字段不改 `version`；已有字段的含义或形状变了才加 1，读的一方见到不认识的版本会拒绝。
+- 只导出 Bot，不导出普通会话。私聊用 `chat` 一页页往前翻，所有的段都带上。DS Bot 0.4 以前网页版里 Bot 忙时另开的后台那条线（`openParts`），升级后被 DS Bot 收成了私聊较早的段，也在里面。
+- 数据都走 App 自己页面用的接口（`state`、`memory-view` 不带 `summarize`、`chat` 分页），不跑模型，不读引擎的文件。
+- 文字过一遍 `SecretMask`，和分享对话时一样；图片和文件只留标记。
+- 以后 Bot 多了用户能感知的数据（比如新的形象、声音设置），同时考虑要不要加进导出，加了就更新文档。
 
 ## 微信交流群二维码
 

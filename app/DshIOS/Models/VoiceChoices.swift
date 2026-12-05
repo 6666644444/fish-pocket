@@ -79,3 +79,77 @@ final class VoiceChoices {
         return picked.isEmpty ? String(localized: "跟随默认") : picked.joined(separator: " · ")
     }
 }
+
+/// The voices the user added under 声音 → 自定义音色, after the presets, on this device only: a
+/// voice cloned with Volcengine's 声音复刻, or a synthesis voice the list leaves out, by its id.
+/// The default and the voices picked for Bots and conversations name them by id like any other;
+/// one removed is no longer found, and those go back to the default.
+@MainActor
+@Observable
+final class CustomVoices {
+    static let shared = CustomVoices()
+
+    private static let key = "customCallVoices"
+    private(set) var voices: [CallVoice]
+
+    private struct Stored: Codable {
+        var id: String
+        var name: String
+        var resource: String
+    }
+
+    private init() {
+        let stored = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([Stored].self, from: $0) } ?? []
+        voices = stored.map { CallVoice(id: $0.id, name: $0.name, resource: $0.resource, custom: true) }
+    }
+
+    func add(_ voice: CallVoice) {
+        voices.removeAll { $0.id == voice.id }
+        voices.append(voice)
+        save()
+    }
+
+    func rename(_ id: String, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let index = voices.firstIndex(where: { $0.id == id }) else { return }
+        voices[index].name = name
+        save()
+    }
+
+    func remove(_ id: String) {
+        voices.removeAll { $0.id == id }
+        save()
+    }
+
+    private func save() {
+        let stored = voices.map { Stored(id: $0.id, name: $0.name, resource: $0.resource) }
+        UserDefaults.standard.set(try? JSONEncoder().encode(stored), forKey: Self.key)
+    }
+}
+
+/// The resource an added voice is on, as 添加音色 offers it: the two versions of 声音复刻, synthesis
+/// 2.0 (for its voices the list leaves out), or another the user types, such as a concurrency
+/// plan's. It has to be the one the voice belongs to.
+enum CustomVoiceResource: String, CaseIterable, Identifiable {
+    case clone2 = "seed-icl-2.0"
+    case clone1 = "seed-icl-1.0"
+    case synthesis2 = "seed-tts-2.0"
+    case other
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .clone2: String(localized: "声音复刻 2.0")
+        case .clone1: String(localized: "声音复刻 1.0")
+        case .synthesis2: String(localized: "语音合成 2.0")
+        case .other: String(localized: "其他")
+        }
+    }
+
+    /// How a voice's resource reads under its name: the offered ones by name, others as typed.
+    static func title(of resource: String) -> String {
+        guard let known = Self(rawValue: resource), known != .other else { return resource }
+        return known.title
+    }
+}

@@ -7,11 +7,12 @@ import SwiftUI
 /// these are rows of the sidebar, sharing and those links stay in 设置, and Mini
 /// Apps, 模型设置 and 设置 are sheets.
 struct ExploreTabView: View {
-    enum Route: Hashable { case modelSettings, miniApps, plugins, connectors, phoneControl, remote, learning, shortcuts, share, settings }
+    enum Route: Hashable { case modelSettings, deskPet, miniApps, plugins, connectors, phoneControl, remote, learning, shortcuts, share, settings }
 
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @Binding var path: [Route]
+    var onReviseDeskPet: ((StoredDeskPet.CreationOrigin) -> Void)?
     @State private var phoneControl = PhoneControlService()
     @State private var miniApps = MiniAppStore.shared
     /// 设置, 模型设置 and the pages pushed from them wear the settings look, which a page takes from the stack
@@ -32,6 +33,7 @@ struct ExploreTabView: View {
                         }
                     }
                     .foregroundStyle(Palette.ink)
+                    row(.deskPet, Text("桌宠"), .deskPet, "更换外观、添加宠物、调整大小")
                 } header: {
                     Text("通用")
                 }
@@ -82,6 +84,8 @@ struct ExploreTabView: View {
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .modelSettings: ModelSettingsPage()
+                // The settings look, as 模型设置 wears it (the page sets it again on what it pushes).
+                case .deskPet: DeskPetSettingsPage(onRevise: onReviseDeskPet).settingsStyle()
                 case .miniApps: MiniAppsPage()
                 case .plugins: PluginStoreView()
                 case .connectors: BotConnectorsPage().settingsStyle()

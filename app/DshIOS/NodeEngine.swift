@@ -99,6 +99,8 @@ final class NodeEngine: ObservableObject {
         BrowserAgent.install()
         // 通话里的 `end-call`：挂断的是 Swift 侧的 VoiceCall。
         CallHangUpProvider.install()
+        // `desk-pet`：桌宠在 Swift 侧（DeskPetLibrary），检查皮肤也要用画它的那个渲染页。
+        DeskPetAgent.install()
         guard EnginePaths.install() else {
             phase = .exited(-1)
             return
@@ -116,6 +118,8 @@ final class NodeEngine: ObservableObject {
         setenv("DSH_IOS_TIME_ZONE", TimeZone.autoupdatingCurrent.identifier, 1)
         // The gateway of the `fish-pocket` model route (engine/plugins/fish-pocket); unset hides the route.
         if let url = FishPocketAPI.baseURL { setenv("FISH_POCKET_API_URL", url.absoluteString, 1) }
+        // Which app the route's requests name (`x-client-bundle`): the service offers each edition its own models.
+        setenv("FISH_POCKET_CLIENT_BUNDLE", FishPocketAPI.clientBundle, 1)
         // The agent ends an iCTRL task by opening this app's own link (references/phone-control.md).
         // Not DSH_-prefixed: dsh keeps those to itself and strips them from every command's
         // environment (dsh-subprocess `scrubbedParentEnv`), so the agent would never see it.

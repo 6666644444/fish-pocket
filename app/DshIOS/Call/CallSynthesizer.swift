@@ -1,5 +1,15 @@
 import Foundation
 
+protocol CallSpeechSynthesizer: AnyObject, Sendable {
+    var onEvent: (@Sendable (CallSynthesizer.Event) -> Void)? { get set }
+    func warmUp()
+    func begin() -> Int
+    func say(_ text: String, reply: Int)
+    func end(reply: Int)
+    func cancel(reply: Int)
+    func close()
+}
+
 /// Speech for a call: Volcengine's bidirectional streaming synthesis (豆包语音合成模型 2.0). The
 /// reply goes in as the model writes it, a few characters at a time, and Volcengine cuts it into
 /// sentences and sends the sound back as it is made, so she starts talking before the model has
@@ -7,7 +17,7 @@ import Foundation
 /// call shares one `section_id`, so Volcengine keeps the tone of the conversation from one to the
 /// next, and Markdown is read as the words it marks up. The sound comes as Ogg Opus, a fifth of
 /// the bytes of PCM, and is decoded here: `.audio` is 24 kHz mono 16-bit PCM.
-final class CallSynthesizer: @unchecked Sendable {
+final class CallSynthesizer: CallSpeechSynthesizer, @unchecked Sendable {
     enum Event: Sendable {
         /// Volcengine starts a sentence of `reply`: the sound until its end belongs to it.
         case sentenceStart(reply: Int)
@@ -21,8 +31,13 @@ final class CallSynthesizer: @unchecked Sendable {
 
     var onEvent: (@Sendable (Event) -> Void)?
 
+    static func make(credential: VolcCredential, voice: CallVoice) -> any CallSpeechSynthesizer {
+        if voice.synthesis3 { return TTS3Synthesizer(credential: credential, voice: voice.id) }
+        return CallSynthesizer(credential: credential, voice: voice)
+    }
+
     private let credential: VolcCredential
-    private let voice: String
+    private let voice: CallVoice
     private let section: String
     private let lock = NSLock()
     private let commands: AsyncStream<Command>.Continuation
@@ -35,7 +50,7 @@ final class CallSynthesizer: @unchecked Sendable {
         case connect, begin(Int), text(Int, String), end(Int), cancel(Int)
     }
 
-    init(credential: VolcCredential, voice: String, section: String = UUID().uuidString.lowercased()) {
+    init(credential: VolcCredential, voice: CallVoice, section: String = UUID().uuidString.lowercased()) {
         self.credential = credential
         self.voice = voice
         self.section = section
@@ -51,9 +66,9 @@ final class CallSynthesizer: @unchecked Sendable {
 
     deinit { close() }
 
-    /// Whether synthesis 2.0 works with `credential`: one word, until its first sound comes back.
-    static func check(_ credential: VolcCredential) async throws {
-        let synthesizer = CallSynthesizer(credential: credential, voice: CallVoice.all[0].id)
+    /// Whether synthesis works with `credential`: one word, until its first sound comes back.
+    static func check(_ credential: VolcCredential, voice: CallVoice) async throws {
+        let synthesizer = make(credential: credential, voice: voice)
         defer { synthesizer.close() }
         let once = FirstOnce()
         try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Void, Error>) in
@@ -192,7 +207,7 @@ final class CallSynthesizer: @unchecked Sendable {
             "event": 100,
             "namespace": "BidirectionalTTS",
             "req_params": [
-                "speaker": voice,
+                "speaker": voice.id,
                 // Opus only comes at 48 kHz; it is decoded to 24 kHz here.
                 "audio_params": ["format": "ogg_opus", "sample_rate": 48_000, "bit_rate": 64_000],
                 "additions": encoded,
@@ -206,8 +221,10 @@ final class CallSynthesizer: @unchecked Sendable {
 
     private func connect() async throws {
         if lock.withLock({ socket != nil }) { return }
+        // The relay speaks with the service's account, which has none of the user's voices.
+        if voice.custom, case .fishPocket = credential { throw CallError.customVoiceNeedsOwnKey }
         let session = URLSession(configuration: .ephemeral)
-        let socket = session.webSocketTask(with: credential.request(.synthesis))
+        let socket = session.webSocketTask(with: credential.request(.synthesis, voiceResource: voice.resource))
         socket.maximumMessageSize = 8 << 20
         lock.withLock {
             self.socket = socket
@@ -219,7 +236,7 @@ final class CallSynthesizer: @unchecked Sendable {
             try await send(event: 1, session: nil, payload: [:])
             _ = try await wait(for: "50", seconds: 8)
         } catch {
-            throw credential.refusal(socket.response, .synthesis) ?? error
+            throw explained(credential.refusal(socket.response, .synthesis) ?? error)
         }
     }
 
@@ -300,14 +317,14 @@ final class CallSynthesizer: @unchecked Sendable {
             } catch {
                 guard lock.withLock({ self.socket === socket }) else { return }
                 let reply = lock.withLock { current?.reply }
-                let failure = credential.refusal(socket.response, .synthesis) ?? VolcCredential.closure(socket.closeCode) ?? error
+                let failure = explained(credential.refusal(socket.response, .synthesis) ?? VolcCredential.closure(socket.closeCode) ?? error)
                 if let reply, !isCancelled(reply) { onEvent?(.failed(reply: reply, failure)) }
                 drop()
                 return
             }
             guard case .data(let data) = message, let frame = Frame(data) else { continue }
             if let code = frame.errorCode {
-                let error = Self.serverError(code, frame.payload)
+                let error = serverError(code, frame.payload)
                 // An error frame carries no session: it ends whatever was waiting.
                 let waiting = lock.withLock { Array(waiters.keys) }
                 waiting.forEach { fail($0, error) }
@@ -319,7 +336,7 @@ final class CallSynthesizer: @unchecked Sendable {
             let reply = lock.withLock { sessions[session] }
             switch frame.event {
             case 50: resolve("50", frame.payload)
-            case 51: fail("50", Self.serverError(0, frame.payload))
+            case 51: fail("50", serverError(0, frame.payload))
             case 150: resolve("150:\(session)", frame.payload)
             case 350:
                 if let reply, !isCancelled(reply) { onEvent?(.sentenceStart(reply: reply)) }
@@ -345,7 +362,7 @@ final class CallSynthesizer: @unchecked Sendable {
                     if current?.session == session { current = nil }
                 }
                 if frame.event == 153 {
-                    let error = Self.serverError(0, frame.payload)
+                    let error = serverError(0, frame.payload)
                     fail("150:\(session)", error)
                     if let reply, !isCancelled(reply) { onEvent?(.failed(reply: reply, error)) }
                 } else if frame.event == 152, let reply, !isCancelled(reply) {
@@ -358,15 +375,27 @@ final class CallSynthesizer: @unchecked Sendable {
         }
     }
 
-    private static func serverError(_ code: UInt32, _ payload: Data) -> Error {
+    private func serverError(_ code: UInt32, _ payload: Data) -> Error {
         let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any]
         let message = json?["message"] as? String ?? json?["error"] as? String ?? String(data: payload, encoding: .utf8) ?? ""
         let status = json?["status_code"] as? Int ?? Int(code)
         // "requested resource not granted" and the like: synthesis 2.0 is not enabled for this key.
         if message.localizedCaseInsensitiveContains("resource") && message.localizedCaseInsensitiveContains("grant") {
-            return CallError.synthesisRefused
+            return explained(CallError.synthesisRefused)
+        }
+        // "resource ID is mismatched with speaker related resource": no such voice on that
+        // resource, or none this account may use.
+        if voice.custom, message.localizedCaseInsensitiveContains("mismatch") {
+            return CallError.customVoiceMismatch
         }
         return CallError.synthesis(code: status, message: message)
+    }
+
+    /// A refusal, said of the voice when it is one the user added: what the key lacks then is
+    /// that voice's service (声音复刻, say), not synthesis 2.0.
+    private func explained(_ error: Error) -> Error {
+        guard voice.custom, error as? CallError == .synthesisRefused else { return error }
+        return CallError.customVoiceRefused
     }
 
     // MARK: Frames
@@ -412,6 +441,14 @@ final class CallSynthesizer: @unchecked Sendable {
 /// What goes wrong with a call, as the call screen says it.
 enum CallError: LocalizedError {
     case synthesisRefused
+    case synthesis3Refused
+    /// The key may not use the voice the user added: its service is not enabled, or the voice is
+    /// another account's.
+    case customVoiceRefused
+    /// Volcengine has no voice by that id on its resource, for this account.
+    case customVoiceMismatch
+    /// A voice the user added, on the Fish Pocket relay.
+    case customVoiceNeedsOwnKey
     case synthesis(code: Int, message: String)
     case noKey
     case microphone(String)
@@ -420,6 +457,10 @@ enum CallError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .synthesisRefused: String(localized: "火山引擎没有接受这个 Key 的语音合成，请在控制台开通「豆包语音合成模型 2.0」")
+        case .synthesis3Refused: String(localized: "火山引擎没有接受这个 Key 的语音合成，请在控制台开通「豆包语音合成模型 3.0」")
+        case .customVoiceRefused: String(localized: "火山引擎没有接受这个 Key 使用这个自定义音色，请在控制台开通音色对应的服务（比如「声音复刻 2.0」），并确认音色属于这个 Key 所在的账号")
+        case .customVoiceMismatch: String(localized: "火山引擎找不到这个音色：检查音色 ID 有没有填错、资源是不是复刻时用的版本，以及音色是不是这个 Key 所在账号的")
+        case .customVoiceNeedsOwnKey: String(localized: "自定义音色只能用自己的火山引擎 API Key。请换一个预置的声音，或在「探索 → 模型设置 → 语音通话」里把接入方式换成自己的 API Key（iOS 17 的 iPad 上在侧边栏）")
         case .synthesis(let code, let message): String(localized: "语音合成出错（\(String(code))）：\(message)")
         case .noKey: String(localized: "语音通话还没设置好，请在探索 → 模型设置 → 语音通话里选择连接方式（iOS 17 的 iPad 上在侧边栏）")
         case .microphone(let detail): String(localized: "麦克风打不开：\(detail)")

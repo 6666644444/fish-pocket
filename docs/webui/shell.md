@@ -1,6 +1,6 @@
 # DSH Web UI 功能清单 · 壳层 / 导航 / 工作区 / 侧栏（iOS SwiftUI 重写用）
 
-> 版本基线：`@deepseek-ai/*` `0.2.1-rc.4`（`engine/node_modules/@deepseek-ai/`，MIT，未压缩 React bundle `lib/client.js`）。引擎已升级到 `0.2.2-rc.4`，本文只同步了版本号字面量；`0.2.2-rc.3` 的上游新增功能见 [parity.md](parity.md) §3.3，协议层差异见 [protocol.md](protocol.md) §0.2。
+> 版本基线：`@deepseek-ai/*` `0.2.1-rc.4`（`engine/node_modules/@deepseek-ai/`，MIT，未压缩 React bundle `lib/client.js`）。引擎已升级到 `0.2.2-rc.5`，本文只同步了版本号字面量；`0.2.2-rc.3` 的上游新增功能见 [parity.md](parity.md) §3.3，协议层差异见 [protocol.md](protocol.md) §0.2。
 > 范围：应用外壳、左侧栏、会话列表与工作区、目录选择、会话顶栏与 Hero、右侧栏（开始页 / 文件 / 文档预览 / 浏览器 / 在应用中打开 / 终端）、自动化任务、主题 / 语言 / 字号 / 快捷键、登录 / API Key / 首启引导、Toast 与连接状态、Web UI 传输协议。
 > **不在本文**：消息流 / 输入框 / 工具卡片 / 审批卡片 / 模型与插件设置的内部细节（另有文档）；本文只记录它们挂到壳上的入口。
 >
@@ -274,7 +274,7 @@ locale ns `sidebar`：
 | S-114 | 语言 | zh / en；无偏好时跟随系统（全标签→主子标签→en），存 Host `locale.preference` | `settings/mutate {ns:"locale"}` | `Picker`；App 内用 `.environment(\.locale)` + 自带字符串表 | E §1.2 |
 | S-115 | 快捷键速查 / 编辑 | `shortcuts.open`（Mod+/）面板：搜索、分组、录键、移除、恢复默认、冲突检测；存本地 `dsh.keybindings.v1` | 本地 | iPad：`UIKeyCommand` discoverability（长按 ⌘）；编辑 **[可选]** | E §1.3、§3 |
 | S-116 | 打开配置文件 | 仅 loopback 连接显示 | `settings/openSettingsDocument` | **[iOS 不适用]**（Host 本机） | D §1.9 |
-| S-117 | 当前版本 / 反馈 | 「当前版本：0.2.2-rc.4」；反馈 = 飞书问卷（带 uid/版本/设备预填） | — | Form 行 + `openURL` | D §1.1、§1.9 |
+| S-117 | 当前版本 / 反馈 | 「当前版本：0.2.2-rc.5」；反馈 = 飞书问卷（带 uid/版本/设备预填） | — | Form 行 + `openURL` | D §1.1、§1.9 |
 
 ### 2.10 账号、引导、通知、传输
 
@@ -2470,7 +2470,7 @@ Host 配置：`deliveryHistoryDays` 默认 30（1–3650）、`deliveryHistoryRe
 - 通用分区 `general`：只是 `settings.general.item` 的竖排容器，条目见 §4。
 - `sidebar.toggle.badge` = `DesktopUpdateBadge`：侧栏折叠时展开按钮上的蓝点，**含义=桌面端有可用更新/更新进行中/更新失败**（断线/连接中时隐藏，除非正在 installing）；tooltip 为更新状态文案。Web/iOS 无 `dshDesktop.updates` → 永不显示。
 - DesktopUpdateIndicator [desktop-only]：宽侧栏底部按钮，phase `checking|available|downloading|verifying|installing|ready|error` 对应文案，点击 `bridge.open()`。
-- 关于/版本：通用分区 `current-version` 行「当前版本：0.2.2-rc.4」（order 100）；无独立"关于"页、无"检查更新"按钮（Web）。
+- 关于/版本：通用分区 `current-version` 行「当前版本：0.2.2-rc.5」（order 100）；无独立"关于"页、无"检查更新"按钮（Web）。
 - 反馈：账号菜单「意见反馈」；会话顶栏 ⋯ 菜单「反馈」（需 `feedbackUi` 服务）。
 - 退出：账号菜单「退出登录」。无"退出应用"。
 
@@ -2545,7 +2545,7 @@ Host 配置：`deliveryHistoryDays` 默认 30（1–3650）、`deliveryHistoryRe
 #### 2.1 `account/*`（dsh-api-account-controller → dsh-deepseek-account-platform）
 公共类型：
 ```ts
-AccountClientMetadata = { version: string /* "0.2.2-rc.4" */, locale: string /* 活动 UI 语言 */, timezoneOffsetSeconds: number /* -getTimezoneOffset()*60，东正 */ }
+AccountClientMetadata = { version: string /* "0.2.2-rc.5" */, locale: string /* 活动 UI 语言 */, timezoneOffsetSeconds: number /* -getTimezoneOffset()*60，东正 */ }
 SignInAttemptId = string(branded)
 SignInErrorCode = 'no-response' | 'network' | 'protocol' | 'expired' | 'storage'
 SignInAttemptView = { id, phase: 'initializing'|'waiting-browser'|'exchanging'|'committing'|'succeeded'|'cancelled'|'expired'|'failed', authorizeUrl?: string, expiresAt?: number, errorCode?: SignInErrorCode }

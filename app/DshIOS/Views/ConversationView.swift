@@ -23,9 +23,14 @@ struct ConversationView: View {
     /// (in a Bot's chat, which is pushed and has no drawer button of its own) the sidebar's button.
     @Environment(\.splitSidebar) private var splitSidebar
     @Environment(\.workbenchInSheet) private var workbenchInSheet
+    @Environment(\.openWorkbenches) private var openWorkbenches
     @State private var model: SessionModel?
+    /// `model` is held in `app.localSessions` while the page is on screen: taken as it appears, given back as it goes.
+    @State private var held = false
     @State private var context = ComposerContext()
     @State private var workbenchOpen = false
+    /// On screen: not under a page pushed over it, nor on a tab out of sight (`shareRoom`).
+    @State private var inFront = false
     /// The workbench's tab, kept as the last one looked at in any conversation (`WorkbenchTab.last`).
     /// A state of this view and not an `@AppStorage`: the binding of one is a new one on every
     /// pass of this body, so the workbench beside the conversation was set again each time
@@ -42,7 +47,7 @@ struct ConversationView: View {
     @State private var headerSheet: SessionHeaderSheet?
     /// 「分享为图片」, from the title's menu (every round) or a reply's (its round).
     @State private var sharing: ShareFocus?
-    @State private var presets = AgentPresetCatalog()
+    private var presets: AgentPresetCatalog { app.agentPresets }
     /// Isolated scroll state: crossing the bottom threshold updates only the floating
     /// scroll buttons, never redrawing `ConversationView` or its timeline.
     @State private var scrollState = TimelineScrollState()
@@ -83,30 +88,29 @@ struct ConversationView: View {
             let needsPlugins = bot != nil || (botComposer == nil && app.botTeam.botOwning(sessionId) != nil)
             if needsPlugins { await app.plugins.refresh(revision: app.revision("plugin-manager/changed")) }
         }
+        // Known to the list, it is taken up before the page is first drawn: 新会话 over a
+        // conversation shows the new one in the same page, and it was blank for a moment.
+        .onAppear { if !held, app.sessions[sessionId] != nil { hold() } }
         .task {
-            // A child opens by its parent's address, which the list knows.
-            if app.sessions[sessionId] == nil { await app.refreshSessions() }
-            // Kept from the last time it was open, it shows at once and catches up behind.
-            let app = self.app, sessionId = self.sessionId
-            let session = app.localSessions.acquire(sessionId) {
-                let session = SessionModel(sessionId: sessionId, app: app)
-                session.subagentAddress = app.subagentAddress(for: sessionId)
-                return session
+            if !held {
+                // A child opens by its parent's address, which the list knows.
+                if app.sessions[sessionId] == nil { await app.refreshSessions() }
+                hold()
             }
-            session.modelCatalog = context
-            model = session
-            await context.load(session)
+            if model != nil { await context.load(app: app) }
         }
         .task(id: "\(sessionId)-\(app.generation)") { await jobs.follow(sessionId: sessionId, app: app) }
-        .task(id: app.generation) { await presets.load(app.client) }
+        .task(id: AgentPresetCatalog.revision(app)) { await app.agentPresets.load(app: app) }
         .onDisappear {
-            guard model != nil else { return }
+            guard held else { return }
+            held = false
             app.localSessions.release(sessionId)
         }
         .trackKeyboard($keyboardUp)
-        // A key saved or an account signed in changes what the model picker can offer.
-        .task(id: app.revision("llm/adapters-updated", "settings/document-updated", "credentials/reference-updated", "credentials/record-updated")) {
-            if let model { await context.load(model) }
+        // A key saved, an account signed in or a provider's models changed change what the model
+        // picker can offer (MS-03).
+        .task(id: app.modelCatalogRevision) {
+            if model != nil { await context.load(app: app) }
         }
         #if DEBUG
         .task {
@@ -152,6 +156,20 @@ struct ConversationView: View {
 
     private static let bottomId = "timeline-bottom"
 
+    /// Kept from the last time it was open, it shows at once and catches up behind.
+    private func hold() {
+        let app = self.app, sessionId = self.sessionId
+        let session = app.localSessions.acquire(sessionId) {
+            let session = SessionModel(sessionId: sessionId, app: app)
+            session.subagentAddress = app.subagentAddress(for: sessionId)
+            return session
+        }
+        session.modelCatalog = context
+        model = session
+        held = true
+    }
+
+    /// On the next pass, once the new rows have their heights.
     private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
         Task { @MainActor in
             if animated {
@@ -174,8 +192,7 @@ struct ConversationView: View {
                 TimelineRows {
                     TimelineList(model: model)
                         .modifier(LinkOpening())
-                    TimelineFoot(sessionId: sessionId, jobs: jobs, browserShown: browserBeside, chips: !blank && hasTools)
-                        .id(Self.bottomId)
+                    TimelineFoot(sessionId: sessionId, roomId: roomId, showsJobs: hasTools, jobs: jobs, browserShown: browserBeside, chips: !blank && (hasTools || roomId != nil)).id(Self.bottomId)
                 }
                 .background(TimelineScrollAttachment(box: scrollBox))
             }
@@ -242,13 +259,16 @@ struct ConversationView: View {
             }
             // Opposite the scroll buttons: the agent's page and its background jobs, one tap from the chat.
             .overlay(alignment: .bottomLeading) {
-                if !blank && hasTools {
+                if !blank && (hasTools || roomId != nil) {
                     ConversationActivity(
                         sessionId: sessionId, jobs: jobs,
                         browserShown: browserBeside,
+                        roomId: roomId, showsJobs: hasTools,
                         openBrowser: openBrowser,
                         openJobs: { headerSheet = .jobs }
                     )
+                    // The pet starts at the bottom left too: it keeps off the chips it would cover.
+                    .deskPetObstacle()
                     .padding(.leading, 16)
                     .padding(.bottom, 12)
                 }
@@ -274,9 +294,9 @@ struct ConversationView: View {
         .conversationDock {
             VStack(alignment: .leading, spacing: 0) {
                 if blank && !composerFocused && model.composer.isEmpty {
-                    suggestions(model).padding(.bottom, 10)
+                    suggestions(model).deskPetObstacle().padding(.bottom, 10)
                 }
-                if let accessory = bot?.accessory { accessory.padding(.bottom, 8) }
+                if let accessory = bot?.accessory { accessory.deskPetObstacle().padding(.bottom, 8) }
                 ComposerStatusBar(
                     model: model, keyboardUp: keyboardUp,
                     waiting: waitingInteraction(model).map { $0.isApproval ? String(localized: "等你允许") : String(localized: "等你回答") },
@@ -284,6 +304,7 @@ struct ConversationView: View {
                     interactionArrived: interactions(model).contains { !deferred.contains($0.id) },
                     sheetUp: $inputSheetUp
                 )
+                .deskPetObstacle()
                 if let notice = model.subagentReadOnly(parentAvailable: parentAvailable(model)) {
                     SubagentReadOnlyNotice(title: notice.title, detail: notice.detail)
                 } else {
@@ -312,6 +333,13 @@ struct ConversationView: View {
             // in landscape. Cut at the sides only.
             .mask { Rectangle().padding(.vertical, -200) }
         }
+        .overlayPreferenceValue(DeskPetObstacles.self) { obstacles in
+            if presentedInteractionId(model) == nil {
+                DeskPetLayer(model: model, obstacles: obstacles, covered: inputSheetUp)
+                    .id(sessionId)
+            }
+        }
+        .modifier(DeskPetTouchTracking())
         .modifier(ComposerDrop(composer: model.composer, enabled: model.subagentReadOnly(parentAvailable: parentAvailable(model)) == nil))
     }
 
@@ -345,9 +373,10 @@ struct ConversationView: View {
                         Haptics.tap()
                         app.newSessionRequest = NewSessionRequest(workspaceId: app.workspace(of: sessionId)?.id)
                     } label: {
-                        Image(systemName: "square.and.pencil")
+                        NewSessionIcon(starting: app.startingSession)
                     }
-                    .accessibilityLabel("新会话")
+                    .disabled(app.startingSession)
+                    .accessibilityLabel(app.startingSession ? Text("正在新建会话") : Text("新会话"))
                 }
             }
             // A Bot's chat has the Bot's own title instead of the session's.
@@ -382,7 +411,9 @@ struct ConversationView: View {
                     // its background jobs float over the chat's foot.
                     if bot == nil { SessionHeaderActions(sessionId: sessionId) { headerSheet = $0 } }
                     if let menu = bot?.menu {
-                        menu(model, hasTools ? BotChatTools(toggleWorkbench: toggleWorkbench, openBrowser: openBrowser) : nil)
+                        // A group chat has no workbench of its own, only its members' browsers and its own.
+                        menu(model, hasTools ? BotChatTools(toggleWorkbench: toggleWorkbench, openBrowser: openBrowser)
+                            : roomId != nil ? BotChatTools(toggleWorkbench: nil, openBrowser: openBrowser) : nil)
                     }
                     // A Bot's chat keeps its bar to the title and its menu: the workbench is in the menu.
                     if bot == nil {
@@ -426,14 +457,34 @@ struct ConversationView: View {
         }
         .fullScreenCover(isPresented: Binding(get: { fullBrowser != nil }, set: { if !$0 { fullBrowser = nil } })) {
             if let fullBrowser {
-                FullScreenBrowser(model: fullBrowser) {
+                FullScreenBrowser(model: fullBrowser, roomId: roomId) {
                     // The chat's picture of the page is taken while the page is still on screen.
                     fullBrowser.thumbnailStale(settle: 0)
                     self.fullBrowser = nil
                 }
             }
         }
-        .onChange(of: workbenchOpen) { _, open in if open, workbenchBeside { splitSidebar.makeRoom() } }
+        // The split view's list makes way for the workbench where the two do not both fit beside the
+        // conversation, and comes back as the workbench closes or the room is there again
+        // (`WorkbenchRoom`). Said by the conversation on screen only: one pushed over another (a
+        // Bot's chat over a group) speaks for the list while it is on top, and the one under it
+        // says again as it comes back.
+        .onChange(of: workbenchOpen) { _, open in
+            shareRoom()
+            if inFront { open ? openWorkbenches?.opened(sessionId) : openWorkbenches?.closed(sessionId) }
+        }
+        .onChange(of: splitSidebar.roomCheck) { shareRoom() }
+        .onAppear {
+            inFront = true
+            // iPhone Duo: open again what the fold closed by making the page again (`OpenWorkbenches`).
+            if workbenchOpen { openWorkbenches?.opened(sessionId) } else if openWorkbenches?.takeBack(sessionId) == true { workbenchOpen = true }
+            shareRoom()
+        }
+        .onDisappear {
+            inFront = false
+            if workbenchOpen { openWorkbenches?.closed(sessionId) }
+        }
+        .onChange(of: splitSidebar.listBack) { if inFront, workbenchOpen, workbenchBeside { workbenchOpen = false } }
         .onChange(of: workbenchTab) { _, tab in WorkbenchTab.last = tab }
         .focusedSceneValue(\.workbenchCommands, WorkbenchCommands(workbenchCommandsBox, available: !blank && hasTools, toggle: toggleWorkbench, open: openWorkbench))
         // The sheet leaves the background live, so the composer keeps its focus and the
@@ -489,7 +540,7 @@ struct ConversationView: View {
             Text(model.error ?? "")
         }
         .environment(\.fileLinkScope, FileLinkScope(sessionId: sessionId, root: model.workingDirectory))
-        .modifier(BrowserLinkScope(sessionId: sessionId, beside: browserBeside))
+        .modifier(BrowserLinkScope(sessionId: sessionId, roomId: roomId, beside: browserBeside))
         .environment(\.sessionModel, model)
     }
 
@@ -507,8 +558,21 @@ struct ConversationView: View {
         titleBesideWorkbench ? .topBarLeading : .principal
     }
 
-    /// The workbench opens beside the conversation where there is room, over it otherwise.
-    private var workbenchBeside: Bool { sizeClass == .regular && !workbenchInSheet }
+    /// The workbench opens beside the conversation where there is room, over it otherwise: in a
+    /// compact width, on a page pushed where it cannot be beside (`workbenchInSheet`), and in a
+    /// split view too narrow for it even with the list away (`WorkbenchRoom`).
+    private var workbenchBeside: Bool { sizeClass == .regular && !workbenchInSheet && splitSidebar.fit != .sheet }
+
+    /// The list away while the workbench is open beside the conversation and would crowd it,
+    /// back otherwise. A list the user put away stays away (`MainView.giveRoomBack`).
+    private func shareRoom() {
+        guard inFront else { return }
+        if workbenchOpen, workbenchBeside, splitSidebar.fit == .listAway {
+            splitSidebar.makeRoom()
+        } else {
+            splitSidebar.giveRoomBack()
+        }
+    }
 
     private var titleBesideWorkbench: Bool { workbenchBeside && workbenchOpen }
 
@@ -519,10 +583,19 @@ struct ConversationView: View {
     /// conversations and a Bot's chat, not a group's session.
     private var hasTools: Bool { bot?.tools ?? true }
 
+    /// A group chat: it shows its members' browsers and its own (`GroupBrowsers`).
+    private var roomId: String? { bot?.roomId }
+
     /// From the chat the browser opens full screen, the page alone: the workbench's other tabs are not
     /// what the user came for. A subagent's page is its parent conversation's, a Bot's chat's the Bot's.
+    /// A group chat's opens on the browser its picture shows, the one used last; with none used yet,
+    /// on the group's own.
     private func openBrowser() {
         dismissKeyboard()
+        if let roomId, let latest = GroupBrowsers.latest(GroupBrowsers.list(roomId: roomId, in: app)) {
+            fullBrowser = latest.model
+            return
+        }
         BrowserOwnership.open(sessionId, in: app) { fullBrowser = $0 }
     }
 
@@ -1000,9 +1073,38 @@ extension EnvironmentValues {
     /// push from showing at all (the path takes it, the list stays on screen, a link to it reports
     /// no destination); the workbench beside it, with stacks of its own, takes the page away too.
     @Entry var workbenchInSheet = false
+    /// iPhone Duo: the conversations with the workbench open, kept above the tab view a fold makes
+    /// again (`OpenWorkbenches`). Nil elsewhere.
+    @Entry var openWorkbenches: OpenWorkbenches?
     @Entry var timelineScroll = TimelineScroll()
     /// The user's own messages in a Bot's chat, in the Bot's colour; nil keeps the plain bubble.
     @Entry var userBubbleTint: BubbleTint?
+}
+
+/// iPhone Duo folded or opened makes its tab view again (`MainView.tabLayout`), and every page in
+/// it: the workbench, open or not as a state of the conversation's page, was closed by the fold.
+/// What is open on screen is counted here, outside the tab view, and the page the fold makes again
+/// opens its workbench again: as a sheet folded, beside the conversation open, the way an iPad
+/// window narrowed and widened keeps it.
+@MainActor final class OpenWorkbenches {
+    /// Pages on screen with the workbench open, by conversation. Counted: the page made again can
+    /// open it before the one it takes the place of has gone.
+    private var open: [String: Int] = [:]
+    /// Open as the fold came: the page of each, made again, opens it once.
+    private var carried: Set<String> = []
+
+    func opened(_ sessionId: String) { open[sessionId, default: 0] += 1 }
+
+    func closed(_ sessionId: String) {
+        guard let count = open[sessionId] else { return }
+        open[sessionId] = count > 1 ? count - 1 : nil
+    }
+
+    /// The fold is about to make the pages again.
+    func carry() { carried = Set(open.keys) }
+
+    /// A page come on screen: whether its workbench was open as the fold came.
+    func takeBack(_ sessionId: String) -> Bool { carried.remove(sessionId) != nil }
 }
 
 /// A bubble's fill and the text that reads on it.
@@ -1187,10 +1289,11 @@ private struct RowOrColumn: Layout {
 private struct BrowserLinkScope: ViewModifier {
     @Environment(AppModel.self) private var app
     let sessionId: String
+    let roomId: String?
     let beside: Bool
 
     func body(content: Content) -> some View {
-        content.environment(\.browserLinks, BrowserLinks(sessionId: sessionId, origin: app.client.origin, beside: beside))
+        content.environment(\.browserLinks, BrowserLinks(sessionId: sessionId, origin: app.client.origin, beside: beside, roomId: roomId))
     }
 }
 
@@ -1200,13 +1303,15 @@ private struct BrowserLinkScope: ViewModifier {
 private struct TimelineFoot: View {
     @Environment(AppModel.self) private var app
     let sessionId: String
+    let roomId: String?
+    let showsJobs: Bool
     let jobs: JobsModel
     let browserShown: Bool
     /// The conversation shows chips at all.
     let chips: Bool
 
     var body: some View {
-        Color.clear.frame(height: chips ? max(1, ConversationActivity.room(sessionId: sessionId, jobs: jobs, browserShown: browserShown, in: app)) : 1)
+        Color.clear.frame(height: chips ? max(1, ConversationActivity.room(sessionId: sessionId, roomId: roomId, showsJobs: showsJobs, jobs: jobs, browserShown: browserShown, in: app)) : 1)
     }
 }
 
@@ -1487,6 +1592,7 @@ private struct LiveSection: View {
 
 /// Rows compare by value: rebuilding one with an unchanged item is skipped.
 private struct TimelineRow: View, Equatable {
+    @Environment(\.botTimeline) private var botTimeline
     let item: TimelineItem
     let model: SessionModel
     let isLast: Bool
@@ -1512,7 +1618,7 @@ private struct TimelineRow: View, Equatable {
                     .font(.footnote)
                     .foregroundStyle(isError ? Palette.removed : Palette.secondary)
                 // The web's send button turns into 继续生成 here; on a phone that button is the microphone.
-                if isError, model.canContinue(after: seq) {
+                if isError, botTimeline?.ownsFailure != true, model.canContinue(after: seq) {
                     Button("继续生成") { Haptics.tap(); Task { await model.continueGeneration() } }
                         .buttonStyle(.capsule(.outline, height: 44, fill: false))
                 }
@@ -1748,7 +1854,7 @@ private struct UserBubbleFoldMeasure: ViewModifier {
 /// One assistant turn. Its work (reasoning and tool calls) sits under one grey line
 /// above the answer: what it is doing while it runs (open), and once done its title
 /// with 「已完成，用时…」 (folded, unless it failed, was stopped or was steered: C-32). A Bot's
-/// finished reply has no such line.
+/// finished reply has no such line, and what a Bot said is never folded into it.
 /// A finished turn adds its plan and file cards; its actions are a long press away (`TurnMenu`).
 struct AssistantTurnView: View {
     let blocks: [AssistantBlock]
@@ -1799,7 +1905,10 @@ struct AssistantTurnView: View {
         // wants is drawn in the reply (`BotTurnEvents`), and opened, the line held little else.
         // A reply cut short keeps it, for the 「已停止」「处理失败」 it carries.
         let botReply = bot != nil && !inProgress && !["aborted", "interrupted", "error"].contains(info?.closedKind ?? "")
-        let hasTools = blocks.contains { if case .tool = $0 { true } else { false } }
+        // Everything a Bot said is its reply, as ds-bot draws each step's words: what it said before
+        // a tool call too, in order with what it did between, and never only inside the step line.
+        // A group's own turns are left as they are: its members' replies are drawn from its rounds.
+        let botWords = bot != nil && bot?.room != true && !inProgress
         if tailShown {
             VStack(alignment: .leading, spacing: 8) {
                 if botReply {
@@ -1812,9 +1921,6 @@ struct AssistantTurnView: View {
                                 if let turn, finished { BotThinkingTime(turn: turn) }
                             }
                         }
-                    }
-                    if hasTools {
-                        ForEach(madePictures, id: \.id) { call in ImageGenCard(call: call, live: false) }
                     }
                 }
                 // While working the step line always shows (the one loading indicator of the turn);
@@ -1841,7 +1947,9 @@ struct AssistantTurnView: View {
                     if showWork, finalStart > 0 {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(blocks.prefix(finalStart).enumerated()), id: \.element.id) { index, block in
-                                if bot?.hides(block) != true { BlockView(block: block, live: isLive(index)).equatable() }
+                                if bot?.hides(block) != true, !(botWords && Self.isText(block)) {
+                                    BlockView(block: block, live: isLive(index)).equatable()
+                                }
                             }
                             if let bot, bot.showsThinking, let turn, finished { BotThinkingTime(turn: turn) }
                         }
@@ -1854,11 +1962,22 @@ struct AssistantTurnView: View {
                     ForEach(madePictures, id: \.id) { call in ImageGenCard(call: call, live: false) }
                 }
                 // In a Bot's chat: what it did while working, above its words; a card it ended on, below them.
-                if hasTools, bot != nil && !quiet, BotTurnEvents.hasDrawnTools(in: blocks.prefix(finalStart)) {
-                    BotTurnEvents(blocks: Array(blocks.prefix(finalStart)))
-                }
+                if bot != nil && !quiet && !botWords, BotTurnEvents.hasDrawnTools(in: blocks.prefix(finalStart)) { BotTurnEvents(blocks: Array(blocks.prefix(finalStart))) }
                 if tailShown {
                     VStack(alignment: .leading, spacing: 8) {
+                        if botWords {
+                            // Its words before the last ones, each step's followed by what it did, and the
+                            // pictures a finished reply made where it made them. They arrive with the rest.
+                            let pictures: Set<String> = botReply ? Set(madePictures.map(\.id)) : []
+                            ForEach(Array(blocks.prefix(finalStart)), id: \.id) { block in
+                                switch block {
+                                case .text: BlockView(block: block, live: false).equatable()
+                                case .tool(let call) where pictures.contains(call.id): ImageGenCard(call: call, live: false)
+                                case .tool: BotTurnEvents(blocks: [block])
+                                default: EmptyView()
+                                }
+                            }
+                        }
                         ForEach(Array(blocks.enumerated().dropFirst(finalStart)), id: \.element.id) { index, block in
                             if case .tool(let call) = block {
                                 if VoiceMessageBubble.handles(call) { VoiceMessageBubble(call: call, live: isLive(index)) }
@@ -1982,6 +2101,10 @@ struct AssistantTurnView: View {
         }
         while index > 0, Self.isAnswer(blocks[index - 1]) { index -= 1 }
         return index
+    }
+
+    private static func isText(_ block: AssistantBlock) -> Bool {
+        if case .text = block { true } else { false }
     }
 
     /// Words of the reply: text, or a voice message.
@@ -2312,12 +2435,77 @@ private struct CommandBlock: View {
 /// actions are there: a closure is new on every pass of the view that sets it, and an environment
 /// value that changes each time redraws everything under it.
 struct SplitSidebar: Equatable {
-    /// A narrow window gives up its sidebar for the workbench.
+    /// The list makes way for the workbench beside the conversation (`WorkbenchRoom.Fit.listAway`).
     var makeRoom: () -> Void = {}
+    /// The workbench no longer needs the list's room: a list that made way for it comes back.
+    var giveRoomBack: () -> Void = {}
     /// Shows or hides the sidebar, where the bar needs a button for it (nil where the system's is there).
     var toggle: (() -> Void)?
+    /// Goes up each time the user brings the list back where the workbench beside needs its room:
+    /// the workbench closes.
+    var listBack = 0
+    /// Goes up each time the system brought the list back as the window was resized, once the
+    /// split view has its new width (`MainView.listMoved`).
+    var resized = 0
+    /// Where the workbench goes as this split view's width stands. Outside a split view, beside
+    /// the conversation wherever the width is regular.
+    var fit = WorkbenchRoom.Fit.besideList
 
-    static func == (lhs: Self, rhs: Self) -> Bool { (lhs.toggle == nil) == (rhs.toggle == nil) }
+    /// As either changes, the conversation on screen puts its rule to the split view again.
+    var roomCheck: RoomCheck { RoomCheck(fit: fit, resized: resized) }
+
+    struct RoomCheck: Equatable {
+        let fit: WorkbenchRoom.Fit
+        let resized: Int
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        (lhs.toggle == nil) == (rhs.toggle == nil) && lhs.listBack == rhs.listBack && lhs.resized == rhs.resized && lhs.fit == rhs.fit
+    }
+}
+
+/// The room for the workbench beside a conversation in a split view: one rule for the 会话 tab,
+/// the Bot tab and the split view of an iPad before iOS 18, worked out from what the split view
+/// itself is given and its list takes, not from the window. The window's width says nothing of the
+/// tab bar's sidebar, a column of its own from iPadOS 26 on in landscape (iPad Pro 11, landscape:
+/// 1210 pt, of which the conversation and the workbench had 610 beside the list, and iOS 26's
+/// inspector, with no room, was laid over the conversation, dimmed), nor of a window narrowed by
+/// Stage Manager or Split View.
+///
+/// The workbench is beside the conversation as long as the conversation is left `conversation`
+/// beside it: with the list where the split view has room for the list too, with the list away
+/// (it comes back once the workbench closes, or the room is there again) where it has not. Where
+/// even that is too little, the workbench is the conversation's sheet, as in a compact width.
+struct WorkbenchRoom: Equatable {
+    /// The workbench beside the conversation: the column's width, and the inspector's as it opens.
+    static let workbench: CGFloat = 420
+    /// The least the conversation is left beside it: the narrow column of an iPad's Split View.
+    /// Short of room, iOS 26's inspector narrows to its least (320) and keeps beside a conversation
+    /// of 392 (iPad Pro 13, upright, the list there), but lies over one of 290 (iPad Pro 11 on
+    /// iPadOS 27, landscape, the tab bar's sidebar and the list there): with 420 + 320 it never
+    /// comes near that, and the column before iOS 26 leaves the conversation 320 at the least.
+    static let conversation: CGFloat = 320
+
+    enum Fit: Equatable {
+        /// The conversation and the workbench both fit beside the list.
+        case besideList
+        /// They fit once the list is away.
+        case listAway
+        /// No room beside the conversation: the workbench is its sheet.
+        case sheet
+    }
+
+    /// The split view's width: the tab's page (without the tab bar's sidebar where it is a column),
+    /// the window's where there is no tab bar. 0 until it is measured.
+    var split: CGFloat = 0
+    /// The list's column, as it was last seen; its ideal width before then.
+    var list: CGFloat = 320
+
+    var fit: Fit {
+        let needed = Self.workbench + Self.conversation
+        if split == 0 || split - list >= needed { return .besideList }
+        return split >= needed ? .listAway : .sheet
+    }
 }
 
 /// The workbench beside the conversation. From iPadOS 26 on, an inspector. Before that an inspector
@@ -2345,7 +2533,7 @@ private struct WorkbenchBeside: ViewModifier {
             content.inspector(isPresented: Binding(get: { regular && open }, set: { if !$0 { open = false } })) {
                 // Only where it is shown: on a phone this content stays built while closed, and its
                 // toolbar lands in the conversation's bar.
-                if regular { page.inspectorColumnWidth(min: 320, ideal: 420, max: 640) }
+                if regular { page.inspectorColumnWidth(min: 320, ideal: WorkbenchRoom.workbench, max: 640) }
             }
         } else {
             HStack(spacing: 0) {
@@ -2353,17 +2541,35 @@ private struct WorkbenchBeside: ViewModifier {
                 if open && regular {
                     HStack(spacing: 0) {
                         Divider()
-                        page.frame(width: 420)
+                        page.frame(width: WorkbenchRoom.workbench)
                     }
                     .transition(.move(edge: .trailing))
                 }
             }
             .animation(.snappy(duration: 0.3), value: open && regular)
+            .modifier(BarOverWorkbench(beside: open && regular))
         }
     }
 
     private var page: some View {
         WorkbenchView(model: model, tab: $tab, beside: true) { open = false }
+    }
+}
+
+/// Before iOS 26 the conversation's bar takes the page colour once the messages run under it
+/// (`conversationBar`). The bar spans the workbench beside the conversation too, and then went by
+/// the workbench's list, at its top, and stayed see-through: the messages ran on under the status
+/// bar and the floating tab bar (seen on iPadOS 18). So while the workbench is there, it is always
+/// shown. From iOS 26 the bar is see-through anyway.
+private struct BarOverWorkbench: ViewModifier {
+    let beside: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+        } else {
+            content.toolbarBackground(beside ? .visible : .automatic, for: .navigationBar)
+        }
     }
 }
 

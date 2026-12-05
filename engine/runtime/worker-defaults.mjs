@@ -14,7 +14,9 @@ export function installWorkerDefaults() {
   workerThreads.Worker = class Worker extends Base {
     constructor(filename, options) {
       // A worker inherits execArgv, preload included; a given one replaces it.
-      const execArgv = options?.execArgv && { execArgv: [...PRELOAD, ...options.execArgv] };
+      // startNodeWorker passes PRELOAD itself; it goes first once, and the
+      // caller's own options stay as given, repeats included (`-r a -r b`).
+      const execArgv = options?.execArgv && { execArgv: [...PRELOAD, ...options.execArgv.filter((arg) => !PRELOAD.includes(arg))] };
       super(filename, { trackUnmanagedFds: false, ...options, ...execArgv });
     }
   };

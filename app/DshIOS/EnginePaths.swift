@@ -36,6 +36,9 @@ enum EnginePaths {
         if path == bundle || path.hasPrefix(bundle + "/") {
             return URL(fileURLWithPath: Bundle.main.bundlePath + path.dropFirst(bundle.count))
         }
-        return root.appendingPathComponent(path)
+        // Appended as a relative path: iOS 17 keeps the `//` an absolute one leaves after `root`,
+        // and such a path never matches the ones a directory walk gives (设置 → 存储空间).
+        let relative = path.drop { $0 == "/" }
+        return relative.isEmpty ? root : root.appendingPathComponent(String(relative))
     }
 }

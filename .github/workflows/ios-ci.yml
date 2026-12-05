@@ -7,7 +7,7 @@ name: iOS CI
 
 on:
   push:
-    branches: ["feat/**", "fix/**", "ci/**"]
+    branches: ["feat/**", "fix/**", "ci/**", "sync/**"]
     paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
     paths-ignore: ["docs/**", "**/*.md"]

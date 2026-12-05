@@ -76,8 +76,8 @@ struct ModelSearchList: View {
         .navigationTitle(isDefault ? String(localized: "新会话的默认模型") : String(localized: "选择模型"))
         .navigationBarTitleDisplayMode(.inline)
         // Signing in from the page pushed here comes back to the new list.
-        .onChange(of: app.revision("llm/adapters-updated", "settings/document-updated", "credentials/record-updated", "credentials/reference-updated")) {
-            Task { await reload() }
+        .onChange(of: app.modelCatalogRevision) {
+            Task { await context.loadCatalog(app: app) }
         }
     }
 
@@ -153,7 +153,7 @@ struct ModelSearchList: View {
             }
             Spacer(minLength: 8)
             if line.failure != nil {
-                Button("重试") { Task { await reload() } }
+                Button("重试") { Task { await context.loadCatalog(app: app, force: true) } }
                     .font(.footnote)
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.capsule)
@@ -193,9 +193,10 @@ struct ModelSearchList: View {
     }
 
     /// A model's levels, as capsules under its row. The one marked is what a second tap on the
-    /// row would pick: the level in force for the current model, the default for another.
+    /// row would pick: the level in force for the current model, the default for another. With
+    /// no level picked or reported, that is the off level (`ThinkingLevel.implicit`).
     private func levels(_ choice: ModelChoice) -> some View {
-        let marked = isCurrent(choice) ? (selection?.effort ?? choice.defaultEffort) : choice.defaultEffort
+        let marked = isCurrent(choice) ? (selection?.effort ?? choice.implicitEffort) : choice.implicitEffort
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 Text("推理").font(.caption).foregroundStyle(Palette.secondary)
@@ -282,13 +283,6 @@ struct ModelSearchList: View {
         }
     }
 
-    private func reload() async {
-        switch target {
-        case .session(let model): await context.loadCatalog(model)
-        case .newSessions, .bot: await context.loadCatalog(client: app.client)
-        }
-    }
-
     /// Runs on after the list has closed, so `app` is read before, while the view is still up.
     private func apply(_ choice: ModelChoice, effort: String?, app: AppModel) async {
         switch target {
@@ -303,7 +297,7 @@ struct ModelSearchList: View {
             else if mirror.namespace(ns)?["value"].has(["reasoningEffort"]) == true { ops.append(.unset(["reasoningEffort"])) }
             do {
                 _ = try await mirror.mutate(ns, ops, expectedRevision: mirror.namespace(ns)?["revision"].int)
-                await context.loadCatalog(client: app.client)
+                await context.loadCatalog(app: app, force: true)
             } catch {
                 app.showToast(error.localizedDescription, tone: .warning)
             }
@@ -323,7 +317,7 @@ struct CatalogModelPage: View {
 
     var body: some View {
         ModelSearchList(target: target, context: context)
-            .task { await context.loadCatalog(client: app.client) }
+            .task { await context.loadCatalog(app: app) }
     }
 }
 

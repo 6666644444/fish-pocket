@@ -87,7 +87,7 @@ enum BotPicture {
     }
 }
 
-/// Two members overlapping, for a group chat.
+/// A group chat's face: its own photo, or two members overlapping.
 struct RoomAvatar: View {
     @Environment(AppModel.self) private var app
     let room: RoomInfo
@@ -97,7 +97,9 @@ struct RoomAvatar: View {
         let team = app.botTeam
         let members = room.members.compactMap(team.bot).prefix(2)
         ZStack(alignment: .topLeading) {
-            if members.isEmpty {
+            if let data = room.avatarImage, let image = BotPicture.image(data) {
+                Image(uiImage: image).resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
+            } else if members.isEmpty {
                 Image(systemName: "person.2.fill").font(.system(size: size * 0.4)).foregroundStyle(Palette.secondary)
                     .frame(width: size, height: size).background(Palette.control, in: Circle())
             } else {
@@ -170,12 +172,13 @@ struct BotDrawerEntry: View {
     private var status: some View {
         let team = app.botTeam
         let waiting = team.bots.filter { team.pendingCount(of: $0) > 0 }
-        let pending = waiting.reduce(0) { $0 + team.pendingCount(of: $1) }
+        // As the Bot tab's badge: a group that stopped for the user counts too.
+        let pending = waiting.reduce(0) { $0 + team.pendingCount(of: $1) } + team.rooms.filter(team.roomPaused).count
         let working = team.bots.filter { team.isWorking($0.id) }
         if team.status != .ready {
             Text(team.status == .unknown ? String(localized: "正在准备…") : String(localized: "暂时用不了")).font(.footnote).foregroundStyle(Palette.secondary)
-        } else if let first = waiting.first {
-            Text(pending == 1 ? waitingLine(first) : String(localized: "\(pending) 件事等你处理"))
+        } else if pending > 0 {
+            Text(pending == 1 ? waiting.first.map(waitingLine) ?? String(localized: "群聊先停下了") : String(localized: "\(pending) 件事等你处理"))
                 .font(.footnote).foregroundStyle(Palette.waiting).lineLimit(1)
         } else if let first = working.first {
             HStack(spacing: 5) {
@@ -357,7 +360,7 @@ struct BotHomeView: View {
         .task(id: query) { await searchMessages() }
         // A key or a provider set in 设置 changes the models a Bot can run on; nothing on the
         // feed says so, so the list is read again when DSH says they changed.
-        .task(id: app.revision("llm/adapters-updated", "credentials/reference-updated", "credentials/record-updated")) {
+        .task(id: app.revision("llm/adapters-updated", "llm/models-updated", "credentials/reference-updated", "credentials/record-updated")) {
             guard team.status == .ready else { return }
             _ = try? await team.call("models")
             await team.refreshState()
@@ -556,7 +559,7 @@ struct BotHomeView: View {
             BotAvatar(bot: bot, size: 44, live: true)
             BotRowText(title: bot.name, line: team.rowLine(for: bot), tag: team.isMain(bot) ? String(localized: "主 Bot") : nil)
             if bot.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Palette.faint) }
-            trailing(sessionId: bot.sessionId)
+            trailing(.bot(bot))
         }
         .padding(.vertical, 4)
         .opacity(bot.hidden ? 0.5 : 1)
@@ -566,9 +569,9 @@ struct BotHomeView: View {
     private func roomRow(_ room: RoomInfo) -> some View {
         HStack(spacing: 12) {
             RoomAvatar(room: room, size: 44)
-            BotRowText(title: app.botTeam.name(of: room), line: room.preview.map { .text($0) } ?? .none)
+            BotRowText(title: app.botTeam.name(of: room), line: app.botTeam.roomPaused(room) ? .waiting(String(localized: "群聊先停下了")) : room.preview.map { .text($0) } ?? .none)
             if room.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Palette.faint) }
-            trailing(sessionId: room.sessionId)
+            trailing(.room(room))
         }
         .padding(.vertical, 4)
         .opacity(room.hidden ? 0.5 : 1)
@@ -654,14 +657,14 @@ struct BotHomeView: View {
         .tint(Palette.secondary)
     }
 
-    private func trailing(sessionId: String) -> some View {
+    private func trailing(_ entry: BotListEntry) -> some View {
         VStack(alignment: .trailing, spacing: 6) {
-            if let date = app.sessions[sessionId]?.updatedAt {
+            if let date = app.botTeam.activeAt(entry) {
                 // As the 会话 list says it. The system's relative format counts seconds, which stand still
                 // until the row is drawn again, and a reply stamped just ahead of this clock read "in 0 seconds".
                 Text(DrawerView.relative(date)).font(.caption2).foregroundStyle(Palette.faint)
             }
-            if app.completionUnread.contains(sessionId) { Circle().fill(Palette.ink).frame(width: 8, height: 8) }
+            if app.completionUnread.contains(entry.sessionId) { Circle().fill(Palette.ink).frame(width: 8, height: 8) }
         }
     }
 }
@@ -821,6 +824,8 @@ struct BotCreateSheet: View {
     @State private var role = ""
     @State private var photo: PhotosPickerItem?
     @State private var avatarURL: String?
+    @State private var shape: String? = BotCharacter.starters.randomElement()
+    @State private var color: String?
     @State private var model = ""
     @State private var instructions = ""
     @State private var brief = ""

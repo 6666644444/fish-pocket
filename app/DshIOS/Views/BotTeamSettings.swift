@@ -53,6 +53,28 @@ struct BotTeamSettingsView: View {
                 }
             }
             .groupedRow()
+            // ds-bot's review after each conversation (on by default): a model call every time, so
+            // the user can turn it off or give it a cheaper model. Its web has it under 高级.
+            if team.team["memoryReviewAvailable"].bool == true {
+                let reviewing = team.team["memoryReview"].bool == true
+                Section {
+                    Toggle(isOn: Binding(get: { reviewing }, set: { on in Task { await team.setPrefs(["memoryReview": .bool(on)]) } })) {
+                        Label("自动记忆", systemImage: "brain.head.profile")
+                    }
+                    if reviewing {
+                        NavigationLink { MemoryReviewModelPage() } label: {
+                            LabeledContent {
+                                Text(team.prefs["memoryReviewModel"].string.flatMap(team.modelName) ?? String(localized: "用 Bot 自己的模型"))
+                            } label: { Label("自动记忆的模型", systemImage: "cpu") }
+                        }
+                    }
+                } header: {
+                    Text("记忆")
+                } footer: {
+                    Text("打开后，每段对话停下来时，会用模型读一遍新说的内容，自动记下、更新或删除记忆。每次都要调用一次模型，会消耗用量。关掉后，只有 Bot 自己觉得该记、或你让它记住时才会记。")
+                }
+                .groupedRow()
+            }
             if !team.privateArchives.isEmpty {
                 Section {
                     ForEach(team.privateArchives, id: \.["id"]) { archive in
@@ -127,6 +149,35 @@ struct DefaultBotModelPage: View {
     }
 }
 
+/// The model the automatic memory review runs on: each Bot's own (a group's, its keeper's), or
+/// one the team picks for all of them.
+struct MemoryReviewModelPage: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let team = app.botTeam
+        List {
+            Section {
+                Picker(selection: Binding(get: { team.prefs["memoryReviewModel"].string ?? "" }, set: { ref in
+                    Task { await team.setPrefs(["memoryReviewModel": ref.isEmpty ? .null : .string(ref)]) }
+                })) {
+                    Text("用 Bot 自己的模型").tag("")
+                    ForEach(team.models.compactMap { item in item["ref"].string.map { (ref: $0, name: item["name"].string ?? $0) } }, id: \.ref) { item in
+                        Text(item.name).tag(item.ref)
+                    }
+                } label: { EmptyView() }
+                .pickerStyle(.inline)
+            } footer: {
+                Text("自动记忆时，对话片段和相关的记忆会发给所选模型的服务商。")
+            }
+            .groupedRow()
+        }
+        .groupedList()
+        .navigationTitle("自动记忆的模型")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 // MARK: - Capabilities
 
 /// The team's capability library: MCP servers, skills and packs a Bot can be given.
@@ -145,10 +196,13 @@ struct BotCapabilitiesPage: View {
                     ForEach(team.capabilities, id: \.["name"]) { item in
                         NavigationLink { BotCapabilityEditor(original: item) } label: { BotCapabilityRow(item: item) }
                             .swipeActions {
-                                Button("删除", role: .destructive) { Task { await team.run("capability-delete", ["name": item["name"]]) } }
+                                // DS Bot's own ones stay: it refuses to change or delete them.
+                                if item["builtin"].bool != true {
+                                    Button("删除", role: .destructive) { Task { await team.run("capability-delete", ["name": item["name"]]) } }
+                                }
                             }
                     }
-                } footer: { Text("在每个 Bot 的资料页里打开开关，它才会用上。左滑可以删除。") }
+                } footer: { Text("在每个 Bot 的资料页里选常驻或按需，它才会用上。左滑可以删除，DS Bot 自带的除外。") }
                 .groupedRow()
             }
             Section { Button { adding = true } label: { Label("新建能力", systemImage: "plus") } }
@@ -170,6 +224,9 @@ struct BotCapabilityRow: View {
                 Text(item["name"].string ?? "").foregroundStyle(Palette.ink)
                 Text(Self.kind(item)).font(.caption2).foregroundStyle(Palette.secondary)
                     .padding(.horizontal, 6).padding(.vertical, 1).background(Palette.control, in: Capsule())
+                if item["builtin"].bool == true {
+                    Text("DS Bot 自带").font(.caption2).foregroundStyle(Palette.secondary)
+                }
             }
             if let detail = item["description"].string, !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(Palette.secondary).lineLimit(2) }
             if item["transport"].string == "stdio" { Text("需要在电脑上运行，iOS 上用不了").font(.caption2).foregroundStyle(Palette.waiting) }
@@ -203,6 +260,9 @@ struct BotCapabilityEditor: View {
     @State private var saving = false
     @State private var loaded = false
 
+    /// DS Bot's own capability: shown as it is, not changed.
+    private var builtin: Bool { original?["builtin"].bool == true }
+
     var body: some View {
         let team = app.botTeam
         Form {
@@ -218,7 +278,7 @@ struct BotCapabilityEditor: View {
                 }
                 TextField("一句话说明它做什么", text: $detail, axis: .vertical)
             } footer: {
-                if original == nil { Text("名字只能用小写字母、数字和连字符。") }
+                if builtin { Text("DS Bot 自带的能力不能修改，也不能删除。") } else if original == nil { Text("名字只能用小写字母、数字和连字符。") }
             }
             switch kind {
             case .mcp:
@@ -238,12 +298,13 @@ struct BotCapabilityEditor: View {
                         let itemName = item["name"].string ?? ""
                         Toggle(itemName, isOn: Binding(get: { items.contains(itemName) }, set: { if $0 { items.insert(itemName) } else { items.remove(itemName) } }))
                     }
-                } header: { Text("包含") } footer: { Text("给 Bot 打开一个组合，就同时打开里面的每一项。") }
+                } header: { Text("包含") } footer: { Text("给 Bot 用上一个组合，里面的每一项就照组合的常驻或按需一起用上。") }
             }
         }
+        .disabled(builtin)
         .navigationTitle(original == nil ? "新建能力" : (original?["name"].string ?? ""))
         .navigationBarTitleDisplayMode(.inline)
-        .saveToolbar(canSave: canSave, saving: saving, cancel: original == nil ? { dismiss() } : nil) { save() }
+        .saveToolbar(canSave: canSave && !builtin, saving: saving, cancel: original == nil ? { dismiss() } : nil) { save() }
         .onAppear(perform: fill)
     }
 

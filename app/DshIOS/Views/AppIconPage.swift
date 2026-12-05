@@ -22,8 +22,11 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
     /// The icon set's name for iOS; nil is the main icon.
     var iconName: String? { self == .standard ? nil : "AppIcon-\(rawValue)" }
 
-    /// App icon sets cannot be loaded as images, so each has a small copy for this page.
-    var preview: String { "AppIconPreview/\(rawValue)" }
+    /// App icon sets cannot be loaded as images, so each has a small copy for this page. The main
+    /// icon is this edition's own: Fish Pocket Global's is the coral one.
+    var preview: String {
+        "AppIconPreview/\(self == .standard && AppStoreApp.iconName == "AppIconGlobal" ? "Global" : rawValue)"
+    }
 
     var title: LocalizedStringKey {
         switch self {

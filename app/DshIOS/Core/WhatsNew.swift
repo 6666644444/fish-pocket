@@ -68,6 +68,29 @@ enum WhatsNew {
     /// Newest first. Until the app reaches an entry's version (and build, when it names one),
     /// the entry is not shown. Entries of one version are shown together, newest first.
     static let releases: [Release] = [
+        Release(version: "1.2.3", features: [
+            Feature(symbol: "pawprint",
+                    title: "桌宠小黑猫",
+                    detail: "会话和 Bot 聊天里多了只小黑猫，AI 干活时它也在敲键盘。猫咪外观和键盘可以让 AI 帮你做，也能装工坊里的作品。在探索 → 桌宠里设置（iOS 17 的 iPad 上在侧边栏）"),
+            Feature(symbol: "checkmark.square",
+                    title: "新的「活动」页",
+                    detail: "等你处理的事、闹钟、自动化、打开的浏览器和后台任务都列在这里，多了也一眼看得完"),
+            Feature(symbol: "person.2",
+                    title: "Bot 更好管",
+                    detail: "· 资料页可以选 Agent 预设，能力分常驻、按需、关三档\n· Bot 和群聊能多加几个文件夹，群聊能换头像\n· 群聊里能看到每个成员各自的浏览器\n· 回复失败时，可以一键继续、重试或换个模型"),
+            Feature(symbol: "brain.head.profile",
+                    title: "记忆自动整理",
+                    detail: "Bot 和群的记忆每天自动合并整理一次，记忆页里看得到改了哪些，不满意可以撤销"),
+            Feature(symbol: "phone.down.circle",
+                    title: "通话不怕忘了挂",
+                    detail: "3 分钟没人说话，它会问一句你还在不在；再过 30 秒没回应就自动挂断"),
+            Feature(symbol: "internaldrive",
+                    title: "看看占了多少空间",
+                    detail: "设置 → 存储空间：缓存、对话数据各占多少一目了然，缓存可以直接清掉"),
+            Feature(symbol: "leaf",
+                    title: "没事做时不再后台耗电",
+                    detail: "没有要在后台跑的事时，让系统照常暂停 App，回来时自动恢复"),
+        ]),
         Release(version: "1.2.2", build: 127, features: [
             Feature(symbol: "phone.down",
                     title: "说完再挂",
@@ -278,7 +301,8 @@ enum WhatsNew {
 
     /// The entries this build has reached, newest first.
     private static var reached: [Release] {
-        releases.filter { !isAfter($0.version, $0.build ?? 0, than: version, build) }
+        // An entry with nothing to say in this build (the account's, in a build without it) is skipped.
+        releases.filter { !$0.features.isEmpty && !isAfter($0.version, $0.build ?? 0, than: version, build) }
     }
 
     private static func merged(_ entries: [Release], version: String, build: Int?) -> Release {

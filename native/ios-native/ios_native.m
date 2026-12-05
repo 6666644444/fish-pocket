@@ -17,13 +17,15 @@
 #import "DshNativeCapabilities.h"
 #import "DshNativeAudit.h"
 #import "eventkit_shared.h"
-// alarm, weather, browser and call are the capabilities implemented in Swift (AlarmKit and
-// WeatherKit have no ObjC surface; the browser and the voice call are the app's), so their
-// declarations live with their bridges, not in the shared header the other capabilities use.
+// alarm, weather, browser, call and deskpet are the capabilities implemented in Swift (AlarmKit
+// and WeatherKit have no ObjC surface; the browser, the voice call and the desk pets are the
+// app's), so their declarations live with their bridges, not in the shared header the other
+// capabilities use.
 #import "DshAlarmBridge.h"
 #import "DshWeatherBridge.h"
 #import "DshBrowserBridge.h"
 #import "DshCallBridge.h"
+#import "DshDeskPetBridge.h"
 #import <node_api.h>
 
 /// A capability may put a one-line account of what it did under this key. The
@@ -154,6 +156,10 @@ static const dsh_capability CAPABILITIES[] = {
   // Hang up the voice call once her goodbye has been heard (the `end-call`
   // command). This app's own call, nothing of the user's. Swift behind DshCallBridge.h.
   {"call",     dsh_native_call,    {"end", NULL}, NULL, {NULL}, false},
+  // The app's desk pets (the `desk-pet` command): list them, add a KuroCat skin
+  // the agent wrote, switch to one. Only this app's own pet list, which the user
+  // manages in the desk pet settings. Swift behind DshDeskPetBridge.h.
+  {"deskpet",  dsh_native_deskpet, {"list", "add", "use", "keyboard", NULL}, NULL, {NULL}, false},
 };
 static const size_t CAPABILITY_COUNT = sizeof(CAPABILITIES) / sizeof(CAPABILITIES[0]);
 

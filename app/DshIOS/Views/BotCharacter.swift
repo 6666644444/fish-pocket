@@ -30,8 +30,12 @@ struct BotCharacter: Identifiable {
 
     static func named(_ id: String?) -> BotCharacter? { id.flatMap { byId[$0] } }
 
-    /// The looks a new Bot starts with, and the ones a Bot that was given none is drawn as.
+    /// The looks a Bot that was given none is drawn as. Kept as it is: a Bot drawn from it would
+    /// change its look if the list changed.
     static let friendly = ["gumdrop", "kitty", "bunny", "star", "cushion", "peanut", "acorn", "beacon"]
+
+    /// The looks a new Bot starts with: the friendly ones and those ds-bot 0.4.6 added.
+    static let starters = friendly + ["cloud", "octopus", "spark", "bear", "puppy", "sprout", "bloom"]
 
     /// The same number for the same text on every launch (`hashValue` is not).
     static func stableHash(_ text: String) -> Int {
@@ -66,6 +70,37 @@ struct BotCharacter: Identifiable {
                      body: Draw.join(Draw.box(15, 34, 70, 56, 17), Draw.box(47, 14, 6, 24, 3), Draw.circle(50, 13, 8.5)),
                      eyes: Eyes(x: 50, y: 61, gap: 26),
                      patches: [Patch(path: Draw.circle(50, 13, 8.5), opacity: 0.45)]),
+        BotCharacter(id: "cloud",
+                     body: Draw.join(Draw.box(10, 50, 80, 34, 17), Draw.circle(33, 52, 20), Draw.circle(58, 42, 26), Draw.circle(79, 60, 15)),
+                     eyes: Eyes(x: 52, y: 62, gap: 22, width: 10, height: 17)),
+        BotCharacter(id: "octopus",
+                     body: Draw.join(Path(ellipseIn: CGRect(x: 17, y: 6, width: 66, height: 60)), Draw.box(21, 40, 58, 22, 10),
+                                     Draw.turned(Draw.box(17, 50, 14, 38, 7), by: 14, about: (24, 52)), Draw.box(35, 54, 13, 40, 6.5),
+                                     Draw.box(52, 54, 13, 40, 6.5), Draw.turned(Draw.box(69, 50, 14, 38, 7), by: -14, about: (76, 52))),
+                     eyes: Eyes(x: 50, y: 38, gap: 24, width: 10.5, height: 18)),
+        BotCharacter(id: "spark",
+                     body: Draw.join(Draw.star(points: 4, outer: 46, inner: 22, centre: (48, 52), radius: 7),
+                                     Draw.star(points: 4, outer: 13, inner: 5.5, centre: (84, 16), radius: 2)),
+                     eyes: Eyes(x: 48, y: 54, gap: 18, width: 8.5, height: 14)),
+        BotCharacter(id: "bear",
+                     body: Draw.join(Draw.circle(50, 56, 37), Draw.circle(22, 24, 14), Draw.circle(78, 24, 14)),
+                     eyes: Eyes(x: 50, y: 50, gap: 26, width: 10, height: 17),
+                     patches: [Patch(path: Draw.join(Draw.circle(22, 24, 7), Draw.circle(78, 24, 7)), dark: true, opacity: 0.16),
+                               Patch(path: Path(ellipseIn: CGRect(x: 36, y: 64, width: 28, height: 20)), opacity: 0.3)]),
+        BotCharacter(id: "puppy",
+                     body: Draw.join(Path(ellipseIn: CGRect(x: 18, y: 14, width: 64, height: 72)), Draw.puppyEars),
+                     eyes: Eyes(x: 50, y: 47, gap: 24, width: 10, height: 17),
+                     patches: [Patch(path: Draw.puppyEars, dark: true, opacity: 0.18),
+                               Patch(path: Path(ellipseIn: CGRect(x: 34, y: 58, width: 32, height: 24)), opacity: 0.3),
+                               Patch(path: Path(ellipseIn: CGRect(x: 43, y: 61, width: 14, height: 9)), dark: true, opacity: 0.4)]),
+        BotCharacter(id: "sprout",
+                     body: Draw.join(Draw.circle(50, 64, 31), Draw.box(47, 20, 6, 17, 3), Draw.leaves),
+                     eyes: Eyes(x: 50, y: 66, gap: 22, width: 10, height: 17),
+                     patches: [Patch(path: Draw.join(Draw.leaves, Draw.box(47, 20, 6, 17, 3)), dark: true, opacity: 0.14)]),
+        BotCharacter(id: "bloom",
+                     body: Draw.join(Draw.circle(50, 52, 26), Draw.petals),
+                     eyes: Eyes(x: 50, y: 53, gap: 20, width: 9, height: 15),
+                     patches: [Patch(path: Draw.circle(50, 52, 22), opacity: 0.22)]),
         BotCharacter(id: "squircle", body: Draw.superellipse(centre: (50, 50), radius: 41, power: 4.2), eyes: Eyes(x: 50, y: 50)),
         BotCharacter(id: "hex", body: Draw.star(points: 3, outer: 45, inner: 45, centre: (50, 50), radius: 10), eyes: Eyes(x: 50, y: 50)),
         BotCharacter(id: "moon",
@@ -163,6 +198,19 @@ private enum Draw {
         }
         path.closeSubpath()
         return path
+    }
+
+    /// The puppy's ears, hanging out from the top of its head.
+    static let puppyEars = join(turned(box(8, 16, 22, 48, 11), by: 12, about: (24, 18)), turned(box(70, 16, 22, 48, 11), by: -12, about: (76, 18)))
+
+    /// The sprout's two leaves, rising from the top of its stem.
+    static let leaves = join(turned(Path(ellipseIn: CGRect(x: 20, y: 17, width: 30, height: 14)), by: 20, about: (50, 24)),
+                             turned(Path(ellipseIn: CGRect(x: 50, y: 13, width: 33, height: 16)), by: -24, about: (50, 21)))
+
+    /// Five round petals about the bloom's middle.
+    static let petals: Path = (0..<5).reduce(Path()) { path, index in
+        let angle = Double(index) * 72 - 90
+        return path.union(circle(50 + 26 * cos(angle * .pi / 180), 52 + 26 * sin(angle * .pi / 180), 20))
     }
 
     /// The acorn's cap: a wide dome over the nut.
