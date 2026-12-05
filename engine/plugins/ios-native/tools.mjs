@@ -555,9 +555,11 @@ const maps = defineTool({
     render: (args, value) => {
       if (args.action === 'search') {
         if (!value.places?.length) return text('No places found for that.');
-        const lines = value.places.map((place) => {
-          const where = place.address ? `  ${place.address}` : '';
-          return `${place.name}${where}`;
+        // The coordinates are what `eta`, `route` and `weather` take, so a search is only
+        // half an answer without them; the numbering is how the caller says which one.
+        const lines = value.places.map((place, i) => {
+          const at = `(${place.latitude.toFixed(5)}, ${place.longitude.toFixed(5)})`;
+          return `${i + 1}. ` + [place.name, place.address, at, place.phone, place.url].filter(Boolean).join('  ');
         });
         if (value.truncated) lines.push(`… showing the first ${value.places.length} of ${value.total}`);
         return text(lines.join('\n'));

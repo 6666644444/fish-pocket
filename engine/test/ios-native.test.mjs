@@ -279,8 +279,23 @@ test('maps renders distances and durations the way a person says them', () => {
   assert.match(routed, /via 中山路/);
   assert.match(routed, /向北走 \(120 m\)/);
 
-  assert.match(render('search', { places: [{ name: '同仁堂', address: '朝阳区' }], total: 1 }), /同仁堂 {2}朝阳区/);
   assert.match(render('search', { places: [], total: 0 }), /No places found/);
+});
+
+test('maps search gives each place the coordinates eta, route and weather take', () => {
+  const render = value => TOOLS.maps.output.render({ action: 'search' }, value)[0].text;
+  const found = render({
+    places: [
+      { name: '同仁堂', address: '朝阳区建国路 88 号', latitude: 39.9087213, longitude: 116.4605127,
+        phone: '+86 10 6500 1234', url: 'https://example.com', mapsUrl: 'maps://?ll=39.908721,116.460513&q=x' },
+      { name: '无名药店', latitude: -33.8688197, longitude: 151.2092955 },
+    ],
+    total: 40, truncated: true,
+  }).split('\n');
+  assert.equal(found[0], '1. 同仁堂  朝阳区建国路 88 号  (39.90872, 116.46051)  +86 10 6500 1234  https://example.com');
+  // No address: the coordinates still say where it is.
+  assert.equal(found[1], '2. 无名药店  (-33.86882, 151.20930)');
+  assert.equal(found[2], '… showing the first 2 of 40');
 });
 
 test('image_analysis says what it found, or plainly that it found nothing', () => {
