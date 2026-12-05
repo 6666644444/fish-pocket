@@ -70,6 +70,10 @@ jobs:
       - name: Install
         working-directory: engine
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check dependency advisories
+        working-directory: engine
+        run: npm audit --audit-level=high --omit=dev
+
       - name: Engine contract tests
         working-directory: engine
         run: |
@@ -127,6 +131,9 @@ jobs:
           sudo xcode-select -s "/Applications/Xcode_${latest}.app"
           xcodebuild -version
           echo "version=$latest" >> "$GITHUB_OUTPUT"
+
+      - name: Swift unit tests without the app
+        run: bash scripts/test-swift-units.sh
 
       - name: Cache nodejs-mobile
         id: nodejs-mobile
