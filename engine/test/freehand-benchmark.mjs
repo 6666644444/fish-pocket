@@ -1,0 +1,61 @@
+// Run with node --expose-gc test/freehand-benchmark.mjs. This is a local
+// projection/serialization measurement, not a provider or iPhone benchmark.
+import assert from 'node:assert/strict';
+import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
+import { admitContextTurn, contextCandidates, dispatchContextRequest, stageContextEdit } from '../runtime/freehand-context.mjs';
+
+const text = (text) => ({ type: 'text', text });
+const messages = [];
+const route = { provider: 'bench', model: 'bench' };
+const selected = [];
+for (let i = 0; i < 120; i++) {
+  const callId = `bench_${i}`;
+  messages.push(createAssistantMessage({ source: route,
+    content: [{ type: 'tool-call', id: callId, name: 'read', arguments: '{}' }] }));
+  const marker = `evidence-${i}-keep`;
+  const body = `${'front '.repeat(6000)}\n${marker}\n${'tail '.repeat(6000)}`;
+  const result = createToolResultMessage({ callId, isError: false, content: [text(body)] });
+  if (i >= 104) selected.push({ id: result.id, marker });
+  messages.push(result);
+}
+for (let i = 0; i < 13; i++) messages.push(createUserMessage({ source: { kind: 'user' }, content: [text(`Request ${i}`)] }));
+const session = { surface: { contentGeneration: 0 }, deriveMessages: () => messages };
+const signal = new AbortController().signal;
+const request = Object.freeze({ ...route, signal, messages: Object.freeze(messages) });
+const send = async (edited, capture) => {
+  const provider = async function* (input) { capture(input); yield { type: 'finish', reason: { kind: 'stop' } }; };
+  const stream = edited ? dispatchContextRequest(session, request, provider, { turn: 1, step: 1 }) : provider(request);
+  for await (const _ of stream) { /* Drain. */ }
+};
+admitContextTurn(session, signal, 1);
+for (const { id, marker } of selected) {
+  const { revision } = contextCandidates(session);
+  assert.ok(stageContextEdit(session, { action: 'retain_excerpt', revision, ids: [id], excerpt: marker }, signal).staged);
+  await send(true, () => {});
+}
+const expected = new Map(selected.map(({ id, marker }) => [id, marker]));
+await send(true, (input) => {
+  assert.equal(input.messages.length, messages.length);
+  input.messages.forEach((message, index) => {
+    assert.equal(message.id, messages[index].id);
+    if (expected.has(message.id)) assert.ok(message.content[0].text.includes(expected.get(message.id)));
+    else assert.equal(message, messages[index]);
+  });
+});
+
+const samples = { baseline: [], projected: [] };
+for (let trial = 0; trial < 12; trial++) {
+  for (const edited of trial % 2 ? [true, false] : [false, true]) {
+    globalThis.gc?.();
+    const started = performance.now();
+    let bytes;
+    await send(edited, (input) => { bytes = Buffer.byteLength(JSON.stringify(input)); });
+    samples[edited ? 'projected' : 'baseline'].push({ bytes, elapsedMs: performance.now() - started });
+  }
+}
+const summarize = (rows) => {
+  const times = rows.map(({ elapsedMs }) => elapsedMs).sort((a, b) => a - b);
+  return { samples: rows.length, bytes: rows[0].bytes, medianMs: (times[5] + times[6]) / 2 };
+};
+console.log(JSON.stringify({ platform: process.platform, node: process.version, baseline: summarize(samples.baseline),
+  projected: summarize(samples.projected), preservedEvidence: selected.length }, null, 2));
