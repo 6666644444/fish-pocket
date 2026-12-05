@@ -86,7 +86,7 @@ test('only selected old text results change at dispatch, with original history a
   assert.deepEqual(sent.messages.filter((_, i) => i !== 2), original.messages.filter((_, i) => i !== 2));
   assert.deepEqual(contextCandidates(session).shortened, [result.id]);
   assert.ok(stage(session, [result.id], 'restore').staged);
-  assert.deepEqual((await send(session, original)).messages, original.messages);
+  assert.equal(await send(session, original), original);
 });
 
 test('an unrelated request cannot discard a pending edit from an admitted turn', async () => {

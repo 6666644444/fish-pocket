@@ -124,19 +124,20 @@ function eligible(message, index, length) {
     && message.content[0].text.length >= MIN_RESULT_LENGTH;
 }
 
-function toolPairs(messages) {
+function toolPairs(messages, wanted) {
   const calls = new Map();
   const results = new Map();
   for (let index = 0; index < messages.length; index++) {
     const message = messages[index];
     if (message.role === 'tool') {
       const id = message.toolCallId;
+      if (wanted && !wanted.has(id)) continue;
       results.set(id, results.has(id) ? -1 : index);
       continue;
     }
     if (message.role !== 'assistant') continue;
     for (const block of message.content) {
-      if (block.type !== 'tool-call') continue;
+      if (block.type !== 'tool-call' || (wanted && !wanted.has(block.id))) continue;
       calls.set(block.id, calls.has(block.id) ? Infinity : index);
     }
   }
@@ -264,9 +265,15 @@ function projectContextRequest(session, request) {
   }
   const filter = pending?.edits ?? state.accepted;
   if (!pending && filter.size === 0) return undefined;
-  const paired = filter.size ? toolPairs(request.messages) : undefined;
+  const wanted = new Set();
+  if (filter.size) {
+    for (const message of request.messages) {
+      if (message.role === 'tool' && filter.has(message.id)) wanted.add(message.toolCallId);
+    }
+  }
+  const paired = filter.size ? toolPairs(request.messages, wanted) : undefined;
   let applied = 0;
-  const messages = request.messages.map((message, index, all) => {
+  const messages = filter.size ? request.messages.map((message, index, all) => {
     if (!filter.has(message.id) || !eligible(message, index, all.length) || !paired(message, index)) return message;
     const text = message.content[0].text;
     const range = filter.get(message.id);
@@ -279,7 +286,7 @@ function projectContextRequest(session, request) {
     const shortened = `${text.slice(0, head)}\n[Middle omitted by context edit. Restore result ${message.id} to read it.]\n`
       + (range ? `${excerpt}\n[Middle omission continues.]\n` : '') + text.slice(tail);
     return Object.freeze({ ...message, content: Object.freeze([Object.freeze({ ...message.content[0], text: shortened })]) });
-  });
+  }) : request.messages;
   if (applied !== filter.size) {
     if (!pending) {
       commitEdit(session, state, request, new Map());
@@ -290,7 +297,7 @@ function projectContextRequest(session, request) {
     return projectContextRequest(session, request);
   }
   return {
-    request: Object.freeze({ ...request, messages: Object.freeze(messages) }),
+    request: messages === request.messages ? request : Object.freeze({ ...request, messages: Object.freeze(messages) }),
     settle(accepted) {
       if (!pending || state.pending !== pending) return;
       if (accepted && state.generation === session.surface.contentGeneration) {
