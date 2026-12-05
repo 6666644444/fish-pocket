@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import {
   backupFolder, checkpointChanges, editSetting, resetSettings, restoreCheckpoint, saveCheckpoint, settingsFiles,
 } from '../runtime/recovery.mjs';
@@ -100,6 +102,31 @@ test('an interrupted checkpoint promotion leaves the previous settings available
   await saveCheckpoint(home, store, new Date('2026-11-19T13:00:00Z'));
   assert.equal((await checkpointChanges(home, store)).at, '2026-11-19T13:00:00.000Z');
   assert.equal(fs.existsSync(`${store}.previous`), false);
+});
+
+test('the recovery entry point can load the old checkpoint after a writer process exits mid-promotion', { timeout: 12_000 }, async (t) => {
+  const { home, store, backups } = layout();
+  t.after(() => fs.rmSync(path.dirname(home), { recursive: true, force: true }));
+  const file = 'profiles/web/cordis.patch.yml';
+  await saveCheckpoint(home, store, new Date('2026-11-19T12:00:00Z'));
+  fs.writeFileSync(path.join(home, file), '- invalid\n');
+  const script = `
+    import fs from 'node:fs/promises';
+    import { saveCheckpoint } from ${JSON.stringify(new URL('../runtime/recovery.mjs', import.meta.url).href)};
+    const [home, store] = process.argv.slice(1);
+    const rename = fs.rename;
+    fs.rename = async (from, to) => {
+      await rename(from, to);
+      if (from === store && to === store + '.previous') process.exit(74);
+    };
+    await saveCheckpoint(home, store);
+  `;
+  await assert.rejects(promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, home, store], { timeout: 8_000 }), { code: 74 });
+  assert.equal(fs.existsSync(store), false);
+  const backup = await backupFolder(backups, 'restore');
+  await restoreCheckpoint(home, store, backup);
+  assert.equal(read(home, file), '[]\n');
+  assert.equal(read(backup, file), '- invalid\n');
 });
 
 test('restoring puts back what was kept, moves what is new aside, and backs up whatever it replaces', async () => {

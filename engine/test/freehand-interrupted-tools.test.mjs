@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
+import { Context } from '@deepseek-ai/cordis';
 import { createAssistantMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm';
 import { interruptedTurnClosers, Session, TOOL_NOT_STARTED, TOOL_OUTCOME_UNKNOWN } from '@deepseek-ai/dsh-session';
+import { apply as installPersistence } from '@deepseek-ai/dsh-session-persistence-jsonl';
 import { previewWorkspaceChanges } from '../runtime/freehand-workspace.mjs';
 
-test('persisted interrupted turns distinguish unknown side effects from tools not started', () => {
+function interruptedFixture() {
   const session = Session.create('freehand-tool-recovery');
   const position = { turn: 1, step: 1 };
   const call = (id) => ({ type: 'tool-call', id, name: 'send', arguments: '{}' });
@@ -19,7 +26,11 @@ test('persisted interrupted turns distinguish unknown side effects from tools no
     callId: 'completed', isError: false, content: [{ type: 'text', text: 'Already sent' }],
   }) }, { surfaceOp: 'append', sourceEventSeqs: [completed.seq] });
   const unknown = session.append('tool/call', { ...position, callId: 'unknown', name: 'send', arguments: '{}' });
+  return { session, unknown };
+}
 
+test('persisted interrupted turns distinguish unknown side effects from tools not started', () => {
+  const { session, unknown } = interruptedFixture();
   const persisted = JSON.parse(JSON.stringify(session.snapshotEvents()));
   const closers = interruptedTurnClosers(persisted);
   assert.deepEqual(closers.map(({ type }) => type), ['tool/result', 'tool/result', 'step/end', 'turn/end']);
@@ -33,6 +44,48 @@ test('persisted interrupted turns distinguish unknown side effects from tools no
   const results = reopened.deriveMessages().filter((m) => m.role === 'tool');
   assert.deepEqual(results.map(({ toolCallId }) => toolCallId), ['completed', 'unknown', 'not-started']);
   assert.equal(results[0].content[0].text, 'Already sent');
+});
+
+test('after a process exits with the DSH writer open, recovery preserves results and releases the write lease', { timeout: 12_000 }, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'firefly-interrupted-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const script = `
+    import { Context } from ${JSON.stringify(import.meta.resolve('@deepseek-ai/cordis'))};
+    import { createAssistantMessage, createToolResultMessage } from ${JSON.stringify(import.meta.resolve('@deepseek-ai/dsh-llm'))};
+    import { Session } from ${JSON.stringify(import.meta.resolve('@deepseek-ai/dsh-session'))};
+    import { apply } from ${JSON.stringify(import.meta.resolve('@deepseek-ai/dsh-session-persistence-jsonl'))};
+    const { session } = (${interruptedFixture.toString()})();
+    const ctx = new Context();
+    await apply(ctx, { root: process.argv[1], compression: 'zstd' });
+    const writer = await ctx.sessionPersistence.create(session.header);
+    await writer.append(session.snapshotEvents());
+    await writer.flush();
+    process.exit(73);
+  `;
+  await assert.rejects(promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, root], { timeout: 8_000 }), { code: 73 });
+  const ctx = new Context();
+  await installPersistence(ctx, { root, compression: 'zstd' });
+  const { session } = interruptedFixture();
+  const writer = await ctx.sessionPersistence.open(session.id, 'write');
+  try {
+    const { events } = await writer.read(0);
+    assert.equal(events.at(-1).type, 'tool/call');
+    const closers = interruptedTurnClosers(events);
+    assert.deepEqual(closers.slice(0, 2).map(({ data }) => data.error.code), [TOOL_OUTCOME_UNKNOWN, TOOL_NOT_STARTED]);
+    await writer.append(closers);
+    await writer.flush();
+  } finally {
+    await writer.close();
+  }
+  const reader = await ctx.sessionPersistence.open(session.id, 'read');
+  try {
+    const { events } = await reader.read(0);
+    assert.deepEqual(interruptedTurnClosers(events), []);
+    const results = events.filter(({ type }) => type === 'tool/result').map(({ data }) => data.message);
+    assert.deepEqual(results.map(({ toolCallId, isError }) => [toolCallId, isError]), [['completed', false], ['unknown', true], ['not-started', true]]);
+  } finally {
+    await reader.close();
+  }
 });
 
 test('workspace preview reads only the owning session’s summary and never reads file bodies', () => {
