@@ -371,6 +371,12 @@ function projectContextRequest(session, request) {
 
 async function* streamContextRequest(session, request, stream, position) {
   const meter = metersBySession.get(session);
+  // Async generators start on first iteration, which can be after dispatch
+  // returned. Recheck the owning signal before touching a newer turn's state.
+  if (request.signal && (eligibleTurns.get(session) !== request.signal || request.signal.aborted)) {
+    yield* stream(request);
+    return;
+  }
   const edit = meter?.mode === 'meter' ? undefined : projectContextRequest(session, request);
   const count = meter && request.signal === meter.signal && request.signal && !request.signal.aborted;
   let contextWindow = null;

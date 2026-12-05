@@ -194,6 +194,25 @@ test('an unrelated request cannot discard a pending edit from an admitted turn',
   assert.equal(contextTurnMeter(session).projectedToolResultCharactersRemoved, result.content[0].text.length - projected.length);
 });
 
+test('a delayed stream from a previous turn cannot discard a newer staged edit', async () => {
+  const { session, result, request } = fixture();
+  const first = new AbortController().signal;
+  const second = new AbortController().signal;
+  admitContextTurn(session, first, 1);
+  const original = { ...request(), signal: first };
+  const delayed = dispatchContextRequest(session, original, async function* (input) {
+    assert.equal(input, original);
+    yield { type: 'finish', reason: { kind: 'stop' } };
+  }, { turn: 1, step: 1 });
+  admitContextTurn(session, second, 2);
+  assert.ok(stageContextEdit(session, { action: 'shorten', revision: contextCandidates(session).revision,
+    ids: [result.id] }, second).staged);
+  for await (const _ of delayed) { /* Drain the old stream. */ }
+  assert.equal(contextCandidates(session).pending, true);
+  assert.equal(contextTurnMeter(session).attempts, 0);
+  assert.match((await send(session, { ...request(), signal: second })).messages[2].content[0].text, /Middle omitted/);
+});
+
 test('ending the owning turn discards unapplied edits even when no model request follows', async () => {
   const { session, result, request } = fixture();
   const signal = new AbortController().signal;
