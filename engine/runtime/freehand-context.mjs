@@ -60,6 +60,7 @@ function meterView(meter) {
     elapsedMs: Math.round((meter.ended ?? performance.now()) - meter.started),
     turnOutcome: meter.outcome ?? null,
     lastObservedPromptTokens: meter.lastObservedPromptTokens ?? null,
+    lastAdvertisedContextWindow: meter.lastAdvertisedContextWindow ?? null,
     estimatedCost: meter.pricedAttempts ? { pricedAttempts: meter.pricedAttempts,
       complete: meter.pricedAttempts === attempts, totals: Object.fromEntries(meter.cost) } : null,
     usage: Object.fromEntries(USAGE_FIELDS.map((field) => {
@@ -339,7 +340,11 @@ async function* streamContextRequest(session, request, stream, position) {
   const meter = metersBySession.get(session);
   const edit = meter?.mode === 'meter' ? undefined : projectContextRequest(session, request);
   const count = meter && request.signal === meter.signal && request.signal && !request.signal.aborted;
+  let contextWindow = null;
   if (count) {
+    const context = session.requestContext?.();
+    if (context?.provider === request.provider && context.model === request.model
+      && Number.isSafeInteger(context.contextWindow) && context.contextWindow > 0) contextWindow = context.contextWindow;
     meter.attempts++;
     meter.turn ??= position?.turn;
     if (position && meter.lastPosition?.turn === position.turn && meter.lastPosition?.step === position.step) meter.retries++;
@@ -372,6 +377,7 @@ async function* streamContextRequest(session, request, stream, position) {
     if (count) {
       meter.modelElapsedMs += elapsedMs;
       meter.lastObservedPromptTokens = observedPromptTokens(usage);
+      meter.lastAdvertisedContextWindow = contextWindow;
       if (aborted || request.signal.aborted) meter.cancelled++;
       else if (drained && accepted) meter.finished++;
       else meter.failed++;

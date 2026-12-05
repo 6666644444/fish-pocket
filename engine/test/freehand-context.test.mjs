@@ -343,6 +343,7 @@ test('turn meter counts each dispatch once across a failed attempt, retry and la
   const controller = new AbortController();
   const signal = controller.signal;
   const input = { ...request(), signal };
+  session.requestContext = () => ({ provider: input.provider, model: input.model, contextWindow: 65_536 });
   admitContextTurn(session, signal);
   async function finish(step, kind, ...usages) {
     const stream = dispatchContextRequest(session, input, async function* () {
@@ -356,6 +357,7 @@ test('turn meter counts each dispatch once across a failed attempt, retry and la
   session.surface.contentGeneration++;
   await finish(2, 'aborted');
   const { turnMeter } = contextCandidates(session);
+  assert.equal(turnMeter.lastAdvertisedContextWindow, 65_536);
   assert.deepEqual([turnMeter.attempts, turnMeter.retries, turnMeter.finished, turnMeter.failed, turnMeter.cancelled], [3, 1, 1, 1, 1]);
   assert.deepEqual(turnMeter.usage.inputTokens, { observed: 30, reportedAttempts: 2 });
   assert.deepEqual(turnMeter.usage.cacheReadTokens, { observed: 0, reportedAttempts: 1 });
@@ -370,6 +372,7 @@ test('turn meter counts each dispatch once across a failed attempt, retry and la
   admitContextTurn(session, new AbortController().signal);
   await finish(2, 'stop', { inputTokens: 200 });
   assert.equal(contextCandidates(session).turnMeter.attempts, 0);
+  assert.equal(contextCandidates(session).turnMeter.lastAdvertisedContextWindow, null);
 });
 
 test('estimates use explicit route and long-prompt prices, with incomplete attempts marked', async () => {
@@ -387,7 +390,9 @@ test('estimates use explicit route and long-prompt prices, with incomplete attem
     }, { turn: 1, step: 1 })) { /* Drain. */ }
   }
   await dispatch({}, usage);
+  session.requestContext = () => ({ provider: 'test', model: 'test', contextWindow: 65_536 });
   await dispatch({ model: 'other' }, usage);
+  assert.equal(contextTurnMeter(session).lastAdvertisedContextWindow, null);
   await dispatch({}, { ...usage, cacheWriteTokens: undefined });
   assert.deepEqual(contextTurnMeter(session).estimatedCost, { pricedAttempts: 1, complete: false, totals: { USD: 0.03 } });
 });
