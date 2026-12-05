@@ -57,6 +57,7 @@ export class ShellPool {
   fsViews = new Map();
   nextRun = 0;
   nextWorker = 1;
+  lastQueuedSession;
 
   /**
    * @param {object} [options]
@@ -147,6 +148,7 @@ export class ShellPool {
     worker.job = job;
     job.worker = worker;
     job.started = performance.now();
+    if (job.queuedAt !== undefined) this.lastQueuedSession = job.owner?.agent?.session?.id;
     job.queueMeter?.(job.queuedAt === undefined ? 0 : job.started - job.queuedAt, false);
     job.queueMeter = undefined;
     worker.ref();
@@ -267,7 +269,7 @@ export class ShellPool {
       void worker.terminate();
       return;
     }
-    const next = this.waiting.shift();
+    const next = this.nextQueuedJob();
     if (next) return this.start(worker, next);
     worker.unref();
     this.idle.push(worker);
@@ -285,6 +287,18 @@ export class ShellPool {
     }
   }
 
+  // Preserve FIFO within each conversation. If one conversation has a burst
+  // queued, let the oldest job from another identified conversation go next.
+  nextQueuedJob() {
+    const last = this.lastQueuedSession;
+    if (last === undefined || this.waiting[0]?.owner?.agent?.session?.id !== last) return this.waiting.shift();
+    const other = this.waiting.findIndex((job) => {
+      const session = job.owner?.agent?.session?.id;
+      return session === undefined || session !== last;
+    });
+    return other < 0 ? this.waiting.shift() : this.waiting.splice(other, 1)[0];
+  }
+
   /** A worker exited: settle its script, and start a waiting one in its place. */
   lost(worker) {
     this.workers.delete(worker);
@@ -299,11 +313,9 @@ export class ShellPool {
       const reason = worker.failure?.message ?? 'the shell worker stopped';
       this.finish(job, { stdout: '', stderr: `bash: ${reason}\n`, exitCode: 127 });
     }
-    const next = this.waiting.shift();
-    if (next) {
+    if (this.waiting.length) {
       const replacement = this.take();
-      if (replacement) this.start(replacement, next);
-      else this.waiting.unshift(next);
+      if (replacement) this.start(replacement, this.nextQueuedJob());
     }
   }
 

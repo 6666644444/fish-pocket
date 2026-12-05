@@ -19,6 +19,34 @@ const LOOP = 'i=0; while [ $i -lt 30000 ]; do i=$((i+1)); done; echo $i';
 /** A pool whose engine commands are these, by name. */
 const poolWith = (commands, options) => new ShellPool({ engineCommands: () => new Map(commands.map((c) => [c.name, c])), ...options });
 
+test('queued Bash jobs alternate conversations without reordering their own work', { timeout: 5000 }, async () => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const starts = [];
+  const record = defineCommand('record', async ([label]) => {
+    starts.push(label);
+    if (label === 'hold') {
+      entered.resolve();
+      await release.promise;
+    }
+    return { stdout: '', stderr: '', exitCode: 0 };
+  });
+  const pool = poolWith([record], { max: 1 });
+  try {
+    const running = pool.exec(undefined, 'record hold', opts());
+    await entered.promise;
+    const submit = (id, label) => withActionCaller({ agent: { session: { id } } }, () =>
+      pool.exec(undefined, `record ${label}`, opts()));
+    const jobs = [submit('a', 'a1'), submit('a', 'a2'), submit('a', 'a3'), submit('b', 'b1'), submit('b', 'b2')];
+    release.resolve();
+    assert.ok((await Promise.all([running, ...jobs])).every(({ exitCode }) => exitCode === 0));
+    assert.deepEqual(starts, ['hold', 'a1', 'b1', 'a2', 'b2', 'a3']);
+  } finally {
+    release.resolve();
+    await pool.close();
+  }
+});
+
 test('worker queue time and cancelled jobs belong to the submitting turn', async () => {
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
