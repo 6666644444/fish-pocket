@@ -73,6 +73,13 @@ jobs:
       - name: Check dependency advisories
         working-directory: engine
         run: npm audit --audit-level=high --omit=dev
+      - name: Verify pinned offline chat plugins
+        shell: bash
+        run: |
+          bundle="$(mktemp -d)"
+          trap 'rm -rf "$bundle"' EXIT
+          python3 scripts/bundle-chat-plugins.py "$bundle"
+          node scripts/test-bundled-chat-plugins.mjs "$bundle"
 
       - name: Engine contract tests
         working-directory: engine

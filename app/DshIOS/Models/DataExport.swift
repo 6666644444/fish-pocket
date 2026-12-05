@@ -89,7 +89,7 @@ final class DataExport {
                 "version": .number(Double(Self.version)),
                 "exportedAt": .string(Self.time(Date())),
                 "app": [
-                    "name": "Fish Pocket",
+                    "name": .string(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Firefly"),
                     "version": .string(info?["CFBundleShortVersionString"] as? String ?? ""),
                     "build": .string(info?["CFBundleVersion"] as? String ?? ""),
                 ],
@@ -101,7 +101,7 @@ final class DataExport {
             let data = try encoder.encode(document)
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let file = folder.appendingPathComponent(String(localized: "Fish Pocket 导出 \(Self.day(Date()))") + ".fishpocket")
+            let file = folder.appendingPathComponent(String(localized: "Firefly 导出 \(Self.day(Date()))") + ".fishpocket")
             try data.write(to: file, options: .atomic)
             Haptics.success()
             phase = .finished(file)

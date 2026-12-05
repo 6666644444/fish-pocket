@@ -10327,36 +10327,36 @@
         }
       }
     },
-    "Fish Pocket 导出 %@" : {
+    "Firefly 导出 %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fish Pocket Export %@"
+            "value" : "Firefly Export %@"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Exportación de Fish Pocket %@"
+            "value" : "Exportación de Firefly %@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fish Pocket 書き出し %@"
+            "value" : "Firefly 書き出し %@"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fish Pocket 내보내기 %@"
+            "value" : "Firefly 내보내기 %@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fish Pocket 匯出 %@"
+            "value" : "Firefly 匯出 %@"
           }
         }
       }

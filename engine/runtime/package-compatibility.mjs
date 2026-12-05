@@ -293,17 +293,23 @@ function patchHeartbeatTimeInject(source) {
   );
 }
 
-// Match the exact upstream files, leaving newer or independently modified
-// packages in control of their own behavior. The source files on disk stay intact.
+// Match the exact upstream files or the bytes produced by chat-plugin-repairs.mjs.
+// The load hook only modifies the in-memory source and skips other versions.
 const patches = {
-  'dsh-feiyu-mood/lib/index.js': ['45324807c2df31da3c8d68144c2123b594ddaf3b4b37bb222b0ac486f9b6d42e', patchMood],
-  'dsh-fish-tone/lib/index.js': ['e5c991c8a7543fec1ffd6f30497ed72a337057f2b0271ec9eb250e59863e6b90', patchTone],
-  'dsh-fish-tone-flavor/lib/index.js': ['abd856fbef15d84ac61debb392d3d994365667129768bc90c4b9fbfc8489fd30', patchFlavor],
-  'dsh-memewiki/lib/index.js': ['4d5aa8e8326a0e1833c9492a0c66f1d44af2e9c16897a2f86a8f7d756a83466a', patchMemeWiki],
-  '@deepseek-ai/dsh-llm-pi-ai/lib/index.js': ['e956da3d7300e1426e13e14f47e6f981dd1ca345633a406568ee5058ad93e9d8', patchAnthropicCompat],
-  '@ssamurias/dsh-fish/lib/turns.js': ['af3f05080c33186cb9515246b20d9c8c6c0427f32c3b907b0d8e15632974b644', patchFishTurns],
-  '@kanadego/dsh-heartbeat/dist/chunk-ABFO4QII.js': ['bf6a12c226ed51c5de0cf086d89f37ab59833f9f03f7faecc24d77442ce0b715', patchHeartbeatObserve],
-  '@kanadego/dsh-heartbeat/dist/index.js': ['e42f4201e2cdecf6adc28ca43481c88665aceb6bf270261e1ac9efa256531ca7', patchHeartbeatTimeInject],
+  'dsh-feiyu-mood/lib/index.js': [[
+    '45324807c2df31da3c8d68144c2123b594ddaf3b4b37bb222b0ac486f9b6d42e',
+    '46404dc0e1600202626755ecaf633a6699847790729a84b624f6d3e2744ab920',
+  ], patchMood],
+  'dsh-fish-tone/lib/index.js': [['e5c991c8a7543fec1ffd6f30497ed72a337057f2b0271ec9eb250e59863e6b90'], patchTone],
+  'dsh-fish-tone-flavor/lib/index.js': [['abd856fbef15d84ac61debb392d3d994365667129768bc90c4b9fbfc8489fd30'], patchFlavor],
+  'dsh-memewiki/lib/index.js': [['4d5aa8e8326a0e1833c9492a0c66f1d44af2e9c16897a2f86a8f7d756a83466a'], patchMemeWiki],
+  '@deepseek-ai/dsh-llm-pi-ai/lib/index.js': [['e956da3d7300e1426e13e14f47e6f981dd1ca345633a406568ee5058ad93e9d8'], patchAnthropicCompat],
+  '@ssamurias/dsh-fish/lib/turns.js': [['af3f05080c33186cb9515246b20d9c8c6c0427f32c3b907b0d8e15632974b644'], patchFishTurns],
+  '@kanadego/dsh-heartbeat/dist/chunk-ABFO4QII.js': [[
+    'bf6a12c226ed51c5de0cf086d89f37ab59833f9f03f7faecc24d77442ce0b715',
+    'cfa3170c523a79413c4b223fa04c321dc96bc52e67f65a8083666b1061b5b181',
+  ], patchHeartbeatObserve],
+  '@kanadego/dsh-heartbeat/dist/index.js': [['e42f4201e2cdecf6adc28ca43481c88665aceb6bf270261e1ac9efa256531ca7'], patchHeartbeatTimeInject],
 };
 
 export function patchInstalledModule(url, result) {
@@ -314,7 +320,7 @@ export function patchInstalledModule(url, result) {
   const [expected, apply] = patches[key];
   const bytes = typeof result.source === 'string' ? result.source : Buffer.from(result.source);
   const source = bytes.toString().replace(/\r\n/g, '\n');
-  if (createHash('sha256').update(source).digest('hex') !== expected) return result;
+  if (!expected.includes(createHash('sha256').update(source).digest('hex'))) return result;
   try {
     return { ...result, source: apply(source) };
   } catch (error) {
