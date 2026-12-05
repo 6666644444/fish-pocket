@@ -89,6 +89,18 @@ test('only selected old text results change at dispatch, with original history a
   assert.deepEqual((await send(session, original)).messages, original.messages);
 });
 
+test('an unrelated request cannot discard a pending edit from an admitted turn', async () => {
+  const { session, result, request } = fixture();
+  const signal = new AbortController().signal;
+  admitContextTurn(session, signal, 1);
+  assert.ok(stageContextEdit(session, { action: 'shorten', revision: contextCandidates(session).revision,
+    ids: [result.id] }, signal).staged);
+  const unrelated = { ...request(), signal: new AbortController().signal };
+  assert.equal(await send(session, unrelated), unrelated);
+  assert.equal(contextCandidates(session).pending, true);
+  assert.match((await send(session, { ...request(), signal })).messages[2].content[0].text, /Middle omitted/);
+});
+
 test('retained evidence is copied verbatim from the original and survives session reload', async () => {
   const { messages, result } = fixture();
   const evidence = '合同编号：火萤-𠮷-2026；保留这一行。';

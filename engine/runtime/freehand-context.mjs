@@ -37,6 +37,11 @@ export function admitContextTurn(session, signal, turn, mode = 'edit', rates) {
 export function forgetContextTurn(session) {
   eligibleTurns.delete(session);
   metersBySession.delete(session);
+  const state = editsBySession.get(session);
+  if (state?.pending) {
+    state.pending = undefined;
+    state.revision++;
+  }
 }
 
 function meterView(meter) {
@@ -365,7 +370,7 @@ export function dispatchContextRequest(session, request, stream, position) {
     return stream(request);
   }
   if (request.signal && eligibleTurns.get(session) !== request.signal) {
-    if (state.pending) {
+    if (state.pending && (!state.pending.signal || state.pending.signal.aborted)) {
       state.pending = undefined;
       state.revision++;
     }
