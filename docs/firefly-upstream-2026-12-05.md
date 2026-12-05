@@ -73,6 +73,8 @@ FreeHand 的后续接入位置是现有 DSH 单一循环的生命周期与执行
 
 第二轮 iOS 构建发现回复视图引用了仅外层可见的 `hasTools`。候选版本从回复视图已有的 Bot 时间线读取群聊标记，并修正模拟器插件检查所用的 `.dsh` 路径。`d0afbdf` 的 Linux 全量结果为 562 项通过、0 项失败、30 项跳过，iOS 应用构建和 87 项模拟器单测全部通过。随后 CoreSimulator 报告 XCTest 使用的目标设备已经关闭，独立学习 SQLite 检查无法启动，其后的 Python、容器迁移和界面冒烟检查也未执行。CI 已增加重新启动模拟器的步骤，应用与引擎源码保持一致。 [构建和单测记录](https://github.com/6666644444/fish-pocket/actions/runs/47548526290) [独立检查复测](https://github.com/6666644444/fish-pocket/actions/runs/47551874364)
 
+最终代码提交 `6921893` 的 GitHub Actions 两个任务均通过。Linux 562 项通过、0 项失败、30 项跳过，iOS 模拟器 87 项通过。独立学习 SQLite、Python 包、容器移动前后、界面路由、DS Bot 和心跳接口均通过，六个插件均在模拟器应用包和实际安装目录中找到。生产依赖审计返回零项公告。模拟器截图随 CI 结果保留。真机、真实账号和正式分支部署的验收仍列于下方。 [最终验收记录](https://github.com/6666644444/fish-pocket/actions/runs/47551874364)
+
 ### 性能对比
 
 Windows、Node 26.13.0、100 个 Bot 每个 12 段历史、另有 20 个群聊。取五次中位数。计时单位为毫秒。
