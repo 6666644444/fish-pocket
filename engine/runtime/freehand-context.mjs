@@ -2,7 +2,7 @@
 import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
-import { estimateRequestCost } from './freehand-rates.mjs';
+import { estimateRequestCost, observedPromptTokens } from './freehand-rates.mjs';
 
 const RECORD = 'plugin:firefly/freehand-context';
 const RECENT_MESSAGES = 12;
@@ -59,6 +59,7 @@ function meterView(meter) {
     shellJobsCancelledInQueue: meter.shellJobsCancelledInQueue,
     elapsedMs: Math.round((meter.ended ?? performance.now()) - meter.started),
     turnOutcome: meter.outcome ?? null,
+    lastObservedPromptTokens: meter.lastObservedPromptTokens ?? null,
     estimatedCost: meter.pricedAttempts ? { pricedAttempts: meter.pricedAttempts,
       complete: meter.pricedAttempts === attempts, totals: Object.fromEntries(meter.cost) } : null,
     usage: Object.fromEntries(USAGE_FIELDS.map((field) => {
@@ -370,6 +371,7 @@ async function* streamContextRequest(session, request, stream, position) {
     const elapsedMs = performance.now() - started;
     if (count) {
       meter.modelElapsedMs += elapsedMs;
+      meter.lastObservedPromptTokens = observedPromptTokens(usage);
       if (aborted || request.signal.aborted) meter.cancelled++;
       else if (drained && accepted) meter.finished++;
       else meter.failed++;

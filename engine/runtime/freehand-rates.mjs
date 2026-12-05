@@ -1,5 +1,20 @@
 // Explicit account rates only. Never assume an official provider's prices apply
 // to a relay. Input is the uncached bucket; reasoning is included in output.
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+
+export function observedPromptTokens(usage) {
+  if (!usage || !isCount(usage.inputTokens)) return null;
+  const buckets = [usage.cacheReadTokens, usage.cacheWriteTokens];
+  if (buckets.some((value) => value != null && !isCount(value))) return null;
+  const known = usage.inputTokens + buckets.reduce((sum, value) => sum + (value ?? 0), 0);
+  if (!isCount(known)) return null;
+  const complete = buckets.every(isCount);
+  if (usage.totalTokens == null) return complete ? known : null;
+  if (!isCount(usage.totalTokens) || !isCount(usage.outputTokens)) return null;
+  const prompt = usage.totalTokens - usage.outputTokens;
+  return prompt >= known && (!complete || prompt === known) ? prompt : null;
+}
+
 export function estimateRequestCost(rates, { provider, model }, usage) {
   if (!Array.isArray(rates) || !usage) return null;
   const matches = rates.filter((rate) => rate?.provider === provider && rate.model === model);

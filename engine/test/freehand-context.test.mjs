@@ -5,11 +5,21 @@ import { createAssistantMessage, createToolResultMessage, createUserMessage } fr
 import { Session } from '@deepseek-ai/dsh-session';
 import { activeContextTurnSignal, admitContextTurn, contextCandidates, contextTurnMeter, dispatchContextRequest, measureContextToolBatch, settleContextTurn, stageContextEdit } from '../runtime/freehand-context.mjs';
 import { freehandTurnMode } from '../runtime/freehand-admission.mjs';
+import { observedPromptTokens } from '../runtime/freehand-rates.mjs';
 import { patchInstalledModule } from '../runtime/package-compatibility.mjs';
 import { installModuleRedirects } from '../runtime/module-redirects.mjs';
 
 const text = (value) => ({ type: 'text', text: value });
 const user = (value) => createUserMessage({ source: { kind: 'user' }, content: [text(value)] });
+
+test('prompt occupancy uses provider totals without assuming missing cache buckets', () => {
+  const usage = { inputTokens: 10, outputTokens: 3, cacheReadTokens: 5 };
+  assert.equal(observedPromptTokens(usage), null);
+  assert.equal(observedPromptTokens({ ...usage, totalTokens: 20 }), 17);
+  assert.equal(observedPromptTokens({ ...usage, totalTokens: 17 }), null);
+  assert.equal(observedPromptTokens({ ...usage, cacheWriteTokens: 0 }), 15);
+  assert.equal(observedPromptTokens({ ...usage, cacheWriteTokens: 0, totalTokens: 20 }), null);
+});
 
 test('Bot and group metering stays opt-in and rejects replay, work, memory and other relays', () => {
   const privateChat = { kind: 'bot' };
