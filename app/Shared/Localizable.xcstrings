@@ -1633,6 +1633,74 @@
         }
       }
     },
+    "音色 ID" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voice ID"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ID de voz"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ボイス ID"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음색 ID"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音色 ID"
+          }
+        }
+      }
+    },
+    "音色 ID 在豆包语音控制台「声音复刻」的音色列表里，复刻的声音以 S_ 开头。名字只在列表里显示，不填就用音色 ID。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find the voice ID in the voice list under Voice Cloning in the Doubao Speech console; cloned voices start with S_. The name only shows in the list; leave it empty to use the voice ID."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encontrarás el ID de voz en la lista de voces de Clonación de voz, en la consola de Doubao Speech; las voces clonadas empiezan por S_. El nombre solo se muestra en la lista; si lo dejas vacío, se usa el ID de voz."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ボイス ID は Doubao 音声のコンソールの「声音复刻」（ボイスクローン）のボイス一覧にあります。複製した声は S_ で始まります。名前はリストに表示されるだけで、空欄ならボイス ID を使います。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음색 ID는 Doubao 음성 콘솔 ‘声音复刻’(보이스 클로닝)의 음색 목록에 있어요. 복제한 목소리는 S_로 시작해요. 이름은 목록에만 표시되고, 비워 두면 음색 ID를 써요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音色 ID 在豆包語音主控台「聲音複刻」的音色列表裡，複刻的聲音以 S_ 開頭。名字只在列表裡顯示，不填就用音色 ID。"
+          }
+        }
+      }
+    },
     "音频" : {
       "localizations" : {
         "en" : {
@@ -15036,6 +15104,40 @@
         }
       }
     },
+    "这个音色已经在列表里了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This voice is already in the list."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta voz ya está en la lista."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このボイスはすでにリストにあります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 음색은 이미 목록에 있어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個音色已經在列表裡了"
+          }
+        }
+      }
+    },
     "这个预设会换掉 Bot 自己的身份和说明，不能用在 Bot 上。" : {
       "localizations" : {
         "en" : {
@@ -16024,6 +16126,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在手錶上打開 Fish Pocket 就能看到對話。"
+          }
+        }
+      }
+    },
+    "在火山引擎「声音复刻」里复刻的声音，或语音合成 2.0 里上面没列出的音色，都可以填音色 ID 加进来。只保存在这台设备上，左滑可以改名、删除。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add a voice you cloned with Volcengine's Voice Cloning, or a Speech Synthesis 2.0 voice not listed above, by its voice ID. They're kept on this device only. Swipe left to rename or delete."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añade por su ID una voz que hayas clonado con la clonación de voz de Volcengine, o una voz de Síntesis de voz 2.0 que no aparezca arriba. Solo se guardan en este dispositivo. Desliza a la izquierda para renombrar o eliminar."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine の「声音复刻」（ボイスクローン）で作った声や、上に載っていない音声合成 2.0 のボイスを、ボイス ID で追加できます。このデバイスにだけ保存されます。左にスワイプすると名前の変更や削除ができます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine의 ‘声音复刻’(보이스 클로닝)으로 만든 목소리나, 위 목록에 없는 음성 합성 2.0 음색을 음색 ID로 추가할 수 있어요. 이 기기에만 저장돼요. 왼쪽으로 쓸어 넘겨 이름을 바꾸거나 삭제할 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在火山引擎「聲音複刻」裡複刻的聲音，或語音合成 2.0 裡上面沒列出的音色，都可以填音色 ID 加進來。只儲存在這台裝置上，左滑可以重新命名、刪除。"
           }
         }
       }
@@ -25910,6 +26046,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "火山引擎沒有接受這個 API Key，請檢查 Key 和開通的計費方式"
+          }
+        }
+      }
+    },
+    "火山引擎找不到这个音色：检查音色 ID 有没有填错、资源是不是复刻时用的版本，以及音色是不是这个 Key 所在账号的" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine can't find this voice. Check that the voice ID is right, that the resource matches the version it was cloned with, and that the voice belongs to the account this key is from."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine no encuentra esta voz. Comprueba que el ID de voz es correcto, que el recurso coincide con la versión con la que se clonó y que la voz pertenece a la cuenta de esta clave."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine でこのボイスが見つかりません。ボイス ID が正しいか、リソースが複製したときのバージョンと合っているか、ボイスがこの Key のアカウントのものかを確認してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine에서 이 음색을 찾을 수 없어요. 음색 ID가 맞는지, 리소스가 복제할 때 쓴 버전과 같은지, 음색이 이 Key의 계정 것인지 확인하세요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "火山引擎找不到這個音色：檢查音色 ID 有沒有填錯、資源是不是複刻時用的版本，以及音色是不是這個 Key 所在帳號的"
+          }
+        }
+      }
+    },
+    "火山引擎没有接受这个 Key 使用这个自定义音色，请在控制台开通音色对应的服务（比如「声音复刻 2.0」），并确认音色属于这个 Key 所在的账号" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine didn't accept this key for this custom voice. Enable the service the voice belongs to (such as Voice Cloning 2.0) in the console, and make sure the voice belongs to the account this key is from."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine no aceptó esta clave para esta voz personalizada. Activa en la consola el servicio al que pertenece la voz (por ejemplo, Clonación de voz 2.0) y comprueba que la voz pertenece a la cuenta de esta clave."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine がこの Key でのこのカスタムボイスの使用を受け付けませんでした。コンソールでボイスに対応するサービス（「声音复刻 2.0」など）を有効にし、ボイスがこの Key のアカウントのものか確認してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volcengine이 이 Key로 이 사용자 지정 음색을 쓰는 것을 받아들이지 않았어요. 콘솔에서 음색에 해당하는 서비스(예: ‘声音复刻 2.0’)를 활성화하고, 음색이 이 Key의 계정 것인지 확인하세요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "火山引擎沒有接受這個 Key 使用這個自訂音色，請在主控台開通音色對應的服務（比如「聲音複刻 2.0」），並確認音色屬於這個 Key 所在的帳號"
           }
         }
       }
@@ -38089,6 +38293,40 @@
         }
       }
     },
+    "保存前先试听一句，确认音色 ID 和资源都对。试听按火山引擎的价格计费。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preview a line before saving to make sure the voice ID and resource are right. Previews are billed at Volcengine's rates."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Antes de guardar, escucha una frase de prueba para comprobar que el ID de voz y el recurso son correctos. Las escuchas de prueba se cobran con las tarifas de Volcengine."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存する前に一言試聴して、ボイス ID とリソースが正しいか確認してください。試聴は Volcengine の料金で課金されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장하기 전에 한 문장을 미리 들어 보고 음색 ID와 리소스가 맞는지 확인하세요. 미리 듣기는 Volcengine 요금으로 과금돼요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存前先試聽一句，確認音色 ID 和資源都對。試聽按火山引擎的價格計費。"
+          }
+        }
+      }
+    },
     "保存后自动生效。内容无法解析时会恢复原内容。" : {
       "localizations" : {
         "en" : {
@@ -40329,6 +40567,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "先寫下你的問題"
+          }
+        }
+      }
+    },
+    "先在「探索 → 模型设置 → 语音通话」（iOS 17 的 iPad 上在侧边栏）里填好火山引擎的 API Key，才能添加。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter your Volcengine API key in Explore → Model Settings → Voice Call (in the sidebar on an iPad before iOS 18) before adding one."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para añadir una, primero introduce tu clave de API de Volcengine en Explorar → Ajustes de modelos → Llamada de voz (en la barra lateral en un iPad con una versión anterior a iOS 18)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "追加するには、先に「探索 → モデル設定 → 音声通話」（iOS 18 より前の iPad ではサイドバー）で Volcengine の API Key を入力してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "추가하려면 먼저 「탐색 → 모델 설정 → 음성 통화」(iOS 18 이전 iPad에서는 사이드바)에서 Volcengine API Key를 입력하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先在「探索 → 模型設定 → 語音通話」（iOS 17 的 iPad 上在側邊欄）裡填好火山引擎的 API Key，才能新增。"
           }
         }
       }
@@ -54171,6 +54443,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "聲音"
+          }
+        }
+      }
+    },
+    "声音复刻 1.0" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voice Cloning 1.0"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clonación de voz 1.0"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ボイスクローン 1.0"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보이스 클로닝 1.0"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聲音複刻 1.0"
+          }
+        }
+      }
+    },
+    "声音复刻 2.0" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voice Cloning 2.0"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clonación de voz 2.0"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ボイスクローン 2.0"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보이스 클로닝 2.0"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聲音複刻 2.0"
           }
         }
       }
@@ -102670,6 +103010,108 @@
         }
       }
     },
+    "自定义音色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom Voices"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voces personalizadas"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カスタムボイス"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용자 지정 음색"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自訂音色"
+          }
+        }
+      }
+    },
+    "自定义音色只能用自己的火山引擎 API Key。请换一个预置的声音，或在「探索 → 模型设置 → 语音通话」里把接入方式换成自己的 API Key（iOS 17 的 iPad 上在侧边栏）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom voices only work with your own Volcengine API key. Pick one of the built-in voices, or switch Connect With to My Own API Key in Explore → Model Settings → Voice Call (in the sidebar on an iPad before iOS 18)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las voces personalizadas solo funcionan con tu propia clave de API de Volcengine. Elige una de las voces incluidas o cambia Conectar con a Mi propia clave de API en Explorar → Ajustes de modelos → Llamada de voz (en la barra lateral en un iPad con una versión anterior a iOS 18)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カスタムボイスは自分の Volcengine API Key でしか使えません。プリセットの声に切り替えるか、「探索 → モデル設定 → 音声通話」（iOS 18 より前の iPad ではサイドバー）で接続方法を自分の API Key に変更してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용자 지정 음색은 내 Volcengine API Key로만 쓸 수 있어요. 기본 제공 목소리로 바꾸거나, 「탐색 → 모델 설정 → 음성 통화」(iOS 18 이전 iPad에서는 사이드바)에서 연결 수단을 내 API Key로 바꾸세요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自訂音色只能用自己的火山引擎 API Key。請換一個內建的聲音，或在「探索 → 模型設定 → 語音通話」裡把接入方式換成自己的 API Key（iOS 17 的 iPad 上在側邊欄）"
+          }
+        }
+      }
+    },
+    "自定义音色要用自己的火山引擎 API Key：Fish Pocket 账号转给火山引擎时用的是服务自己的账号，用不了你复刻的声音。把接入方式换成自己的 API Key 后才能添加和使用。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom voices need your own Volcengine API key: the Fish Pocket account reaches Volcengine through the service's own account, which can't use voices you cloned. Switch Connect With to My Own API Key to add and use them."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las voces personalizadas necesitan tu propia clave de API de Volcengine: la cuenta de Fish Pocket llega a Volcengine con la cuenta del propio servicio, que no puede usar las voces que hayas clonado. Cambia Conectar con a Mi propia clave de API para añadirlas y usarlas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カスタムボイスには自分の Volcengine API Key が必要です。Fish Pocket アカウントはサービス自身のアカウントで Volcengine に接続するため、あなたが複製した声は使えません。接続方法を自分の API Key に変更すると、追加して使えるようになります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용자 지정 음색에는 내 Volcengine API Key가 필요해요. Fish Pocket 계정은 서비스 자체 계정으로 Volcengine에 연결하기 때문에 내가 복제한 목소리를 쓸 수 없어요. 연결 수단을 내 API Key로 바꾸면 추가하고 쓸 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自訂音色要用自己的火山引擎 API Key：Fish Pocket 帳號轉給火山引擎時用的是服務自己的帳號，用不了你複刻的聲音。把接入方式換成自己的 API Key 後才能新增和使用。"
+          }
+        }
+      }
+    },
     "自己添加的" : {
       "localizations" : {
         "en" : {
@@ -105490,6 +105932,40 @@
         }
       }
     },
+    "试听成功，可以保存了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preview worked. You can save it now."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La prueba funcionó. Ya puedes guardarla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "試聴できました。保存できます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미리 듣기에 성공했어요. 이제 저장할 수 있어요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "試聽成功，可以儲存了"
+          }
+        }
+      }
+    },
     "试听按火山引擎的价格计费；通话中改了声音，下一通电话生效。" : {
       "localizations" : {
         "en" : {
@@ -105996,6 +106472,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "語音合成 %@ 字"
+          }
+        }
+      }
+    },
+    "语音合成 2.0" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Speech Synthesis 2.0"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Síntesis de voz 2.0"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音声合成 2.0"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음성 합성 2.0"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語音合成 2.0"
           }
         }
       }
@@ -109335,6 +109845,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "資料改過了"
+          }
+        }
+      }
+    },
+    "资源" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resource"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recurso"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リソース"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "리소스"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "資源"
+          }
+        }
+      }
+    },
+    "资源 ID" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resource ID"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ID de recurso"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リソース ID"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "리소스 ID"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "資源 ID"
           }
         }
       }
@@ -126319,6 +126897,40 @@
         }
       }
     },
+    "要和音色所属的服务一致：复刻的声音按复刻时用的版本选「声音复刻 2.0」或「声音复刻 1.0」；语音合成 2.0 的音色选「语音合成 2.0」；按并发计费等其他情况选「其他」，填控制台上写的资源 ID。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This must match the service the voice belongs to: for a cloned voice, choose Voice Cloning 2.0 or Voice Cloning 1.0 to match the version it was cloned with; for a Speech Synthesis 2.0 voice, choose Speech Synthesis 2.0; for anything else, such as concurrency billing, choose Other and enter the resource ID shown in the console."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Debe coincidir con el servicio al que pertenece la voz: para una voz clonada, elige Clonación de voz 2.0 o Clonación de voz 1.0 según la versión con la que se clonó; para una voz de Síntesis de voz 2.0, elige Síntesis de voz 2.0; para otros casos, como la facturación por concurrencia, elige Otro e introduce el ID de recurso que aparece en la consola."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ボイスが属するサービスと一致させてください。複製した声は複製したときのバージョンに合わせて「ボイスクローン 2.0」か「ボイスクローン 1.0」を、音声合成 2.0 のボイスは「音声合成 2.0」を選びます。同時接続課金などそれ以外の場合は「その他」を選び、コンソールに表示されているリソース ID を入力してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음색이 속한 서비스와 같아야 해요. 복제한 목소리는 복제할 때 쓴 버전에 맞춰 ‘보이스 클로닝 2.0’이나 ‘보이스 클로닝 1.0’을, 음성 합성 2.0 음색은 ‘음성 합성 2.0’을 선택하세요. 동시 접속제 등 그 밖의 경우에는 ‘기타’를 선택하고 콘솔에 표시된 리소스 ID를 입력하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要和音色所屬的服務一致：複刻的聲音按複刻時用的版本選「聲音複刻 2.0」或「聲音複刻 1.0」；語音合成 2.0 的音色選「語音合成 2.0」；按並行計費等其他情況選「其他」，填主控台上寫的資源 ID。"
+          }
+        }
+      }
+    },
     "要它做什么" : {
       "localizations" : {
         "en" : {
@@ -138376,6 +138988,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "讀不到已儲存的 API 網址，請儲存後再試。"
+          }
+        }
+      }
+    },
+    "添加音色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Voice"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añadir voz"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ボイスを追加"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음색 추가"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增音色"
           }
         }
       }

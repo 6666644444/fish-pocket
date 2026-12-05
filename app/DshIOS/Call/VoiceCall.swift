@@ -12,19 +12,33 @@ enum CallSignal {
 }
 
 /// The voices a call can speak in: Volcengine's 豆包语音合成模型 2.0 voices that suit a
-/// conversation. The name is Volcengine's own and stays as it is in every language.
+/// conversation, then the ones the user added (`CustomVoices`). A preset's name is Volcengine's
+/// own and stays as it is in every language; an added one is named by the user.
 struct CallVoice: Identifiable, Hashable {
+    /// Volcengine's speaker id.
     let id: String
-    let name: String
-    let female: Bool
-    let english: Bool
+    var name: String
+    var female = false
+    var english = false
+    /// The synthesis resource the voice belongs to, which the connection names
+    /// (`X-Api-Resource-Id`): a cloned voice is on 声音复刻's, not on synthesis 2.0's.
+    var resource = VolcCredential.synthesisResource
+    /// Added by the user: a voice cloned with Volcengine's 声音复刻, or any other their key can
+    /// use. Only their own API Key reaches it: a cloned voice belongs to the account that made it,
+    /// and the Fish Pocket relay speaks with the service's.
+    var custom = false
 
     var kind: String {
+        if custom { return CustomVoiceResource.title(of: resource) }
         if english { return female ? String(localized: "英语女声") : String(localized: "英语男声") }
         return female ? String(localized: "女声") : String(localized: "男声")
     }
 
-    static let all: [CallVoice] = [
+    /// Every voice to pick from: the presets, then the ones added.
+    @MainActor
+    static var all: [CallVoice] { presets + CustomVoices.shared.voices }
+
+    static let presets: [CallVoice] = [
         CallVoice(id: "zh_female_vv_uranus_bigtts", name: "Vivi", female: true, english: false),
         CallVoice(id: "zh_female_xiaohe_uranus_bigtts", name: "小何", female: true, english: false),
         CallVoice(id: "zh_male_m191_uranus_bigtts", name: "云舟", female: false, english: false),
@@ -43,8 +57,10 @@ struct CallVoice: Identifiable, Hashable {
 
     private static let key = "callVoice"
 
+    /// The default voice. One added and since removed is no longer found: then the first preset.
+    @MainActor
     static var chosen: CallVoice {
-        get { all.first { $0.id == UserDefaults.standard.string(forKey: key) } ?? all[0] }
+        get { all.first { $0.id == UserDefaults.standard.string(forKey: key) } ?? presets[0] }
         set { UserDefaults.standard.set(newValue.id, forKey: key) }
     }
 }
@@ -297,7 +313,7 @@ final class VoiceCall {
         recognizer.onEvent = { [weak self] event in Task { @MainActor in self?.recognized(event) } }
         self.recognizer = recognizer
 
-        let synthesizer = CallSynthesizer(credential: credential, voice: VoiceChoices.shared.callVoice(sessionId: sessionId, botId: botId).id)
+        let synthesizer = CallSynthesizer(credential: credential, voice: VoiceChoices.shared.callVoice(sessionId: sessionId, botId: botId))
         synthesizer.onEvent = { [weak self] event in Task { @MainActor in self?.synthesized(event) } }
         synthesizer.warmUp()
         self.synthesizer = synthesizer
@@ -797,7 +813,8 @@ final class VoiceCall {
             if unheard.values.allSatisfy({ $0 == 0 }) { doneSpeaking() }
         case .failed(let id, let error):
             log("synthesis failed (\(String(describing: id))): \(error.localizedDescription)")
-            if error as? CallError == .synthesisRefused {
+            // Refusals: every reply of the call would fail the same way.
+            if let refusal = error as? CallError, [.synthesisRefused, .customVoiceRefused, .customVoiceMismatch, .customVoiceNeedsOwnKey].contains(refusal) {
                 fail(error.localizedDescription)
                 return
             }
@@ -904,7 +921,9 @@ struct SpeakableStream {
 extension CallError: Equatable {
     static func == (lhs: CallError, rhs: CallError) -> Bool {
         switch (lhs, rhs) {
-        case (.synthesisRefused, .synthesisRefused), (.noKey, .noKey), (.noAnswer, .noAnswer): true
+        case (.synthesisRefused, .synthesisRefused), (.noKey, .noKey), (.noAnswer, .noAnswer),
+             (.customVoiceRefused, .customVoiceRefused), (.customVoiceMismatch, .customVoiceMismatch),
+             (.customVoiceNeedsOwnKey, .customVoiceNeedsOwnKey): true
         case let (.synthesis(a, b), .synthesis(c, d)): a == c && b == d
         case let (.microphone(a), .microphone(b)): a == b
         default: false

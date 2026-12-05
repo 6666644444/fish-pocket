@@ -184,15 +184,16 @@ enum VolcCredential: Sendable, Equatable {
     static let synthesisEndpoint = URL(string: "wss://openspeech.bytedance.com/api/v3/tts/bidirection")!
     static let synthesisResource = "seed-tts-2.0"
 
-    /// The handshake for `service`, with a fresh connection id.
-    func request(_ service: Service) -> URLRequest {
+    /// The handshake for `service`, with a fresh connection id. Synthesis is on `voiceResource`,
+    /// the resource of the voice spoken in; the relay picks its own.
+    func request(_ service: Service, voiceResource: String = Self.synthesisResource) -> URLRequest {
         let id = UUID().uuidString
         var request: URLRequest
         switch self {
         case .ownKey(let key, let resource):
             request = URLRequest(url: service == .recognition ? Self.recognitionEndpoint : Self.synthesisEndpoint)
             request.setValue(key, forHTTPHeaderField: "X-Api-Key")
-            request.setValue(service == .recognition ? resource : Self.synthesisResource, forHTTPHeaderField: "X-Api-Resource-Id")
+            request.setValue(service == .recognition ? resource : voiceResource, forHTTPHeaderField: "X-Api-Resource-Id")
         case .fishPocket(let base, let runtimeKey):
             var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
             components.scheme = "wss"
@@ -240,7 +241,10 @@ enum VolcCredential: Sendable, Equatable {
 
     /// A refusal that trying again will not cure.
     static func fatal(_ error: Error) -> Bool {
-        if case .synthesisRefused? = error as? CallError { return true }
+        switch error as? CallError {
+        case .synthesisRefused?, .customVoiceRefused?, .customVoiceMismatch?, .customVoiceNeedsOwnKey?: return true
+        default: break
+        }
         switch error as? VoiceError {
         case .rejected?, .noQuota?, .fishPocketSignedOut?, .fishPocketBalance?: return true
         default: return false
