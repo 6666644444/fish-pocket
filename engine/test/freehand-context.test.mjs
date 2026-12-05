@@ -77,6 +77,15 @@ test('a configured tool deadline waits for cleanup and preserves caller cancella
   assert.equal(await cancelled, 'AbortError');
   assert.equal(contextTurnMeter(session).toolTimeoutSignals, 1);
   assert.equal(execution.signal, caller.signal);
+  const control = new AbortController();
+  admitContextTurn(session, control.signal, 2, 'meter');
+  execution.signal = control.signal;
+  await measureContextToolBatch(session, control.signal, 1, () => limitContextToolDispatch(execution, limits, async () => {
+    assert.equal(execution.signal, control.signal);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(execution.signal.aborted, false);
+  }));
+  assert.equal(contextTurnMeter(session).toolTimeoutSignals, 0);
 });
 
 test('prompt occupancy uses provider totals without assuming missing cache buckets', () => {

@@ -114,7 +114,7 @@ export function measureContextToolDispatch(session, run) {
 // until the tool stops, so an expired call cannot be mistaken for a safe retry.
 export function limitContextToolDispatch(execution, limits, run) {
   const batch = activeToolBatches.getStore();
-  if (!batch?.open || batch.session !== execution.agent?.session) return run();
+  if (!batch?.open || batch.meter.mode !== 'edit' || batch.session !== execution.agent?.session) return run();
   const ms = limits?.get(execution.name);
   if (!ms || execution.signal.aborted) return run();
   return runWithToolLimit(execution, batch.meter, ms, run);
