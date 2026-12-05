@@ -1,0 +1,41 @@
+name: Firefly engine regression audit
+on:
+  push:
+    branches: [sync-check/firefly-engine-regression-5441a95]
+permissions:
+  contents: read
+jobs:
+  regression:
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: candidate
+            ref: 09fdaac14e6914d75353134a63c746319367bd15
+          - name: before
+            ref: ad841fe64983011c2e98260b46f8011a7bb5c039
+    name: engine suite (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24.20'
+      - name: Run the whole engine suite
+        working-directory: engine
+        shell: bash
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          PATH="$PWD/node_modules/.bin:$PATH" node --test --test-reporter=spec test/*.test.mjs > engine-results.log 2>&1 || result=$?
+          grep -E '^(ℹ|✖)' engine-results.log || true
+          exit "${result:-0}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: firefly-engine-${{ matrix.name }}
+          path: engine/engine-results.log
+          retention-days: 7
