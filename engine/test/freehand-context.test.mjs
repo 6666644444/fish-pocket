@@ -52,6 +52,8 @@ test('meter-only admission preserves the original request even when a previous e
   const original = { ...request(), signal };
   assert.equal(await send(session, original), original);
   assert.equal(contextTurnMeter(session).attempts, 1);
+  assert.equal(contextTurnMeter(session).requestsWithProjection, 0);
+  assert.equal(contextTurnMeter(session).projectedToolResultCharactersRemoved, 0);
   assert.equal(activeContextTurnSignal(session), undefined);
   assert.deepEqual(contextCandidates(session).shortened, [result.id]);
 });
@@ -108,7 +110,10 @@ test('an unrelated request cannot discard a pending edit from an admitted turn',
   const unrelated = { ...request(), signal: new AbortController().signal };
   assert.equal(await send(session, unrelated), unrelated);
   assert.equal(contextCandidates(session).pending, true);
-  assert.match((await send(session, { ...request(), signal })).messages[2].content[0].text, /Middle omitted/);
+  const projected = (await send(session, { ...request(), signal })).messages[2].content[0].text;
+  assert.match(projected, /Middle omitted/);
+  assert.equal(contextTurnMeter(session).requestsWithProjection, 1);
+  assert.equal(contextTurnMeter(session).projectedToolResultCharactersRemoved, result.content[0].text.length - projected.length);
 });
 
 test('ending the owning turn discards unapplied edits even when no model request follows', async () => {

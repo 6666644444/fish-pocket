@@ -61,6 +61,8 @@ function meterView(meter) {
     turnOutcome: meter.outcome ?? null,
     lastObservedPromptTokens: meter.lastObservedPromptTokens ?? null,
     lastAdvertisedContextWindow: meter.lastAdvertisedContextWindow ?? null,
+    requestsWithProjection: meter.requestsWithProjection ?? 0,
+    projectedToolResultCharactersRemoved: meter.projectedToolResultCharactersRemoved ?? 0,
     estimatedCost: meter.pricedAttempts ? { pricedAttempts: meter.pricedAttempts,
       complete: meter.pricedAttempts === attempts, totals: Object.fromEntries(meter.cost) } : null,
     usage: Object.fromEntries(USAGE_FIELDS.map((field) => {
@@ -300,6 +302,7 @@ function projectContextRequest(session, request) {
   }
   const paired = filter.size ? toolPairs(request.messages, wanted) : undefined;
   let applied = 0;
+  let charactersRemoved = 0;
   const messages = filter.size ? request.messages.map((message, index, all) => {
     if (!filter.has(message.id) || !eligible(message, index, all.length) || !paired(message, index)) return message;
     const text = message.content[0].text;
@@ -312,6 +315,7 @@ function projectContextRequest(session, request) {
     const tail = validBoundary(text, text.length - KEEP) ? text.length - KEEP : text.length - KEEP - 1;
     const shortened = `${text.slice(0, head)}\n[Middle omitted by context edit. Restore result ${message.id} to read it.]\n`
       + (range ? `${excerpt}\n[Middle omission continues.]\n` : '') + text.slice(tail);
+    charactersRemoved += text.length - shortened.length;
     return Object.freeze({ ...message, content: Object.freeze([Object.freeze({ ...message.content[0], text: shortened })]) });
   }) : request.messages;
   if (applied !== filter.size) {
@@ -325,6 +329,7 @@ function projectContextRequest(session, request) {
   }
   return {
     request: messages === request.messages ? request : Object.freeze({ ...request, messages: Object.freeze(messages) }),
+    charactersRemoved,
     settle(accepted) {
       if (!pending || state.pending !== pending) return;
       if (accepted && state.generation === session.surface.contentGeneration) {
@@ -346,6 +351,10 @@ async function* streamContextRequest(session, request, stream, position) {
     if (context?.provider === request.provider && context.model === request.model
       && Number.isSafeInteger(context.contextWindow) && context.contextWindow > 0) contextWindow = context.contextWindow;
     meter.attempts++;
+    if (edit?.request !== undefined && edit.request !== request) {
+      meter.requestsWithProjection = (meter.requestsWithProjection ?? 0) + 1;
+      meter.projectedToolResultCharactersRemoved = (meter.projectedToolResultCharactersRemoved ?? 0) + edit.charactersRemoved;
+    }
     meter.turn ??= position?.turn;
     if (position && meter.lastPosition?.turn === position.turn && meter.lastPosition?.step === position.step) meter.retries++;
     meter.lastPosition = position;
