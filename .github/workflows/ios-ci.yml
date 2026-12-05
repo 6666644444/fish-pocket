@@ -275,7 +275,11 @@ jobs:
         timeout-minutes: 10
         env:
           SIM_DEVICE: ${{ steps.sim.outputs.udid }}
-        run: scripts/test-learning-sim.sh
+        # XCTest may shut down this device when it tears down its simulator workers.
+        # bootstatus -b boots it again if needed before the standalone Node launch.
+        run: |
+          xcrun simctl bootstatus "$SIM_DEVICE" -b
+          scripts/test-learning-sim.sh
 
       - name: Python packages on NodeMobile
         timeout-minutes: 5
