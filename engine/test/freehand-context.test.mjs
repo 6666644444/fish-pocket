@@ -101,6 +101,17 @@ test('an unrelated request cannot discard a pending edit from an admitted turn',
   assert.match((await send(session, { ...request(), signal })).messages[2].content[0].text, /Middle omitted/);
 });
 
+test('ambiguous tool results are neither offered nor projected after staging', async () => {
+  const { session, result, messages, request } = fixture();
+  assert.ok(stage(session, [result.id]).staged);
+  messages.splice(3, 0, createToolResultMessage({ callId: result.toolCallId, isError: false,
+    content: [text('A second result for the same call')] }));
+  assert.deepEqual(contextCandidates(session).candidates, []);
+  const original = request();
+  assert.equal(await send(session, original), original);
+  assert.deepEqual(contextCandidates(session).shortened, []);
+});
+
 test('retained evidence is copied verbatim from the original and survives session reload', async () => {
   const { messages, result } = fixture();
   const evidence = '合同编号：火萤-𠮷-2026；保留这一行。';

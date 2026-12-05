@@ -124,17 +124,23 @@ function eligible(message, index, length) {
     && message.content[0].text.length >= MIN_RESULT_LENGTH;
 }
 
-function precedingCalls(messages) {
+function toolPairs(messages) {
   const calls = new Map();
+  const results = new Map();
   for (let index = 0; index < messages.length; index++) {
     const message = messages[index];
+    if (message.role === 'tool') {
+      const id = message.toolCallId;
+      results.set(id, results.has(id) ? -1 : index);
+      continue;
+    }
     if (message.role !== 'assistant') continue;
     for (const block of message.content) {
       if (block.type !== 'tool-call') continue;
       calls.set(block.id, calls.has(block.id) ? Infinity : index);
     }
   }
-  return calls;
+  return (message, index) => results.get(message.toolCallId) === index && calls.get(message.toolCallId) < index;
 }
 
 function validExcerpt(range) {
@@ -194,12 +200,12 @@ function commitEdit(session, state, request, edits) {
 export function contextCandidates(session) {
   const state = stateFor(session);
   const messages = session.deriveMessages();
-  const calls = precedingCalls(messages);
+  const paired = toolPairs(messages);
   const candidates = [];
   for (let i = messages.length - RECENT_MESSAGES - 1; i >= 0 && candidates.length < MAX_EDITS; i--) {
     const message = messages[i];
     if (state.accepted.has(message.id) || !eligible(message, i, messages.length)
-      || !(calls.get(message.toolCallId) < i)) continue;
+      || !paired(message, i)) continue;
     candidates.push({ id: message.id, characters: message.content[0].text.length, preview: message.content[0].text.slice(0, 160) });
   }
   return { revision: state.revision, candidates, shortened: [...state.accepted.keys()], pending: Boolean(state.pending),
@@ -258,10 +264,10 @@ function projectContextRequest(session, request) {
   }
   const filter = pending?.edits ?? state.accepted;
   if (!pending && filter.size === 0) return undefined;
-  const calls = filter.size ? precedingCalls(request.messages) : undefined;
+  const paired = filter.size ? toolPairs(request.messages) : undefined;
   let applied = 0;
   const messages = request.messages.map((message, index, all) => {
-    if (!filter.has(message.id) || !eligible(message, index, all.length) || !(calls.get(message.toolCallId) < index)) return message;
+    if (!filter.has(message.id) || !eligible(message, index, all.length) || !paired(message, index)) return message;
     const text = message.content[0].text;
     const range = filter.get(message.id);
     const excerpt = range ? text.slice(range[0], range[1]) : '';
