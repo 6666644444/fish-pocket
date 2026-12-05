@@ -58,6 +58,9 @@ export default class FreehandContext {
         const { known, owner } = team.resolveOwner(agent.session.id);
         const mode = known ? freehandTurnMode(agent.session, owner, messages, measurement) : undefined;
         if (mode) admitContextTurn(agent.session, signal, turn, mode, config.rates);
+      } else if (activeContextTurnSignal(agent.session) && !ordinary({ agent })) {
+        // Ownership can change after admission, for example during a Bot migration.
+        forgetContextTurn(agent.session);
       }
       return next();
     });

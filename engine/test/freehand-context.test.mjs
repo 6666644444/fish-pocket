@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -336,6 +336,15 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   assert.ok((await tool.execute({ action: 'inspect' }, { agent })).candidates);
   sessionEvent(session, { type: 'turn/end', data: { turn: 4, reason: { kind: 'blocked' } } });
   assert.match((await tool.execute({ action: 'inspect' }, { agent })).reason, /user-started/);
+  const migrated = new AbortController();
+  hook({ agent, signal: migrated.signal, turn: 5, step: 1, messages: [user('Read another report')] }, () => {});
+  assert.ok(activeContextTurnSignal(session));
+  mkdirSync(join(home, 'bot'));
+  writeFileSync(join(home, 'bot', 'state.json'), JSON.stringify({ bots: { b: { sessionId: session.id } } }));
+  hook({ agent, signal: migrated.signal, turn: 5, step: 2, messages: [] }, () => {});
+  assert.equal(activeContextTurnSignal(session), undefined);
+  const afterMigration = { ...request(), signal: migrated.signal };
+  assert.equal(await send(session, afterMigration), afterMigration);
 });
 
 test('experimental usage shows the last provider counters without inventing missing values', async () => {
