@@ -119,4 +119,13 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   const next = Object.freeze({ ...request(), signal: new AbortController().signal });
   assert.equal(await send(session, next), next);
   assert.equal(contextCandidates(session).pending, false);
+
+  hook({ agent, signal: next.signal, step: 1, messages: [user('Continue')] }, () => {});
+  const revision = contextCandidates(session).revision;
+  assert.ok((await tool.execute({ action: 'shorten', revision, ids: [result.id] }, { agent, signal: next.signal })).staged);
+  assert.match((await send(session, next)).messages[2].content[0].text, /Middle omitted/);
+
+  const background = { ...next, signal: new AbortController().signal };
+  hook({ agent, signal: background.signal, step: 1, messages: [createUserMessage({ source: { kind: 'heartbeat' }, content: [text('Check in')] })] }, () => {});
+  assert.equal(await send(session, background), background);
 });

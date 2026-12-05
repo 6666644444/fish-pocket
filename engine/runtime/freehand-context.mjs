@@ -4,10 +4,14 @@ const MIN_RESULT_LENGTH = 4096;
 const MAX_EDITS = 16;
 const KEEP = 512;
 const editsBySession = new WeakMap();
+const eligibleTurns = new WeakMap();
 let dispatchAvailable = false;
 
 export function markContextDispatchAvailable() { dispatchAvailable = true; }
 export function hasContextDispatch() { return dispatchAvailable; }
+
+export function admitContextTurn(session, signal) { eligibleTurns.set(session, signal); }
+export function forgetContextTurn(session) { eligibleTurns.delete(session); }
 
 function eligible(message, index, length) {
   return index < length - RECENT_MESSAGES
@@ -73,7 +77,7 @@ export function stageContextEdit(session, { action, revision, ids }, signal) {
   return { staged: true, revision: state.revision };
 }
 
-export function projectContextRequest(session, request) {
+function projectContextRequest(session, request) {
   const state = editsBySession.get(session);
   if (!state || state.generation !== session.surface.contentGeneration) return undefined;
   if (state.route && (state.route.provider !== request.provider || state.route.model !== request.model)) {
@@ -120,7 +124,7 @@ export function projectContextRequest(session, request) {
   };
 }
 
-export async function* streamContextRequest(session, request, stream) {
+async function* streamContextRequest(session, request, stream) {
   const edit = projectContextRequest(session, request);
   let accepted = false;
   try {
@@ -137,6 +141,13 @@ export async function* streamContextRequest(session, request, stream) {
 export function dispatchContextRequest(session, request, stream) {
   const state = editsBySession.get(session);
   if (!state || state.generation !== session.surface.contentGeneration || (!state.pending && !state.accepted.size)) {
+    return stream(request);
+  }
+  if (request.signal && eligibleTurns.get(session) !== request.signal) {
+    if (state.pending) {
+      state.pending = undefined;
+      state.revision++;
+    }
     return stream(request);
   }
   return streamContextRequest(session, request, stream);

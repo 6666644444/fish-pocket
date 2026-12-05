@@ -1,7 +1,9 @@
 import os from 'node:os';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { TeamIndex, teamFile } from '../../runtime/bot-compatibility.mjs';
-import { contextCandidates, hasContextDispatch, stageContextEdit } from '../../runtime/freehand-context.mjs';
+import {
+  admitContextTurn, contextCandidates, forgetContextTurn, hasContextDispatch, stageContextEdit,
+} from '../../runtime/freehand-context.mjs';
 
 const turnSignals = new WeakMap();
 
@@ -35,7 +37,11 @@ export default class FreehandContext {
     ctx.on('agent/pre-step', ({ agent, messages, signal, step }, next) => {
       if (step === 1) {
         turnSignals.delete(agent);
-        if (messages.some((message) => message.source.kind === 'user')) turnSignals.set(agent, signal);
+        forgetContextTurn(agent.session);
+        if (messages.some((message) => message.source.kind === 'user') && !team.ownerOf(agent.session.id)) {
+          turnSignals.set(agent, signal);
+          admitContextTurn(agent.session, signal);
+        }
       }
       return next();
     });
