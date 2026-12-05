@@ -3,6 +3,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { Context } from '@deepseek-ai/cordis';
+import { createScope } from '@deepseek-ai/dsh-scope';
+import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt';
+import ToolsService, { defineTool } from '@deepseek-ai/dsh-tools';
+import * as nativeExecutor from '@deepseek-ai/dsh-tool-executor-native';
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
 import { Session } from '@deepseek-ai/dsh-session';
 import { activeContextTurnSignal, admitContextTurn, contextCandidates, contextTurnMeter, dispatchContextRequest, limitContextToolDispatch, measureContextToolBatch, settleContextTurn, stageContextEdit } from '../runtime/freehand-context.mjs';
@@ -13,6 +18,45 @@ import { installModuleRedirects } from '../runtime/module-redirects.mjs';
 
 const text = (value) => ({ type: 'text', text: value });
 const user = (value) => createUserMessage({ source: { kind: 'user' }, content: [text(value)] });
+
+test('DSH native executor records an expired tool as aborted only after its body settles', { timeout: 3000 }, async (t) => {
+  const ctx = new Context();
+  await ctx.plugin(SystemPrompt, {});
+  await ctx.plugin(ToolsService, {});
+  await ctx.plugin(nativeExecutor);
+  const { session } = fixture();
+  const signal = new AbortController().signal;
+  const modelSelection = { provider: 'local', model: 'test' };
+  const agent = { id: 'timeout-agent', session, model: { current: () => modelSelection } };
+  const scope = createScope(ctx, agent);
+  agent.ctx = scope.ctx;
+  t.after(() => scope.rawDispose());
+  const tools = ctx.get('tools');
+  const limits = new Map([['test_deadline', 20]]);
+  let settled = false;
+  let abortReason;
+  ctx.on('tools/execute', (exec, next) => limitContextToolDispatch(exec, limits, next));
+  tools.register(defineTool({ name: 'test_deadline', description: 'Test local cancellation', parameters: {},
+    output: { schema: { type: 'string' }, render: (_args, value) => [text(value)] },
+    async execute(_args, execution) {
+      if (!execution.signal.aborted) await new Promise((resolve) => execution.signal.addEventListener('abort', resolve, { once: true }));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      abortReason = execution.signal.reason.name;
+      settled = true;
+      return 'body returned after cancellation';
+    },
+  }));
+  const toolSet = await tools.resolve({ agent, modelSelection, signal });
+  t.after(() => toolSet.dispose());
+  admitContextTurn(session, signal, 1);
+  const batch = await measureContextToolBatch(session, signal, 1, () => tools.execute({ agent, signal, toolSet,
+    calls: [{ type: 'tool-call', id: 'test_deadline_call', name: 'test_deadline', arguments: '{}' }] }));
+  assert.equal(settled, true);
+  assert.equal(abortReason, 'TimeoutError');
+  assert.equal(signal.aborted, false);
+  assert.equal(batch.results[0].result.error.info.code, 'ABORTED');
+  assert.equal(contextTurnMeter(session).toolTimeoutSignals, 1);
+});
 
 test('a configured tool deadline waits for cleanup and preserves caller cancellation', async () => {
   const { session } = fixture();
