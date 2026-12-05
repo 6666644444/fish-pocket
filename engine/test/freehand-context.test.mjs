@@ -101,6 +101,20 @@ test('an unrelated request cannot discard a pending edit from an admitted turn',
   assert.match((await send(session, { ...request(), signal })).messages[2].content[0].text, /Middle omitted/);
 });
 
+test('ending the owning turn discards unapplied edits even when no model request follows', async () => {
+  const { session, result, request } = fixture();
+  const signal = new AbortController().signal;
+  admitContextTurn(session, signal, 4);
+  assert.ok(stageContextEdit(session, { action: 'shorten', revision: contextCandidates(session).revision,
+    ids: [result.id] }, signal).staged);
+  settleContextTurn(session, { turn: 3, reason: { kind: 'completed' } });
+  assert.equal(contextCandidates(session).pending, true);
+  settleContextTurn(session, { turn: 4, reason: { kind: 'completed' } });
+  assert.equal(contextCandidates(session).pending, false);
+  const unscoped = request();
+  assert.equal(await send(session, unscoped), unscoped);
+});
+
 test('ambiguous tool results are neither offered nor projected after staging', async () => {
   const { session, result, messages, request } = fixture();
   assert.ok(stage(session, [result.id]).staged);

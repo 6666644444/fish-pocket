@@ -37,8 +37,12 @@ export function admitContextTurn(session, signal, turn, mode = 'edit', rates) {
 export function forgetContextTurn(session) {
   eligibleTurns.delete(session);
   metersBySession.delete(session);
+  discardPendingEdit(session);
+}
+
+function discardPendingEdit(session, signal) {
   const state = editsBySession.get(session);
-  if (state?.pending) {
+  if (state?.pending && (signal === undefined || state.pending.signal === signal)) {
     state.pending = undefined;
     state.revision++;
   }
@@ -71,6 +75,7 @@ export function settleContextTurn(session, { turn, reason }) {
     meter.ended = performance.now();
     meter.outcome = reason?.kind ?? null;
     if (eligibleTurns.get(session) === meter.signal) eligibleTurns.delete(session);
+    discardPendingEdit(session, meter.signal);
     if (meter.attempts > 0) return meterView(meter);
   }
 }
