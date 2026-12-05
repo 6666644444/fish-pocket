@@ -96,6 +96,22 @@ test('overlapping boot checkpoint requests publish one complete copy', async (t)
   assert.deepEqual(fs.readdirSync(path.dirname(store)).filter((name) => name.startsWith('last-good')), ['last-good']);
 });
 
+test('settings restore refuses an oversized replacement before changing any file', async (t) => {
+  const { home, store, backups } = layout();
+  t.after(() => fs.rmSync(path.dirname(home), { recursive: true, force: true }));
+  await saveCheckpoint(home, store);
+  const relative = 'profiles/web/cordis.patch.yml';
+  const file = path.join(home, relative);
+  const oversized = Buffer.alloc((1 << 20) + 1, 65);
+  fs.writeFileSync(file, oversized);
+  fs.writeFileSync(path.join(home, '.credentials.yaml'), broken);
+  const backup = await backupFolder(backups, 'restore');
+  await assert.rejects(restoreCheckpoint(home, store, backup), /not an eligible settings file/);
+  assert.deepEqual(fs.readFileSync(file), oversized);
+  assert.equal(read(home, '.credentials.yaml'), broken);
+  assert.deepEqual(fs.readdirSync(backup), []);
+});
+
 test('an interrupted checkpoint promotion leaves the previous settings available', async (t) => {
   const { home, store, backups } = layout();
   t.after(() => fs.rmSync(path.dirname(home), { recursive: true, force: true }));

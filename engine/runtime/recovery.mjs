@@ -169,6 +169,15 @@ async function changesSince(home, saved) {
   for (const file of new Set([...current.keys(), ...saved.contents.keys()])) {
     const now = current.get(file);
     const then = saved.contents.get(file);
+    if (!now && then) {
+      // An existing path excluded by settingsFiles is not a deleted setting.
+      // In particular, never replace a directory, link, or oversized file.
+      const existing = await fs.lstat(path.join(home, file)).catch((error) => {
+        if (error.code === 'ENOENT') return undefined;
+        throw error;
+      });
+      if (existing) throw new Error(`cannot restore ${file}: existing path is not an eligible settings file`);
+    }
     if (now && then && now.equals(then)) continue;
     changes.push({ path: file, kind: !then ? 'added' : !now ? 'removed' : 'changed' });
   }
