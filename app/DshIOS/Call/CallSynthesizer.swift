@@ -1,5 +1,15 @@
 import Foundation
 
+protocol CallSpeechSynthesizer: AnyObject, Sendable {
+    var onEvent: (@Sendable (CallSynthesizer.Event) -> Void)? { get set }
+    func warmUp()
+    func begin() -> Int
+    func say(_ text: String, reply: Int)
+    func end(reply: Int)
+    func cancel(reply: Int)
+    func close()
+}
+
 /// Speech for a call: Volcengine's bidirectional streaming synthesis (豆包语音合成模型 2.0). The
 /// reply goes in as the model writes it, a few characters at a time, and Volcengine cuts it into
 /// sentences and sends the sound back as it is made, so she starts talking before the model has
@@ -7,7 +17,7 @@ import Foundation
 /// call shares one `section_id`, so Volcengine keeps the tone of the conversation from one to the
 /// next, and Markdown is read as the words it marks up. The sound comes as Ogg Opus, a fifth of
 /// the bytes of PCM, and is decoded here: `.audio` is 24 kHz mono 16-bit PCM.
-final class CallSynthesizer: @unchecked Sendable {
+final class CallSynthesizer: CallSpeechSynthesizer, @unchecked Sendable {
     enum Event: Sendable {
         /// Volcengine starts a sentence of `reply`: the sound until its end belongs to it.
         case sentenceStart(reply: Int)
@@ -20,6 +30,11 @@ final class CallSynthesizer: @unchecked Sendable {
     }
 
     var onEvent: (@Sendable (Event) -> Void)?
+
+    static func make(credential: VolcCredential, voice: CallVoice) -> any CallSpeechSynthesizer {
+        if voice.synthesis3 { return TTS3Synthesizer(credential: credential, voice: voice.id) }
+        return CallSynthesizer(credential: credential, voice: voice)
+    }
 
     private let credential: VolcCredential
     private let voice: CallVoice
@@ -51,9 +66,9 @@ final class CallSynthesizer: @unchecked Sendable {
 
     deinit { close() }
 
-    /// Whether synthesis 2.0 works with `credential`: one word, until its first sound comes back.
-    static func check(_ credential: VolcCredential) async throws {
-        let synthesizer = CallSynthesizer(credential: credential, voice: CallVoice.presets[0])
+    /// Whether synthesis works with `credential`: one word, until its first sound comes back.
+    static func check(_ credential: VolcCredential, voice: CallVoice) async throws {
+        let synthesizer = make(credential: credential, voice: voice)
         defer { synthesizer.close() }
         let once = FirstOnce()
         try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Void, Error>) in
@@ -426,6 +441,7 @@ final class CallSynthesizer: @unchecked Sendable {
 /// What goes wrong with a call, as the call screen says it.
 enum CallError: LocalizedError {
     case synthesisRefused
+    case synthesis3Refused
     /// The key may not use the voice the user added: its service is not enabled, or the voice is
     /// another account's.
     case customVoiceRefused
@@ -441,6 +457,7 @@ enum CallError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .synthesisRefused: String(localized: "火山引擎没有接受这个 Key 的语音合成，请在控制台开通「豆包语音合成模型 2.0」")
+        case .synthesis3Refused: String(localized: "火山引擎没有接受这个 Key 的语音合成，请在控制台开通「豆包语音合成模型 3.0」")
         case .customVoiceRefused: String(localized: "火山引擎没有接受这个 Key 使用这个自定义音色，请在控制台开通音色对应的服务（比如「声音复刻 2.0」），并确认音色属于这个 Key 所在的账号")
         case .customVoiceMismatch: String(localized: "火山引擎找不到这个音色：检查音色 ID 有没有填错、资源是不是复刻时用的版本，以及音色是不是这个 Key 所在账号的")
         case .customVoiceNeedsOwnKey: String(localized: "自定义音色只能用自己的火山引擎 API Key。请换一个预置的声音，或在「探索 → 模型设置 → 语音通话」里把接入方式换成自己的 API Key（iOS 17 的 iPad 上在侧边栏）")

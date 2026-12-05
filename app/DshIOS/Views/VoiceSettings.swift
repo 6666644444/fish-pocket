@@ -305,9 +305,9 @@ struct VolcKeySection: View {
             case .input:
                 Text("识别用的是豆包流式语音识别模型 2.0，按录音时长计费。")
             case .call:
-                Text("听你说话用豆包流式语音识别模型 2.0，按通话时长计费；回答的声音用豆包语音合成模型 2.0，按字数计费。余额用完时通话会挂断。")
+                Text("听你说话用豆包流式语音识别模型 2.0，按通话时长计费；回答的声音按所选音色合成，按字符计费。余额用完时通话会挂断。")
             case .reading:
-                Text("朗读用豆包语音合成模型 2.0，按字数计费。")
+                Text("朗读按所选音色合成，按字符计费。")
             }
         }
         .groupedRow()
@@ -357,9 +357,9 @@ struct VolcKeySection: View {
             case .input:
                 Text("识别用的是豆包流式语音识别模型 2.0。计费方式要和你在控制台开通的一致，没特别选过就用「小时版」。录音直接发给火山引擎识别，App 不保存录音。")
             case .call:
-                Text("听你说话用豆包流式语音识别模型 2.0，回答的声音用豆包语音合成模型 2.0，两个都要在控制台开通，费用由火山引擎按你的用量收取。计费方式指识别的计费方式，要和控制台开通的一致，没特别选过就用「小时版」。通话的声音直接发给火山引擎，App 不保存录音。API Key 和按住说话共用，只保存在这台设备本地。")
+                Text("请在火山引擎控制台开通豆包流式语音识别模型 2.0，以及所选音色对应的语音合成服务。识别的计费方式要和控制台开通的一致，没特别选过就用「小时版」。火山引擎按用量收费。通话的声音直接发给火山引擎，App 不保存录音。API Key 和按住说话共用，只保存在这台设备本地。")
             case .reading:
-                Text("朗读用豆包语音合成模型 2.0，要在控制台开通，费用由火山引擎按字数收取。API Key 和按住说话、语音通话共用，只保存在这台设备本地。")
+                Text("请在火山引擎控制台开通所选音色对应的语音合成服务。火山引擎按字符收费。API Key 和按住说话、语音通话共用，只保存在这台设备本地。")
             }
         }
         .groupedRow()
@@ -427,7 +427,10 @@ struct VolcKeySection: View {
         Task {
             do {
                 if purpose != .reading { try await VolcSpeech.check(credential) }
-                if purpose != .input { try await CallSynthesizer.check(credential) }
+                if purpose != .input {
+                    let chosen = CallVoice.chosen
+                    try await CallSynthesizer.check(credential, voice: chosen.synthesis3 ? chosen : CallVoice.presets[0])
+                }
                 passed()
             } catch {
                 status = .failed(error.localizedDescription)
@@ -467,7 +470,7 @@ struct ReadAloudSettingsPage: View {
                     Text("朗读回复和语音消息都用 DeepSeek 的声音，同样用「模型设置」里的 DeepSeek API Key，费用由 DeepSeek 按字数收取。")
                 case .volcengine:
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("朗读回复和语音消息都用豆包语音合成模型 2.0，声音和接入方式都和语音通话共用。")
+                        Text("朗读回复和语音消息共用语音通话的声音和接入方式。")
                         if FishPocketAPI.available { VolcKeySection.routeNote(VolcSpeech.shared.route) }
                     }
                 }

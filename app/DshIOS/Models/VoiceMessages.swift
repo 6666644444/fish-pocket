@@ -153,7 +153,7 @@ enum SynthesisVoice: Equatable {
                     continuation.finish(throwing: CallError.noKey)
                     return
                 }
-                let synthesizer = CallSynthesizer(credential: credential, voice: voice)
+                let synthesizer = CallSynthesizer.make(credential: credential, voice: voice)
                 let heard = FirstOnce()
                 synthesizer.onEvent = { event in
                     switch event {

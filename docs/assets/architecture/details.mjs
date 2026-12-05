@@ -292,17 +292,17 @@ function miniApps() {
 function voice() {
   const mic = { x: 40, y: 92, w: 110, h: 60, kind: 'app', title: '麦克风' };
   const aec = { x: 180, y: 92, w: 160, h: 60, kind: 'app', title: '回声消除 AEC3', lines: ['`native/aec3`'] };
-  const asr = { x: 386, y: 92, w: 168, h: 60, kind: 'ext', title: '流式识别' };
+  const asr = { x: 386, y: 92, w: 168, h: 60, kind: 'ext', title: '流式识别 2.0' };
   const send = { x: 640, y: 92, w: 220, h: 60, kind: 'app', title: '像输入框一样发消息', lines: ['SessionModel'] };
   const engine = { x: 640, y: 252, w: 220, h: 60, kind: 'eng', title: '引擎跑一轮' };
-  const tts = { x: 386, y: 252, w: 168, h: 60, kind: 'ext', title: '流式合成' };
+  const tts = { x: 386, y: 252, w: 168, h: 60, kind: 'ext', title: '流式合成', lines: ['按音色选 2.0 或 3.0'] };
   const speaker = { x: 180, y: 252, w: 160, h: 60, kind: 'app', title: 'CallSpeaker 播放' };
   const vm = { x: 330, y: 400, w: 280, h: 60, kind: 'eng', title: 'ios-voice-message 插件', lines: ['语音消息：App 画成气泡，点了才合成'] };
   const call = { x: 640, y: 400, w: 220, h: 60, kind: 'eng', title: 'ios-call 插件', lines: ['告诉模型这是通话'] };
   return {
     h: 480,
     label: '语音：麦克风经回声消除送流式识别，一句说完发给引擎，回答的文字流送流式合成再播放；识别和合成由用户选自己的火山 Key 直连或 Fish Pocket 中转',
-    groups: [{ x: 370, y: 20, w: 200, h: 340, title: '语音服务（二选一）', note: '自己的火山 Key 或 Fish Pocket 中转' }],
+    groups: [{ x: 370, y: 20, w: 200, h: 340, title: '语音服务（二选一）', note: '火山直连或 Fish Pocket 中转' }],
     boxes: [mic, aec, asr, send, engine, tts, speaker, vm, call],
     edges: [
       edge(mic, aec, { from: 'r', to: 'l' }),
