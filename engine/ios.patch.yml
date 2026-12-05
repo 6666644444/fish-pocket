@@ -143,3 +143,7 @@
     # screens as /api/learning/<method> routes (plugins/learning).
     - id: learning
       name: ./plugins/learning/index.mjs
+    - id: freehand-context
+      name: ./plugins/freehand-context/index.mjs
+      config:
+        enabled: false

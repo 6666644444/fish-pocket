@@ -36,11 +36,12 @@
 <text x="117.2" y="382.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">个别在补丁里关掉</text>
 </g>
 <g class="n"><rect x="206.4" y="300" width="154.4" height="112" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
-<text x="283.6" y="325.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">我们的 iOS 插件</text>
-<text x="283.6" y="346.0" text-anchor="middle" font-size="12" class="m" style="fill:#59636e">engine/plugins</text>
-<text x="283.6" y="364.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">ios-host · ios-native</text>
-<text x="283.6" y="382.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">ios-call · ios-speech</text>
-<text x="283.6" y="400.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">学习 · 知识库 · 批改</text>
+<text x="283.6" y="316.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">我们的 iOS 插件</text>
+<text x="283.6" y="337.0" text-anchor="middle" font-size="12" class="m" style="fill:#59636e">engine/plugins</text>
+<text x="283.6" y="355.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">ios-host · ios-native</text>
+<text x="283.6" y="373.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">ios-call · ios-speech</text>
+<text x="283.6" y="391.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">学习 · 知识库 · 批改</text>
+<text x="283.6" y="409.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">工作上下文编辑（实验）</text>
 </g>
 <g class="n"><rect x="372.8" y="300" width="154.4" height="112" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
 <text x="450.0" y="343.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">内置第三方插件</text>

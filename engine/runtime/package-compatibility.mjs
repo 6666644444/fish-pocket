@@ -293,9 +293,20 @@ function patchHeartbeatTimeInject(source) {
   );
 }
 
+function patchAgentContext(source) {
+  const helper = JSON.stringify(new URL('./freehand-context.mjs', import.meta.url).href);
+  return `import { dispatchContextRequest, markContextDispatchAvailable } from ${helper};\nmarkContextDispatchAvailable();\n` + replace(source,
+    'const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request);',
+    'const stream = dispatchContextRequest(this.session, request, (input) => {\n'
+      + '\t\t\t\t\tconst modelRequest = input === request ? request : markAgentLoopRequest(input);\n'
+      + '\t\t\t\t\treturn preparedCall?.stream(modelRequest) ?? this.loopCtx.llm.stream(modelRequest);\n'
+      + '\t\t\t\t});');
+}
+
 // Match the exact upstream files or the bytes produced by chat-plugin-repairs.mjs.
 // The load hook only modifies the in-memory source and skips other versions.
 const patches = {
+  '@deepseek-ai/dsh-agent-loop/lib/index.js': [['f09f60814d4e96a880f41b9fc3832f33c56a28f954f48810d8439ce83ad6ffa8'], patchAgentContext],
   'dsh-feiyu-mood/lib/index.js': [[
     '45324807c2df31da3c8d68144c2123b594ddaf3b4b37bb222b0ac486f9b6d42e',
     '46404dc0e1600202626755ecaf633a6699847790729a84b624f6d3e2744ab920',
