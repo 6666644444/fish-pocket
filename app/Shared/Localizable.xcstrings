@@ -13284,36 +13284,36 @@
         }
       }
     },
-    "你的消息未通过内容安全审核，已隐藏" : {
+    "你的消息未通过内容安全审核，已删除" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your message didn't pass the content safety review and is hidden"
+            "value" : "Your message didn't pass the content safety review and was deleted"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tu mensaje no superó la revisión de seguridad de contenido y está oculto"
+            "value" : "Tu mensaje no superó la revisión de seguridad de contenido y se eliminó"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このメッセージは内容の安全審査を通らなかったため、非表示にしました"
+            "value" : "このメッセージは内容の安全審査を通らなかったため、削除しました"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "메시지가 콘텐츠 안전 심사를 통과하지 못해 숨겼어요"
+            "value" : "메시지가 콘텐츠 안전 심사를 통과하지 못해 삭제했어요"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的訊息未通過內容安全審核，已隱藏"
+            "value" : "你的訊息未通過內容安全審核，已刪除"
           }
         }
       }
