@@ -61,6 +61,7 @@ function meterView(meter) {
     turnOutcome: meter.outcome ?? null,
     lastObservedPromptTokens: meter.lastObservedPromptTokens ?? null,
     lastAdvertisedContextWindow: meter.lastAdvertisedContextWindow ?? null,
+    lastFirstOutputMs: meter.lastFirstOutputMs ?? null,
     requestsWithProjection: meter.requestsWithProjection ?? 0,
     projectedToolResultCharactersRemoved: meter.projectedToolResultCharactersRemoved ?? 0,
     estimatedCost: meter.pricedAttempts ? { pricedAttempts: meter.pricedAttempts,
@@ -363,9 +364,14 @@ async function* streamContextRequest(session, request, stream, position) {
   let aborted = false;
   let drained = false;
   let usage = null;
+  let firstOutputMs = null;
   const started = performance.now();
   try {
     for await (const chunk of stream(edit?.request ?? request)) {
+      if (firstOutputMs === null && ((chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') && chunk.text?.length
+        || chunk.type === 'tool-call-delta' && (chunk.name?.length || chunk.argumentsDelta?.length))) {
+        firstOutputMs = Math.round(performance.now() - started);
+      }
       if (chunk.type === 'finish') {
         accepted = ['stop', 'tool-calls', 'max-tokens'].includes(chunk.reason?.kind);
         aborted = chunk.reason?.kind === 'aborted';
@@ -387,6 +393,7 @@ async function* streamContextRequest(session, request, stream, position) {
       meter.modelElapsedMs += elapsedMs;
       meter.lastObservedPromptTokens = observedPromptTokens(usage);
       meter.lastAdvertisedContextWindow = contextWindow;
+      meter.lastFirstOutputMs = firstOutputMs;
       if (aborted || request.signal.aborted) meter.cancelled++;
       else if (drained && accepted) meter.finished++;
       else meter.failed++;
@@ -408,7 +415,7 @@ async function* streamContextRequest(session, request, stream, position) {
     }
     const state = editsBySession.get(session);
     if (state?.generation === session.surface.contentGeneration && metersBySession.get(session) === meter) {
-      state.lastRequest = { elapsedMs: Math.round(elapsedMs), usage };
+      state.lastRequest = { elapsedMs: Math.round(elapsedMs), firstOutputMs, usage };
     }
   }
 }

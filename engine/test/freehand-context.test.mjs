@@ -363,11 +363,13 @@ test('experimental usage shows the last provider counters without inventing miss
   admitContextTurn(session, signal);
   const stream = dispatchContextRequest(session, { ...request(), signal }, async function* () {
     yield { type: 'usage', usage: { inputTokens: 32, outputTokens: 5, cacheReadTokens: 0 } };
+    yield { type: 'text-delta', index: 0, text: 'Reply' };
     yield { type: 'finish', reason: { kind: 'stop' } };
   });
   for await (const _chunk of stream) { /* Drain the provider stream. */ }
   const { lastRequest } = contextCandidates(session);
   assert.ok(lastRequest.elapsedMs >= 0);
+  assert.ok(Number.isInteger(lastRequest.firstOutputMs) && lastRequest.firstOutputMs >= 0 && lastRequest.firstOutputMs <= lastRequest.elapsedMs);
   assert.deepEqual(lastRequest.usage, { inputTokens: 32, cacheReadTokens: 0,
     cacheWriteTokens: null, outputTokens: 5, reasoningTokens: null, totalTokens: null });
 });
@@ -392,6 +394,7 @@ test('turn meter counts each dispatch once across a failed attempt, retry and la
   await finish(2, 'aborted');
   const { turnMeter } = contextCandidates(session);
   assert.equal(turnMeter.lastAdvertisedContextWindow, 65_536);
+  assert.equal(turnMeter.lastFirstOutputMs, null);
   assert.deepEqual([turnMeter.attempts, turnMeter.retries, turnMeter.finished, turnMeter.failed, turnMeter.cancelled], [3, 1, 1, 1, 1]);
   assert.deepEqual(turnMeter.usage.inputTokens, { observed: 30, reportedAttempts: 2 });
   assert.deepEqual(turnMeter.usage.cacheReadTokens, { observed: 0, reportedAttempts: 1 });
