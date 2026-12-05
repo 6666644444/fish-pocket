@@ -12,6 +12,8 @@ FreeHand 允许模型编辑发送给供应商的 `transcript.json`，保留编�
 
 FreeHand 上游五组测试在 Windows 本机实跑 64 项通过、3 项失败，失败均在 `test_calltrace.py`。两项由上游 CLI 的 Windows 平台检查明确拒绝，一项没有产生由 POSIX 命令写入的记录编辑。Call Trace 的完整验证仍需在 POSIX 环境重跑。
 
+Linux 基线的 30 个跳过项已逐组核对。5 项依赖 macOS libgit2 测试扩展，24 项依赖 ImageIO 图像扩展，1 项文件系统视图用例要求 Darwin。这些是已有平台条件。它们不证明针对当前分支的图像、Git 或原生隔离路径已完成验证。 [后台隔离复测](https://github.com/6666644444/fish-pocket/actions/runs/47562843346)
+
 没有复制 Microsoft 或 pi-mono 代码。原版独立执行循环、无审批 Bash 工具、桌面会话目录和账号登录不能直接接入 Firefly。能力比较要看同模型、同权限、同初始环境下的任务质量、时间、缓存、用量与失败恢复。
 
 ## 十九章需求追踪

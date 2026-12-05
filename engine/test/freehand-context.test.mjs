@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
+import { Session } from '@deepseek-ai/dsh-session';
 import { contextCandidates, dispatchContextRequest, stageContextEdit } from '../runtime/freehand-context.mjs';
 import { patchInstalledModule } from '../runtime/package-compatibility.mjs';
 import { installModuleRedirects } from '../runtime/module-redirects.mjs';
@@ -13,7 +14,7 @@ function fixture() {
   const callId = 'call-1';
   const call = createAssistantMessage({ source: { provider: 'test', model: 'test' },
     content: [{ type: 'tool-call', id: callId, name: 'read', arguments: '{}' }] });
-  const result = createToolResultMessage({ callId, content: [text('start' + 'a'.repeat(5000) + 'end')] });
+  const result = createToolResultMessage({ callId, isError: false, content: [text('start' + 'a'.repeat(5000) + 'end')] });
   const error = createToolResultMessage({ callId: 'call-2', isError: true, content: [text('failure'.repeat(900))] });
   const messages = [user('Preserve this instruction'), call, result, error,
     ...Array.from({ length: 12 }, () => user('recent'))];
@@ -50,6 +51,21 @@ test('only selected old text results change at dispatch, with original history a
   assert.deepEqual(contextCandidates(session).shortened, [result.id]);
   assert.ok(stage(session, [result.id], 'restore').staged);
   assert.deepEqual((await send(session, original)).messages, original.messages);
+});
+
+test('a real DSH session derives the original tool result after a shorter request', async () => {
+  const { messages, result } = fixture();
+  const session = Session.create('freehand-context-test');
+  for (const message of messages) {
+    const type = message.role === 'tool' ? 'tool/result' : `${message.role}/message`;
+    session.append(type, { message, turn: 1, step: 1 }, { surfaceOp: 'append' });
+  }
+  const original = session.snapshotEvents();
+  assert.ok(stage(session, [result.id]).staged);
+  const sent = await send(session, { provider: 'test', model: 'test', messages: session.deriveMessages() });
+  assert.match(sent.messages[2].content[0].text, /Middle omitted/);
+  assert.equal(session.snapshotEvents(), original);
+  assert.equal(session.deriveMessages()[2].content[0].text, result.content[0].text);
 });
 
 test('failed and interrupted candidates leave the last accepted projection intact', async () => {
