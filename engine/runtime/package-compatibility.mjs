@@ -295,12 +295,18 @@ function patchHeartbeatTimeInject(source) {
 
 function patchAgentContext(source) {
   const helper = JSON.stringify(new URL('./freehand-context.mjs', import.meta.url).href);
-  return `import { dispatchContextRequest, markContextDispatchAvailable } from ${helper};\nmarkContextDispatchAvailable();\n` + replace(source,
+  const dispatch = replace(source,
     'const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request);',
     'const stream = dispatchContextRequest(this.session, request, (input) => {\n'
       + '\t\t\t\t\tconst modelRequest = input === request ? request : markAgentLoopRequest(input);\n'
       + '\t\t\t\t\treturn preparedCall?.stream(modelRequest) ?? this.loopCtx.llm.stream(modelRequest);\n'
-      + '\t\t\t\t});');
+      + '\t\t\t\t}, { turn, step });');
+  const measured = replace(dispatch,
+    'const result = await this.loopCtx.tools.execute({',
+    'const result = await measureContextToolBatch(this.session, signal, toolCalls.length, () => this.loopCtx.tools.execute({');
+  return `import { dispatchContextRequest, markContextDispatchAvailable, measureContextToolBatch } from ${helper};\nmarkContextDispatchAvailable();\n` + replace(measured,
+    'toolSet: decision.toolSet\n\t\t\t\t\t});',
+    'toolSet: decision.toolSet\n\t\t\t\t\t}));');
 }
 
 // Match the exact upstream files or the bytes produced by chat-plugin-repairs.mjs.

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
 import { Session } from '@deepseek-ai/dsh-session';
-import { admitContextTurn, contextCandidates, dispatchContextRequest, stageContextEdit } from '../runtime/freehand-context.mjs';
+import { admitContextTurn, contextCandidates, dispatchContextRequest, measureContextToolBatch, settleContextTurn, stageContextEdit } from '../runtime/freehand-context.mjs';
 import { patchInstalledModule } from '../runtime/package-compatibility.mjs';
 import { installModuleRedirects } from '../runtime/module-redirects.mjs';
 
@@ -179,4 +179,38 @@ test('experimental usage shows the last provider counters without inventing miss
   assert.ok(lastRequest.elapsedMs >= 0);
   assert.deepEqual(lastRequest.usage, { inputTokens: 32, cacheReadTokens: 0,
     cacheWriteTokens: null, outputTokens: 5, reasoningTokens: null, totalTokens: null });
+});
+
+test('turn meter counts each dispatch once across a failed attempt, retry and later step', async () => {
+  const { session, request } = fixture();
+  const controller = new AbortController();
+  const signal = controller.signal;
+  const input = { ...request(), signal };
+  admitContextTurn(session, signal);
+  async function finish(step, kind, ...usages) {
+    const stream = dispatchContextRequest(session, input, async function* () {
+      for (const usage of usages) yield { type: 'usage', usage };
+      yield { type: 'finish', reason: { kind } };
+    }, { turn: 1, step });
+    for await (const _chunk of stream) { /* Drain the provider stream. */ }
+  }
+  await finish(1, 'error', { inputTokens: 10 });
+  await finish(1, 'tool-calls', { inputTokens: 20 }, { inputTokens: 20, outputTokens: 5, cacheReadTokens: 0 });
+  session.surface.contentGeneration++;
+  await finish(2, 'aborted');
+  const { turnMeter } = contextCandidates(session);
+  assert.deepEqual([turnMeter.attempts, turnMeter.retries, turnMeter.finished, turnMeter.failed, turnMeter.cancelled], [3, 1, 1, 1, 1]);
+  assert.deepEqual(turnMeter.usage.inputTokens, { observed: 30, reportedAttempts: 2 });
+  assert.deepEqual(turnMeter.usage.cacheReadTokens, { observed: 0, reportedAttempts: 1 });
+  assert.deepEqual(turnMeter.usage.cacheWriteTokens, { observed: null, reportedAttempts: 0 });
+  assert.ok(turnMeter.modelElapsedMs <= turnMeter.elapsedMs);
+  await assert.rejects(measureContextToolBatch(session, signal, 2, async () => { throw new Error('batch failed'); }), /batch failed/);
+  settleContextTurn(session, { turn: 1, reason: { kind: 'error' } });
+  const settled = contextCandidates(session).turnMeter;
+  assert.equal(settled.turnOutcome, 'error');
+  assert.equal(settled.toolBatches, 1);
+  assert.equal(settled.toolCallsRequested, 2);
+  admitContextTurn(session, new AbortController().signal);
+  await finish(2, 'stop', { inputTokens: 200 });
+  assert.equal(contextCandidates(session).turnMeter.attempts, 0);
 });

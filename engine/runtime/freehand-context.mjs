@@ -9,6 +9,7 @@ const KEEP = 512;
 const USAGE_FIELDS = ['inputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'outputTokens', 'reasoningTokens', 'totalTokens'];
 const editsBySession = new WeakMap();
 const eligibleTurns = new WeakMap();
+const metersBySession = new WeakMap();
 let dispatchAvailable = false;
 
 export function markContextDispatchAvailable() { dispatchAvailable = true; }
@@ -16,9 +17,52 @@ export function hasContextDispatch() { return dispatchAvailable; }
 
 export function admitContextTurn(session, signal) {
   eligibleTurns.set(session, signal);
+  metersBySession.set(session, { signal, started: performance.now(), attempts: 0, retries: 0,
+    finished: 0, failed: 0, cancelled: 0, modelElapsedMs: 0, lastPosition: undefined,
+    toolBatches: 0, toolCallsRequested: 0, toolBatchElapsedMs: 0,
+    usage: Object.fromEntries(USAGE_FIELDS.map((field) => [field, { total: 0, reported: 0 }])) });
   stateFor(session);
 }
-export function forgetContextTurn(session) { eligibleTurns.delete(session); }
+export function forgetContextTurn(session) {
+  eligibleTurns.delete(session);
+  metersBySession.delete(session);
+}
+
+function meterView(meter) {
+  if (!meter) return null;
+  const { attempts, retries, finished, failed, cancelled, modelElapsedMs, usage,
+    toolBatches, toolCallsRequested, toolBatchElapsedMs } = meter;
+  return { attempts, retries, finished, failed, cancelled, modelElapsedMs: Math.round(modelElapsedMs),
+    toolBatches, toolCallsRequested, toolBatchElapsedMs: Math.round(toolBatchElapsedMs),
+    elapsedMs: Math.round((meter.ended ?? performance.now()) - meter.started),
+    turnOutcome: meter.outcome ?? null,
+    usage: Object.fromEntries(USAGE_FIELDS.map((field) => {
+      const { total, reported } = usage[field];
+      return [field, { observed: reported ? total : null, reportedAttempts: reported }];
+    })) };
+}
+
+export function settleContextTurn(session, { turn, reason }) {
+  const meter = metersBySession.get(session);
+  if (meter && meter.turn === turn && meter.ended === undefined) {
+    meter.ended = performance.now();
+    meter.outcome = reason?.kind ?? null;
+  }
+}
+
+export function measureContextToolBatch(session, signal, size, run) {
+  const meter = metersBySession.get(session);
+  if (!meter || meter.signal !== signal) return run();
+  return runMeasuredBatch(meter, size, run);
+}
+
+async function runMeasuredBatch(meter, size, run) {
+  const started = performance.now();
+  meter.toolBatches++;
+  meter.toolCallsRequested += size;
+  try { return await run(); }
+  finally { meter.toolBatchElapsedMs += performance.now() - started; }
+}
 
 function eligible(message, index, length) {
   return index < length - RECENT_MESSAGES
@@ -90,7 +134,7 @@ export function contextCandidates(session) {
     candidates.push({ id: message.id, characters: message.content[0].text.length, preview: message.content[0].text.slice(0, 160) });
   }
   return { revision: state.revision, candidates, shortened: [...state.accepted], pending: Boolean(state.pending),
-    lastRequest: state.lastRequest ?? null };
+    lastRequest: state.lastRequest ?? null, turnMeter: meterView(metersBySession.get(session)) };
 }
 
 export function stageContextEdit(session, { action, revision, ids }, signal) {
@@ -162,14 +206,27 @@ function projectContextRequest(session, request) {
   };
 }
 
-async function* streamContextRequest(session, request, stream) {
+async function* streamContextRequest(session, request, stream, position) {
   const edit = projectContextRequest(session, request);
+  const meter = metersBySession.get(session);
+  const count = meter && request.signal === meter.signal && request.signal && !request.signal.aborted;
+  if (count) {
+    meter.attempts++;
+    meter.turn ??= position?.turn;
+    if (position && meter.lastPosition?.turn === position.turn && meter.lastPosition?.step === position.step) meter.retries++;
+    meter.lastPosition = position;
+  }
   let accepted = false;
+  let aborted = false;
+  let drained = false;
   let usage = null;
   const started = performance.now();
   try {
     for await (const chunk of stream(edit?.request ?? request)) {
-      if (chunk.type === 'finish') accepted = ['stop', 'tool-calls', 'max-tokens'].includes(chunk.reason?.kind);
+      if (chunk.type === 'finish') {
+        accepted = ['stop', 'tool-calls', 'max-tokens'].includes(chunk.reason?.kind);
+        aborted = chunk.reason?.kind === 'aborted';
+      }
       if (chunk.type === 'usage') {
         usage = Object.fromEntries(USAGE_FIELDS.map((field) => {
           const value = chunk.usage?.[field];
@@ -178,18 +235,34 @@ async function* streamContextRequest(session, request, stream) {
       }
       yield chunk;
     }
+    drained = true;
     edit?.settle(accepted && !request.signal?.aborted);
   } finally {
     edit?.settle(false);
+    const elapsedMs = performance.now() - started;
+    if (count) {
+      meter.modelElapsedMs += elapsedMs;
+      if (aborted || request.signal.aborted) meter.cancelled++;
+      else if (drained && accepted) meter.finished++;
+      else meter.failed++;
+      // One final usage frame per attempt, even if a provider emits cumulative updates.
+      for (const field of USAGE_FIELDS) {
+        const value = usage?.[field];
+        if (value == null) continue;
+        meter.usage[field].total += value;
+        meter.usage[field].reported++;
+      }
+    }
     const state = editsBySession.get(session);
-    if (state?.generation === session.surface.contentGeneration) {
-      state.lastRequest = { elapsedMs: Math.round(performance.now() - started), usage };
+    if (state?.generation === session.surface.contentGeneration && metersBySession.get(session) === meter) {
+      state.lastRequest = { elapsedMs: Math.round(elapsedMs), usage };
     }
   }
 }
 
-export function dispatchContextRequest(session, request, stream) {
-  const state = editsBySession.get(session);
+export function dispatchContextRequest(session, request, stream, position) {
+  const state = request.signal && eligibleTurns.get(session) === request.signal
+    ? stateFor(session) : editsBySession.get(session);
   if (!state || state.generation !== session.surface.contentGeneration) {
     return stream(request);
   }
@@ -200,5 +273,5 @@ export function dispatchContextRequest(session, request, stream) {
     }
     return stream(request);
   }
-  return streamContextRequest(session, request, stream);
+  return streamContextRequest(session, request, stream, position);
 }
