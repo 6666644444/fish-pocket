@@ -342,6 +342,35 @@ test('a prepared route change cannot reuse accepted or pending edits for the sam
     ids: [result.id] }, signal).reason, /not verified/);
 });
 
+test('an unbound adapter retains native tool timing and cannot carry a timeout suggestion back to a bound route', async () => {
+  const { session, request } = fixture();
+  const signal = new AbortController().signal;
+  const execution = { agent: { session }, name: 'read', signal };
+  const limits = new Map([['read', 4000]]);
+  const makeRoute = (snapshot) => preparedFreehandRoute(bindFreehandRoute({}, snapshot,
+    { provider: 'test', id: 'test', api: 'openai-responses', baseUrl: 'https://a.invalid/v1' }, 'fixture'));
+  const snapshot = {};
+  const bound = makeRoute(snapshot);
+  admitContextTurn(session, signal, 1);
+  async function dispatch(route) {
+    for await (const _ of dispatchContextRequest(session, { ...request(), signal }, async function* () {
+      yield { type: 'finish', reason: { kind: 'tool-calls' } };
+    }, { route })) { /* drain */ }
+  }
+  await dispatch(bound);
+  assert.equal(suggestContextToolTimeout(session, limits, { tool: 'read', timeoutMs: 100 }).applied, true);
+  await dispatch(makeRoute(snapshot));
+  assert.equal(suggestContextToolTimeout(session, limits, { tool: 'read', timeoutMs: 200 }).effectiveTimeoutMs, 100);
+  await dispatch(makeRoute({}));
+  assert.equal(suggestContextToolTimeout(session, limits, { tool: 'read', timeoutMs: 200 }).effectiveTimeoutMs, 200);
+  await dispatch(null);
+  await measureContextToolBatch(session, signal, 1, () => limitContextToolDispatch(execution, limits,
+    () => assert.equal(execution.signal, signal)));
+  assert.equal(suggestContextToolTimeout(session, limits, { tool: 'read', timeoutMs: 200 }).applied, false);
+  await dispatch(bound);
+  assert.equal(suggestContextToolTimeout(session, limits, { tool: 'read', timeoutMs: 200 }).effectiveTimeoutMs, 200);
+});
+
 function fixture() {
   const callId = 'call-1';
   const call = createAssistantMessage({ source: { provider: 'test', model: 'test' },

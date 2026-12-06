@@ -25,7 +25,9 @@ export function hasContextDispatch() { return dispatchAvailable; }
 export function activeContextTurnSignal(session, capability = 'contextEdits') {
   const signal = eligibleTurns.get(session);
   const meter = metersBySession.get(session);
-  return !signal || signal.aborted || !meter?.capabilities[capability] || !ownsContextMeter(session, meter) ? undefined : signal;
+  if (!signal || signal.aborted || !meter?.capabilities[capability] || !ownsContextMeter(session, meter)) return undefined;
+  if (meter.preparedRoute === null && (capability === 'contextEdits' || capability === 'toolTimeouts')) return undefined;
+  return signal;
 }
 export function ownsLiveWorkspaceTurn(session, turn) {
   return Boolean(activeContextTurnSignal(session, 'workspacePreview')) && metersBySession.get(session)?.turn === turn;
@@ -184,7 +186,8 @@ async function runMeasuredBatch(session, meter, size, run) {
   const started = performance.now();
   meter.toolBatches++;
   meter.toolCallsRequested += size;
-  const batch = { session, meter, open: true, timeoutSuggestions: meter.toolTimeoutSuggestions && new Map(meter.toolTimeoutSuggestions) };
+  const batch = { session, meter, open: true, routeEpoch: meter.routeEpoch,
+    timeoutSuggestions: meter.toolTimeoutSuggestions && new Map(meter.toolTimeoutSuggestions) };
   try { return await activeToolBatches.run(batch, run); }
   finally {
     batch.open = false;
@@ -219,18 +222,19 @@ export function suggestContextToolTimeout(session, limits, { tool, timeoutMs }) 
 export function limitContextToolDispatch(execution, limits, run) {
   const batch = activeToolBatches.getStore();
   if (!batch?.open || !batch.meter.capabilities.toolTimeouts || batch.session !== execution.agent?.session) return run();
-  if (batch.meter.ended !== undefined || batch.meter.signal.aborted || !ownsContextMeter(batch.session, batch.meter)) return run();
+  if (batch.meter.ended !== undefined || batch.meter.signal.aborted || !ownsContextMeter(batch.session, batch.meter)
+    || batch.meter.preparedRoute === null || batch.routeEpoch !== batch.meter.routeEpoch) return run();
   const configured = limits?.get(execution.name);
   const ms = Math.min(configured ?? 0, batch.timeoutSuggestions?.get(execution.name) ?? Infinity);
   if (!ms || execution.signal.aborted) return run();
   return runWithToolLimit(execution, batch, ms, run);
 }
 
-async function runWithToolLimit(execution, { session, meter }, ms, run) {
+async function runWithToolLimit(execution, { session, meter, routeEpoch }, ms, run) {
   const original = execution.signal;
   const deadline = new AbortController();
   const timer = setTimeout(() => {
-    if (original.aborted || meter.ended !== undefined || !ownsContextMeter(session, meter)) return;
+    if (original.aborted || meter.ended !== undefined || !ownsContextMeter(session, meter) || routeEpoch !== meter.routeEpoch) return;
     meter.toolTimeoutSignals = (meter.toolTimeoutSignals ?? 0) + 1;
     deadline.abort(new DOMException('Configured tool time limit reached', 'TimeoutError'));
   }, ms);
@@ -508,6 +512,17 @@ async function* streamContextRequest(session, request, stream, position) {
   if (meter && !ownsContextMeter(session, meter)) {
     yield* stream(request);
     return;
+  }
+  const route = position?.route;
+  // Production dispatch supplies null for an adapter whose binding is unknown.
+  // Do not let that adapter apply or inherit a deadline from a previous call.
+  if (meter && route !== undefined) {
+    const previous = meter.preparedRoute;
+    if (previous !== route && (previous?.snapshot !== route?.snapshot || previous?.digest !== route?.digest)) {
+      meter.toolTimeoutSuggestions = undefined;
+      meter.routeEpoch = (meter.routeEpoch ?? 0) + 1;
+    }
+    meter.preparedRoute = route;
   }
   const edit = meter?.mode === 'meter' ? undefined : projectContextRequest(session, request, position?.route);
   const count = meter && request.signal === meter.signal && request.signal && !request.signal.aborted;
