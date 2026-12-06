@@ -17,6 +17,7 @@ SOURCE_MEMBERS = (
     "runtime/freehand-rates.mjs",
     "runtime/freehand-admission.mjs",
     "runtime/freehand-workspace.mjs",
+    "runtime/freehand-route.mjs",
     "runtime/package-compatibility.mjs",
 )
 
@@ -130,5 +131,9 @@ if __name__ == "__main__":
     cli.add_argument("--bundle-id", required=True)
     cli.add_argument("--source-ref", help="Verify the bundled FreeHand sources against this local git commit or ref")
     cli.add_argument("--app-group", help="Check the declared App Group in every bundle. Does not verify entitlements.")
+    cli.add_argument("--acceptance-run", help="Record the CI run ID checked by the packaging workflow")
     args = cli.parse_args()
-    print(json.dumps(verify(args.ipa, args.bundle_id, args.source_ref, args.app_group), indent=2))
+    evidence = verify(args.ipa, args.bundle_id, args.source_ref, args.app_group)
+    if args.acceptance_run:
+        evidence["acceptanceRunId"] = args.acceptance_run
+    print(json.dumps(evidence, indent=2))

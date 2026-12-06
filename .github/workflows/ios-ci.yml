@@ -66,6 +66,7 @@ jobs:
       - name: Upstream planner and translations
         run: |
           node --test scripts/test/upstream-plan.test.mjs
+          python3 scripts/test/test_ipa_acceptance.py
           node scripts/strings-coverage.mjs
       - name: Install
         working-directory: engine
