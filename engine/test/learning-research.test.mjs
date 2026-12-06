@@ -184,6 +184,60 @@ test('cancel: the job ends cancelled after the current step and keeps what it fi
   store.close();
 });
 
+test('cancelling during the final model reply does not publish a completed report', async () => {
+  const store = new LearningStore(':memory:');
+  try {
+    const job = newJob(store);
+    const model = fakeModel({ onCall: (_n, system) => {
+      if (system.startsWith('Write the opening summary')) store.cancelResearch({ id: job.id });
+    } });
+    const result = await runResearch(store, job.id, { llm: model.llm, tools: fakeTools().tools });
+    assert.equal(result.status, 'cancelled');
+    assert.equal(Boolean(result.report), false);
+    assert.ok(store.getResearchStep({ jobId: job.id, key: 'report:section:1' }));
+  } finally {
+    store.close();
+  }
+});
+
+test('restart honors a persisted cancellation while pausing other interrupted jobs', () => {
+  const store = new LearningStore(':memory:');
+  try {
+    const cancelled = newJob(store);
+    const interrupted = newJob(store);
+    for (const job of [cancelled, interrupted]) store.setResearchStatus({ id: job.id, status: 'running' });
+    store.cancelResearch({ id: cancelled.id });
+    assert.deepEqual(store.pauseInterruptedResearch(), { paused: 1 });
+    assert.equal(store.getResearchJob({ id: cancelled.id }).status, 'cancelled');
+    assert.equal(store.getResearchJob({ id: interrupted.id }).status, 'paused');
+  } finally {
+    store.close();
+  }
+});
+
+test('a search interrupted by engine shutdown is retried on resume', async () => {
+  const store = new LearningStore(':memory:');
+  try {
+    const job = newJob(store);
+    const controller = new AbortController();
+    const model = fakeModel();
+    const interrupted = await runResearch(store, job.id, {
+      llm: model.llm, signal: controller.signal, tools: { search: async () => {
+        controller.abort();
+        throw new Error('search interrupted');
+      } },
+    });
+    assert.equal(interrupted.status, 'paused');
+    assert.equal(store.getResearchStep({ jobId: job.id, key: 'block:1:turn:1:search' }), null);
+    const recovery = fakeTools();
+    const done = await runResearch(store, job.id, { llm: model.llm, tools: recovery.tools });
+    assert.equal(done.status, 'done', done.error ?? '');
+    assert.ok(recovery.used.some(([, query]) => query === 'History of the abacus'));
+  } finally {
+    store.close();
+  }
+});
+
 test('a conflicting claim opens a new sub-topic to resolve it', async () => {
   const store = new LearningStore(':memory:');
   const job = newJob(store);
@@ -246,6 +300,53 @@ test('the model-call budget stops expansion, and the report is still written and
     assert.ok(researchCalls <= 6, `${researchCalls} research calls`);
   } finally {
     DEPTHS.quick.calls = saved;
+  }
+});
+
+test('parallel research blocks cannot both consume the last model-call slot', async () => {
+  const store = new LearningStore(':memory:');
+  const saved = DEPTHS.quick.calls;
+  DEPTHS.quick.calls = 2; // One for planning, one left for the parallel blocks.
+  try {
+    const job = newJob(store);
+    const model = fakeModel();
+    let blockCalls = 0;
+    const done = await runResearch(store, job.id, {
+      llm: async (prompt) => {
+        if (prompt.system.startsWith('You research')) {
+          blockCalls++;
+          await new Promise(setImmediate);
+        }
+        return model.llm(prompt);
+      },
+      tools: fakeTools().tools,
+      concurrency: 2,
+    });
+    assert.equal(blockCalls, 1);
+    assert.equal(done.status, 'done', done.error ?? '');
+    assert.match(done.report, /model-call budget/);
+
+    const failing = newJob(store);
+    let failedCalls = 0;
+    const paused = await runResearch(store, failing.id, {
+      llm: async (prompt) => {
+        if (prompt.system.startsWith('You research')) {
+          failedCalls++;
+          await new Promise(setImmediate);
+          throw Object.assign(new Error('provider at capacity'), { status: 503 });
+        }
+        return model.llm(prompt);
+      },
+      tools: fakeTools().tools,
+      concurrency: 2,
+      maxRetries: 0,
+    });
+    assert.equal(failedCalls, 1);
+    assert.equal(paused.status, 'paused');
+    assert.match(paused.error, /provider at capacity/);
+  } finally {
+    DEPTHS.quick.calls = saved;
+    store.close();
   }
 });
 

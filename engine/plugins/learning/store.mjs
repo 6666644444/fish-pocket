@@ -1806,10 +1806,18 @@ export class LearningStore {
     this.db.prepare('UPDATE research_jobs SET model_target = ? WHERE id = ?').run(JSON.stringify({ provider: target.provider, model: target.model }), id(jobId));
   }
 
-  /** At engine start nothing runs yet: jobs left `running` by a stopped engine become `paused`. */
+  /** At startup, recover interrupted jobs without losing a recorded cancellation. */
   pauseInterruptedResearch() {
-    const { changes } = this.db.prepare("UPDATE research_jobs SET status = 'paused', updated_at = ? WHERE status = 'running'").run(this.now());
-    return { paused: Number(changes) };
+    const recovered = this.db.prepare(`
+      UPDATE research_jobs
+      SET status = CASE WHEN cancel_requested = 1 THEN 'cancelled' ELSE 'paused' END,
+          phase = CASE WHEN cancel_requested = 1 THEN 'cancelled' ELSE phase END,
+          progress = CASE WHEN cancel_requested = 1 THEN '' ELSE progress END,
+          updated_at = ?
+      WHERE status = 'running' OR (status = 'paused' AND cancel_requested = 1)
+      RETURNING status
+    `).all(this.now());
+    return { paused: recovered.filter((row) => row.status === 'paused').length };
   }
 
   deleteResearchJob({ id: jobId }) {

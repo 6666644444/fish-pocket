@@ -75,7 +75,8 @@ function findFishPackageDir() {
 function extractText(data) {
   if (!data) return '';
   if (typeof data === 'string') return data;
-  const content = data.content ?? data.parts ?? data.message;
+  // DSH assistant settlements store content inside data.message, not data.
+  const content = data.message?.content ?? data.content ?? data.parts ?? data.message;
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
     return content
@@ -94,6 +95,11 @@ function isSubstantiveReply(text) {
   if (!cleaned) return false;
   if (SILENT_RE.test(cleaned)) return false;
   return true;
+}
+
+function selectedPreset(event) {
+  const data = event.data ?? event.payload;
+  return data?.agentPreset ?? data?.presetId ?? data?.id;
 }
 
 export function createCompanionBridge(ctx, { team, logger } = {}) {
@@ -311,7 +317,7 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
         for (let i = events.length - 1; i >= 0; i -= 1) {
           const ev = events[i];
           if (ev?.type === 'agent-preset/selected') {
-            const preset = ev.data?.presetId ?? ev.payload?.presetId ?? ev.data?.id;
+            const preset = selectedPreset(ev);
             if (preset === 'heartbeat') {
               heartbeatEngineIds.add(id);
               return true;
@@ -397,8 +403,9 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
       const type = event.type ?? event.kind;
       const data = event.data ?? event.payload;
       if (type === 'agent-preset/selected') {
-        const preset = data?.presetId ?? data?.id;
+        const preset = selectedPreset(event);
         if (preset === 'heartbeat') heartbeatEngineIds.add(sessionId);
+        else if (typeof preset === 'string') heartbeatEngineIds.delete(sessionId);
         return;
       }
       if (type === 'user/message') {

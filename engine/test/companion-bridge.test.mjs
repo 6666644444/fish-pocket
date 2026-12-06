@@ -67,7 +67,7 @@ test('companion bridge isolates heartbeat engine rooms, protects fish voice, arb
   await new Promise(setImmediate);
 
   // Mark heartbeat engine room via agent-preset/selected event.
-  ctx.emit('session/event', { id: 'session-hb-engine' }, { type: 'agent-preset/selected', data: { presetId: 'heartbeat' } });
+  ctx.emit('session/event', { id: 'session-hb-engine' }, { type: 'agent-preset/selected', data: { agentPreset: 'heartbeat' } });
   assert.equal(bridge.isHeartbeatEngineSession('session-hb-engine'), true);
   assert.equal(bridge.isFishSession('session-fish-home'), true);
   assert.equal(moodPaused('session-hb-engine'), true);
@@ -106,7 +106,11 @@ test('companion bridge isolates heartbeat engine rooms, protects fish voice, arb
 
   // Real spoken heartbeat reply in background schedules native notification with sessionId + botId.
   ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'user/message', data: { source: { kind: 'heartbeat' } } });
-  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'assistant/message', data: { content: [{ type: 'text', text: '刚看到你追的那部番更新了！' }] } });
+  // DSH settles assistant events with a nested message, alongside turn, step and stream.
+  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'assistant/message', data: {
+    turn: 1, step: 0, stream: [],
+    message: { role: 'assistant', content: [{ type: 'text', text: '刚看到你追的那部番更新了！' }] },
+  } });
   ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } });
   assert.equal(notifications.length, 1);
   assert.equal(notifications[0].args.title, '大肥鱼');
@@ -126,6 +130,18 @@ test('companion bridge isolates heartbeat engine rooms, protects fish voice, arb
   assert.equal(book.exists, true);
   assert.match(book.content, /买牛奶/);
   assert.equal(bridge.readHeartbeatBook({ name: '../secret' }).exists, false);
+
+  // A previously internal session can be switched to another preset without restarting DSH.
+  ctx.emit('session/event', { id: 'session-hb-engine' }, { type: 'agent-preset/selected', data: { agentPreset: 'default' } });
+  assert.equal(bridge.isHeartbeatEngineSession('session-hb-engine'), false);
+  assert.equal(moodPaused('session-hb-engine'), false);
+  ctx.emit('session/event', { id: 'session-hb-engine' }, { type: 'agent-preset/selected', data: { agentPreset: 'heartbeat' } });
+  assert.equal(moodPaused('session-hb-engine'), true);
+  const reopened = (id, presets) => ({ session: { id, snapshotEvents: () => presets.map((agentPreset) => ({
+    type: 'agent-preset/selected', data: { agentPreset },
+  })) } });
+  assert.equal(bridge.isHeartbeatEngineSession(reopened('session-hb-reopened', ['default', 'heartbeat'])), true);
+  assert.equal(bridge.isHeartbeatEngineSession(reopened('session-normal-reopened', ['heartbeat', 'default'])), false);
 });
 
 test('binding dsh-fish to a Bot updates home/config, hides standalone room, and preserves Bot mood & tone', async (t) => {

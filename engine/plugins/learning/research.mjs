@@ -333,12 +333,24 @@ export async function runResearch(store, jobId, deps) {
   const maxRetryDelay = deps.maxRetryDelay ?? 120_000;
   const configuredReportLimit = deps.reportTokenLimit ?? 32_768;
   let acceptedReportLimit = configuredReportLimit;
+  let reservedCalls = 0;
   // One model call, done once: the reply is stored under `key` and reused on resume.
   const llm = async (key, prompt, maxTokens = 1_500, unlimited = false) => {
     const done = store.getResearchStep({ jobId, key });
     if (done) return done.output;
     checkCancel();
-    if (!unlimited && store.getResearchJob({ id: jobId, withReport: false }).callsUsed >= depth.calls) throw new BudgetExhausted();
+    if (!unlimited) {
+      if (store.getResearchJob({ id: jobId, withReport: false }).callsUsed + reservedCalls >= depth.calls) throw new BudgetExhausted();
+      reservedCalls++;
+    }
+    try {
+      return await callModelStep(key, prompt, maxTokens);
+    } finally {
+      if (!unlimited) reservedCalls--;
+    }
+  };
+
+  async function callModelStep(key, prompt, maxTokens) {
     const writing = key.startsWith('report:');
     const flash = /^(?:deepseek-flash|deepseek-v4(?:\.1)?-flash)(?:-|$)/i.test(job.target?.model ?? '');
     let ceiling = writing ? acceptedReportLimit : Math.max(maxTokens, 4_096);
@@ -379,14 +391,21 @@ export async function runResearch(store, jobId, deps) {
         await (deps.sleep ?? sleep)(delay, undefined, { signal: deps.signal });
       }
     }
-  };
+  }
   // One tool call, done once.
   const tool = async (key, run) => {
     const done = store.getResearchStep({ jobId, key });
     if (done) return JSON.parse(done.output);
     checkCancel();
     let value;
-    try { value = await run(); } catch (error) { value = { error: String(error?.message ?? error) }; }
+    try {
+      value = await run();
+    } catch (error) {
+      // An interrupted attempt is not evidence of a failed source; resume must retry it.
+      checkCancel();
+      value = { error: String(error?.message ?? error) };
+    }
+    if (value?.error) checkCancel(); // Some adapters return errors instead of throwing.
     store.putResearchStep({ jobId, key, kind: 'tool', output: JSON.stringify(value ?? null) });
     return value;
   };
@@ -414,8 +433,8 @@ export async function runResearch(store, jobId, deps) {
         try {
           await researchBlock(nextBlock);
         } catch (err) {
-          firstError ??= err;
-          throw err;
+          // A speculative budget rejection must not hide a failed in-flight call.
+          if (!firstError || firstError instanceof BudgetExhausted) firstError = err;
         } finally {
           active.delete(nextBlock.id);
         }
@@ -424,6 +443,7 @@ export async function runResearch(store, jobId, deps) {
     const results = await Promise.allSettled(Array.from({ length: workers }, () => worker()));
     const rejected = results.find((r) => r.status === 'rejected');
     if (rejected) throw rejected.reason;
+    if (firstError) throw firstError;
   };
 
   const researchBlock = async (block) => {
@@ -578,6 +598,8 @@ export async function runResearch(store, jobId, deps) {
     // 5. Report. Budget no longer limits: the report is always written from what was found.
     progress('writing', 'writing the report');
     const report = await writeReport(budgetHit);
+    // The final model call can return successfully after cancellation was requested.
+    checkCancel();
     store.finishResearch({ id: jobId, status: 'done', report });
     try { store.recordTrace?.({ surface: 'research', kind: 'done', label: job.topic, payload: { jobId } }); } catch { /* ignore */ }
     deps.onProgress?.('done');
