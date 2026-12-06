@@ -5,7 +5,7 @@ import { freehandTurnMode } from '../../runtime/freehand-admission.mjs';
 import { observeWorkspaceChanges, previewWorkspaceChanges } from '../../runtime/freehand-workspace.mjs';
 import {
   activeContextTurnSignal, admitContextTurn, contextCandidates, contextTaskMeter, forgetContextTaskMeter, forgetContextTurn, hasContextDispatch,
-  limitContextToolDispatch, measureContextToolDispatch, ownsLiveWorkspaceTurn, settleContextTurn, stageContextEdit, suggestContextToolTimeout,
+  limitContextToolDispatch, measureContextToolDispatch, ownsLiveWorkspaceTurn, recheckContextTurnOwner, settleContextTurn, stageContextEdit, suggestContextToolTimeout,
 } from '../../runtime/freehand-context.mjs';
 
 const editContext = (ordinary) => defineTool({
@@ -69,10 +69,8 @@ export default class FreehandContext {
           return current.known && current.owner?.kind === owner.kind &&
             current.owner.botId === owner.botId && current.owner.roomId === owner.roomId;
         });
-      } else if (activeContextTurnSignal(agent.session) && !ordinary({ agent })) {
-        // Ownership can change after admission, for example during a Bot migration.
-        forgetContextTaskMeter(agent.session);
-        forgetContextTurn(agent.session);
+      } else {
+        recheckContextTurnOwner(agent.session);
       }
       return next();
     });

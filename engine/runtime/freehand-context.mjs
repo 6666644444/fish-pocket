@@ -23,7 +23,8 @@ export function markContextDispatchAvailable() { dispatchAvailable = true; }
 export function hasContextDispatch() { return dispatchAvailable; }
 export function activeContextTurnSignal(session) {
   const signal = eligibleTurns.get(session);
-  return signal?.aborted || metersBySession.get(session)?.mode !== 'edit' ? undefined : signal;
+  const meter = metersBySession.get(session);
+  return !signal || signal.aborted || meter?.mode !== 'edit' || !ownsContextMeter(session, meter) ? undefined : signal;
 }
 export function ownsLiveWorkspaceTurn(session, turn) {
   return Boolean(activeContextTurnSignal(session)) && metersBySession.get(session)?.turn === turn;
@@ -43,6 +44,21 @@ export function forgetContextTurn(session) {
   eligibleTurns.delete(session);
   metersBySession.delete(session);
   discardPendingEdit(session);
+}
+
+// Revoke only the matching admission. A late callback from an old batch must
+// never drop a newer turn or its task window.
+function ownsContextMeter(session, meter) {
+  if (metersBySession.get(session) !== meter) return false;
+  if (!meter.stillOwned || meter.stillOwned()) return true;
+  forgetContextTaskMeter(session);
+  forgetContextTurn(session);
+  return false;
+}
+
+export function recheckContextTurnOwner(session) {
+  const meter = metersBySession.get(session);
+  if (meter) ownsContextMeter(session, meter);
 }
 
 function discardPendingEdit(session, signal) {
@@ -78,7 +94,10 @@ function meterView(meter) {
     })) };
 }
 
-export function contextTurnMeter(session) { return meterView(metersBySession.get(session)); }
+export function contextTurnMeter(session) {
+  const meter = metersBySession.get(session);
+  return meter && ownsContextMeter(session, meter) ? meterView(meter) : null;
+}
 export function forgetContextTaskMeter(session) { taskMeters.delete(session); }
 
 // An explicitly started window on this live conversation; no heuristic based
@@ -122,7 +141,7 @@ export function contextTaskMeter(session, action = 'inspect') {
 
 export function settleContextTurn(session, { turn, reason }) {
   const meter = metersBySession.get(session);
-  if (meter && meter.turn === turn && meter.ended === undefined) {
+  if (meter && meter.turn === turn && meter.ended === undefined && ownsContextMeter(session, meter)) {
     meter.ended = performance.now();
     meter.outcome = reason?.kind ?? null;
     if (eligibleTurns.get(session) === meter.signal) eligibleTurns.delete(session);
@@ -141,7 +160,7 @@ export function settleContextTurn(session, { turn, reason }) {
 
 export function measureContextToolBatch(session, signal, size, run) {
   const meter = metersBySession.get(session);
-  if (!meter || meter.signal !== signal) return run();
+  if (!meter || meter.signal !== signal || meter.ended !== undefined || signal.aborted || !ownsContextMeter(session, meter)) return run();
   return runMeasuredBatch(session, meter, size, run);
 }
 
@@ -159,7 +178,8 @@ async function runMeasuredBatch(session, meter, size, run) {
 
 export function measureContextToolDispatch(session, run) {
   const batch = activeToolBatches.getStore();
-  if (!batch?.open || batch.session !== session) return run();
+  if (!batch?.open || batch.session !== session || batch.meter.ended !== undefined || batch.meter.signal.aborted
+    || !ownsContextMeter(session, batch.meter)) return run();
   return runMeasuredToolDispatch(batch.meter, run);
 }
 
@@ -183,18 +203,18 @@ export function suggestContextToolTimeout(session, limits, { tool, timeoutMs }) 
 export function limitContextToolDispatch(execution, limits, run) {
   const batch = activeToolBatches.getStore();
   if (!batch?.open || batch.meter.mode !== 'edit' || batch.session !== execution.agent?.session) return run();
-  if (batch.meter !== metersBySession.get(batch.session) || batch.meter.ended !== undefined || batch.meter.signal.aborted) return run();
+  if (batch.meter.ended !== undefined || batch.meter.signal.aborted || !ownsContextMeter(batch.session, batch.meter)) return run();
   const configured = limits?.get(execution.name);
   const ms = Math.min(configured ?? 0, batch.timeoutSuggestions?.get(execution.name) ?? Infinity);
   if (!ms || execution.signal.aborted) return run();
-  return runWithToolLimit(execution, batch.meter, ms, run);
+  return runWithToolLimit(execution, batch, ms, run);
 }
 
-async function runWithToolLimit(execution, meter, ms, run) {
+async function runWithToolLimit(execution, { session, meter }, ms, run) {
   const original = execution.signal;
   const deadline = new AbortController();
   const timer = setTimeout(() => {
-    if (original.aborted) return;
+    if (original.aborted || meter.ended !== undefined || !ownsContextMeter(session, meter)) return;
     meter.toolTimeoutSignals = (meter.toolTimeoutSignals ?? 0) + 1;
     deadline.abort(new DOMException('Configured tool time limit reached', 'TimeoutError'));
   }, ms);
@@ -216,8 +236,10 @@ async function runMeasuredToolDispatch(meter, run) {
 // Capture the submitting batch, since the eventual worker may be released by another conversation.
 export function captureShellQueueMeter(session) {
   const batch = activeToolBatches.getStore();
-  if (!batch?.open || batch.session !== session) return undefined;
+  if (!batch?.open || batch.session !== session || batch.meter.ended !== undefined
+    || !ownsContextMeter(session, batch.meter)) return undefined;
   return (elapsedMs, cancelledInQueue) => {
+    if (!batch.open || batch.meter.ended !== undefined || !ownsContextMeter(session, batch.meter)) return;
     batch.meter.shellJobs++;
     batch.meter.shellQueueElapsedMs += elapsedMs;
     if (cancelledInQueue) batch.meter.shellJobsCancelledInQueue++;
@@ -466,9 +488,7 @@ async function* streamContextRequest(session, request, stream, position) {
     yield* stream(request);
     return;
   }
-  if (meter?.stillOwned && !meter.stillOwned()) {
-    forgetContextTaskMeter(session);
-    forgetContextTurn(session);
+  if (meter && !ownsContextMeter(session, meter)) {
     yield* stream(request);
     return;
   }
@@ -515,12 +535,8 @@ async function* streamContextRequest(session, request, stream, position) {
       yield chunk;
     }
     drained = true;
-    const stillOwned = !meter?.stillOwned || meter.stillOwned();
-    if (!stillOwned && metersBySession.get(session) === meter) {
-      forgetContextTaskMeter(session);
-      forgetContextTurn(session);
-    }
-    edit?.settle(accepted && stillOwned && !request.signal?.aborted && metersBySession.get(session) === meter);
+    const stillOwned = meter ? ownsContextMeter(session, meter) : metersBySession.get(session) === undefined;
+    edit?.settle(accepted && stillOwned && !request.signal?.aborted);
   } finally {
     edit?.settle(false);
     const elapsedMs = performance.now() - started;

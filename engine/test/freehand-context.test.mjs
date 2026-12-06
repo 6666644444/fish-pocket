@@ -155,6 +155,62 @@ test('a context edit cannot persist after ownership changes during the provider 
   assert.deepEqual(contextCandidates(session).shortened, []);
 });
 
+test('ownership loss inside a tool batch drops FreeHand state without changing DSH tool execution', async () => {
+  const { session, request } = fixture();
+  const signal = new AbortController().signal;
+  const execution = { agent: { session }, name: 'read', signal };
+  let owned = true;
+  admitContextTurn(session, signal, 1, 'edit', undefined, () => owned);
+  for await (const _ of dispatchContextRequest(session, { ...request(), signal }, async function* () {
+    yield { type: 'usage', usage: { inputTokens: 12 } };
+    yield { type: 'finish', reason: { kind: 'tool-calls' } };
+  })) { /* drain provider */ }
+  assert.equal(contextTaskMeter(session, 'start').attempts, 1);
+  await measureContextToolBatch(session, signal, 1, async () => {
+    owned = false;
+    const result = await limitContextToolDispatch(execution, new Map([['read', 100]]), () => execution.signal);
+    assert.equal(result, signal, 'a stale FreeHand timeout must not wrap the native tool');
+    owned = true;
+  });
+  assert.equal(settleContextTurn(session, { turn: 1 }), undefined);
+  admitContextTurn(session, signal, 2);
+  assert.equal(contextTaskMeter(session).available, false);
+});
+
+test('ownership loss before turn end discards metrics for Bot and group meter-only admissions', async () => {
+  for (const kind of ['bot', 'member']) {
+    const { session, request } = fixture();
+    const signal = new AbortController().signal;
+    let owner = { kind, botId: 'old', roomId: kind === 'member' ? 'room' : undefined };
+    const admitted = owner;
+    admitContextTurn(session, signal, 1, 'meter', undefined, () => owner === admitted);
+    for await (const _ of dispatchContextRequest(session, { ...request(), signal }, async function* () {
+      yield { type: 'usage', usage: { inputTokens: 12 } };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    })) { /* drain provider */ }
+    owner = { ...owner, botId: 'new' };
+    assert.equal(settleContextTurn(session, { turn: 1 }), undefined, kind);
+    assert.equal(contextTurnMeter(session), null, kind);
+  }
+});
+
+test('a pending tool deadline from an old admission cannot abort a tool or clear the new turn', async () => {
+  const { session } = fixture();
+  const oldSignal = new AbortController().signal;
+  const nextSignal = new AbortController().signal;
+  admitContextTurn(session, oldSignal, 1);
+  const execution = { agent: { session }, name: 'read', signal: oldSignal };
+  await measureContextToolBatch(session, oldSignal, 1, () =>
+    limitContextToolDispatch(execution, new Map([['read', 10]]), async () => {
+      admitContextTurn(session, nextSignal, 2);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(execution.signal.aborted, false);
+      assert.equal(activeContextTurnSignal(session), nextSignal);
+    }));
+  assert.equal(execution.signal, oldSignal);
+  assert.equal(contextTurnMeter(session).toolBatches, 0);
+});
+
 test('a provider stream with conflicting terminal frames never commits the edit', async () => {
   const { session, request, result } = fixture();
   assert.ok(stage(session, [result.id]).staged);
