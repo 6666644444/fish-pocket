@@ -6,7 +6,7 @@
 
 候选 `2a0c3de` 增加实际适配器回退验证、附件保护回归、执行时会话归属检查、单轮超时建议、跨轮用量统计和工作区路径限制。[固定验收](https://github.com/6666644444/fish-pocket/actions/runs/47589101692)通过：Linux 599 项通过、30 项跳过、0 失败，iOS 模拟器 87 项通过，界面冒烟通过，无已知依赖漏洞。[未签名 IPA](https://github.com/6666644444/fish-pocket/actions/runs/47589075342/artifacts/15962901706)已下载，7 个打包源码文件与该提交逐字节一致，252,739,304 字节，SHA-256 `fa96743f2f22bc69f03395d63f8e2bce840b5e43ff5a65a3a92cef86e8238a39`。未做真机升级。
 
-后续候选 `486c64f` 加入流结束时的会话归属复查、重复结束帧拒绝，以及模型工作区预览对后台轮次的隔离。同一提交的 [iOS 和引擎验收](https://github.com/6666644444/fish-pocket/actions/runs/47608857471)和[设备 IPA 构建](https://github.com/6666644444/fish-pocket/actions/runs/47608860217)已启动。
+后续候选 `486c64f` 加入流结束时的会话归属复查、重复结束帧拒绝，以及模型工作区预览对后台轮次的隔离。[设备 IPA 构建](https://github.com/6666644444/fish-pocket/actions/runs/47608860217)成功；[固定验收](https://github.com/6666644444/fish-pocket/actions/runs/47608857471)的 Linux 任务再次超时，iOS 仍在运行。包含 Worker 测试等待上限及 Git 工作区预览实测的 `dd443e7` 已通过 [Linux 引擎任务](https://github.com/6666644444/fish-pocket/actions/runs/47610232479/job/145958282329)。`486c64f` 至 `dd443e7` 只修改测试和文档；这条通过记录仍以实际测试提交 `dd443e7` 为准。
 
 Windows 基线对照：在两个隔离目录中，用 Node 26.13.0 和同一份依赖运行全量引擎测试（两提交的依赖清单与锁文件相同）。基线 `457cfe6` 为 506 通过、36 失败、6 跳过；`486c64f` 为 550 通过、34 失败、6 跳过。按用例名称比对，候选的 34 项失败均在基线复现，未观察到新增失败。此对照不代替 Linux 全量测试。`486c64f` 的[开发分支运行](https://github.com/6666644444/fish-pocket/actions/runs/47591326930)中，iOS 任务通过，Linux 全量任务到达 15 分钟上限被取消，报告没有完整的测试总数。通过与取消分别记录，以固定验收重跑核实。
 
