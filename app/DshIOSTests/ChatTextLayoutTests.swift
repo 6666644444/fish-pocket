@@ -23,9 +23,12 @@ final class ChatTextLayoutTests: XCTestCase {
         input.textContainerInset = .zero
         input.text = "first"
         XCTAssertEqual(input.fittedSize(width: 190)?.height, ceil(font.lineHeight))
+        let padding = InputTextView.composerVerticalInset
+        input.textContainerInset = UIEdgeInsets(top: padding, left: 0, bottom: padding, right: 0)
+        XCTAssertEqual(input.fittedSize(width: 190)?.height, ceil(font.lineHeight + 2 * padding))
         input.text = String(repeating: "要查看很多行草稿。\n", count: 30) + "正在编辑"
         input.frame.size = try XCTUnwrap(input.fittedSize(width: 190))
-        XCTAssertEqual(input.frame.height, ceil(font.lineHeight * 5))
+        XCTAssertEqual(input.frame.height, ceil(font.lineHeight * 5 + 2 * padding))
         controller.view.addSubview(input)
         XCTAssertTrue(input.becomeFirstResponder())
         defer { input.resignFirstResponder() }
@@ -42,6 +45,43 @@ final class ChatTextLayoutTests: XCTestCase {
             XCTAssertEqual(input.selectedRange, range)
             XCTAssertGreaterThanOrEqual(caret.minY, input.bounds.minY - 1)
             XCTAssertLessThanOrEqual(caret.maxY, input.bounds.maxY + 1)
+        }
+    }
+
+    @MainActor
+    func testTimelineTapOnlyDismissesTheEditingSessionItStartedIn() async {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let previousWindow = scene?.keyWindow
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow()
+        let controller = UIViewController()
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            previousWindow?.makeKey()
+        }
+
+        let input = InputTextView()
+        let delegate = EditingSessionDelegate()
+        input.delegate = delegate
+        input.frame = CGRect(x: 20, y: 20, width: 240, height: 44)
+        controller.view.addSubview(input)
+        XCTAssertTrue(input.becomeFirstResponder())
+        dismissTappedTimelineKeyboard()
+        XCTAssertTrue(input.resignFirstResponder())
+        XCTAssertTrue(input.becomeFirstResponder())
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(input.isFirstResponder, "A delayed dismissal must not close a reopened composer.")
+
+        dismissTappedTimelineKeyboard()
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertFalse(input.isFirstResponder, "An ordinary timeline tap still dismisses the keyboard.")
+    }
+
+    @MainActor
+    private final class EditingSessionDelegate: NSObject, UITextViewDelegate {
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            (textView as? InputTextView)?.didBeginEditing()
         }
     }
 

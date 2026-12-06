@@ -136,7 +136,8 @@ struct ComposerView: View {
     /// The microphone button found no key: the voice input settings, as a sheet.
     @State private var voiceSetup = false
     @State private var microphoneOff = false
-    @FocusState private var focused: Bool
+    // The text view owns first responder; SwiftUI has no focused field in this bar.
+    @State private var focused = false
 
     private var composer: ComposerModel { model.composer }
     private var voice: VoiceInput { composer.voice }
@@ -343,9 +344,6 @@ struct ComposerView: View {
                     }
                 } else {
                     input
-                        .padding(.vertical, 11)
-                        // Down to the bar's own edges.
-                        .focusesOnTap($focused, beyond: 5)
                 }
                 voiceToggle
                 mainButton.holdHidden(voice.phase != .idle)
@@ -370,10 +368,10 @@ struct ComposerView: View {
     /// three the expand button leads to a page with the room.
     private var input: some View {
         // Between three lines and four, whatever the text size.
-        let threeLines = UIFont.preferredFont(forTextStyle: .body).lineHeight * 3.5
+        let threeLines = UIFont.preferredFont(forTextStyle: .body).lineHeight * 3.5 + 2 * InputTextView.composerVerticalInset
         return ComposerInput(
             text: composerDraftBinding(composer),
-            focused: Binding(get: { focused }, set: { focused = $0 }),
+            focused: $focused,
             placeholder: placeholder,
             composer: composer,
             showToast: { app.showToast($0) },
@@ -903,7 +901,9 @@ private struct ComposerInput: UIViewRepresentable {
     func makeUIView(context: Context) -> InputTextView {
         let view = InputTextView()
         view.backgroundColor = .clear
-        view.textContainerInset = .zero
+        // Make the visible input's padding part of the native tap target.
+        view.textContainerInset = UIEdgeInsets(top: InputTextView.composerVerticalInset, left: 0,
+                                               bottom: InputTextView.composerVerticalInset, right: 0)
         view.textContainer.lineFragmentPadding = 0
         view.contentInsetAdjustmentBehavior = .never
         view.bounces = false
@@ -914,6 +914,10 @@ private struct ComposerInput: UIViewRepresentable {
         view.tintColor = UIColor(Palette.ink)
         view.prompt.textColor = .placeholderText
         view.delegate = context.coordinator
+        view.focusWindowChanged = { [weak coordinator = context.coordinator, weak view] in
+            guard let view else { return }
+            coordinator?.scheduleFocusUpdate(for: view)
+        }
         ImagePaste.attach(to: view, into: composer, showToast: showToast)
         ReturnKey.attach(to: view, action: context.coordinator.returnKey)
         return view
@@ -934,16 +938,7 @@ private struct ComposerInput: UIViewRepresentable {
             view.keepCaretVisible()
         }
         view.prompt.isHidden = !view.text.isEmpty
-        if view.isFirstResponder != focused {
-            DispatchQueue.main.async { [weak view, weak coordinator] in
-                guard let view, let coordinator, view.window != nil else { return }
-                if coordinator.input.focused {
-                    if !view.isFirstResponder { view.becomeFirstResponder() }
-                } else if view.isFirstResponder {
-                    view.resignFirstResponder()
-                }
-            }
-        }
+        coordinator.scheduleFocusUpdate(for: view)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: InputTextView, context: Context) -> CGSize? {
@@ -955,10 +950,29 @@ private struct ComposerInput: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var input: ComposerInput
         let returnKey = ReturnKey.Action()
+        private var focusUpdateQueued = false
 
         init(input: ComposerInput) { self.input = input }
 
+        func scheduleFocusUpdate(for view: InputTextView) {
+            guard view.isFirstResponder != input.focused, !focusUpdateQueued else { return }
+            focusUpdateQueued = true
+            // Do not change first responder or update a binding inside updateUIView.
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self else { return }
+                self.focusUpdateQueued = false
+                guard let view, let window = view.window else { return }
+                // Re-read the binding after any native edit or dismissal during the render pass.
+                if self.input.focused {
+                    if window.isKeyWindow && !view.isFirstResponder { view.becomeFirstResponder() }
+                } else if view.isFirstResponder {
+                    view.resignFirstResponder()
+                }
+            }
+        }
+
         func textViewDidBeginEditing(_ textView: UITextView) {
+            (textView as? InputTextView)?.didBeginEditing()
             if !input.focused { input.focused = true }
             (textView as? InputTextView)?.keepCaretVisible()
         }
@@ -981,7 +995,10 @@ private struct ComposerInput: UIViewRepresentable {
 }
 
 final class InputTextView: UITextView {
+    static let composerVerticalInset: CGFloat = 11
     let prompt = UILabel()
+    private(set) var editingSession = 0
+    var focusWindowChanged: (() -> Void)?
     private var revealCaret = false
     private var lastLayoutSize = CGSize.zero
 
@@ -996,11 +1013,26 @@ final class InputTextView: UITextView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: UIWindow.didBecomeKeyNotification, object: nil)
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey(_:)),
+                                                   name: UIWindow.didBecomeKeyNotification, object: window)
+        }
+        focusWindowChanged?()
+    }
+
+    @objc private func windowBecameKey(_ notification: Notification) { focusWindowChanged?() }
+
+    func didBeginEditing() { editingSession &+= 1 }
+
     func fittedSize(width: CGFloat?) -> CGSize? {
         guard let width, width > 0, width.isFinite else { return nil }
         let line = (font ?? UIFont.preferredFont(forTextStyle: .body)).lineHeight
         let height = sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        return CGSize(width: width, height: min(ceil(line * 5), max(ceil(line), ceil(height))))
+        let padding = textContainerInset.top + textContainerInset.bottom
+        return CGSize(width: width, height: min(ceil(line * 5 + padding), max(ceil(line + padding), ceil(height))))
     }
 
     func keepCaretVisible() {
@@ -1010,7 +1042,7 @@ final class InputTextView: UITextView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        prompt.frame = CGRect(origin: bounds.origin, size: bounds.size)
+        prompt.frame = bounds.inset(by: textContainerInset)
         let resized = lastLayoutSize != bounds.size
         lastLayoutSize = bounds.size
         guard revealCaret || resized else { return }

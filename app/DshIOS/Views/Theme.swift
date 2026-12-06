@@ -543,6 +543,18 @@ func dismissKeyboard() {
     }
 }
 
+/// Let a timeline link open first, then dismiss only the original editing session.
+@MainActor
+func dismissTappedTimelineKeyboard() {
+    guard let responder = UIResponder.focused else { return }
+    let editingSession = (responder as? InputTextView)?.editingSession
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak responder] in
+        guard let responder, responder.isFirstResponder,
+              (responder as? InputTextView)?.editingSession == editingSession else { return }
+        responder.resignFirstResponder()
+    }
+}
+
 /// Empty the focused text view in place. Clearing a SwiftUI binding while a Chinese
 /// input method is composing leaves the old text on screen (the binding is empty, the
 /// view is not); ending the composition and emptying the view directly keeps the two

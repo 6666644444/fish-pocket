@@ -224,7 +224,7 @@ struct ConversationView: View {
             // finger would lose the tap; it opens first, and the keyboard goes after.
             .simultaneousGesture(TapGesture().onEnded {
                 guard keyboardUp else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { dismissKeyboard() }
+                dismissTappedTimelineKeyboard()
             }, including: keyboardUp ? .all : .subviews)
             // Follow the user's own message and the start of a turn without redrawing ConversationView.
             .background {
