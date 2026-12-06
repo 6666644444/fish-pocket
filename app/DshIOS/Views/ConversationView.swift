@@ -142,6 +142,10 @@ struct ConversationView: View {
             case "timeline":
                 try? await Task.sleep(for: .seconds(2))
                 model?.debugLoadFixture(TimelineFixture.events)
+            case "historyscroll":
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                await model?.debugLoadPagedHistory()
             default: break
             }
         }

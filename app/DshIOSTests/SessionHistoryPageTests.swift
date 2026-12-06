@@ -44,6 +44,37 @@ final class SessionHistoryPageTests: XCTestCase {
         XCTAssertFalse(model.hasMoreHistory)
     }
 
+    @MainActor
+    func testPinnedHistoryJoinsOnceWhileNewEventsAdvanceTheLiveCursor() async throws {
+        let app = AppModel(launchURL: try XCTUnwrap(URL(string: "http://127.0.0.1:1")))
+        let model = SessionModel(sessionId: "history-fixture", app: app)
+        model.apply(["type": "snapshot", "cursor": 42, "hasMore": true,
+                     "records": .array([userRecord(20, "existing")])])
+        var prepends = 0
+        await model.loadOlder(beforePrepending: { prepends += 1 }) { args in
+            XCTAssertEqual(args["request"]["throughSeq"].int, 42)
+            model.apply(["type": "event", "event": self.userRecord(43, "live")["event"]])
+            await model.loadOlder { _ in
+                XCTFail("A second scroll trigger must not fetch the same page while it is pending")
+                return self.reply([])
+            }
+            return ["cursor": 42, "hasMore": true, "records": .array([self.userRecord(19, "older")])]
+        }
+        await model.loadOlder(beforePrepending: { prepends += 1 }) { args in
+            XCTAssertEqual(args["request"]["throughSeq"].int, 43)
+            XCTAssertEqual(args["request"]["beforeSeq"].int, 19)
+            return self.reply([], cursor: 43)
+        }
+
+        XCTAssertEqual(prepends, 2, "The final empty page still removes the loading row")
+        XCTAssertEqual(model.items.compactMap { item -> String? in
+            if case .user(_, let text, _, _) = item { return text }
+            return nil
+        }, ["older", "existing", "live"])
+        XCTAssertFalse(model.hasMoreHistory)
+        XCTAssertFalse(model.loadingOlder)
+    }
+
     private func reply(_ sequences: [Int], cursor: Int = 42, more: Bool = false) -> JSON {
         ["cursor": .number(Double(cursor)), "hasMore": .bool(more), "records": .array(sequences.map {
             ["event": ["type": "tool/result", "seq": .number(Double($0))]]

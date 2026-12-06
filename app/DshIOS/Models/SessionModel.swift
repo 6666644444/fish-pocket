@@ -89,6 +89,9 @@ final class SessionModel {
     @ObservationIgnored private var cursor = -1
     /// A replacement snapshot may have the same first sequence as the old window.
     @ObservationIgnored private var historyEpoch: UInt64 = 0
+    #if DEBUG
+    @ObservationIgnored private var debugHistoryRecords: [JSON]?
+    #endif
     @ObservationIgnored private var followTask: Task<Void, Never>?
     @ObservationIgnored private var projectionTask: Task<Void, Never>?
     @ObservationIgnored private var liveAttempt: String?
@@ -425,11 +428,38 @@ final class SessionModel {
     /// `-dshOpen timeline`: show synthetic events instead of the session's, to look at every card.
     func debugLoadFixture(_ fixture: [JSON]) {
         stop()
+        debugHistoryRecords = nil
         events = fixture
         hasMoreHistory = false
         refold(running: false)
         publishTimeline()
         loaded = true
+    }
+
+    /// Drive the real prepend path with local pages while recording quick dismissals and reversals.
+    func debugLoadPagedHistory() async {
+        stop()
+        let records: [JSON] = (1...240).map { sequence in
+            let line = "History fixture \(sequence): the visible row should stay in place."
+            let text = Array(repeating: line, count: 1 + sequence % 4).joined(separator: "\n")
+            return ["event": ["type": "user/message", "seq": .number(Double(sequence)), "data": [
+                "source": ["kind": "user"], "content": [["type": "text", "text": .string(text)]],
+            ]]]
+        }
+        debugHistoryRecords = records
+        apply(["type": "snapshot", "cursor": 240, "hasMore": true, "records": .array(Array(records.suffix(30)))])
+        let attempt: JSON = "history-fixture-stream"
+        applyStream(["type": "start", "attemptId": attempt, "turn": 241, "step": 1])
+        defer {
+            applyStream(["type": "end", "attemptId": attempt])
+            running = false
+        }
+        for index in 1...120 {
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            applyStream(["type": "chunk", "attemptId": attempt, "chunk": [
+                "type": "text-delta", "index": 0, "text": .string("Synthetic live output \(index).\n"),
+            ]])
+        }
     }
     #endif
 
@@ -449,6 +479,19 @@ final class SessionModel {
     /// Read the page before the oldest loaded event (C-11). Smaller pages keep the non-lazy
     /// timeline responsive while scrolling up; turn jumps still ask for larger batches (`anchor`).
     func loadOlder(minMessages: Int = 30, beforePrepending: (@MainActor () -> Void)? = nil) async {
+        #if DEBUG
+        if let records = debugHistoryRecords {
+            await loadOlder(minMessages: minMessages, beforePrepending: beforePrepending) { request in
+                try await Task.sleep(for: .milliseconds(650))
+                let before = request["request"]["beforeSeq"].int ?? 0
+                let remaining = records.prefix(max(0, min(records.count, before - 1)))
+                let page = remaining.suffix(max(1, minMessages))
+                return ["cursor": request["request"]["throughSeq"], "hasMore": .bool(remaining.count > page.count),
+                        "records": .array(Array(page))]
+            }
+            return
+        }
+        #endif
         await loadOlder(minMessages: minMessages, beforePrepending: beforePrepending) { request in
             try await client.call("session/page", request)
         }
