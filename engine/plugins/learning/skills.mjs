@@ -126,19 +126,40 @@ function writeWhole(file, text) {
   }
 }
 
+function entryAt(file) {
+  try { return fs.lstatSync(file); } catch (error) {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
 export class SkillFiles {
   /** @param {string} dir - the skill root (`skillsDir()`); tests use a temporary folder. */
   constructor(dir) {
     this.dir = dir;
   }
 
-  /** Where `name` lives now: a folder bundle, a flat `<name>.md`, or nowhere. */
+  #root() {
+    const entry = entryAt(this.dir);
+    if (entry && !entry.isDirectory()) throw new LearningError('conflict', 'the skill root is not a regular directory');
+    return entry;
+  }
+
+  /** Where `name` lives now. Links and special files reserve names but are never opened. */
   #locate(name) {
-    const bundle = path.join(this.dir, name, 'SKILL.md');
-    if (fs.existsSync(bundle)) return { kind: 'bundle', file: bundle };
+    if (!this.#root()) return undefined;
+    const folder = path.join(this.dir, name);
+    const folderEntry = entryAt(folder);
+    if (folderEntry && !folderEntry.isDirectory()) return { kind: 'other' };
+    if (folderEntry) {
+      const bundle = path.join(folder, 'SKILL.md');
+      const bundleEntry = entryAt(bundle);
+      if (bundleEntry) return bundleEntry.isFile() ? { kind: 'bundle', file: bundle } : { kind: 'other' };
+    }
     const flat = path.join(this.dir, `${name}.md`);
-    if (fs.existsSync(flat)) return { kind: 'file', file: flat };
-    if (fs.existsSync(path.join(this.dir, name))) return { kind: 'other', file: path.join(this.dir, name) };
+    const flatEntry = entryAt(flat);
+    if (flatEntry) return flatEntry.isFile() ? { kind: 'file', file: flat } : { kind: 'other' };
+    if (folderEntry) return { kind: 'other' };
     return undefined;
   }
 
@@ -159,6 +180,7 @@ export class SkillFiles {
 
   /** Every skill in the root, by name. */
   list() {
+    if (!this.#root()) return [];
     let entries;
     try {
       entries = fs.readdirSync(this.dir, { withFileTypes: true });
@@ -171,7 +193,7 @@ export class SkillFiles {
       if (entry.name.startsWith('.')) continue;
       if (entry.isDirectory()) {
         const file = path.join(this.dir, entry.name, 'SKILL.md');
-        if (fs.existsSync(file)) found.push(this.#summary(entry.name, 'bundle', file));
+        if (entryAt(file)?.isFile()) found.push(this.#summary(entry.name, 'bundle', file));
       } else if (entry.isFile() && entry.name.endsWith('.md')) {
         found.push(this.#summary(entry.name.slice(0, -3), 'file', path.join(this.dir, entry.name)));
       }

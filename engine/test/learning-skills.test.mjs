@@ -113,6 +113,50 @@ test('a skill with no usable frontmatter is listed as invalid, the way DSH would
   assert.deepEqual({ name: broken.name, valid: broken.valid, managed: broken.managed }, { name: 'broken', valid: false, managed: false });
 });
 
+test('Learning refuses linked skill folders and leaves their contents untouched', () => {
+  const dir = root();
+  const outside = path.join(path.dirname(dir), 'outside');
+  fs.mkdirSync(dir);
+  fs.mkdirSync(outside);
+  const contents = renderSkill(sample);
+  const externalFile = path.join(outside, 'SKILL.md');
+  fs.writeFileSync(externalFile, contents);
+  fs.symlinkSync(outside, path.join(dir, sample.name), 'junction');
+  const skills = new SkillFiles(dir);
+  assert.deepEqual(skills.list(), []);
+  for (const action of ['get', 'update', 'delete']) {
+    assert.throws(() => skills[action](sample), { kind: 'not-found' }, action);
+  }
+  assert.throws(() => skills.create(sample), { kind: 'conflict' });
+  assert.equal(fs.readFileSync(externalFile, 'utf8'), contents);
+
+  const linkedRoot = path.join(path.dirname(dir), 'linked-root');
+  fs.symlinkSync(dir, linkedRoot, 'junction');
+  assert.throws(() => new SkillFiles(linkedRoot).list(), { kind: 'conflict' });
+  assert.throws(() => new SkillFiles(linkedRoot).create(sample), { kind: 'conflict' });
+});
+
+test('Learning does not open linked skill files or use dangling links as free names', (t) => {
+  const dir = root();
+  const managed = path.join(dir, sample.name);
+  fs.mkdirSync(managed, { recursive: true });
+  const externalFile = path.join(path.dirname(dir), 'outside.md');
+  fs.writeFileSync(externalFile, renderSkill(sample));
+  try {
+    fs.symlinkSync(externalFile, path.join(managed, 'SKILL.md'), 'file');
+  } catch (error) {
+    if (process.platform === 'win32' && error.code === 'EPERM') return t.skip('Windows file links require developer mode or privileges');
+    throw error;
+  }
+  fs.symlinkSync(path.join(dir, 'missing'), path.join(dir, 'dangling.md'), 'file');
+  const skills = new SkillFiles(dir);
+  assert.deepEqual(skills.list(), []);
+  assert.throws(() => skills.get(sample), { kind: 'not-found' });
+  assert.throws(() => skills.update(sample), { kind: 'not-found' });
+  assert.throws(() => skills.create({ ...sample, name: 'dangling' }), { kind: 'conflict' });
+  assert.equal(fs.readFileSync(externalFile, 'utf8'), renderSkill(sample));
+});
+
 test('update rewrites the fields given and keeps the rest; an empty whenToUse clears it', () => {
   const dir = root();
   const skills = new SkillFiles(dir);
