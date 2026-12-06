@@ -237,6 +237,8 @@ jobs:
           exit 1
 
       # vendored 的 xcframework 只有 arm64，所以固定 ARCHS=arm64。不签名。
+      # Use the exact simulator whose boot was verified above. Parallel XCTest
+      # workers may clone it and encounter the preview runtime mount failure at install time.
       - name: Build and test (iOS simulator)
         working-directory: app
         run: |
@@ -245,6 +247,7 @@ jobs:
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build/DerivedData -skipPackagePluginValidation \
             -resultBundlePath build/TestResults.xcresult \
+            -parallel-testing-enabled NO \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
             test -quiet
 
