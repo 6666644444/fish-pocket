@@ -264,10 +264,12 @@ static void extract_pdf(NSDictionary *args, DshNativeReply reply) {
     }
     NSInteger total = (NSInteger)doc.pageCount;
     NSInteger from = MAX(1, startPage);
-    NSInteger to = endPage > 0 ? MIN(total, endPage) : MIN(total, from + maxPages - 1);
+    NSInteger to = from <= total ? from + MIN(total - from, maxPages - 1) : total;
+    if (endPage > 0) to = MIN(to, endPage);
     NSMutableArray<NSDictionary *> *pages = [NSMutableArray array];
     NSMutableArray<NSString *> *sections = [NSMutableArray array];
     NSInteger ocrPages = 0;
+    NSInteger ocrAttempts = 0;
 
     for (NSInteger pageNum = from; pageNum <= to; pageNum++) {
       @autoreleasepool {
@@ -275,7 +277,8 @@ static void extract_pdf(NSDictionary *args, DshNativeReply reply) {
         if (pdfPage == nil) continue;
         NSString *raw = [pdfPage.string stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
         BOOL usedOcr = NO;
-        if (allowOcr && raw.length < 24 && ocrPages < maxOcrPages) {
+        if (allowOcr && raw.length < 24 && ocrAttempts < maxOcrPages) {
+          ocrAttempts++;
           NSString *ocrText = [ocr_pdf_page(pdfPage, languages) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
           if (ocrText.length > raw.length) {
             raw = ocrText;
@@ -299,6 +302,7 @@ static void extract_pdf(NSDictionary *args, DshNativeReply reply) {
             @"title": title.length > 0 ? title : @"",
             @"pages": pages,
             @"ocrPages": @(ocrPages),
+            @"ocrAttempts": @(ocrAttempts),
             @"text": [sections componentsJoinedByString:@"\n\n"]}, nil);
   });
 }
