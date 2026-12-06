@@ -43,6 +43,17 @@ function readJsonSafe(file) {
   }
 }
 
+function readBindingInput(file) {
+  try {
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('expected an object');
+    return value;
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw new Error(`Cannot bind fish: ${path.basename(file)} could not be read as a JSON object.`, { cause: error });
+  }
+}
+
 function writeJsonAtomic(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
@@ -108,8 +119,7 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
   let appState = 'foreground';
   let fishCache = { at: 0, homeId: '', wsId: '', ids: new Set(), binding: null };
 
-  function readFishBinding() {
-    const raw = readJsonSafe(path.join(fishRootDir(), FISH_BINDING_FILE));
+  function decodeFishBinding(raw) {
     if (!raw || typeof raw !== 'object') return null;
     return {
       botId: typeof raw.botId === 'string' && raw.botId ? raw.botId : null,
@@ -119,6 +129,10 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
       standaloneWorkspaceId: typeof raw.standaloneWorkspaceId === 'string' && raw.standaloneWorkspaceId ? raw.standaloneWorkspaceId : null,
       updatedAt: Number(raw.updatedAt ?? 0) || 0,
     };
+  }
+
+  function readFishBinding() {
+    return decodeFishBinding(readJsonSafe(path.join(fishRootDir(), FISH_BINDING_FILE)));
   }
 
   function loadFishSessions() {
@@ -192,11 +206,14 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     const homeFile = path.join(root, 'home.json');
     const cfgFile = path.join(root, 'config.json');
     const bindingFile = path.join(root, FISH_BINDING_FILE);
-    const home = readJsonSafe(homeFile) || {};
-    const prev = readFishBinding();
     const cleanBotId = typeof botId === 'string' ? botId.trim() : '';
     const cleanSid = typeof sessionId === 'string' ? sessionId.trim() : '';
     const cleanName = typeof botName === 'string' ? botName.trim() : '';
+    // Read every file this operation can replace before the first write. Missing
+    // files are valid on first use; malformed or inaccessible files are not.
+    const home = readBindingInput(homeFile) ?? {};
+    const prev = decodeFishBinding(readBindingInput(bindingFile));
+    const cfg = cleanBotId && cleanSid ? readBindingInput(cfgFile) ?? {} : {};
 
     const isBotOwned = (sid) => {
       if (!sid) return false;
@@ -250,7 +267,6 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     delete nextHome.archivedAt;
     writeJsonAtomic(homeFile, nextHome);
 
-    const cfg = readJsonSafe(cfgFile) || {};
     if (cfg?.tools?.restrict !== false || cfg?.chat?.rotateAfter !== 0) {
       const nextCfg = {
         ...cfg,

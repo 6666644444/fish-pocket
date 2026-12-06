@@ -23,7 +23,7 @@ function stripBotOfficeTone(text) {
     )
     .replace(
       'Chat like a teammate texting: short sentences, often two or three short messages instead of one long one, no headings.',
-      'In ordinary chat, speak naturally in your own character and follow any active tone, flavor, or mood plugins rather than an office colleague or status-report style.',
+      'In conversation, use your established voice and respond to the details that matter to the user. Let the task determine the amount of structure and detail.',
     )
     .replace(
       "a Bot on the user's team in DS Bot.",
@@ -45,11 +45,10 @@ const TONE_PROMPT = [
   'Use fish_tone, fish_grammar, fish_judge, or the fish-sense skill only if the user explicitly requests a rewrite or style review.',
 ].join(' ');
 const VOICE_PRIORITY_PROMPT = [
-  '## 日常聊天语气优先级',
-  '日常闲聊时，你的说话风格、语气词、性格和情绪表达优先遵循你的个人设定、已启用的人味语气/性格扩展插件以及当前心情，不要使用英文办公总管（Chief of Staff）或职场同事汇报口吻。',
-  '上方 DS Bot 关于多 Bot 协作、群聊、卡片和工具的说明仅作为功能协议遵循；遇到写代码、正式报告或用户明确要求严谨时再自动恢复严谨表达。',
+  '按用户设定保持自己的表达习惯。语气和风味用来选择怎么说；心情是当前表达的背景，不改变对用户的关心或处理任务的认真程度。',
+  '闲聊接住对方提到的具体事，可以自然分享相关看法，有分歧就说依据。共同经历以可核对的记录为准。做正事仍用同一个声音，按任务需要给出证据、结构和完整交付。',
 ].join('\n');
-const MEME_PROMPT = '在日常闲聊里遇到拿不准的网络梗、黑话或缩写时，先用 search_meme_wiki 查一下再接话，别硬猜。查到词条后优先自然接梗、别像念词典一样科普（除非用户明确问出处或意思）；学习模式、正式文档和写代码时保持严谨。';
+const MEME_PROMPT = '用户问梗，或不理解某个用语确实影响回应时，可用 search_meme_wiki 核实。词条按语境使用，需要解释时再解释。';
 const MOOD_EVIDENCE = '\n额外判断规则：语气词、停顿、口头禅、标点、表情符号、句子长短和口语化写法都不单独作为情绪变化的证据。根据对话中明确的事件、持续反应和实际含义判定；证据不足时维持原状态。学习模式提示、工具输出和其他插件的格式提示不计入判断。';
 
 function toneKey({ kind, id }) {
@@ -103,6 +102,9 @@ async function* pausedMoodStream() {
 }
 
 export function installChatPluginPolicies(ctx, open, team, companion = null) {
+  const moodScopes = new WeakMap();
+  const delegated = (agent) => agent?.session?.header?.origin === 'subagent'
+    || agent?.session?.header?.delegationDepth > 0;
   const option = (key) => {
     try { return chatOption(open(), key); } catch { return false; }
   };
@@ -120,10 +122,10 @@ export function installChatPluginPolicies(ctx, open, team, companion = null) {
     if (!sessionId) return false;
     try { return pausedForLearning(open(), team, learningOwner(team, sessionId)); } catch { return false; }
   };
-  const moodBlocked = (sessionId, agent) => learning(sessionId) || isHeartbeatEngine(agent ?? sessionId) || isStandaloneFish(sessionId);
+  const moodBlocked = (sessionId, agent) => delegated(agent) || learning(sessionId) || isHeartbeatEngine(agent ?? sessionId) || isStandaloneFish(sessionId);
   const tone = (agent) => {
     const sessionId = agent?.session?.id;
-    if (!sessionId || agent.session.header?.origin === 'subagent') return false;
+    if (!sessionId || delegated(agent)) return false;
     if (isHeartbeatEngine(agent) || isStandaloneFish(sessionId)) return false;
     try {
       const owner = learningOwner(team, sessionId);
@@ -136,7 +138,7 @@ export function installChatPluginPolicies(ctx, open, team, companion = null) {
   };
   const memePrefetch = (agent) => {
     const session = agent?.session;
-    return Boolean(session?.id && session.header?.origin !== 'subagent'
+    return Boolean(session?.id && !delegated(agent)
       && !isHeartbeatEngine(agent)
       && option('memePrefetch') && !learning(session.id));
   };
@@ -183,10 +185,14 @@ export function installChatPluginPolicies(ctx, open, team, companion = null) {
     if (toneSections.length) {
       sections.push(...toneSections, { name: 'firefly:chat-voice-priority', text: VOICE_PRIORITY_PROMPT, interpolate: false });
     }
-    if (meme && !inLearning && !isHeartbeatEngine(agent)) sections.push({ name: 'firefly:memewiki', text: MEME_PROMPT, interpolate: false });
-    const pauseMood = moodContext && (moodBlocked(agent?.session?.id, agent) || agent?.session?.header?.origin === 'subagent');
+    if (meme && !inLearning && !delegated(agent) && !isHeartbeatEngine(agent)) sections.push({ name: 'firefly:memewiki', text: MEME_PROMPT, interpolate: false });
+    const pauseMood = moodContext && moodBlocked(agent?.session?.id, agent);
     const contexts = accepted.contexts.filter((entry) => (entry.name !== 'memewiki:prefetch' || memePrefetch(agent))
       && !(pauseMood && entry.name === 'feiyu-mood'));
+    const mood = contexts.find((entry) => entry.name === 'feiyu-mood' && entry.text?.trim());
+    if (mood && agent?.session?.id) {
+      moodScopes.set(mood, { agent, sessionId: agent.session.id, scope: context.scope, signal: context.signal });
+    }
     return { ...accepted, sections, contexts };
   });
 
@@ -206,7 +212,7 @@ export function installChatPluginPolicies(ctx, open, team, companion = null) {
         const source = entry.text;
         return original.call(this, { ...entry, text: function (context) {
           const allowed = entry.name === 'feiyu-mood'
-            ? (context.agent?.session?.header?.origin !== 'subagent' && !moodBlocked(context.agent?.session?.id, context.agent))
+            ? Boolean(context.agent?.session?.id && !context.signal?.aborted && !moodBlocked(context.agent.session.id, context.agent))
             : memePrefetch(context.agent);
           if (!allowed) return '';
           return typeof source === 'function' ? source.call(this, context) : source;
@@ -214,14 +220,19 @@ export function installChatPluginPolicies(ctx, open, team, companion = null) {
       };
       if (typeof originalRefresh === 'function') {
         prompt.refreshContext = function (assembly, context = {}) {
-          const refreshed = originalRefresh.call(this, assembly, context);
           const prevMood = assembly?.contexts?.find((entry) => entry.name === 'feiyu-mood' && entry.text?.trim());
-          if (!prevMood || moodBlocked(context?.agent?.session?.id, context?.agent)) return refreshed;
-          if (refreshed.contexts?.some((entry) => entry.name === 'feiyu-mood' && entry.text?.trim())) return refreshed;
-          const contexts = refreshed.contexts.some((entry) => entry.name === 'feiyu-mood')
-            ? refreshed.contexts.map((entry) => (entry.name === 'feiyu-mood' ? prevMood : entry))
-            : [...refreshed.contexts, prevMood];
-          return { ...refreshed, contexts };
+          if (!prevMood) return originalRefresh.call(this, assembly, context);
+          const owner = moodScopes.get(prevMood);
+          const agent = context.agent;
+          if (!owner || owner.agent !== agent || owner.sessionId !== agent?.session?.id || owner.scope !== context.scope
+            || owner.signal !== context.signal || context.signal?.aborted || moodBlocked(owner.sessionId, agent)) {
+            return originalRefresh.call(this, { ...assembly, contexts: assembly.contexts.filter((entry) => entry.name !== 'feiyu-mood') }, context);
+          }
+          const refreshed = originalRefresh.call(this, assembly, context);
+          // A missing slot means the host suppressed runtime context. Restore only an empty slot.
+          const empty = refreshed.contexts.find((entry) => entry.name === 'feiyu-mood' && !entry.text?.trim());
+          if (!empty) return refreshed;
+          return { ...refreshed, contexts: refreshed.contexts.map((entry) => entry === empty ? prevMood : entry) };
         };
       }
       return () => {

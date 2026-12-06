@@ -13,6 +13,29 @@ import { indexTeam } from '../plugins/learning/dsbot.mjs';
 import { LearningStore } from '../plugins/learning/store.mjs';
 import { moodPaused } from '../runtime/chat-plugin-support.mjs';
 
+test('fish binding preserves all files if a binding input is unreadable as an object', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'firefly-fish-bind-invalid-'));
+  const old = process.env.DSH_FISH_HOME;
+  process.env.DSH_FISH_HOME = root;
+  const bridge = createCompanionBridge(new Context(), {});
+  t.after(async () => {
+    bridge.dispose();
+    if (old === undefined) delete process.env.DSH_FISH_HOME; else process.env.DSH_FISH_HOME = old;
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  const home = path.join(root, 'home.json');
+  const config = path.join(root, 'config.json');
+  const prior = '{"sessionId":"standalone","custom":true}';
+  await fs.writeFile(home, prior);
+  for (const invalid of ['{truncated', 'null', '[]']) {
+    await fs.writeFile(config, invalid);
+    await assert.rejects(bridge.bindFishBot({ botId: 'main', sessionId: 'bot-main' }), /Cannot bind fish: config\.json/);
+    assert.equal(await fs.readFile(home, 'utf8'), prior);
+    assert.equal(await fs.readFile(config, 'utf8'), invalid);
+    assert.deepEqual((await fs.readdir(root)).sort(), ['config.json', 'home.json']);
+  }
+});
+
 test('companion bridge isolates heartbeat engine rooms, protects fish voice, arbitrates dual wakes, and notifies in background', async (t) => {
   const fishHome = await fs.mkdtemp(path.join(os.tmpdir(), 'firefly-fish-home-'));
   const hbHome = await fs.mkdtemp(path.join(os.tmpdir(), 'firefly-hb-home-'));

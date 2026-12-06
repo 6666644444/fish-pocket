@@ -1,0 +1,30 @@
+# Firefly V3 development record
+
+This is a checkpoint. The V3 release gates have not passed, and no V3 IPA has been produced.
+
+## Frozen inputs
+
+| Input | Revision or check |
+| --- | --- |
+| V3 spec | 838 lines, `END OF V3 FINAL DOCUMENT`; SHA-256 `214d940d55cbfbcc1741a3c83739369c2139c0509044764f14b3cdbd29afbe92` |
+| Firefly baseline | `f0bb03ebb218580c003a404b2f2753597fee43c3` (local and origin agreed) |
+| Fish Pocket main | `3b29b4be72577396327a668aeaff9613e58bb77f`; merge base `5441a95af415b5d6c129493b9b656eea8c1acc24`; Firefly 178 / upstream 50 unique commits. No upstream merge in this checkpoint. |
+| Existing IPA | Source `1e5c63881d07030ddea9714fc372c51e008e67d4`; local SHA-256 `7849e1eec6f6fa59d738d9363dfad161089844f7afc483d99526a5ab74d8d622` |
+| Dependencies | DSH `0.2.2-rc.5`, DS Bot `0.4.6`, image-gen `0.11.4`; `npm ci --ignore-scripts` in the separate V3 worktree |
+| User experiments | Six modified files in `Desktop/deepseek/fp`: chat-plugin policy, companion bridge, chat-plugin support, package compatibility and two test files. No copy, reset, or checkout of these files. |
+| Recovery | Verified pre-FreeHand source bundle at `457cfe6`. The source baseline and old IPA remain available. Actual device data and re-signing are unverified. |
+
+## Evidence and remaining work
+
+| Area | Evidence and change | Open gate |
+| --- | --- | --- |
+| History | A same-sequence snapshot can replace the window without invalidating a pending page. SessionModel now scopes page commits, errors and single-flight cleanup to their snapshot epoch and uses the same child address as `session/follow`. | Xcode build, delayed-page integration, stable visible-row anchor, rapid flick frame comparison and baseline performance. The change addresses stale pages; it does not prove visual flicker is gone. |
+| System continued processing | Pending callbacks are matched to the submitted identifier. Stable titles are no longer updated every tick; disabling and expiration no longer signal success. | Session-list idle still does not identify successful turns. Authoritative terminal outcomes, progress accuracy, user-stop semantics, ActivityKit coordination, and iOS A/B remain open. |
+| Quiz | `REVIEW_DAYS = [1, 3, 7]`; the existing engine test verifies on-time mastery. Both READMEs now describe three correct review answers. | No grading change. |
+| Mood / MemeWiki | Reproduced the old note crossing to another Bot in the pinned prompt refresh path. Recheck agent, scope, turn signal, suppression, cancellation and learning before restoring a note. Delegated agents retain manual dictionary lookup without the automatic chat prompt. | Real six-plugin iOS session behavior and model comparisons. |
+| Fish binding | Reproduced corrupt configuration being accepted as empty. Rejected malformed files before any replacement; synthetic tests confirm the existing files survive. | Transactionality across writes, interruption recovery, standalone option restore, proactive event arbitration. |
+| Personality / memory | Existing persona guidance now distinguishes voice, mood and task rigor, with no new model call. D58 removal commit `2bc0cfa` confirms retirement; its commit message supplies no reason. | Read-only memory router, source-backed growth, long conversation comparisons and blind evaluation. No naturalness improvement claimed from prompt text alone. |
+| FreeHand | Existing synthetic provider wire and DS Bot contracts exercised. The optional settings and Bot/group meter-only policy are unchanged. | Route profiles, quality/cost/safety trials, settings and status, validated per-capability release gates. |
+| Practical tools | Existing implementation remains in place. | GenUI/Mini Apps, search/research, vision, office outputs, queue, skill staging, candidate/license review, and complete regression matrix. |
+
+Windows Node `26.13.0`: the checkpoint full run returned **562 pass / 35 fail / 6 skip**; the unmodified baseline returned **560 pass / 35 fail / 6 skip** on this host. The reported failure names were identical after deduplication (34 unique names each). This is still a failing suite. Two new regressions were observed failing on the old code and passing with the changes. No paid model calls, device access or public release were performed. The 30 V3 review rounds are an outstanding acceptance requirement, not historical report counts.

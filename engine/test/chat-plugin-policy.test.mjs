@@ -79,7 +79,10 @@ test('Fish Tone follows each Bot or group across their parts, and learning pause
   assert.deepEqual(oldPart.prompt.contexts.map(({ name }) => name), ['feiyu-mood', 'memewiki:prefetch']);
   assert.equal(prefetchRuns, 2);
   assert.equal((await inspect('plain')).voice, undefined);
-  assert.equal((await inspect('bird-now', 'subagent')).voice, undefined);
+  const child = await inspect('bird-now', 'subagent');
+  assert.equal(child.voice, undefined);
+  assert.ok(!child.prompt.sections.some(({ name }) => name === 'firefly:memewiki'));
+  assert.ok(child.names.includes('search_meme_wiki'));
   assert.equal((await inspect('bird-group')).voice, undefined);
 
   // A newly created Bot without a separate `sessionId` field (before first handoff) works too.
@@ -252,6 +255,34 @@ test('claimed turn messages feed MemeWiki prefetch before session log append and
 
   ctx.emit('agent/turn-stopping', { agent: owner });
   assert.equal(currentTurnUserText('bird-now'), '');
+});
+
+test('refresh restores a one-shot mood only within its original live turn and scope', async (t) => {
+  const { ctx, store, agent } = await setup(t);
+  let pending = true;
+  ctx.systemPrompt.context({ name: 'feiyu-mood', order: 900, text: () => {
+    if (!pending) return '';
+    pending = false;
+    return 'private mood note';
+  } });
+  const owner = agent('bird-now');
+  const turn = new AbortController();
+  const withinTurn = { agent: owner, scope: owner, signal: turn.signal };
+  const original = await ctx.systemPrompt.assemble(withinTurn);
+  const mood = (context) => ctx.systemPrompt.refreshContext(original, context).contexts.find(({ name }) => name === 'feiyu-mood')?.text ?? '';
+  assert.equal(mood(withinTurn), 'private mood note');
+  const other = agent('fresh');
+  assert.equal(mood({ ...withinTurn, agent: other, scope: other }), '');
+  assert.equal(mood({ ...withinTurn, signal: new AbortController().signal }), '');
+  const unsuppress = ctx.systemPrompt.suppressRuntimeContext();
+  try { assert.equal(mood(withinTurn), ''); } finally { unsuppress(); }
+  const subagent = agent('bird-now', 'subagent');
+  assert.equal(mood({ ...withinTurn, agent: subagent, scope: subagent }), '');
+  store.setOwnerMode({ kind: 'bot', id: 'bird', mode: 'qa' });
+  assert.equal(mood(withinTurn), '');
+  store.setOwnerMode({ kind: 'bot', id: 'bird', mode: null });
+  turn.abort();
+  assert.equal(mood(withinTurn), '');
 });
 
 test('DS Bot office tone is stripped from bot-identity while preserving collaboration protocols', async (t) => {

@@ -219,7 +219,7 @@ Find them under Settings → Learning. All learning data stays on the phone in `
 | Learning modes | Q&A tutor / guided (Socratic, one question at a time) / quiz, shipped as three skills |
 | My Skills | Write your own skills (`SKILL.md`) and call them with `/name` in any conversation |
 | Knowledge base | Import txt, Markdown and PDFs with text; chunked and searched by keywords plus Apple sentence vectors, with “《document》 part n/N” citations; optional OpenAI-compatible embedding service (key kept in the Keychain) |
-| Question bank & mistakes | Questions from the quiz mode are saved and graded on the device; wrong ones go into a mistake book and leave it after 2 correct answers in a row |
+| Question bank & mistakes | Questions from quiz mode are saved and graded on the device. Incorrect answers go into the mistake book; a question leaves after 3 consecutive correct answers, each on or after its scheduled review day. |
 | Deep research | Say “research … in depth” in a conversation: the question is broken down, searched in several rounds on the web and in your knowledge base, key claims are cross-checked and gaps filled, and a report with numbered sources follows after a few minutes; every step is saved, so a stopped run continues |
 | Learning data | Export (notes and reports as Markdown, the rest as data.json), import, backup, restore, and deleting all learning data (conversations, Bots, plugins and settings are not touched) |
 
