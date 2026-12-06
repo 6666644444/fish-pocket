@@ -120,6 +120,9 @@ function selectedPreset(event) {
 export function createCompanionBridge(ctx, { team, logger } = {}) {
   const heartbeatEngineIds = new Set();
   const activeProactive = new Map();
+  // Process-local aggregates. Native enqueue is not evidence of presentation or reading.
+  const notificationCounts = { requested: 0, scheduled: 0, failed: 0 };
+  const notificationStatus = () => ({ ...notificationCounts, delivered: null, read: null });
   let appState = 'foreground';
   let fishCache = { at: 0, homeId: '', wsId: '', ids: new Set(), binding: null };
 
@@ -396,15 +399,19 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     } catch { /* ignore */ }
     const title = notificationTitle(sessionId, kind);
     const body = cleaned.length > 140 ? `${cleaned.slice(0, 139)}…` : cleaned;
-    void iosNative.invoke('notify', 'schedule', {
-      title,
-      body,
-      afterSeconds: 1,
-      sessionId,
-      ...(botId ? { botId } : {}),
-    }).catch((err) => {
-      logger?.debug?.(`companion-bridge: notify skipped: ${err?.message ?? err}`);
-    });
+    notificationCounts.requested++;
+    void (async () => {
+      try {
+        const result = await iosNative.invoke('notify', 'schedule', {
+          title, body, afterSeconds: 1, sessionId, ...(botId ? { botId } : {}),
+        });
+        if (typeof result?.id !== 'string' || !result.id) throw new Error('schedule returned no notification ID');
+        notificationCounts.scheduled++;
+      } catch {
+        notificationCounts.failed++;
+        logger?.debug?.('companion-bridge: native notification was not scheduled');
+      }
+    })();
   }
 
   const disposers = [];
@@ -511,6 +518,7 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
         hiddenFishWorkspaceIds,
         heartbeatEngineIds: [...heartbeatEngineIds],
         appState,
+        proactiveNotifications: notificationStatus(),
       };
     },
     readHeartbeatBook({ name } = {}) {

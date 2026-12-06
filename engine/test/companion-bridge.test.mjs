@@ -65,12 +65,13 @@ test('companion bridge isolates heartbeat engine rooms, protects fish voice, arb
   };
 
   const notifications = [];
+  let notificationReply = () => ({ id: 'n1' });
   const ctx = new Context();
   ctx.provide('iosNative');
   ctx.set('iosNative', {
     invoke: async (cap, op, args) => {
       notifications.push({ cap, op, args });
-      return { id: 'n1' };
+      return notificationReply();
     },
   });
   const fibers = [ctx.plugin(SystemPrompt), ctx.plugin(Tools), ctx.plugin(Native)];
@@ -168,6 +169,10 @@ test('companion bridge isolates heartbeat engine rooms, protects fish voice, arb
     ['turn/end', { turn: 4, reason: { kind: 'completed' } }]);
   assert.equal(notifications.length, 2);
   assert.equal(notifications[1].args.body, '鱼的主动问候');
+  await new Promise(setImmediate);
+  assert.deepEqual(bridge.meta().proactiveNotifications, {
+    requested: 2, scheduled: 2, failed: 0, delivered: null, read: null,
+  });
 
   emitTurn('session-bot-main', 5,
     ['user/message', { source: { kind: 'fish-wake' } }],
@@ -196,12 +201,22 @@ test('companion bridge isolates heartbeat engine rooms, protects fish voice, arb
   }
 
   // Foreground suppresses notification.
+  notificationReply = () => { throw new Error('notification authorization refused'); };
+  emitTurn('session-bot-main', 8,
+    ['user/message', { source: { kind: 'fish-wake' } }],
+    ['assistant/message', { turn: 8, step: 1, text: '问候' }],
+    ['turn/end', { turn: 8, reason: { kind: 'completed' } }]);
+  assert.equal(bridge.meta().proactiveNotifications.requested, 3);
+  await new Promise(setImmediate);
+  assert.deepEqual(bridge.meta().proactiveNotifications, {
+    requested: 3, scheduled: 2, failed: 1, delivered: null, read: null,
+  });
   bridge.setLifecycle({ state: 'foreground' });
   emitTurn('session-fish-home', 1,
     ['user/message', { source: { kind: 'fish-wake' } }],
     ['assistant/message', { turn: 1, step: 1, text: '醒来看看你。' }],
     ['turn/end', { turn: 1, reason: { kind: 'completed' } }]);
-  assert.equal(notifications.length, 2);
+  assert.equal(notifications.length, 3);
 
   // Heartbeat book reader works safely.
   const book = bridge.readHeartbeatBook({ name: 'ledger' });
