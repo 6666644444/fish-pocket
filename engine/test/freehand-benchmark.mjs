@@ -8,14 +8,16 @@ const text = (text) => ({ type: 'text', text });
 const messages = [];
 const route = { provider: 'bench', model: 'bench' };
 const selected = [];
-for (let i = 0; i < 120; i++) {
+const pairCount = Number(process.argv[2] ?? 120);
+assert.ok(Number.isSafeInteger(pairCount) && pairCount >= 16 && pairCount <= 800, 'Choose 16–800 tool pairs.');
+for (let i = 0; i < pairCount; i++) {
   const callId = `bench_${i}`;
   messages.push(createAssistantMessage({ source: route,
     content: [{ type: 'tool-call', id: callId, name: 'read', arguments: '{}' }] }));
   const marker = `evidence-${i}-keep`;
   const body = `${'front '.repeat(6000)}\n${marker}\n${'tail '.repeat(6000)}`;
   const result = createToolResultMessage({ callId, isError: false, content: [text(body)] });
-  if (i >= 104) selected.push({ id: result.id, marker });
+  if (i >= pairCount - 16) selected.push({ id: result.id, marker });
   messages.push(result);
 }
 for (let i = 0; i < 13; i++) messages.push(createUserMessage({ source: { kind: 'user' }, content: [text(`Request ${i}`)] }));
@@ -49,13 +51,25 @@ for (let trial = 0; trial < 12; trial++) {
     globalThis.gc?.();
     const started = performance.now();
     let bytes;
-    await send(edited, (input) => { bytes = Buffer.byteLength(JSON.stringify(input)); });
-    samples[edited ? 'projected' : 'baseline'].push({ bytes, elapsedMs: performance.now() - started });
+    let transientHeapDelta;
+    const beforeHeap = process.memoryUsage().heapUsed;
+    await send(edited, (input) => {
+      const encoded = JSON.stringify(input);
+      bytes = Buffer.byteLength(encoded);
+      transientHeapDelta = process.memoryUsage().heapUsed - beforeHeap;
+    });
+    samples[edited ? 'projected' : 'baseline'].push({ bytes, elapsedMs: performance.now() - started, transientHeapDelta });
   }
 }
-const summarize = (rows) => {
-  const times = rows.map(({ elapsedMs }) => elapsedMs).sort((a, b) => a - b);
-  return { samples: rows.length, bytes: rows[0].bytes, medianMs: (times[5] + times[6]) / 2 };
+const median = (values) => {
+  const ascending = values.slice().sort((a, b) => a - b);
+  return (ascending[5] + ascending[6]) / 2;
 };
-console.log(JSON.stringify({ platform: process.platform, node: process.version, baseline: summarize(samples.baseline),
+const summarize = (rows) => {
+  assert.ok(rows.every(({ bytes }) => bytes === rows[0].bytes));
+  return { samples: rows.length, bytes: rows[0].bytes, medianMs: median(rows.map(({ elapsedMs }) => elapsedMs)),
+    medianHeapDeltaDuringEncoding: median(rows.map(({ transientHeapDelta }) => transientHeapDelta)) };
+};
+assert.ok(samples.projected[0].bytes < samples.baseline[0].bytes);
+console.log(JSON.stringify({ platform: process.platform, node: process.version, toolPairs: pairCount, baseline: summarize(samples.baseline),
   projected: summarize(samples.projected), preservedEvidence: selected.length }, null, 2));
