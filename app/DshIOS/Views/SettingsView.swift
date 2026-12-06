@@ -210,6 +210,7 @@ private struct AdvancedSettingsPage: View {
                     NavigationLink("配置文件") { ConfigDocumentView() }
                 }
                 NavigationLink("引擎日志") { EngineLogView(file: engine.logFile) }
+                NavigationLink("文件检查点") { WorkspaceCheckpointPage() }
                 Button("网页版") { showWeb = true }
             } footer: {
                 Text("网页版用于只有网页界面的插件，设置与这里共用同一份配置。")
