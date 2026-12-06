@@ -121,32 +121,61 @@ test('companion bridge isolates heartbeat engine rooms, protects fish voice, arb
 
   // Dual-wake arbitration & background notification.
   bridge.setLifecycle({ state: 'background' });
+  const emitTurn = (sessionId, turn, ...events) => {
+    for (const [type, data] of [['turn/start', { turn }], ['step/start', { turn, step: 1 }], ...events]) {
+      ctx.emit('session/event', { id: sessionId }, { type, data });
+    }
+  };
+  emitTurn('session-bot-main', 1);
   ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'user/message', data: { source: { kind: 'heartbeat' } } });
   assert.equal(ctx.bail('dsh-fish/busy', 'session-bot-main'), true);
-  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'assistant/message', data: { content: [{ type: 'text', text: '本轮沉默' }] } });
-  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } });
+  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'assistant/message', data: { turn: 1, step: 1, content: [{ type: 'text', text: '本轮沉默' }] } });
+  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
   assert.equal(notifications.length, 0);
 
   // Real spoken heartbeat reply in background schedules native notification with sessionId + botId.
-  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'user/message', data: { source: { kind: 'heartbeat' } } });
-  // DSH settles assistant events with a nested message, alongside turn, step and stream.
-  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'assistant/message', data: {
-    turn: 1, step: 0, stream: [],
-    message: { role: 'assistant', content: [{ type: 'text', text: '刚看到你追的那部番更新了！' }] },
-  } });
-  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } });
+  const reply = '刚看到你追的那部番更新了！';
+  emitTurn('session-bot-main', 2,
+    ['user/message', { source: { kind: 'heartbeat', plugin: 'heartbeat', form: 'snapshot', sections: [{ name: 'heartbeat', text: 'expression' }] } }],
+    ['user/message', { source: { kind: 'runtime-context' } }],
+    ['user/message', { source: { kind: 'ds-bot-memory-recall', form: 'snapshot' } }],
+    ['user/message', { source: { kind: 'heartbeat', plugin: 'heartbeat', form: 'snapshot', sections: [{ name: 'heartbeat-time', text: '9:00' }] } }],
+    ['message/end', { turn: 2, step: 1, text: reply }],
+    ['assistant/message', { turn: 2, step: 1, stream: [], message: { role: 'assistant', content: [{ type: 'text', text: reply }] } }],
+    ['turn/end', { turn: 2, reason: { kind: 'completed' } }],
+    ['turn/end', { turn: 2, reason: { kind: 'completed' } }]);
   assert.equal(notifications.length, 1);
   assert.equal(notifications[0].args.title, '大肥鱼');
   assert.equal(notifications[0].args.sessionId, 'session-bot-main');
   assert.equal(notifications[0].args.botId, 'main');
-  assert.match(notifications[0].args.body, /更新了/);
+  assert.equal(notifications[0].args.body, reply);
+
+  // A real user arriving in the same turn takes priority; no private reply reaches the lock screen.
+  emitTurn('session-bot-main', 3,
+    ['user/message', { source: { kind: 'fish-wake' } }],
+    ['user/message', { source: { kind: 'user' } }],
+    ['user/message', { source: { kind: 'heartbeat' } }],
+    ['assistant/message', { turn: 3, step: 1, text: '用户问题的私密答复' }],
+    ['turn/end', { turn: 3, reason: { kind: 'completed' } }]);
+  assert.equal(notifications.length, 1);
+
+  // A result or terminal event from the previous turn cannot claim the current wake.
+  emitTurn('session-bot-main', 4,
+    ['user/message', { source: { kind: 'fish-wake' } }],
+    ['assistant/message', { turn: 3, step: 1, text: '旧答复' }],
+    ['turn/end', { turn: 3, reason: { kind: 'completed' } }],
+    ['assistant/message', { turn: 4, step: 1, text: '鱼的主动问候' }],
+    ['turn/end', { turn: 4, reason: { kind: 'completed' } }]);
+  assert.equal(notifications.length, 2);
+  assert.equal(notifications[1].args.body, '鱼的主动问候');
 
   // Foreground suppresses notification.
   bridge.setLifecycle({ state: 'foreground' });
-  ctx.emit('session/event', { id: 'session-fish-home' }, { type: 'user/message', data: { source: { kind: 'fish-wake' } } });
-  ctx.emit('session/event', { id: 'session-fish-home' }, { type: 'assistant/message', data: { content: [{ type: 'text', text: '醒来看看你。' }] } });
-  ctx.emit('session/event', { id: 'session-fish-home' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } });
-  assert.equal(notifications.length, 1);
+  emitTurn('session-fish-home', 1,
+    ['user/message', { source: { kind: 'fish-wake' } }],
+    ['assistant/message', { turn: 1, step: 1, text: '醒来看看你。' }],
+    ['turn/end', { turn: 1, reason: { kind: 'completed' } }]);
+  assert.equal(notifications.length, 2);
 
   // Heartbeat book reader works safely.
   const book = bridge.readHeartbeatBook({ name: 'ledger' });

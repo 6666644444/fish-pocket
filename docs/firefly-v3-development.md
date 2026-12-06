@@ -28,3 +28,11 @@ This is a checkpoint. The V3 release gates have not passed, and no V3 IPA has be
 | Practical tools | Existing implementation remains in place. | GenUI/Mini Apps, search/research, vision, office outputs, queue, skill staging, candidate/license review, and complete regression matrix. |
 
 Windows Node `26.13.0`: the checkpoint full run returned **562 pass / 35 fail / 6 skip**; the unmodified baseline returned **560 pass / 35 fail / 6 skip** on this host. The reported failure names were identical after deduplication (34 unique names each). This is still a failing suite. Two new regressions were observed failing on the old code and passing with the changes. No paid model calls, device access or public release were performed. The 30 V3 review rounds are an outstanding acceptance requirement, not historical report counts.
+
+## Native contracts and companion checks
+
+| Check | Evidence | Still open |
+| --- | --- | --- |
+| History page cut | `6c5db2e` checks the response against the requested DSH cut and rejects unordered, overlapping, and nonadvancing pages. The pinned controller's `history` and `paginate` return chronological records and the requested cursor. | XCTest result, delayed request integration, visible row anchoring, and frame comparison. |
+| Continued processing | `81c4d28` uses a projection of durable DSH start and end events. Matching success is required, stream loss makes the outcome uncertain without ending the available execution window, and the custom activity suppresses a matching system success. Seven engine host/projection tests passed locally. | iOS lifecycle, long single-turn progress, platform stop behavior, and notification timing. [CI run 47660942230](https://github.com/6666644444/fish-pocket/actions/runs/47660942230) is for this SHA only. |
+| Proactive reply ownership | The former bridge failed when the same reply appeared in `message/end` and `assistant/message`. The replacement uses DSH's committed turn and step, suppresses mixed origins and ignores old ends. The pinned Heartbeat package defines the actual `heartbeat`/`expression` snapshot; `heartbeat-time` and DS Bot memory snapshots cannot claim a wake. | Live delivery, options for hiding lock-screen previews, durable wake arbitration and restart recovery. No claim of real-model or iOS notification verification. |

@@ -15,6 +15,10 @@ import { pathToFileURL } from 'node:url';
 
 const SILENT_RE = /^\s*(?:本轮沉默[。.!！]?|\[silent\]|\(silent\))\s*$/i;
 const PROACTIVE_TTL_MS = 10 * 60_000;
+const COMPANION_CONTEXT_SOURCES = new Set([
+  'ds-bot-own-memory', 'ds-bot-group-memory', 'ds-bot-group-memory-review',
+  'ds-bot-memory-update', 'ds-bot-memory-recall',
+]);
 const FISH_BINDING_FILE = 'firefly-bot-binding.json';
 const HEARTBEAT_BOOKS = {
   ledger: 'ledger.md',
@@ -424,41 +428,45 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
         else if (typeof preset === 'string') heartbeatEngineIds.delete(sessionId);
         return;
       }
-      if (type === 'user/message') {
-        const src = data?.source;
-        if (src?.kind === 'heartbeat' && src?.form !== 'snapshot') {
-          activeProactive.set(sessionId, { kind: 'heartbeat', text: '', startedAt: Date.now() });
-        } else if (src?.kind === 'fish-wake') {
-          activeProactive.set(sessionId, { kind: 'fish', text: '', startedAt: Date.now() });
+      if (type === 'turn/start') {
+        if (!Number.isSafeInteger(data?.turn) || data.turn <= 0) return;
+        pruneStaleProactive();
+        const current = activeProactive.get(sessionId);
+        if (!current || data.turn > current.turn) {
+          activeProactive.set(sessionId, { turn: data.turn, kind: null, suppressed: false, text: '', step: 0, startedAt: Date.now() });
         }
         return;
       }
       const active = activeProactive.get(sessionId);
       if (!active) return;
-      if (type === 'assistant/message' || type === 'message/end') {
-        const chunk = extractText(data).trim();
-        if (chunk) active.text = active.text ? `${active.text}\n${chunk}` : chunk;
+      if (type === 'user/message') {
+        const source = data?.source;
+        // Bundled Heartbeat 2.3 delivers the voice turn as a snapshot as well;
+        // the typed section identifies expression separately from time context.
+        const heartbeatExpression = source?.kind === 'heartbeat' && source.plugin === 'heartbeat' &&
+          Array.isArray(source.sections) && source.sections.some((section) => section?.name === 'heartbeat' && section.text === 'expression');
+        if (source?.kind === 'runtime-context' || (source?.form === 'snapshot' && COMPANION_CONTEXT_SOURCES.has(source.kind)) ||
+            (source?.kind === 'heartbeat' && source.form === 'snapshot' && !heartbeatExpression)) return;
+        const kind = source?.kind === 'heartbeat' ? 'heartbeat' : source?.kind === 'fish-wake' ? 'fish' : null;
+        // A normal message or two different wake sources makes the reply ambiguous.
+        // Do not send that turn's text to the lock screen, even if more wakes arrive.
+        if (!kind || (active.kind && active.kind !== kind)) active.suppressed = true;
+        else if (!active.suppressed) active.kind = kind;
+        if (active.suppressed) active.text = '';
         return;
       }
-      if (type === 'turn/end') {
+      if (type === 'assistant/message') {
+        if (!active.kind || active.suppressed || data?.turn !== active.turn || data.interrupted ||
+            !Number.isSafeInteger(data.step) || data.step <= active.step) return;
+        active.step = data.step;
+        // Use the last settled assistant message only; message/end can mirror it.
+        active.text = extractText(data).trim();
+        return;
+      }
+      if (type === 'turn/end' && data?.turn === active.turn) {
         activeProactive.delete(sessionId);
-        const reasonKind = data?.reason?.kind ?? data?.kind ?? 'completed';
-        if (reasonKind !== 'completed') return;
-        let reply = active.text;
-        if (!reply && typeof session?.snapshotEvents === 'function') {
-          try {
-            const evs = session.snapshotEvents();
-            for (let i = evs.length - 1; i >= 0; i -= 1) {
-              const t = evs[i]?.type ?? evs[i]?.kind;
-              if (t === 'user/message') break;
-              if (t === 'assistant/message') {
-                const txt = extractText(evs[i]?.data ?? evs[i]?.payload).trim();
-                if (txt) { reply = txt; break; }
-              }
-            }
-          } catch { /* ignore */ }
-        }
-        notifyProactive(sessionId, active.kind, reply);
+        if (data.reason?.kind !== 'completed' || !active.kind || active.suppressed) return;
+        notifyProactive(sessionId, active.kind, active.text);
       }
     });
     if (typeof offEvent === 'function') disposers.push(offEvent);
