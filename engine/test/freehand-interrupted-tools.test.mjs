@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -111,10 +111,19 @@ test('workspace preview reads only the owning session’s summary and never read
   assert.equal(previewWorkspaceChanges({ summary: () => ({ turn: 1, files: [] }) }, session, { turn: 2 }).available, false);
 });
 
-test('the real DSH recorder supplies a preview of a file tool change outside Git', async (t) => {
+for (const hasGit of [false, true]) test(`the real DSH recorder supplies a preview ${hasGit ? 'with a dirty Git index' : 'outside Git'}`, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'firefly-workspace-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
   const file = join(root, 'notes.md');
   await writeFile(file, 'before\n');
+  const runGit = (args, options = {}) => promisify(execFile)('git', args, { cwd: root, ...options });
+  let indexBefore;
+  if (hasGit) {
+    await runGit(['init', '-q']);
+    await runGit(['add', '--', 'notes.md']);
+    indexBefore = await readFile(join(root, '.git', 'index'));
+    await writeFile(file, 'unstaged before\n');
+  }
   const seed = Session.create('freehand-workspace-recorder');
   const session = Session.create(seed.id, [], { ...seed.header, cwd: root });
   const hooks = new Map();
@@ -125,10 +134,22 @@ test('the real DSH recorder supplies a preview of a file tool change outside Git
     provide: (_name, installed) => { service = installed; },
     effect: (install) => { dispose = install(); },
     fs: { processPath: (value) => value },
-    subprocess: { resolveExecutable: async () => { throw new Error('No Git in this fixture'); } },
+    subprocess: {
+      resolveExecutable: async () => { if (!hasGit) throw new Error('No Git in this fixture'); return 'git'; },
+      spawn({ argv, cwd, env, signal, stdio }) {
+        let stdout = '';
+        let stderr = '';
+        const done = runGit(argv.slice(1), { cwd, signal, env: { ...process.env, ...env }, maxBuffer: 65536 })
+          .then((value) => { ({ stdout, stderr } = value); return { exitCode: 0 }; }, (error) => {
+            ({ stdout = '', stderr = '' } = error); return { exitCode: error.code };
+          });
+        assert.equal(stdio.stdin, 'ignore');
+        return { done, collected: { stdout: { readFrom: () => ({ text: stdout, lossy: false }) }, stderr: { readFrom: () => ({ text: stderr }) } } };
+      },
+    },
     logger: { info() {}, warn: (message) => assert.fail(message) },
   }, { timeoutMs: 5000, outputMaxBytes: 65536, maxFiles: 10, maxFileBytes: 65536, diffTimeoutMs: 100 });
-  t.after(async () => { await dispose(); await rm(root, { recursive: true, force: true }); });
+  t.after(() => dispose());
   const started = session.append('turn/start', { turn: 1 });
   hooks.get('session/event')(session, started);
   const actor = { agent: { session } };
@@ -143,6 +164,10 @@ test('the real DSH recorder supplies a preview of a file tool change outside Git
   observeWorkspaceChanges(session, event);
   assert.deepEqual(previewWorkspaceChanges(service, session, { turn: 1 }).files,
     [{ display: 'notes.md', added: 1, deleted: 1, binary: undefined, oversized: undefined }]);
+  if (hasGit) {
+    assert.deepEqual(await readFile(join(root, '.git', 'index')), indexBefore);
+    assert.equal(await readFile(file, 'utf8'), 'after\n');
+  }
   await hooks.get('session/disposed')(session);
   assert.equal(previewWorkspaceChanges(service, session, { turn: 1 }).available, false);
 });
