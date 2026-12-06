@@ -61,3 +61,11 @@ Windows 基线对照：在两个隔离目录中，用 Node 26.13.0 和同一份�
 `caa719b` 的[设备候选 IPA](https://github.com/6666644444/fish-pocket/actions/runs/47614182688/artifacts/15973083450)已通过流水线归档校验：252,771,235 字节，SHA-256 `5635feef8d2e7b11788fa0025c24e9a4376e7c11f4bf1d9c379f31a6452dbb7d`，签名字段为 `false`。当前分支在 `caa719b` 之后仅变更报告及本地基准脚本。真实模型和设备按[逐项用例](firefly-freehand-acceptance-cases.md)验收；尚未获得同签名升级、设备容器/扩展或真实账户的配对证据。
 
 该候选已被 `27e8d36` 替代。`caa719b` 模拟器结果为 87 通过、1 失败：从 XCTest 结果库确认，首次打开时缺少 `checkpoint.json`，Foundation 抛 Cocoa 错误 4；旧代码只捕获了另一种 Cocoa 错误。`27e8d36` 改用 POSIX `ENOENT` 表示无检查点，保留其他读错并拒绝符号链接。重新运行[固定 iOS 验收](https://github.com/6666644444/fish-pocket/actions/runs/47616250888)和[同提交候选构建](https://github.com/6666644444/fish-pocket/actions/runs/47616315978)。
+
+### 当前候选 `27e8d36`
+
+- [Linux 引擎回归](https://github.com/6666644444/fish-pocket/actions/runs/47616250888/job/145976927860)：611 项通过、30 项因平台跳过、0 项失败；该次依赖审计报告零项已知漏洞。Windows 同提交运行 FreeHand 上下文、四条协议适配器、文件检查点、工具中断、Bot 归属、设置恢复和 Bash Worker 专项，71 项通过、0 项失败。
+- [设备 IPA](https://github.com/6666644444/fish-pocket/actions/runs/47616315978/artifacts/15973954027)：1.2.3 (13)，252,771,937 字节，SHA-256 `0777df91bdb5b57215f0b2f8d9602b80c34604da7cdf676ec48d408c8b94a13f`。上传前确认主程序、分享和实时活动为 ARM64 iPhoneOS，Bundle ID `com.firefly.learn.2gafst`、App Group 声明 `group.com.firefly.learn.2gafst`，7 个打包源码文件与固定提交逐字节一致。工作流的临时签名不能直接作为个人 Apple ID 安装签名；此包不含 Watch 应用，尚未验证同签名升级。
+- 本地下载的外层归档 SHA-256 与 GitHub artifact digest 一致；提取的 IPA 独立计算后，大小、SHA-256、标识符、平台和 7 个打包文件与工作流 JSON 一致。
+- [iOS 第一次运行](https://github.com/6666644444/fish-pocket/actions/runs/47616250888/attempts/1)：88 项 XCTest 通过、0 失败、0 跳过；SQLite、Python、原生引擎和迁移容器检查通过。UI 冒烟在打开设置页的第二次启动时等待引擎超时，日志仅有 `engine did not start for settings`，尚不能确定原因。已发起同提交[第二次运行](https://github.com/6666644444/fish-pocket/actions/runs/47616250888/attempts/2)，第一次失败记录保留。
+- 当前发布限制见[功能保留矩阵](firefly-freehand-retention.md)及[真机和真实模型用例](firefly-freehand-acceptance-cases.md)。模型输出质量、真实账单与缓存、长期人格和主动消息、真机前后台运行和签名迁移仍需实际验证。未实施可确定编辑归属的原地文件恢复、全面上下文重排或缓存收益驱动的压缩；不把实验功能默认打开。
