@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createCompanionMemoryShadow } from '../plugins/learning/companion-memory-shadow.mjs';
+
+test('shadow counts only committed recalls in the same owned turn and exports no private material', () => {
+  const bot = { id: 'bot-session' };
+  const group = { id: 'group-session' };
+  const child = { id: 'bot-session', header: { delegationDepth: 1 } };
+  let botOwner = { kind: 'bot', botId: 'fish' };
+  const shadow = createCompanionMemoryShadow({ resolveOwner: (id) => ({ known: true, owner: id === bot.id ? botOwner : {
+    kind: 'member', roomId: 'group', botId: 'fish',
+  } }) });
+  const event = (session, type, data) => shadow.observe(session, { type, data });
+  const recall = (session, ids, kind = 'ds-bot-memory-recall') => event(session, 'user/message', {
+    source: { kind, form: 'snapshot', ids }, content: [{ type: 'text', text: 'private fixture text' }],
+  });
+  const end = (session, turn, kind = 'completed') => event(session, 'turn/end', { turn, reason: { kind } });
+  event(bot, 'turn/start', { turn: 1 });
+  event(group, 'turn/start', { turn: 1 });
+  event(child, 'turn/start', { turn: 1 });
+  recall(bot, ['one', 'one']);
+  recall(group, ['one', 'two']);
+  recall(child, ['child']);
+  recall(bot, ['foreign'], 'heartbeat');
+  end(bot, 0);
+  end(bot, 1);
+  end(child, 1);
+  end(group, 1, 'aborted');
+  end(bot, 1);
+  event(bot, 'turn/start', { turn: 2 });
+  botOwner = { kind: 'bot', botId: 'other-fish' };
+  recall(bot, ['wrong-owner']);
+  botOwner = { kind: 'bot', botId: 'fish' };
+  recall(bot, ['ownership-was-interrupted']);
+  end(bot, 2);
+  assert.deepEqual(shadow.summary(), { turns: 1, turnsWithRecall: 1, recalled: 1, ignored: 1 });
+});

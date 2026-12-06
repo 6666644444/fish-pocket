@@ -28,6 +28,7 @@ import { MODES, MODE_IDS, botSections, learnerTextOf, leftSections, memberSectio
 import { TeamIndex, learningOwner, learningTurn, ownerKey, teamFile } from './dsbot.mjs';
 import { chatPluginPreferences, installChatPluginPolicies, setChatPluginPreference, setTonePreference, tonePreference } from './chat-plugin-policy.mjs';
 import { createCompanionBridge } from './companion-bridge.mjs';
+import { createCompanionMemoryShadow } from './companion-memory-shadow.mjs';
 import { kbTool, masteryTool, memoryTool, notebookTool, paperSearchTool, smartSearchKnowledge, visualizeTool } from './deeptutor-tools.mjs';
 import { SkillFiles, skillsDir } from './skills.mjs';
 import { appleEmbedder, appleQueryVectors, embedPending } from './embed.mjs';
@@ -493,6 +494,11 @@ export default class Learning {
     // ds-bot's saved team, read only (dsbot.mjs): which Bot or group a Session belongs to.
     const team = new TeamIndex(() => config.teamFile ?? teamFile(path.dirname(path.dirname(config.file ?? libraryFile()))));
     this.team = team;
+    if (config.companionMemoryShadow === true) {
+      const shadow = createCompanionMemoryShadow(team);
+      ctx.on('session/event', (session, event) => shadow.observe(session, event));
+      this.companionMemoryStats = shadow.summary;
+    }
     const companion = createCompanionBridge(ctx, { team, logger: ctx.logger });
     this.companion = companion;
     if (typeof ctx.tools?.resolve === 'function') installChatPluginPolicies(ctx, open, team, companion);
