@@ -47,10 +47,10 @@ printf 'app %s (%s) · engine dsh %s · ds-bot %s · dsh-image-gen %s\n' "$app_v
 # Every screen the Debug build routes by launch argument (MainView.openForChecks,
 # ConversationView). Each is terminated first so the launch argument is re-read.
 if [ "${SMOKE_SCREENS:-full}" = key ]; then
-  screens=(home settings imagegen plugins store schedules connectors capabilities miniapps whatsnew todo deskpet export callscreen)
+  screens=(home settings imagegen plugins store schedules connectors capabilities miniapps whatsnew todo deskpet export callscreen remotenew)
 else
   screens=(home drawer settings imagegen plugins store schedules signin support share watch connectors
-           whatsnew capabilities phonecontrol remote start fishpocket topup miniapps workbench
+           whatsnew capabilities phonecontrol remote remotenew start fishpocket topup miniapps workbench
            filesearch approval question timeline)
 fi
 # The engine prints its URL with the launch token into the app's data container;
