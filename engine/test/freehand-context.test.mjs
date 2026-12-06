@@ -238,6 +238,25 @@ test('ambiguous tool results are neither offered nor projected after staging', a
   assert.deepEqual(contextCandidates(session).shortened, []);
 });
 
+test('a projected tool result never alters nearby attachment or opaque replay metadata', async () => {
+  const { session, result, messages, request } = fixture();
+  const image = Object.freeze({ type: 'image', attachment: Object.freeze({
+    attachmentId: 'fixture-image', mediaType: 'image/png', bytes: 40, width: 2, height: 2,
+  }) });
+  const withImage = createUserMessage({ source: { kind: 'user' }, content: [text('Read this too'), image] });
+  messages.push(withImage);
+  const replayMessage = Object.freeze({ ...messages[1], source: Object.freeze({ ...messages[1].source,
+    replayState: Object.freeze({ fixture: 'opaque' }),
+  }) });
+  messages[1] = replayMessage;
+  assert.ok(stage(session, [result.id]).staged);
+  const sent = await send(session, request());
+  assert.equal(sent.messages[1], replayMessage);
+  assert.equal(sent.messages.at(-1), withImage);
+  assert.deepEqual(sent.messages.at(-1).content[1], image);
+  assert.notEqual(sent.messages[2], result);
+});
+
 test('an invalidated accepted edit changes the revision before another edit can be staged', async () => {
   const { session, result, messages, request } = fixture();
   assert.ok(stage(session, [result.id]).staged);
