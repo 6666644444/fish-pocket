@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 const support = JSON.stringify(new URL('./chat-plugin-support.mjs', import.meta.url).href);
+const freehandRoute = JSON.stringify(new URL('./freehand-route.mjs', import.meta.url).href);
 
 function replace(source, before, after) {
   const start = source.indexOf(before);
@@ -300,13 +301,26 @@ function patchAgentContext(source) {
     'const stream = dispatchContextRequest(this.session, request, (input) => {\n'
       + '\t\t\t\t\tconst modelRequest = input === request ? request : markAgentLoopRequest(input);\n'
       + '\t\t\t\t\treturn preparedCall?.stream(modelRequest) ?? this.loopCtx.llm.stream(modelRequest);\n'
-      + '\t\t\t\t}, { turn, step });');
+      + '\t\t\t\t}, { turn, step, route: preparedFreehandRoute(preparedCall) });');
   const measured = replace(dispatch,
     'const result = await this.loopCtx.tools.execute({',
     'const result = await measureContextToolBatch(this.session, signal, toolCalls.length, () => this.loopCtx.tools.execute({');
-  return `import { dispatchContextRequest, markContextDispatchAvailable, measureContextToolBatch } from ${helper};\nmarkContextDispatchAvailable();\n` + replace(measured,
+  return `import { preparedFreehandRoute } from ${freehandRoute};\nimport { dispatchContextRequest, markContextDispatchAvailable, measureContextToolBatch } from ${helper};\nmarkContextDispatchAvailable();\n` + replace(measured,
     'toolSet: decision.toolSet\n\t\t\t\t\t});',
     'toolSet: decision.toolSet\n\t\t\t\t\t}));');
+}
+
+function patchPreparedRoute(source) {
+  return `import { bindFreehandRoute } from ${freehandRoute};\n` + replace(patchAnthropicCompat(source),
+    'return Promise.resolve({\n\t\t\tmodel: this.modelInfo(snapshot, provider, model),\n\t\t\tstream: (options) => this.streamWithSnapshot(options, snapshot)\n\t\t});',
+    'return Promise.resolve(bindFreehandRoute({\n\t\t\tmodel: this.modelInfo(snapshot, provider, model),\n\t\t\tstream: (options) => this.streamWithSnapshot(options, snapshot)\n\t\t}, snapshot, this.modelOf(snapshot, provider, model), "pi-ai:0.2.2-rc.5"));');
+}
+
+function patchCarryPreparedRoute(source) {
+  const opening = 'let dispatched = false;\n\t\t\treturn Object.freeze({';
+  const closing = 'dispatch: (options) => adapterCall.stream(options)\n\t\t\t\t\t});\n\t\t\t\t}\n\t\t\t});';
+  return `import { carryFreehandRoute } from ${freehandRoute};\n` + replace(replace(source, opening,
+    'let dispatched = false;\n\t\t\treturn carryFreehandRoute(Object.freeze({'), closing, closing.slice(0, -2) + '), adapterCall);');
 }
 
 // Match the exact upstream files or the bytes produced by chat-plugin-repairs.mjs.
@@ -320,7 +334,8 @@ const patches = {
   'dsh-fish-tone/lib/index.js': [['e5c991c8a7543fec1ffd6f30497ed72a337057f2b0271ec9eb250e59863e6b90'], patchTone],
   'dsh-fish-tone-flavor/lib/index.js': [['abd856fbef15d84ac61debb392d3d994365667129768bc90c4b9fbfc8489fd30'], patchFlavor],
   'dsh-memewiki/lib/index.js': [['4d5aa8e8326a0e1833c9492a0c66f1d44af2e9c16897a2f86a8f7d756a83466a'], patchMemeWiki],
-  '@deepseek-ai/dsh-llm-pi-ai/lib/index.js': [['e956da3d7300e1426e13e14f47e6f981dd1ca345633a406568ee5058ad93e9d8'], patchAnthropicCompat],
+  '@deepseek-ai/dsh-llm/lib/index.js': [['1ed664800193b1ee9906fdb6fb79971a5a2817c20b939d151bc0ec596c5827d2'], patchCarryPreparedRoute],
+  '@deepseek-ai/dsh-llm-pi-ai/lib/index.js': [['e956da3d7300e1426e13e14f47e6f981dd1ca345633a406568ee5058ad93e9d8'], patchPreparedRoute],
   '@ssamurias/dsh-fish/lib/turns.js': [['af3f05080c33186cb9515246b20d9c8c6c0427f32c3b907b0d8e15632974b644'], patchFishTurns],
   '@kanadego/dsh-heartbeat/dist/chunk-ABFO4QII.js': [[
     'bf6a12c226ed51c5de0cf086d89f37ab59833f9f03f7faecc24d77442ce0b715',

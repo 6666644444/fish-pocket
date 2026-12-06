@@ -15,6 +15,7 @@ import { freehandTurnMode } from '../runtime/freehand-admission.mjs';
 import { observedPromptTokens } from '../runtime/freehand-rates.mjs';
 import { patchInstalledModule } from '../runtime/package-compatibility.mjs';
 import { installModuleRedirects } from '../runtime/module-redirects.mjs';
+import { bindFreehandRoute, preparedFreehandRoute } from '../runtime/freehand-route.mjs';
 
 const text = (value) => ({ type: 'text', text: value });
 const user = (value) => createUserMessage({ source: { kind: 'user' }, content: [text(value)] });
@@ -221,6 +222,32 @@ test('observational metering stops if the admitted Bot changes owner', async () 
   })) { /* Drain. */ }
   assert.equal(meterAtDispatch, null);
   assert.equal(contextTurnMeter(session), null);
+});
+
+test('a prepared route change cannot reuse accepted or pending edits for the same provider and model names', async () => {
+  const { session, result, request } = fixture();
+  const signal = new AbortController().signal;
+  const control = { ...request(), signal };
+  const makeRoute = (snapshot, baseUrl) => preparedFreehandRoute(bindFreehandRoute({}, snapshot,
+    { provider: control.provider, id: control.model, api: 'openai-responses', baseUrl }, 'fixture-v1'));
+  const drain = async (route) => {
+    let sent;
+    for await (const _ of dispatchContextRequest(session, control, async function* (input) {
+      sent = input;
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    }, { route })) { /* drain */ }
+    return sent;
+  };
+  const first = {};
+  admitContextTurn(session, signal, 1);
+  assert.equal(stageContextEdit(session, { action: 'shorten', revision: contextCandidates(session).revision, ids: [result.id] }, signal).staged, true);
+  assert.notEqual(await drain(makeRoute(first, 'https://a.invalid/v1')), control);
+  assert.notEqual(await drain(makeRoute(first, 'https://a.invalid/v1')), control);
+  assert.equal(await drain(makeRoute({}, 'https://a.invalid/v1')), control, 'a new configuration snapshot is a different route');
+  assert.deepEqual(contextCandidates(session).shortened, []);
+  assert.equal(stageContextEdit(session, { action: 'shorten', revision: contextCandidates(session).revision, ids: [result.id] }, signal).staged, true);
+  assert.equal(await drain(null), control, 'unknown prepared calls retain the full request');
+  assert.equal(contextCandidates(session).pending, false);
 });
 
 function fixture() {

@@ -1,9 +1,28 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
-import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
-import { apply } from '@deepseek-ai/dsh-llm-pi-ai';
-import { admitContextTurn, contextCandidates, dispatchContextRequest, stageContextEdit } from '../runtime/freehand-context.mjs';
+import { Context } from '@deepseek-ai/cordis';
+import { preparedFreehandRoute } from '../runtime/freehand-route.mjs';
+import { installModuleRedirects } from '../runtime/module-redirects.mjs';
+
+installModuleRedirects();
+const { LlmRuntime, createAssistantMessage, createToolResultMessage, createUserMessage } = await import('@deepseek-ai/dsh-llm');
+const { apply } = await import('@deepseek-ai/dsh-llm-pi-ai');
+const { admitContextTurn, contextCandidates, dispatchContextRequest, stageContextEdit } = await import('../runtime/freehand-context.mjs');
+
+test('DSH carries a pinned adapter route through to its own prepared call', async (t) => {
+  const context = new Context();
+  const fiber = context.plugin(LlmRuntime);
+  t.after(() => fiber.dispose());
+  await fiber;
+  const llm = context.get('llm');
+  apply({ inject() {}, on() {}, get() {}, fiber: {}, logger: { warn() {}, debug() {} }, llm }, { providers: { get: () => ({
+    'route-fixture': { api: 'openai-responses', baseURL: 'http://127.0.0.1:1', apiKeyEnv: 'FIREFLY_UNUSED_KEY', models: [{ id: 'fixture' }] },
+  }) } });
+  const prepared = await llm.prepareCall({ provider: 'route-fixture', model: 'fixture' }, new AbortController().signal);
+  assert.ok(preparedFreehandRoute(prepared));
+  assert.equal(prepared.config.provider, 'route-fixture');
+});
 
 const protocols = [
   ['openai-responses', (body) => {
@@ -40,13 +59,15 @@ for (const [api, locateResult] of protocols) test(`context projection preserves 
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const model = 'local-wire-fixture';
   const provider = 'protocol-trial';
+  const baseURL = `http://127.0.0.1:${server.address().port}`;
+  let endpoint = baseURL;
   let adapter;
   const ctx = {
     inject() {}, on() {}, get() {}, fiber: {}, logger: { warn() {}, debug() {} },
     waterfall: (_event, _request, headers) => headers,
     llm: { registerConfigurableProviders() {}, registerModelDiscovery() {}, registerAdapter(_routes, value) { adapter = value; } },
   };
-  apply(ctx, { providers: { get: () => ({ [provider]: { api, baseURL: `http://127.0.0.1:${server.address().port}`,
+  apply(ctx, { providers: { get: () => ({ [provider]: { api, baseURL: endpoint,
     apiKeyEnv: 'FIREFLY_TEST_LOOPBACK_TOKEN', models: [{ id: model }] } }) } });
   const oldEnv = process.env.FIREFLY_TEST_LOOPBACK_TOKEN;
   process.env.FIREFLY_TEST_LOOPBACK_TOKEN = 'fixture-token';
@@ -64,12 +85,14 @@ ${'b'.repeat(2300)}`)] });
   const session = { surface: { contentGeneration: 0 }, deriveMessages: () => messages };
   const request = { provider, model, messages, signal, tools: [] };
   const prepared = await adapter.prepareCall(provider, model, signal);
+  const route = preparedFreehandRoute(prepared);
+  assert.ok(route, 'pinned adapter binds actual prepared calls');
   const drain = async (stream) => { for await (const _ of stream) { /* collect wire requests, not fake success */ } };
-  await drain(prepared.stream(request));
   admitContextTurn(session, signal, 1);
+  await drain(dispatchContextRequest(session, request, (input) => prepared.stream(input), { route }));
   assert.equal(stageContextEdit(session, { action: 'retain_excerpt', revision: contextCandidates(session).revision,
     ids: [result.id], excerpt: 'unique-evidence' }, signal).staged, true);
-  await drain(dispatchContextRequest(session, request, (input) => prepared.stream(input)));
+  await drain(dispatchContextRequest(session, request, (input) => prepared.stream(input), { route }));
   assert.equal(bodies.length, 2);
   assert.deepEqual(contextCandidates(session).shortened, []);
   const [base, changed] = bodies.map(locateResult);
@@ -82,4 +105,16 @@ ${'b'.repeat(2300)}`)] });
   assert.ok(projected.length < original.length);
   changed[2][changed[3]] = original;
   assert.deepEqual(bodies[0], bodies[1]);
+
+  endpoint = `${baseURL}/changed`;
+  const moved = await adapter.prepareCall(provider, model, signal);
+  const movedRoute = preparedFreehandRoute(moved);
+  assert.ok(movedRoute);
+  assert.notEqual(movedRoute.digest, route.digest);
+  assert.notEqual(movedRoute.snapshot, route.snapshot);
+  assert.equal(stageContextEdit(session, { action: 'shorten', revision: contextCandidates(session).revision,
+    ids: [result.id] }, signal).staged, true);
+  // The route used when staging must already have been seen by this turn.
+  await drain(dispatchContextRequest(session, request, (input) => moved.stream(input), { route: movedRoute }));
+  assert.deepEqual(bodies[2], bodies[0]);
 });

@@ -291,9 +291,11 @@ function stateFor(session) {
   return state;
 }
 
-function commitEdit(session, state, request, edits) {
-  const route = { provider: request.provider, model: request.model };
-  if (typeof session.ownEvents === 'function') {
+function commitEdit(session, state, request, edits, binding) {
+  const route = { provider: request.provider, model: request.model, ...(binding ? { binding } : {}) };
+  // A prepared snapshot is process-local. Do not persist endpoints, credentials,
+  // or an edit that a future process cannot tie to the same adapter configuration.
+  if (!binding && typeof session.ownEvents === 'function') {
     try {
       appendPluginRecord(session, RECORD, { version: 2, sessionId: session.id,
         generation: state.generation, ...route, edits: [...edits] });
@@ -306,8 +308,8 @@ function commitEdit(session, state, request, edits) {
   return true;
 }
 
-function invalidateEdits(session, state, request) {
-  if (!commitEdit(session, state, request, new Map())) {
+function invalidateEdits(session, state, request, binding) {
+  if (!commitEdit(session, state, request, new Map(), binding)) {
     // A failed journal append must not keep using an invalid projection in
     // this live session. A reload revalidates the old record against the route.
     state.accepted = new Map();
@@ -377,18 +379,32 @@ export function stageContextEdit(session, { action, revision, ids, excerpt }, si
   return { staged: true, revision: state.revision };
 }
 
-function projectContextRequest(session, request) {
+function projectContextRequest(session, request, binding) {
   const state = editsBySession.get(session);
   if (!state || state.generation !== session.surface.contentGeneration) return undefined;
-  if (state.route && (state.route.provider !== request.provider || state.route.model !== request.model)) {
-    invalidateEdits(session, state, request);
+  if (binding === null) {
+    // Unknown adapters keep standard DSH behavior. Neither staged edits nor
+    // accepted edits may carry across the unverified dispatch.
+    if (state.pending || state.accepted.size) {
+      state.accepted = new Map();
+      state.pending = undefined;
+      state.route = undefined;
+      state.revision++;
+    }
+    state.route = undefined;
     return undefined;
   }
+  if (state.route && (state.route.provider !== request.provider || state.route.model !== request.model ||
+    state.route.binding?.digest !== binding?.digest || state.route.binding?.snapshot !== binding?.snapshot)) {
+    invalidateEdits(session, state, request, binding);
+    return undefined;
+  }
+  if (!state.route && binding) state.route = { provider: request.provider, model: request.model, binding };
   const pending = state.pending;
   if (pending?.signal?.aborted || (pending?.signal && pending.signal !== request.signal)) {
     state.pending = undefined;
     state.revision++;
-    return projectContextRequest(session, request);
+    return projectContextRequest(session, request, binding);
   }
   const filter = pending?.edits ?? state.accepted;
   if (!pending && filter.size === 0) return undefined;
@@ -418,12 +434,12 @@ function projectContextRequest(session, request) {
   }) : request.messages;
   if (applied !== filter.size) {
     if (!pending) {
-      invalidateEdits(session, state, request);
+      invalidateEdits(session, state, request, binding);
       return undefined;
     }
     state.pending = undefined;
     state.revision++;
-    return projectContextRequest(session, request);
+    return projectContextRequest(session, request, binding);
   }
   return {
     request: messages === request.messages ? request : Object.freeze({ ...request, messages: Object.freeze(messages) }),
@@ -431,7 +447,7 @@ function projectContextRequest(session, request) {
     settle(accepted) {
       if (!pending || state.pending !== pending) return;
       if (accepted && state.generation === session.surface.contentGeneration) {
-        commitEdit(session, state, request, pending.edits);
+        commitEdit(session, state, request, pending.edits, binding);
       }
       state.pending = undefined;
       state.revision++;
@@ -453,7 +469,7 @@ async function* streamContextRequest(session, request, stream, position) {
     yield* stream(request);
     return;
   }
-  const edit = meter?.mode === 'meter' ? undefined : projectContextRequest(session, request);
+  const edit = meter?.mode === 'meter' ? undefined : projectContextRequest(session, request, position?.route);
   const count = meter && request.signal === meter.signal && request.signal && !request.signal.aborted;
   let contextWindow = null;
   if (count) {
