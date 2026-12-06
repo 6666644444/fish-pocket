@@ -194,6 +194,25 @@ test('ownership loss before turn end discards metrics for Bot and group meter-on
   }
 });
 
+test('an accepted context projection cannot return after a detected ownership change', async () => {
+  const { session, result, request } = fixture();
+  const signal = new AbortController().signal;
+  let owned = true;
+  admitContextTurn(session, signal, 1, 'edit', undefined, () => owned);
+  assert.ok(stageContextEdit(session, { action: 'shorten', revision: contextCandidates(session).revision,
+    ids: [result.id] }, signal).staged);
+  assert.match((await send(session, { ...request(), signal })).messages[2].content[0].text, /Middle omitted/);
+  const accepted = contextCandidates(session);
+  assert.deepEqual(accepted.shortened, [result.id]);
+  owned = false;
+  assert.equal(activeContextTurnSignal(session), undefined);
+  owned = true;
+  const next = new AbortController().signal;
+  admitContextTurn(session, next, 2, 'edit', undefined, () => owned);
+  assert.ok(contextCandidates(session).revision > accepted.revision);
+  assert.equal((await send(session, { ...request(), signal: next })).messages[2], result);
+});
+
 test('a pending tool deadline from an old admission cannot abort a tool or clear the new turn', async () => {
   const { session } = fixture();
   const oldSignal = new AbortController().signal;

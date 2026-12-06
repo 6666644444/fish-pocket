@@ -4,8 +4,9 @@ import { TeamIndex, teamFile } from '../../runtime/bot-compatibility.mjs';
 import { freehandTurnMode } from '../../runtime/freehand-admission.mjs';
 import { observeWorkspaceChanges, previewWorkspaceChanges } from '../../runtime/freehand-workspace.mjs';
 import {
-  activeContextTurnSignal, admitContextTurn, contextCandidates, contextTaskMeter, forgetContextTaskMeter, forgetContextTurn, hasContextDispatch,
-  limitContextToolDispatch, measureContextToolDispatch, ownsLiveWorkspaceTurn, recheckContextTurnOwner, settleContextTurn, stageContextEdit, suggestContextToolTimeout,
+  activeContextTurnSignal, admitContextTurn, contextCandidates, contextTaskMeter, forgetContextTurn, hasContextDispatch,
+  limitContextToolDispatch, measureContextToolDispatch, ownsLiveWorkspaceTurn, recheckContextTurnOwner, revokeContextOwnership,
+  settleContextTurn, stageContextEdit, suggestContextToolTimeout,
 } from '../../runtime/freehand-context.mjs';
 
 const editContext = (ordinary) => defineTool({
@@ -61,7 +62,7 @@ export default class FreehandContext {
       if (step === 1) {
         forgetContextTurn(agent.session);
         const { known, owner } = team.resolveOwner(agent.session.id);
-        if (!known || owner) forgetContextTaskMeter(agent.session);
+        if (!known || owner) revokeContextOwnership(agent.session);
         const mode = known ? freehandTurnMode(agent.session, owner, messages, measurement) : undefined;
         if (mode) admitContextTurn(agent.session, signal, turn, mode, config.rates, () => {
           if (!owner) return ordinary({ agent });

@@ -51,9 +51,21 @@ export function forgetContextTurn(session) {
 function ownsContextMeter(session, meter) {
   if (metersBySession.get(session) !== meter) return false;
   if (!meter.stillOwned || meter.stillOwned()) return true;
+  revokeContextOwnership(session);
+  return false;
+}
+
+export function revokeContextOwnership(session) {
   forgetContextTaskMeter(session);
   forgetContextTurn(session);
-  return false;
+  const state = editsBySession.get(session);
+  if (state && (state.accepted.size || state.route || state.routeUnknown || state.lastRequest)) {
+    state.accepted = new Map();
+    state.route = undefined;
+    state.routeUnknown = undefined;
+    state.lastRequest = undefined;
+    state.revision++;
+  }
 }
 
 export function recheckContextTurnOwner(session) {
@@ -354,12 +366,13 @@ function candidateResults(state, messages) {
 }
 
 export function contextCandidates(session) {
+  const turnMeter = contextTurnMeter(session);
   const state = stateFor(session);
   const candidates = candidateResults(state, session.deriveMessages()).map(({ id, content }) => ({
     id, characters: content[0].text.length, preview: content[0].text.slice(0, 160),
   }));
   return { revision: state.revision, candidates, shortened: [...state.accepted.keys()], pending: Boolean(state.pending),
-    lastRequest: state.lastRequest ?? null, turnMeter: contextTurnMeter(session) };
+    lastRequest: state.lastRequest ?? null, turnMeter };
 }
 
 export function stageContextEdit(session, { action, revision, ids, excerpt }, signal) {
