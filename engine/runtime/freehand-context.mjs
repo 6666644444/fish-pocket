@@ -26,9 +26,9 @@ export function activeContextTurnSignal(session) {
   return signal?.aborted || metersBySession.get(session)?.mode !== 'edit' ? undefined : signal;
 }
 
-export function admitContextTurn(session, signal, turn, mode = 'edit', rates) {
+export function admitContextTurn(session, signal, turn, mode = 'edit', rates, stillOrdinary) {
   eligibleTurns.set(session, signal);
-  metersBySession.set(session, { signal, turn, mode, rates, cost: new Map(), pricedAttempts: 0,
+  metersBySession.set(session, { signal, turn, mode, rates, stillOrdinary, cost: new Map(), pricedAttempts: 0,
     started: performance.now(), attempts: 0, retries: 0,
     finished: 0, failed: 0, cancelled: 0, modelElapsedMs: 0, lastPosition: undefined,
     toolBatches: 0, toolCallsRequested: 0, toolBatchElapsedMs: 0,
@@ -444,6 +444,12 @@ async function* streamContextRequest(session, request, stream, position) {
     yield* stream(request);
     return;
   }
+  if (meter?.mode === 'edit' && meter.stillOrdinary && !meter.stillOrdinary()) {
+    forgetContextTaskMeter(session);
+    forgetContextTurn(session);
+    yield* stream(request);
+    return;
+  }
   const edit = meter?.mode === 'meter' ? undefined : projectContextRequest(session, request);
   const count = meter && request.signal === meter.signal && request.signal && !request.signal.aborted;
   let contextWindow = null;
@@ -461,6 +467,7 @@ async function* streamContextRequest(session, request, stream, position) {
     meter.lastPosition = position;
   }
   let accepted = false;
+  let terminalFrames = 0;
   let aborted = false;
   let drained = false;
   let usage = null;
@@ -473,7 +480,8 @@ async function* streamContextRequest(session, request, stream, position) {
         firstOutputMs = Math.round(performance.now() - started);
       }
       if (chunk.type === 'finish') {
-        accepted = ['stop', 'tool-calls', 'max-tokens'].includes(chunk.reason?.kind);
+        terminalFrames++;
+        accepted = terminalFrames === 1 && ['stop', 'tool-calls', 'max-tokens'].includes(chunk.reason?.kind);
         aborted = chunk.reason?.kind === 'aborted';
       }
       if (chunk.type === 'usage') {
@@ -485,7 +493,12 @@ async function* streamContextRequest(session, request, stream, position) {
       yield chunk;
     }
     drained = true;
-    edit?.settle(accepted && !request.signal?.aborted);
+    const stillOwned = !meter?.stillOrdinary || meter.stillOrdinary();
+    if (!stillOwned && metersBySession.get(session) === meter) {
+      forgetContextTaskMeter(session);
+      forgetContextTurn(session);
+    }
+    edit?.settle(accepted && stillOwned && !request.signal?.aborted && metersBySession.get(session) === meter);
   } finally {
     edit?.settle(false);
     const elapsedMs = performance.now() - started;

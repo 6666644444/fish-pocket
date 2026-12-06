@@ -137,6 +137,34 @@ test('task usage combines settled user turns only once, ignores meter-only turns
   assert.equal(contextTaskMeter(session, 'start').usage.inputTokens.observed, 30);
 });
 
+test('a context edit cannot persist after ownership changes during the provider stream', async () => {
+  const { session, request, result } = fixture();
+  const signal = new AbortController().signal;
+  let ordinary = true;
+  admitContextTurn(session, signal, 1, 'edit', undefined, () => ordinary);
+  assert.ok(stageContextEdit(session, { action: 'shorten', revision: contextCandidates(session).revision, ids: [result.id] }, signal).staged);
+  const input = { ...request(), signal };
+  for await (const _ of dispatchContextRequest(session, input, async function* (candidate) {
+    assert.match(candidate.messages[2].content[0].text, /Middle omitted/);
+    yield { type: 'finish', reason: { kind: 'stop' } };
+    ordinary = false;
+  })) { /* drain to the ownership recheck */ }
+  assert.equal(activeContextTurnSignal(session), undefined);
+  assert.equal(contextCandidates(session).pending, false);
+  assert.deepEqual(contextCandidates(session).shortened, []);
+});
+
+test('a provider stream with conflicting terminal frames never commits the edit', async () => {
+  const { session, request, result } = fixture();
+  assert.ok(stage(session, [result.id]).staged);
+  for await (const _ of dispatchContextRequest(session, request(), async function* () {
+    yield { type: 'finish', reason: { kind: 'error' } };
+    yield { type: 'finish', reason: { kind: 'stop' } };
+  })) { /* malformed provider response */ }
+  assert.equal(contextCandidates(session).pending, false);
+  assert.deepEqual(contextCandidates(session).shortened, []);
+});
+
 test('Bot and group metering stays opt-in and rejects replay, work, memory and other relays', () => {
   const privateChat = { kind: 'bot' };
   const member = { kind: 'member', roomId: 'r' };
