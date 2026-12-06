@@ -24,24 +24,27 @@ export function createCompanionMemoryShadow(team) {
     observe(session, event) {
       if (!session || typeof session !== 'object') return;
       if (event.type === 'turn/start') {
-        const owner = ownerOf(session);
         const turn = event.data?.turn;
-        if (owner && Number.isSafeInteger(turn) && turn > 0 && (active.get(session)?.turn ?? 0) < turn) {
-          active.set(session, { owner, turn, ids: new Set() });
+        if (Number.isSafeInteger(turn) && turn > (active.get(session)?.turn ?? 0)) {
+          active.delete(session);
+          const owner = ownerOf(session);
+          if (owner) active.set(session, { owner, turn, ids: new Set() });
         }
         return;
       }
       const current = active.get(session);
       if (!current) return;
+      // Catch an ownership change observed between recall and completion even
+      // if the original owner returns. Stream deltas do not use session/event.
+      if (ownerOf(session) !== current.owner) {
+        active.delete(session);
+        stats.ignored++;
+        return;
+      }
       if (event.type === 'user/message') {
         const source = event.data?.source;
         if (source?.kind !== RECALL || source.form !== 'snapshot') return;
         if (!Array.isArray(source.ids) || source.ids.length > MAX_IDS) {
-          stats.ignored++;
-          return;
-        }
-        if (ownerOf(session) !== current.owner) {
-          active.delete(session);
           stats.ignored++;
           return;
         }
@@ -51,7 +54,7 @@ export function createCompanionMemoryShadow(team) {
         }
       } else if (event.type === 'turn/end' && event.data?.turn === current.turn) {
         active.delete(session);
-        if (ownerOf(session) !== current.owner || event.data.reason?.kind !== 'completed') return;
+        if (event.data.reason?.kind !== 'completed') return;
         stats.turns++;
         if (current.ids.size) stats.turnsWithRecall++;
         stats.recalled += current.ids.size;

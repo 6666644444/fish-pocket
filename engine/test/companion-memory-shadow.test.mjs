@@ -33,5 +33,17 @@ test('shadow counts only committed recalls in the same owned turn and exports no
   botOwner = { kind: 'bot', botId: 'fish' };
   recall(bot, ['ownership-was-interrupted']);
   end(bot, 2);
-  assert.deepEqual(shadow.summary(), { turns: 1, turnsWithRecall: 1, recalled: 1, ignored: 1 });
+  event(bot, 'turn/start', { turn: 3 });
+  recall(bot, ['owned-at-start']);
+  botOwner = { kind: 'bot', botId: 'other-fish' };
+  event(bot, 'assistant/message', { turn: 3 });
+  botOwner = { kind: 'bot', botId: 'fish' };
+  end(bot, 3);
+  event(bot, 'turn/start', { turn: 4 });
+  recall(bot, ['superseded']);
+  botOwner = undefined;
+  event(bot, 'turn/start', { turn: 5 });
+  botOwner = { kind: 'bot', botId: 'fish' };
+  end(bot, 4);
+  assert.deepEqual(shadow.summary(), { turns: 1, turnsWithRecall: 1, recalled: 1, ignored: 2 });
 });
