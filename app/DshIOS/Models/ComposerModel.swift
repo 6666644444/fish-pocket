@@ -228,6 +228,10 @@ final class ComposerModel {
     /// the text (`MessageQuotes.compose`) and kept with the draft (C-92).
     private(set) var quotes: [String] = [] { didSet { if quotes != oldValue { persistDraft() } } }
     private(set) var attachments: [DraftAttachment] = []
+    /// The library photo each attachment picked there came from (its asset identifier), so the ＋
+    /// tray's photo row shows it ticked while it is in the draft (`RecentPhotos`). Not kept with
+    /// the draft.
+    @ObservationIgnored var libraryAssets: [UUID: String] = [:]
     private(set) var pending: [PendingSubmission] = []
     /// Request ids of the messages shown as bubbles before the Host had them (`showsBubble`):
     /// their durable messages keep those rows (`SessionModel.rowId`).
@@ -547,6 +551,7 @@ final class ComposerModel {
         // Written only when there is something to clear: an attachment is not comparable, so even an
         // empty list written over an empty one redraws everything that reads it.
         if !attachments.isEmpty { attachments = [] }
+        libraryAssets = [:]
         if !sentQuotes.isEmpty { quotes = [] }
         Task {
             do {
@@ -952,6 +957,7 @@ final class ComposerModel {
         uploadQueue.removeAll { $0 == id }
         attachments.first { $0.id == id }?.removeCopy()
         attachments.removeAll { $0.id == id }
+        libraryAssets[id] = nil
     }
 
     func retryUpload(_ id: UUID) {

@@ -68,6 +68,11 @@ enum WhatsNew {
     /// Newest first. Until the app reaches an entry's version (and build, when it names one),
     /// the entry is not shown. Entries of one version are shown together, newest first.
     static let releases: [Release] = [
+        Release(version: "1.2.3", build: 132, features: [
+            Feature(symbol: "photo.stack",
+                    title: "＋ 里直接选照片",
+                    detail: "输入框 ＋ 的第一行就是相册里最近的照片，点一下就加进消息，可以连着选几张，远程会话里也一样"),
+        ]),
         Release(version: "1.2.3", features: [
             Feature(symbol: "pawprint",
                     title: "桌宠小黑猫",

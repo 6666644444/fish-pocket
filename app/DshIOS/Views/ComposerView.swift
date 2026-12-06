@@ -107,6 +107,7 @@ struct ComposerView: View {
     var sheetUp: Binding<Bool> = .constant(false)
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.botComposer) private var botComposer
     /// The call button found no Volcengine key: the call settings, as a sheet.
@@ -196,7 +197,8 @@ struct ComposerView: View {
             focused = true
             consumeFocus()
         }
-        .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: max(1, composer.remainingImageSlots), matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
+        // The library's own identifiers (`photoLibrary`), so the ＋ tray's photo row shows these ticked.
+        .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: max(1, composer.remainingImageSlots), matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared())
         .onChange(of: photos) { _, items in
             Task { await loadPhotos(items) }
         }
@@ -422,6 +424,13 @@ struct ComposerView: View {
         .popover(isPresented: trayShown(sizeClass == .regular), arrowEdge: .bottom) {
             // A list has no height of its own to give a popover: the tray says how tall (`ComposerTray.popover`).
             tray(popover: true).frame(width: 380)
+                // iPadOS 26 leaves a popover that is up in the light or dark look it opened with;
+                // the button's look, passed in, reaches it when the system switches.
+                .preferredColorScheme(colorScheme)
+                // A popover already sits above the keyboard. iPadOS 26 in landscape still hands its
+                // content the keyboard's inset: the list was laid out taller than the popover,
+                // shifted up and cut off at both ends.
+                .ignoresSafeArea(.keyboard)
         }
     }
 
@@ -832,10 +841,11 @@ struct ComposerView: View {
             if item.isMovie {
                 // Videos go up as files, the way the web sends them; the card shows while the library reads one.
                 composer.readMovie { started in try await item.loadMovie(started: started) }
+                composer.noteLibraryAsset(item.itemIdentifier)
                 continue
             }
             guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
-            if let reason = composer.addImage(data: data) { refusal = reason }
+            if let reason = composer.addImage(data: data) { refusal = reason } else { composer.noteLibraryAsset(item.itemIdentifier) }
         }
         photos = []
         if let refusal { app.showToast(refusal) }

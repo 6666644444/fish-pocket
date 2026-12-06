@@ -99,6 +99,9 @@ struct RemoteUpload: Hashable {
     var name: String
     var mediaType: String
     var data: Data
+    /// The library photo or video it was picked from, so the ＋ tray's photo row shows it ticked
+    /// while it is in the draft (`RecentPhotos`). Not sent.
+    var libraryAsset: String?
 }
 
 /// Requests to one Agents Anywhere server under `/api/v2`, signed with the account's token.
