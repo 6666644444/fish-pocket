@@ -138,6 +138,21 @@ try {
   console.error('[dsh-ios] web fetch default not set', error);
 }
 
+// The plugins the app ships, switched on before DSH reads the profile: switched on once it
+// is up, each would restart it (plugins/ios-host/builtins.mjs). After the seeds above, the
+// first of which creates the profile on a first launch.
+try {
+  const { selectBuiltins } = await import('./plugins/ios-host/builtins.mjs');
+  const selected = await selectBuiltins({
+    profile: path.join(process.env.DSH_HOME, 'profiles', 'web'),
+    modules: path.join(here, 'node_modules'),
+    dir: process.env.DSH_IOS_DATA,
+  });
+  if (selected.length > 0) console.log(`[dsh-ios] built-in plugins switched on: ${selected.join(', ')}`);
+} catch (error) {
+  console.error('[dsh-ios] built-in plugins not switched on before start', error);
+}
+
 process.argv = [
   process.execPath,
   path.join(here, 'node_modules/@deepseek-ai/dsh/lib/bin.js'),

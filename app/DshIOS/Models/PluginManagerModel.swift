@@ -374,25 +374,26 @@ final class PluginManagerModel {
     private(set) var enableFailures: [String: String] = [:]
 
     /// `applied` for a switch turned on: what it failed with stays for the detail page.
-    func appliedEnable(_ result: JSON, name: String, packageName: String) throws {
+    func appliedEnable(_ result: JSON, name: String, packageName: String, announcesRestart: Bool = true) throws {
         enableFailures[name] = nil
         do {
-            try applied(result, packageName: packageName)
+            try applied(result, packageName: packageName, announcesRestart: announcesRestart)
         } catch let failure as ChangeFailure {
             enableFailures[name] = failure.text
             throw failure
         }
     }
 
-    /// Publish a `ChangeResult`: a refusal throws; restart / overridden / cancelled toast.
-    func applied(_ result: JSON, packageName: String) throws {
+    /// Publish a `ChangeResult`: a refusal throws; restart / overridden / cancelled toast. A page
+    /// that shows the restart itself (the install sheet) passes `announcesRestart: false`.
+    func applied(_ result: JSON, packageName: String, announcesRestart: Bool = true) throws {
         switch result["application"].string {
         case "failed":
             throw ChangeFailure(text: result["error"].isNull ? "" : managementText(result["error"]))
         case "cancelled":
             app.showToast(String(localized: "已取消安装，插件未启用，下载的文件可能保留"))
         case "restart-required":
-            app.showToast(restartNotice(result["restartReason"].string), duration: 6)
+            if announcesRestart { app.showToast(restartNotice(result["restartReason"].string), duration: 6) }
         case "overridden":
             app.showToast(String(localized: "\(packageName) 已保存，但被更高优先级的配置覆盖，当前未生效"), duration: 6)
         default:

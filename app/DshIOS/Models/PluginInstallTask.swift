@@ -94,6 +94,13 @@ final class PluginInstallTask {
     private(set) var changed = true
     private(set) var restartRequired = false
     private(set) var restartReason: String?
+    /// The engine restart this sheet waits for, so it shows the restart instead of leaving while the
+    /// engine is away (no-hmr plugins load only at start).
+    private(set) var restartWait: RestartWait?
+    /// The restart `restartWait` names came and went: its steps stay on screen, all done.
+    private(set) var restarted = false
+    /// 立即启用 went through: the sheet says so for a moment before it closes.
+    private(set) var enableDone = false
     private(set) var failure: InstallFailure?
     private(set) var approvedBuilds: [String] = []
     private(set) var enabling = false
@@ -103,6 +110,14 @@ final class PluginInstallTask {
     /// What each spec's last install came to. It outlives the sheet, so the plugin's page can
     /// still ask about it (询问 AI).
     private(set) var records: [String: InstallRecord] = [:]
+
+    /// `generation`: `AppModel.generation` when the restart was asked for; a higher one is the
+    /// engine back. `enabling`: 立即启用 asked for it, and the sheet closes once it is over.
+    struct RestartWait: Equatable {
+        let generation: Int
+        let name: String?
+        let enabling: Bool
+    }
 
     @ObservationIgnored private(set) var requestId: String?
     @ObservationIgnored private var acknowledged = false
@@ -301,6 +316,9 @@ final class PluginInstallTask {
         changed = true
         restartRequired = false
         restartReason = nil
+        restartWait = nil
+        restarted = false
+        enableDone = false
         failure = nil
         approvedBuilds = []
         enabling = false
@@ -579,10 +597,11 @@ final class PluginInstallTask {
             changed = result["changed"].bool ?? true
             restartRequired = result["application"].string == "restart-required"
             restartReason = result["restartReason"].string
+            restartWait = restartRequired ? RestartWait(generation: app.generation, name: installed, enabling: false) : nil
             approvedBuilds = result["approvedBuilds"].array.compactMap(\.string)
             Haptics.success()
             if subject?["selection"].bool != nil, let bundle = installed {
-                try? app.plugins.applied(result, packageName: bundle)
+                try? app.plugins.applied(result, packageName: bundle, announcesRestart: false)
                 app.plugins.highlight = bundle
             }
             notifyHidden(update != nil ? String(localized: "插件已更新，可查看结果。") : String(localized: "插件安装已完成，可查看安装结果。"))
@@ -798,24 +817,79 @@ final class PluginInstallTask {
         }
     }
 
-    /// 立即启用: enable what the install added, close, and mark it in the list.
+    /// 立即启用: enable what the install added, show it going through on this sheet, then close
+    /// and mark it in the list. A plugin that loads only at start keeps the sheet up through the
+    /// engine restart (`restartWait`).
     func enableInstalled() async {
         guard phase == .done, !enabling else { return }
         enabling = true
-        if let name = installed {
-            do {
-                let result = try await app.client.call("pluginManager/setBundleEnabled", ["name": .string(name), "enabled": true])
-                try app.plugins.appliedEnable(result, name: name, packageName: app.plugins.package(name)?.title ?? name)
-            } catch let failure as PluginManagerModel.ChangeFailure {
-                app.showToast(PluginAction.enable.failed(failure.text), duration: 6)
-            } catch {
-                app.showToast(PluginAction.enable.failed(describeFailure(error)), duration: 6)
-            }
-            app.plugins.highlight = name
+        guard let name = installed else {
+            hide()
+            reset()
+            return
         }
-        hide()
-        reset()
+        let title = app.plugins.package(name)?.title ?? name
+        do {
+            let result = try await app.client.call("pluginManager/setBundleEnabled", ["name": .string(name), "enabled": true])
+            // Closed meanwhile: the list and the shell tell the rest, as for its own switch.
+            let watching = enabling
+            try app.plugins.appliedEnable(result, name: name, packageName: title, announcesRestart: !watching)
+            guard watching else {
+                await app.plugins.load()
+                return
+            }
+            if result["application"].string == "restart-required" {
+                restartReason = result["restartReason"].string
+                restartWait = RestartWait(generation: app.generation, name: name, enabling: true)
+                await engineCameBack()
+                return
+            }
+            await app.plugins.load()
+            await enabled(name)
+        } catch {
+            let reason = (error as? PluginManagerModel.ChangeFailure)?.text ?? describeFailure(error)
+            app.plugins.highlight = name
+            if enabling { await leave() }
+            app.showToast(PluginAction.enable.failed(reason), duration: 6)
+            await app.plugins.load()
+        }
+    }
+
+    /// The engine is connected again (the sheet asks on every new generation): once past the
+    /// restart this sheet waits for, read the list and say how the plugin came up.
+    func engineCameBack() async {
+        guard let wait = restartWait, !restarted, app.connected, app.generation > wait.generation else { return }
         await app.plugins.load()
+        guard restartWait == wait, !restarted else { return }
+        restarted = true
+        restartRequired = false
+        if wait.enabling, let name = wait.name { await enabled(name) }
+    }
+
+    /// The plugin 立即启用 switched on is running (the list is read): a check for a moment, then
+    /// the sheet closes onto the list with it marked. One that did not come up says so instead.
+    private func enabled(_ name: String) async {
+        let package = app.plugins.package(name)
+        app.plugins.highlight = name
+        if package?.problem == true {
+            await leave()
+            app.showToast(String(localized: "\(package?.title ?? name) 已启用，但没有正常加载，请在插件页查看"), tone: .warning, duration: 6)
+            return
+        }
+        enableDone = true
+        Haptics.success()
+        try? await Task.sleep(for: .seconds(0.9))
+        // Closed meanwhile: the reset already let it go.
+        guard enableDone else { return }
+        await leave()
+    }
+
+    /// Close, and forget the screen once the sheet has slid away: reset at once, it showed the
+    /// empty form on its way down.
+    private func leave() async {
+        hide()
+        try? await Task.sleep(for: .seconds(0.5))
+        if !open { reset() }
     }
 
     // MARK: Asking the agent

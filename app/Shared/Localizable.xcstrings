@@ -1,6 +1,74 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "%@ 已启用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is on"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está activado"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を有効にしました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@이(가) 켜졌습니다"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已啟用"
+          }
+        }
+      }
+    },
+    "%@ 已启用，但没有正常加载，请在插件页查看" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is on but didn't load properly. Check it on the Plugins page."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está activado, pero no se cargó correctamente. Revísalo en la página Complementos."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を有効にしましたが、正しく読み込まれませんでした。プラグインのページで確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@이(가) 켜졌지만 제대로 불러오지 못했습니다. 플러그인 페이지에서 확인하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已啟用，但沒有正常載入，請在外掛頁查看"
+          }
+        }
+      }
+    },
     "%lld 个对话" : {
       "localizations" : {
         "en" : {
@@ -375,6 +443,40 @@
         }
       }
     },
+    "加载插件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load plugins"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cargar complementos"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プラグインを読み込む"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플러그인 불러오기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "載入外掛"
+          }
+        }
+      }
+    },
     "动图" : {
       "localizations" : {
         "en" : {
@@ -575,6 +677,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "豆包串流語音辨識模型 2.0 依通話時間計費，回覆會用所選音色合成，依字元數計費。餘額用完時，通話會結束。"
+          }
+        }
+      }
+    },
+    "启用插件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn on the plugin"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activar el complemento"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プラグインを有効にする"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플러그인 켜기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "啟用外掛"
           }
         }
       }
@@ -1191,6 +1327,40 @@
         }
       }
     },
+    "正在启用插件…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enabling plugin…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activando el complemento…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プラグインを有効にしています…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플러그인을 켜는 중…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在啟用外掛…"
+          }
+        }
+      }
+    },
     "正在统计…" : {
       "localizations" : {
         "en" : {
@@ -1531,6 +1701,40 @@
         }
       }
     },
+    "等对话结束后重启引擎" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart the engine when conversations finish"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reiniciar el motor cuando terminen las conversaciones"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会話が終わったらエンジンを再起動"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "대화가 끝나면 엔진 다시 시작"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等對話結束後重新啟動引擎"
+          }
+        }
+      }
+    },
     "继续修改" : {
       "localizations" : {
         "en" : {
@@ -1833,6 +2037,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請在火山引擎主控台啟用豆包串流語音辨識模型 2.0，以及所選音色對應的語音合成服務。辨識的計費方式須與主控台的設定一致，若未另外選擇，請使用「小時版」。火山引擎依用量收費。通話音訊會直接傳送到火山引擎，App 不會儲存錄音。API Key 與按住說話共用，只儲存在這部裝置上。"
+          }
+        }
+      }
+    },
+    "重启引擎" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart the engine"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reiniciar el motor"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エンジンを再起動"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "엔진 다시 시작"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新啟動引擎"
           }
         }
       }
@@ -65021,6 +65259,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "引擎已中斷連線，正在重新連線…"
+          }
+        }
+      }
+    },
+    "正在应用插件更改，重启引擎…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applying plugin changes, restarting the engine…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aplicando cambios de complementos, reiniciando el motor…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プラグインの変更を適用中。エンジンを再起動しています…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플러그인 변경 사항을 적용하고 엔진을 다시 시작하는 중…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在套用外掛變更，重新啟動引擎…"
           }
         }
       }

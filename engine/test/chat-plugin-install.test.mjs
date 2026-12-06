@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadProfile, resolveBundleDir } from '@deepseek-ai/dsh-app-boot';
+import { selectBuiltins } from '../plugins/ios-host/builtins.mjs';
 import { seedChatPlugins } from '../runtime/chat-plugin-install.mjs';
 
 const names = [
@@ -17,7 +18,7 @@ const names = [
 ];
 const installAnchor = fileURLToPath(new URL('../node_modules/@deepseek-ai/dsh/package.json', import.meta.url));
 
-test('offline startup activates the four packages, repairs missing links and respects disabled or removed packages', async (t) => {
+test('offline startup selects Firefly and upstream bundles and respects disabled or removed packages', async (t) => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'firefly-seed-'));
   t.after(() => fs.rm(home, { recursive: true, force: true }));
   const source = path.join(home, 'bundle');
@@ -32,10 +33,20 @@ test('offline startup activates the four packages, repairs missing links and res
   }
   const seed = () => seedChatPlugins({ home, source, installAnchor });
   assert.equal((await seed()).defaultTone, true);
+  const select = () => selectBuiltins({
+    profile: path.join(home, 'profiles', 'web'),
+    modules: fileURLToPath(new URL('../node_modules/', import.meta.url)),
+    dir: home,
+  });
+  assert.deepEqual(await select(), ['ds-bot', 'dsh-image-gen']);
   const profile = loadProfile('dsh', 'web', installAnchor, home);
   const file = path.join(profile.dir, 'package.json');
   const read = async () => JSON.parse(await fs.readFile(file, 'utf8'));
   const manifest = await read();
+  for (const name of ['ds-bot', 'dsh-image-gen']) {
+    assert.equal(manifest.dsh.profile.bundles.filter((id) => id === name).length, 1);
+    assert.ok(profile.layers.some((layer) => layer.packageName === name));
+  }
   const hbUi = JSON.parse(await fs.readFile(path.join(home, 'heartbeat-data', 'settings', 'ui.json'), 'utf8'));
   assert.equal(hbUi.concludeSilentTurn, true);
   for (const name of names) {
@@ -46,12 +57,13 @@ test('offline startup activates the four packages, repairs missing links and res
     assert.ok(profile.layers.some((layer) => layer.packageName === name));
   }
   const mood = names[0], meme = names[1];
-  manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter((id) => id !== mood && id !== meme);
+  manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter((id) => id !== mood && id !== meme && id !== 'ds-bot');
   delete manifest.dependencies[meme];
   await fs.writeFile(file, JSON.stringify(manifest));
   await fs.unlink(path.join(profile.dir, 'node_modules', mood));
   await fs.unlink(path.join(profile.dir, 'node_modules', meme));
   await seed();
+  assert.deepEqual(await select(), []);
   assert.deepEqual(await read(), manifest);
   await fs.access(path.join(profile.dir, 'node_modules', mood, 'package.json'));
   await assert.rejects(fs.lstat(path.join(profile.dir, 'node_modules', meme)), { code: 'ENOENT' });

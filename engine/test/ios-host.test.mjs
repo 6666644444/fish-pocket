@@ -52,6 +52,20 @@ test('restart waits for running agents, then fires once', async () => {
   assert.deepEqual(fired, ['module-comparison']);
 });
 
+test('a restart any of whose changes is start-up\'s says so', async () => {
+  const fired = [];
+  const r = createRestartRequester({ isBusy: () => false, notify: (reason, options) => fired.push([reason, options]), settleMs: 10, pollMs: 10 });
+  r.request('no-hmr');
+  r.request('no-hmr', { startup: true });
+  await new Promise((done) => setTimeout(done, 30));
+  assert.deepEqual(fired, [['no-hmr', { startup: true }]]);
+  const plain = [];
+  const user = createRestartRequester({ isBusy: () => false, notify: (reason, options) => plain.push(options), settleMs: 10, pollMs: 10 });
+  user.request('no-hmr');
+  await new Promise((done) => setTimeout(done, 30));
+  assert.deepEqual(plain, [{ startup: false }]);
+});
+
 test('only restart-required plugin changes request a restart; dispose restores change()', async () => {
   const ctx = new Context();
   const results = [];

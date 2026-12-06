@@ -55,6 +55,8 @@ struct PluginInstallSheet: View {
                 switch task.phase {
                 case .idle where task.confirmed == nil, .checking where task.confirmed == nil:
                     InstallForm()
+                case .done where task.enabling:
+                    InstallEnabling()
                 case .done:
                     InstallDone()
                 case .failed:
@@ -85,11 +87,15 @@ struct PluginInstallSheet: View {
         .inkTint()
         // Presented over whatever is on screen: the notices are this sheet's, like any sheet's.
         .sheetNotices()
-        // A lost answer is asked about again on every reconnect.
-        .task(id: app.generation) { await task.reconcile() }
+        // A lost answer is asked about again on every reconnect, and a restart waited for ends.
+        .task(id: app.generation) {
+            await task.reconcile()
+            await task.engineCameBack()
+        }
     }
 
     private var title: LocalizedStringKey {
+        if task.phase == .done, task.enabling { return task.enableDone ? "已启用" : "正在启用插件…" }
         if task.update != nil {
             switch task.phase {
             case .done: return "已更新"
@@ -568,7 +574,7 @@ private struct InstallDone: View {
             if task.update == nil, task.subject?["selection"].isNull != false, task.installed != nil {
                 Button("立即启用") { Task { await task.enableInstalled() } }
                     .buttonStyle(.capsule())
-                    .disabled(task.enabling)
+                    .disabled(task.enabling || task.restartWait != nil && !task.restarted)
             }
         }
     }
@@ -576,6 +582,10 @@ private struct InstallDone: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 16) {
             InstallSubject()
+            if let wait = task.restartWait {
+                VStack(alignment: .leading, spacing: 12) { EngineRestartSteps(wait: wait, over: task.restarted) }
+                    .stepsCard()
+            }
             ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
                 Text(note)
                     .font(.footnote)
@@ -590,7 +600,9 @@ private struct InstallDone: View {
 
     private var notes: [String] {
         var notes: [String] = []
-        if task.restartRequired, let update = task.update {
+        if task.restartWait != nil {
+            // The restart steps above say it.
+        } else if task.restartRequired, let update = task.update {
             notes.append(String(localized: "已更新到 \(update.to)。引擎会在没有对话运行时自动重启，之后新版本生效。"))
         } else if task.restartRequired {
             notes.append(String(localized: "已安装，请重启 DSH 加载它。\(restartReasonText(task.restartReason))").trimmingCharacters(in: .whitespaces) + String(localized: "没有对话在运行时会自动重启引擎。"))
@@ -604,6 +616,87 @@ private struct InstallDone: View {
         }
         if !task.changed { notes.append(String(localized: "安装完成，没有新增依赖。")) }
         return notes
+    }
+}
+
+/// 立即启用 going through: the switch, and for a plugin that loads only at start the engine
+/// restart after it. The sheet closes by itself once the plugin is running.
+private struct InstallEnabling: View {
+    @Environment(AppModel.self) private var app
+
+    private var task: PluginInstallTask { app.pluginInstall }
+
+    var body: some View {
+        InstallPage(content: AnyView(content)) { EmptyView() }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            InstallSubject()
+            VStack(alignment: .leading, spacing: 12) {
+                StepRow(text: String(localized: "启用插件"), state: task.restartWait != nil || task.enableDone ? .done : .active)
+                if let wait = task.restartWait { EngineRestartSteps(wait: wait, over: task.restarted) }
+            }
+            .stepsCard()
+        }
+        .animation(.snappy, value: task.restartWait)
+        .animation(.snappy, value: task.enableDone)
+    }
+}
+
+/// The engine restart a plugin change waits for, as two steps: the restart (waiting for running
+/// conversations first, as ios-host does) and the plugins loading again.
+private struct EngineRestartSteps: View {
+    @Environment(AppModel.self) private var app
+    let wait: PluginInstallTask.RestartWait
+    /// The restart came and went: both steps done.
+    let over: Bool
+
+    private enum Stage { case waiting, restarting, loading, over }
+
+    private var stage: Stage {
+        if over { return .over }
+        if !app.connected { return .restarting }
+        return app.generation > wait.generation ? .loading : .waiting
+    }
+
+    private var conversationsRunning: Bool { app.sessions.values.contains(where: \.running) }
+
+    var body: some View {
+        StepRow(text: stage == .waiting && conversationsRunning ? String(localized: "等对话结束后重启引擎") : String(localized: "重启引擎"),
+                state: stage == .loading || stage == .over ? .done : .active)
+        StepRow(text: String(localized: "加载插件"), state: stage == .over ? .done : stage == .loading ? .active : .pending)
+    }
+}
+
+private struct StepRow: View {
+    enum State { case pending, active, done }
+    let text: String
+    let state: State
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Group {
+                switch state {
+                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.ink)
+                case .active: ProgressView().controlSize(.small)
+                case .pending: Image(systemName: "circle").foregroundStyle(Palette.secondary)
+                }
+            }
+            .frame(width: 20)
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(state == .pending ? Palette.secondary : Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private extension View {
+    func stepsCard() -> some View {
+        padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.control, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 

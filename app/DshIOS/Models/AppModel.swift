@@ -898,6 +898,7 @@ final class AppModel {
                     if Task.isCancelled { return }
                 }
                 eventsClientId = nil
+                if connected { LaunchTrace.log("engine connection lost") }
                 connected = false
                 BackgroundKeeper.shared.markContinuedOutcomeUncertain()
                 approvals = [:]
@@ -916,6 +917,7 @@ final class AppModel {
         case "ready":
             let reconnect = eventsClientId == nil && generation > 0
             eventsClientId = frame["clientId"].string
+            LaunchTrace.log("engine connected\(reconnect ? " again" : "")")
             connected = true
             generation += 1
             // Read before any page asks: a conversation opened now names its model in its first frame.
