@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -9,6 +9,7 @@ import { Context } from '@deepseek-ai/cordis';
 import { createAssistantMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm';
 import { interruptedTurnClosers, Session, TOOL_NOT_STARTED, TOOL_OUTCOME_UNKNOWN } from '@deepseek-ai/dsh-session';
 import { apply as installPersistence } from '@deepseek-ai/dsh-session-persistence-jsonl';
+import { apply as installWorkspaceChanges } from '@deepseek-ai/dsh-workspace-changes';
 import { observeWorkspaceChanges, previewWorkspaceChanges } from '../runtime/freehand-workspace.mjs';
 
 function interruptedFixture() {
@@ -108,4 +109,40 @@ test('workspace preview reads only the owning session’s summary and never read
   assert.equal(view.files[0].content, undefined);
   assert.equal(previewWorkspaceChanges(service, session, { turn: 1 }).available, false);
   assert.equal(previewWorkspaceChanges({ summary: () => ({ turn: 1, files: [] }) }, session, { turn: 2 }).available, false);
+});
+
+test('the real DSH recorder supplies a preview of a file tool change outside Git', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'firefly-workspace-'));
+  const file = join(root, 'notes.md');
+  await writeFile(file, 'before\n');
+  const seed = Session.create('freehand-workspace-recorder');
+  const session = Session.create(seed.id, [], { ...seed.header, cwd: root });
+  const hooks = new Map();
+  let service;
+  let dispose;
+  installWorkspaceChanges({
+    on: (name, callback) => hooks.set(name, callback),
+    provide: (_name, installed) => { service = installed; },
+    effect: (install) => { dispose = install(); },
+    fs: { processPath: (value) => value },
+    subprocess: { resolveExecutable: async () => { throw new Error('No Git in this fixture'); } },
+    logger: { info() {}, warn: (message) => assert.fail(message) },
+  }, { timeoutMs: 5000, outputMaxBytes: 65536, maxFiles: 10, maxFileBytes: 65536, diffTimeoutMs: 100 });
+  t.after(async () => { await dispose(); await rm(root, { recursive: true, force: true }); });
+  const started = session.append('turn/start', { turn: 1 });
+  hooks.get('session/event')(session, started);
+  const actor = { agent: { session } };
+  await hooks.get('tools/pre-execute')(actor, async () => {
+    await hooks.get('fs/write-intent')(file, actor, async () => ({ kind: 'replace' }));
+    await writeFile(file, 'after\n');
+  });
+  hooks.get('session/event')(session, { type: 'tool/result', seq: 2, data: { turn: 1 } });
+  await hooks.get('agent/turn-stopping')({ agent: actor.agent, turn: 1 });
+  const event = session.ownEvents().find(({ type }) => type === 'workspace/changes');
+  assert.ok(event);
+  observeWorkspaceChanges(session, event);
+  assert.deepEqual(previewWorkspaceChanges(service, session, { turn: 1 }).files,
+    [{ display: 'notes.md', added: 1, deleted: 1, binary: undefined, oversized: undefined }]);
+  await hooks.get('session/disposed')(session);
+  assert.equal(previewWorkspaceChanges(service, session, { turn: 1 }).available, false);
 });
