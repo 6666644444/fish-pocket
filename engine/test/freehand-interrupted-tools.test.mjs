@@ -94,12 +94,18 @@ test('workspace preview reads only the owning session’s summary and never read
   observeWorkspaceChanges(session, { type: 'workspace/changes', seq: 13, data: { turn: 2 } });
   const service = { summary: (id, seq) => {
     assert.deepEqual([id, seq], ['owner', 13]);
-    return { turn: 2, total: 70, files: Array.from({ length: 70 }, () => ({ display: 'notes.md', added: 1, deleted: 0, content: 'not exposed' })) };
+    const files = Array.from({ length: 70 }, () => ({ path: 'notes.md', display: 'notes.md', added: 1, deleted: 0, content: 'not exposed' }));
+    files.unshift({ path: '/private/secret.md', display: '~/secret.md' }, { path: '../other.md', display: '../other.md' },
+      { path: 'C:\\secret.md', display: 'secret.md' }, { path: 'nested/.git/config', display: 'nested/.git/config' });
+    return { turn: 2, total: files.length, files };
   }, diff: () => assert.fail('must not read content') };
   const view = previewWorkspaceChanges(service, session, {});
   assert.equal(view.files.length, 50);
   assert.equal(view.truncated, true);
+  assert.equal(view.withheld, 4);
+  assert.ok(view.files.every(({ display }) => display === 'notes.md'));
   assert.equal(view.restoreAllowed, false);
   assert.equal(view.files[0].content, undefined);
   assert.equal(previewWorkspaceChanges(service, session, { turn: 1 }).available, false);
+  assert.equal(previewWorkspaceChanges({ summary: () => ({ turn: 1, files: [] }) }, session, { turn: 2 }).available, false);
 });
