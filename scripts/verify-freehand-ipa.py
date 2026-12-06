@@ -4,6 +4,7 @@ import hashlib
 import json
 import plistlib
 import re
+import struct
 import subprocess
 import zipfile
 from pathlib import Path
@@ -29,7 +30,40 @@ def source_blobs(source_ref: str) -> tuple[str, dict[str, bytes]]:
                     for name in SOURCE_MEMBERS}
 
 
-def verify(ipa: Path, bundle_id: str, source_ref: str | None = None) -> dict:
+def verify_device_executable(archive: zipfile.ZipFile, plist_path: str, info: dict) -> None:
+    name = info["CFBundleExecutable"]
+    if not isinstance(name, str) or not name or name in (".", "..") or any(c in name for c in "/\\"):
+        raise ValueError(f"Invalid executable name in {plist_path}")
+    member = archive.getinfo(plist_path.removesuffix("Info.plist") + name)
+    with archive.open(member) as handle:
+        header = handle.read(32)
+        if len(header) != 32:
+            raise ValueError(f"Truncated Mach-O header: {member.filename}")
+        magic, cpu, _, filetype, count, size, _, _ = struct.unpack("<8I", header)
+        # This workflow explicitly builds a thin arm64 executable for iPhoneOS.
+        if (magic, cpu, filetype) != (0xFEEDFACF, 0x0100000C, 2):
+            raise ValueError(f"Expected a thin arm64 Mach-O executable: {member.filename}")
+        if not 0 < count <= size // 8 or size > min(1024 * 1024, member.file_size - len(header)):
+            raise ValueError(f"Invalid Mach-O load command table: {member.filename}")
+        commands = handle.read(size)
+    offset = 0
+    platforms = []
+    for _ in range(count):
+        if offset + 8 > len(commands):
+            raise ValueError(f"Truncated Mach-O load command: {member.filename}")
+        command, length = struct.unpack_from("<2I", commands, offset)
+        if length < 8 or length % 8 or offset + length > len(commands):
+            raise ValueError(f"Invalid Mach-O load command: {member.filename}")
+        if command == 0x32:  # LC_BUILD_VERSION
+            if length < 24:
+                raise ValueError(f"Truncated Mach-O build version: {member.filename}")
+            platforms.append(struct.unpack_from("<I", commands, offset + 8)[0])
+        offset += length
+    if offset != size or platforms != [2] or info.get("CFBundleSupportedPlatforms") != ["iPhoneOS"]:
+        raise ValueError(f"Expected the iOS device platform: {member.filename}")
+
+
+def verify(ipa: Path, bundle_id: str, source_ref: str | None = None, app_group: str | None = None) -> dict:
     with zipfile.ZipFile(ipa) as archive:
         corrupt = archive.testzip()
         if corrupt is not None:
@@ -42,15 +76,19 @@ def verify(ipa: Path, bundle_id: str, source_ref: str | None = None) -> dict:
         info = plistlib.loads(archive.read(info_path))
         if info["CFBundleIdentifier"] != bundle_id:
             raise ValueError("Unexpected app bundle identifier")
+        declared_group = info.get("DshAppGroup")
+        if app_group is not None and declared_group != app_group:
+            raise ValueError("Unexpected app group in the main Info.plist")
+        verify_device_executable(archive, info_path, info)
         extension_ids = []
         for name in names:
             if not re.fullmatch(re.escape(root) + r"PlugIns/[^/]+\.appex/Info\.plist", name):
                 continue
             extension = plistlib.loads(archive.read(name))
             extension_ids.append(extension["CFBundleIdentifier"])
-            executable = extension["CFBundleExecutable"]
-            if not executable or "/" in executable or archive.getinfo(name.removesuffix("Info.plist") + executable).file_size < 1:
-                raise ValueError("Missing extension executable")
+            if extension.get("DshAppGroup") != declared_group:
+                raise ValueError(f"App group differs from the main Info.plist: {name}")
+            verify_device_executable(archive, name, extension)
         if sorted(extension_ids) != sorted([bundle_id + ".Share", bundle_id + ".LiveActivity"]):
             raise ValueError("Unexpected IPA extensions")
         if any(name.startswith(root + "Watch/") for name in names):
@@ -70,7 +108,9 @@ def verify(ipa: Path, bundle_id: str, source_ref: str | None = None) -> dict:
             if not any(name.startswith(native_packages) and package in name for name in names):
                 raise ValueError(f"Missing Python package {package}")
         details = {"version": info["CFBundleShortVersionString"], "build": info["CFBundleVersion"],
-                   "bundleId": bundle_id, "extensions": sorted(extension_ids), "freehandDefault": "off"}
+                   "bundleId": bundle_id, "extensions": sorted(extension_ids), "freehandDefault": "off",
+                   "executablePlatform": "iPhoneOS arm64", "declaredAppGroup": declared_group,
+                   "signingVerified": False}
         if source_ref:
             commit, sources = source_blobs(source_ref)
             mismatched = [name for name, content in sources.items() if archive.read(engine + name) != content]
@@ -89,5 +129,6 @@ if __name__ == "__main__":
     cli.add_argument("ipa", type=Path)
     cli.add_argument("--bundle-id", required=True)
     cli.add_argument("--source-ref", help="Verify the bundled FreeHand sources against this local git commit or ref")
+    cli.add_argument("--app-group", help="Check the declared App Group in every bundle. Does not verify entitlements.")
     args = cli.parse_args()
-    print(json.dumps(verify(args.ipa, args.bundle_id, args.source_ref), indent=2))
+    print(json.dumps(verify(args.ipa, args.bundle_id, args.source_ref, args.app_group), indent=2))

@@ -211,11 +211,29 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Verify the FreeHand device package before upload
+        if: ${{ hashFiles('scripts/verify-freehand-ipa.py') != '' }}
+        shell: bash
+        env:
+          IPA_FREE_BUNDLE_ID: ${{ vars.IPA_FREE_BUNDLE_ID }}
+          IPA_FREE_APP_GROUP: ${{ vars.IPA_FREE_APP_GROUP }}
+        run: |
+          set -euo pipefail
+          group_args=()
+          if [ -n "$IPA_FREE_APP_GROUP" ]; then
+            group_args=(--app-group "$IPA_FREE_APP_GROUP")
+          fi
+          python3 scripts/verify-freehand-ipa.py app/Firefly-*-free-apple-id.ipa \
+            --bundle-id "$IPA_FREE_BUNDLE_ID" --source-ref "$GITHUB_SHA" "${group_args[@]}" \
+            | tee app/Firefly-ipa-verification.json
+
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
           name: Firefly-unsigned-ipa
-          path: app/Firefly-*-free-apple-id.ipa
+          path: |
+            app/Firefly-*-free-apple-id.ipa
+            app/Firefly-ipa-verification.json
           retention-days: 10
           compression-level: 0
           if-no-files-found: error
