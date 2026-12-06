@@ -80,33 +80,33 @@ async function extractWithIosNative(buffer, { ocr = true, maxPages = 200, maxOcr
 }
 
 /** Tier 2: Pure-JS `unpdf` (zero native dependencies, works offline everywhere). */
-async function extractWithUnpdf(buffer, { maxPages = 200 } = {}) {
-  const { extractText, getDocumentProxy } = await import('unpdf');
+async function extractWithUnpdf(buffer, { maxPages = 200, signal } = {}) {
+  const { getDocumentProxy } = await import('unpdf');
   const bytes = buffer instanceof Uint8Array
     ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
     : new Uint8Array(buffer);
   const proxy = await getDocumentProxy(bytes);
-  let title = '';
   try {
-    const meta = await proxy.getMetadata();
-    title = String(meta?.info?.Title ?? '').trim();
-  } catch { /* metadata optional */ }
-  const extracted = await extractText(proxy, { mergePages: false });
-  const rawPages = Array.isArray(extracted?.text) ? extracted.text : [String(extracted?.text ?? '')];
-  const totalPages = Number(extracted?.totalPages) || rawPages.length;
-  const pages = rawPages.slice(0, maxPages).map((txt, idx) => ({
-    page: idx + 1,
-    text: cleanPageText(txt),
-    ocr: false,
-  }));
-  try { await proxy.destroy?.(); } catch { /* ignore */ }
-  return {
-    backend: 'unpdf',
-    title,
-    pageCount: totalPages,
-    ocrPages: 0,
-    pages,
-  };
+    let title = '';
+    try {
+      const meta = await proxy.getMetadata();
+      title = String(meta?.info?.Title ?? '').trim();
+    } catch { /* metadata optional */ }
+    const pageCount = proxy.numPages;
+    const pages = [];
+    // unpdf's convenience extractor reads every page before returning. Apply the
+    // work limit before requesting each PDF.js page, using the same text assembly.
+    for (let page = 1; page <= Math.min(maxPages, pageCount); page += 1) {
+      signal?.throwIfAborted();
+      const content = await (await proxy.getPage(page)).getTextContent();
+      const text = content.items.filter((item) => item.str != null)
+        .map((item) => item.str + (item.hasEOL ? '\n' : '')).join('');
+      pages.push({ page, text: cleanPageText(text), ocr: false });
+    }
+    return { backend: 'unpdf', title, pageCount, ocrPages: 0, pages };
+  } finally {
+    try { await proxy.destroy?.(); } catch { /* ignore */ }
+  }
 }
 
 /** Tier 3: Optional `python3` + `pypdf` fallback when available on host. */
@@ -157,6 +157,8 @@ async function extractWithPypdf(buffer, { signal, maxPages = 200 } = {}) {
  * Always falls back cleanly across tiers without requiring external installs.
  */
 export async function extractPdfBuffer(buffer, options = {}) {
+  const { signal } = options;
+  signal?.throwIfAborted();
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   if (!buf.length) throw new Error('PDF is empty');
   if (buf.length > MAX_PDF_BYTES) throw new Error(`PDF exceeds ${Math.round(MAX_PDF_BYTES / (1024 * 1024))} MB limit`);
@@ -166,16 +168,19 @@ export async function extractPdfBuffer(buffer, options = {}) {
   // Tier 1: iOS native PDFKit + VisionKit OCR
   try {
     const native = await extractWithIosNative(buf, options);
+    signal?.throwIfAborted();
     if (native && native.pages.some((p) => p.text.length > 0)) {
       return { ...native, text: formatPages(native.pages) };
     }
   } catch (err) {
+    signal?.throwIfAborted();
     errors.push(`ios-pdfkit: ${err?.message ?? err}`);
   }
 
   // Tier 2: Bundled pure-JS unpdf
   try {
     const jsResult = await extractWithUnpdf(buf, options);
+    signal?.throwIfAborted();
     if (jsResult && jsResult.pages.some((p) => p.text.length > 0)) {
       return { ...jsResult, text: formatPages(jsResult.pages) };
     }
@@ -184,16 +189,19 @@ export async function extractPdfBuffer(buffer, options = {}) {
       errors.push('unpdf: PDF has no selectable text layer');
     }
   } catch (err) {
+    signal?.throwIfAborted();
     errors.push(`unpdf: ${err?.message ?? err}`);
   }
 
   // Tier 3: Optional python3 + pypdf
   try {
     const pyResult = await extractWithPypdf(buf, options);
+    signal?.throwIfAborted();
     if (pyResult && pyResult.pages.some((p) => p.text.length > 0)) {
       return { ...pyResult, text: formatPages(pyResult.pages) };
     }
   } catch (err) {
+    signal?.throwIfAborted();
     errors.push(`pypdf: ${err?.message ?? err}`);
   }
 
@@ -237,27 +245,40 @@ export function renderPdfView(parsed, { url, pageRange, query, maxChars = DEFAUL
     }
   })();
   const title = parsed.title || fallbackTitle;
-  const header = `[PDF 文档：${title}｜共 ${total} 页${parsed.ocrPages ? `，含 ${parsed.ocrPages} 页 OCR` : ''}]`;
+  const readable = pages.filter((page) => page.text);
+  const unavailable = pages.length - readable.length;
+  const unprocessed = Math.max(0, total - pages.length);
+  const coverage = unavailable || unprocessed
+    ? `；${readable.length} 页可用文本，${unavailable} 页没有可用文本，${unprocessed} 页未处理` : '';
+  const header = `[PDF 文档：${title}｜共 ${total} 页${parsed.ocrPages ? `，含 ${parsed.ocrPages} 页 OCR` : ''}${coverage}]`;
 
   const range = parsePageRange(pageRange, total);
   if (range) {
     const [from, to] = range;
     const slice = pages.filter((p) => p.page >= from && p.page <= to);
     const body = formatPages(slice);
+    const requested = from === to ? `第 ${from} 页` : `第 ${from}-${to} 页`;
+    const missing = to - from + 1 - slice.length;
+    const empty = slice.filter((page) => !page.text).length;
+    const note = !slice.length ? `${requested}未处理` : [
+      `所选范围：${requested}`,
+      missing ? `${missing} 页未处理` : '',
+      empty ? `${empty} 页没有可用文本` : '',
+    ].filter(Boolean).join('；');
     return {
       url,
       title,
       isPdf: true,
       pageCount: total,
       backend: parsed.backend,
-      text: `${header}\n[已读取第 ${from}-${to} 页]\n\n${body}`.slice(0, maxChars),
+      text: `${header}\n[${note}]\n\n${body}`.slice(0, maxChars),
     };
   }
 
   const needle = String(query ?? '').trim();
   if (needle) {
     const terms = needle.toLowerCase().split(/\s+/).filter(Boolean);
-    const matched = pages.filter((p) => {
+    const matched = readable.filter((p) => {
       const hay = p.text.toLowerCase();
       return terms.some((t) => hay.includes(t));
     });
@@ -273,7 +294,7 @@ export function renderPdfView(parsed, { url, pageRange, query, maxChars = DEFAUL
         shownPages.push(p.page);
         len += block.length + 2;
       }
-      const note = `[按关键词「${needle}」在全 ${total} 页中命中 ${matched.length} 页，当前展示第 ${shownPages.join(', ')} 页]`;
+      const note = `[按关键词「${needle}」在 ${readable.length} 页可用文本中命中 ${matched.length} 页，当前展示第 ${shownPages.join(', ')} 页]`;
       return {
         url,
         title,
@@ -289,7 +310,7 @@ export function renderPdfView(parsed, { url, pageRange, query, maxChars = DEFAUL
       isPdf: true,
       pageCount: total,
       backend: parsed.backend,
-      text: `${header}\n[未在全 ${total} 页中匹配到「${needle}」。可尝试其他关键词或使用 pageRange（如 "1-10"）翻页查看。]`,
+      text: `${header}\n[未在 ${readable.length} 页可用文本中匹配到「${needle}」。可尝试其他关键词或使用 pageRange 查看已处理页面。]`,
     };
   }
 
@@ -322,7 +343,8 @@ export function renderPdfView(parsed, { url, pageRange, query, maxChars = DEFAUL
 
   const tailParts = [];
   let tailLen = 0;
-  let firstTailPage = total + 1;
+  const lastProcessedPage = pages.at(-1)?.page ?? 0;
+  let firstTailPage = lastProcessedPage + 1;
   for (let i = pages.length - 1; i >= 0; i -= 1) {
     const p = pages[i];
     if (p.page <= lastHeadPage || !p.text) break;
@@ -334,7 +356,7 @@ export function renderPdfView(parsed, { url, pageRange, query, maxChars = DEFAUL
   }
 
   const omittedNote = firstTailPage > lastHeadPage + 1
-    ? `\n\n[……中间第 ${lastHeadPage + 1}–${firstTailPage - 1} 页已折叠（共 ${total} 页）。如需查找具体分数/数据，可再次调用 fetch 并传 "query":"关键词" 或 "pageRange":"${lastHeadPage + 1}-${Math.min(total, lastHeadPage + 10)}" 直接读取……]\n\n`
+    ? `\n\n[……中间第 ${lastHeadPage + 1}–${firstTailPage - 1} 页未展示。可再次调用 fetch 并传 "query":"关键词" 或 "pageRange":"${lastHeadPage + 1}-${Math.min(lastProcessedPage, lastHeadPage + 10)}" 查看其中的可用文本……]\n\n`
     : '\n\n';
   const assembled = `${header}\n\n${headParts.join('\n\n')}${omittedNote}${tailParts.join('\n\n')}`;
   return {

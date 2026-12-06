@@ -89,6 +89,28 @@ test('knowledge import can extract and index supplied PDF bytes, with unreadable
   assert.equal(store.searchKnowledge({ query: 'vertex' }).results[0].documentId, document.id);
 });
 
+test('PDF views distinguish unreadable and unprocessed pages from searched pages', async () => {
+  const url = 'https://example.com/bounded.pdf';
+  const pdf = makeMinimalPdf(['First page has text', '', 'Outside the extraction limit']);
+  const parsed = await extractPdfBuffer(pdf, { maxPages: 2 });
+  assert.equal(parsed.pageCount, 3);
+  assert.deepEqual(parsed.pages.map((page) => page.page), [1, 2]);
+  const missing = renderPdfView(parsed, { url, pageRange: '3' });
+  assert.doesNotMatch(missing.text, /已读取第 3/);
+  assert.match(missing.text, /第 3 页未处理/);
+  const empty = renderPdfView(parsed, { url, pageRange: '2' });
+  assert.match(empty.text, /没有可用文本/);
+  const query = renderPdfView(parsed, { url, query: 'Outside' });
+  assert.doesNotMatch(query.text, /全 3 页中/);
+  assert.match(query.text, /1 页可用文本/);
+  assert.match(query.text, /1 页未处理/);
+});
+
+test('a cancelled PDF extraction never returns parsed text', async () => {
+  const signal = AbortSignal.abort(new Error('cancelled research PDF'));
+  await assert.rejects(extractPdfBuffer(makeMinimalPdf(['Do not read this']), { signal }), /cancelled research PDF/);
+});
+
 test('P0: fetchPage extracts multi-page network PDF via bundled unpdf, supports pageRange/query & caching', async () => {
   const pdfBuf = makeMinimalPdf([
     'Guangdong 2026 Score Table Page 1: 428 pts = 1 person, cumulative 1',
