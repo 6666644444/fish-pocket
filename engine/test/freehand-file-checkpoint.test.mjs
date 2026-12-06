@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { Context } from '@deepseek-ai/cordis';
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
-import { captureWorkspaceFile, loadWorkspaceCheckpoint, saveWorkspaceCheckpoint, workspaceCheckpointStatus } from '../runtime/freehand-file-checkpoint.mjs';
+import { captureWorkspaceFile, exportWorkspaceCheckpoint, loadWorkspaceCheckpoint, saveWorkspaceCheckpoint, workspaceCheckpointStatus } from '../runtime/freehand-file-checkpoint.mjs';
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'freehand-file-checkpoint-'));
@@ -54,4 +54,27 @@ test('checkpoint refuses nested repositories, unsafe paths, links and oversized 
     await assert.rejects(captureWorkspaceFile(fs, cwd, path), /crosses a link, missing directory, or nested repository/);
   }
   await assert.rejects(captureWorkspaceFile(fs, cwd, 'big.txt'), /exceeds the size limit/);
+});
+
+test('concurrent recovery copies never overwrite each other or the live workspace file', async (t) => {
+  const { cwd, store, fs } = await fixture(t);
+  const source = join(cwd, 'notes.txt');
+  const before = Buffer.from([0xff, 0x0d, 0x0a, 0x00]);
+  await writeFile(source, before);
+  const first = await captureWorkspaceFile(fs, cwd, 'notes.txt');
+  await saveWorkspaceCheckpoint(store, first);
+  await writeFile(source, 'later contents');
+  const second = await captureWorkspaceFile(fs, cwd, 'notes.txt');
+  await writeFile(source, 'live user edit');
+  const result = await Promise.allSettled([first, second].map((record) => exportWorkspaceCheckpoint(store, record, 'recovered.txt')));
+  const winner = result.findIndex(({ status }) => status === 'fulfilled');
+  assert.notEqual(winner, -1);
+  assert.equal(result[1 - winner].reason.code, 'EEXIST');
+  assert.deepEqual(await readFile(join(store, 'recovered.txt')), winner === 0 ? before : Buffer.from('later contents'));
+  assert.equal(await readFile(source, 'utf8'), 'live user edit');
+  await assert.rejects(exportWorkspaceCheckpoint(store, first, 'cancelled.txt', AbortSignal.abort()), { name: 'AbortError' });
+  await assert.rejects(exportWorkspaceCheckpoint(store, second, 'WORKSPACE-CHECKPOINT.JSON'), /separate filename/);
+  await assert.rejects(exportWorkspaceCheckpoint(store, second, '../workspace/notes.txt'), /Invalid checkpoint path/);
+  assert.deepEqual(await loadWorkspaceCheckpoint(store), first);
+  assert.deepEqual((await readdir(store)).sort(), ['recovered.txt', 'workspace-checkpoint.json']);
 });

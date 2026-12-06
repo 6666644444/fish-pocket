@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { open, rename, unlink } from 'node:fs/promises';
+import { link, open, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const MAX_BYTES = 256 * 1024;
@@ -123,4 +123,32 @@ export async function workspaceCheckpointStatus(fs, cwd, checkpoint, signal) {
   // metadata change. Do not treat a content match as authorization to replace.
   if (live.version !== checkpoint.version || live.sha256 !== checkpoint.sha256) return 'changed';
   return 'unchanged';
+}
+
+// Host-only recovery: publish a separate copy in the same private directory.
+// Use the filename supplied by the host, not a path read out of the record.
+// A hard link publishes the complete staged file without replacing an existing
+// entry, even when two callers race. Filesystems without links fail closed.
+export async function exportWorkspaceCheckpoint(privateDirectory, checkpoint, filename, signal) {
+  if (segments(filename).length !== 1 || filename.toLowerCase() === RECORD) {
+    throw new Error('Recovery copy requires a separate filename');
+  }
+  const { content } = validate(checkpoint);
+  signal?.throwIfAborted();
+  const destination = join(privateDirectory, filename);
+  const stage = join(privateDirectory, `.workspace-recovery-${randomUUID()}.tmp`);
+  const handle = await open(stage, 'wx', 0o600);
+  try {
+    try {
+      await handle.writeFile(Buffer.from(content, 'base64'), { signal });
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    signal?.throwIfAborted();
+    await link(stage, destination);
+    return destination;
+  } finally {
+    await unlink(stage).catch(() => {});
+  }
 }
