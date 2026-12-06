@@ -53,11 +53,11 @@ static const NSTimeInterval kReadTimeout = 8.0;
 
 // Read out to the user by the agent, so each one says what the user can do next.
 static NSString *const kDeniedMessage =
-    @"home data access is off for this app. The user can turn it on in "
+    DSH_REFUSED("denied") @"home data access is off for this app. The user can turn it on in "
      "Settings > Privacy & Security > HomeKit. iOS only asks once, so it cannot be requested again from here";
 
 static NSString *const kRestrictedMessage =
-    @"home data is restricted on this device, most likely by Screen Time or a management profile. "
+    DSH_REFUSED("restricted") @"home data is restricted on this device, most likely by Screen Time or a management profile. "
      "Nothing was read or changed, and the app cannot lift that restriction";
 
 /// The not-asked-yet refusal; worded like the one in `caps_notify.m`, and for the
@@ -65,7 +65,7 @@ static NSString *const kRestrictedMessage =
 /// not translated and the screen is, so a quoted title would drift from the one
 /// on the user's display.
 static NSString *const kNotEnabledMessage =
-    @"the user has not switched home control on for this app yet. Nothing was read or changed. "
+    DSH_REFUSED("off") @"the user has not switched home control on for this app yet. Nothing was read or changed. "
      "Tell them they can turn it on themselves under Device capabilities in Connectors on the app's Explore "
      "tab (in the sidebar on an iPad before iOS 18) — only they can grant it, and iOS asks once per app, so the app will not ask on its own.";
 

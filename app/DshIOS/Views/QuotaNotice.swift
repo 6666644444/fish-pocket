@@ -40,9 +40,9 @@ struct QuotaNotice: View {
             line
         } else if route == FishPocketAPI.provider {
             if offer {
-                ConversationCard("Fish Pocket 额度已用完", "购买额度后，把刚才的消息重新发送一次。") {
+                ConversationCard("Fish Pocket 额度已用完", "购买额度后，把刚才的消息重新发送一次。", icon: "creditcard") {
                     Button("购买积分") { Haptics.tap(); app.fishPocket.quotaPrompt = true }
-                        .buttonStyle(.capsule(.primary, height: 44))
+                        .buttonStyle(.capsule(.primary, height: 36))
                     resendButton
                 }
             } else {
@@ -51,19 +51,19 @@ struct QuotaNotice: View {
         } else if route == "deepseek-account", app.account.topUpURL != nil || offer {
             ConversationCard("DeepSeek 账号余额不足", offer
                 ? "到 DeepSeek 充值后重新发送，或者改用 Fish Pocket 额度继续。"
-                : "到 DeepSeek 充值后，把刚才的消息重新发送一次。") {
+                : "到 DeepSeek 充值后，把刚才的消息重新发送一次。", icon: "creditcard") {
                 if let url = app.account.topUpURL {
                     Button("去 DeepSeek 充值") {
                         InAppSafari.open(url) { Task { await app.account.refreshDetails() } }
                     }
-                    .buttonStyle(.capsule(.primary, height: 44))
+                    .buttonStyle(.capsule(.primary, height: 36))
                 }
                 resendButton
             } below: {
                 if offer { fishPocketButton(primary: false) }
             }
         } else if route != "deepseek-account", offer {
-            ConversationCard("API 余额不足", "服务商提示额度已用完。到服务商那里充值后重新发送，或者改用 Fish Pocket 额度继续。") {
+            ConversationCard("API 余额不足", "服务商提示额度已用完。到服务商那里充值后重新发送，或者改用 Fish Pocket 额度继续。", icon: "creditcard") {
                 fishPocketButton(primary: true)
                 resendButton
             }
@@ -86,7 +86,7 @@ struct QuotaNotice: View {
                 Haptics.tap()
                 Task { await model.send(text: resendText) }
             }
-            .buttonStyle(.capsule(.outline, height: 44))
+            .buttonStyle(.capsule(.outline, height: 36))
         }
     }
 
@@ -94,7 +94,7 @@ struct QuotaNotice: View {
     /// opens Fish Pocket, to sign in or to buy, and leaves the model as it is.
     @ViewBuilder
     private func fishPocketButton(primary: Bool) -> some View {
-        let style: CapsuleButtonStyle = .capsule(primary ? .primary : .outline, height: 44)
+        let style: CapsuleButtonStyle = .capsule(primary ? .primary : .outline, height: 36)
         if app.fishPocket.signedIn, (app.fishPocket.balance ?? 0) > 0, resendText != nil {
             Button("改用 Fish Pocket 发送") { Task { await switchAndResend() } }
                 .buttonStyle(style)

@@ -16,10 +16,10 @@
 #import <CoreLocation/CoreLocation.h>
 
 static NSString *const kDeniedMessage =
-    @"location is turned off for this app; the user can turn it on in Settings > Privacy & Security "
+    DSH_REFUSED("denied") @"location is turned off for this app; the user can turn it on in Settings > Privacy & Security "
      "> Location Services";
 static NSString *const kNotEnabledMessage =
-    @"the user has not switched location on for this app yet. Nothing was read. Tell them they can "
+    DSH_REFUSED("off") @"the user has not switched location on for this app yet. Nothing was read. Tell them they can "
      "turn it on themselves under Device capabilities in Connectors on the app's Explore tab (in the sidebar on an iPad before iOS 18) — only they "
      "can grant it, and iOS asks once per app, so the app will not ask on its own.";
 
@@ -59,6 +59,56 @@ static NSString *const kNotEnabledMessage =
 
 /// Held while a reading is in flight, because nothing else retains it.
 static DshLocationOnce *sPending;
+
+/// Roughly mainland China: a box, less the places in it whose maps are not shifted
+/// (Hong Kong, Macau and Taiwan, and the neighbouring countries the box takes in).
+static BOOL in_mainland_china(double lat, double lon) {
+  if (!(lat > 18.1 && lat < 53.6 && lon > 73.5 && lon < 135.1)) return NO;
+  static const double outside[][4] = {
+    {21.8, 25.4, 119.3, 122.2},     // Taiwan
+    {22.15, 22.57, 113.83, 114.44}, // Hong Kong
+    {22.10, 22.22, 113.52, 113.60}, // Macau
+    {18.1, 38.7, 124.3, 135.1},     // Korea, Japan
+    {18.1, 21.4, 73.5, 108.5},      // Southeast Asia below Yunnan and Guangxi
+    {18.1, 28.4, 73.5, 97.4},       // Myanmar, India, Bangladesh, Bhutan
+    {46.5, 53.6, 87.8, 116.0},      // Mongolia, Russia
+    {45.5, 53.6, 73.5, 82.0},       // Kazakhstan
+  };
+  for (size_t i = 0; i < sizeof outside / sizeof outside[0]; i++) {
+    if (lat >= outside[i][0] && lat <= outside[i][1] && lon >= outside[i][2] && lon <= outside[i][3]) return NO;
+  }
+  return YES;
+}
+
+/// A GPS fix put into the terms Apple's maps use, or NO where they need nothing.
+///
+/// Apple's maps of mainland China, like every map published there, are drawn on
+/// GCJ-02, and so is everything its services answer in or ask for there: `maps`
+/// search results and routes, `location geocode` and `reverse` (measured: a GPS
+/// fix of Tiananmen's flagpole reverse-geocodes to the street 500 m west of it).
+/// Core Location alone reports WGS-84. Shifting the one reading that comes from
+/// the hardware lets every coordinate these commands give and take line up.
+static BOOL on_china_map(CLLocationCoordinate2D fix, CLLocationCoordinate2D *shifted) {
+  double lat = fix.latitude, lon = fix.longitude;
+  if (!in_mainland_china(lat, lon)) return NO;
+  const double a = 6378245.0, ee = 0.00669342162296594323;
+  double x = lon - 105.0, y = lat - 35.0;
+  double dLat = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * sqrt(fabs(x));
+  dLat += (20.0 * sin(6.0 * x * M_PI) + 20.0 * sin(2.0 * x * M_PI)) * 2.0 / 3.0;
+  dLat += (20.0 * sin(y * M_PI) + 40.0 * sin(y / 3.0 * M_PI)) * 2.0 / 3.0;
+  dLat += (160.0 * sin(y / 12.0 * M_PI) + 320.0 * sin(y * M_PI / 30.0)) * 2.0 / 3.0;
+  double dLon = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * sqrt(fabs(x));
+  dLon += (20.0 * sin(6.0 * x * M_PI) + 20.0 * sin(2.0 * x * M_PI)) * 2.0 / 3.0;
+  dLon += (20.0 * sin(x * M_PI) + 40.0 * sin(x / 3.0 * M_PI)) * 2.0 / 3.0;
+  dLon += (150.0 * sin(x / 12.0 * M_PI) + 300.0 * sin(x / 30.0 * M_PI)) * 2.0 / 3.0;
+  double radLat = lat / 180.0 * M_PI;
+  double magic = 1 - ee * sin(radLat) * sin(radLat);
+  double sqrtMagic = sqrt(magic);
+  dLat = (dLat * 180.0) / ((a * (1 - ee)) / (magic * sqrtMagic) * M_PI);
+  dLon = (dLon * 180.0) / (a / sqrtMagic * cos(radLat) * M_PI);
+  *shifted = CLLocationCoordinate2DMake(lat + dLat, lon + dLon);
+  return YES;
+}
 
 NSLocale *DshGeocodeLocaleForQuery(NSString *query) {
   for (NSUInteger i = 0; i < query.length; i++) {
@@ -104,15 +154,23 @@ static void read_current(NSDictionary *args, DshNativeReply reply) {
     once.done = ^(CLLocation *location, NSString *error) {
       sPending = nil;
       if (location == nil) { reply(nil, error ?: @"no location was returned"); return; }
-      reply(@{@"latitude": @(location.coordinate.latitude),
-              @"longitude": @(location.coordinate.longitude),
-              @"accuracyMeters": @(location.horizontalAccuracy),
-              @"altitudeMeters": @(location.altitude),
-              @"at": @(location.timestamp.timeIntervalSince1970),
-              // Coordinates are not put in the audit line: it is shown to the
-              // user and a list of where they were is exactly the record this
-              // app should not be keeping (§5.4).
-              @"auditSummary": @""}, nil);
+      CLLocationCoordinate2D point = location.coordinate;
+      BOOL shifted = on_china_map(location.coordinate, &point);
+      NSMutableDictionary *fix = [@{
+        @"latitude": @(point.latitude),
+        @"longitude": @(point.longitude),
+        @"accuracyMeters": @(location.horizontalAccuracy),
+        @"altitudeMeters": @(location.altitude),
+        @"at": @(location.timestamp.timeIntervalSince1970),
+        // Coordinates are not put in the audit line: it is shown to the
+        // user and a list of where they were is exactly the record this
+        // app should not be keeping (§5.4).
+        @"auditSummary": @"",
+      } mutableCopy];
+      // Said out loud, for a caller that takes the point to a service of its own:
+      // one drawn on WGS-84 (OpenStreetMap, for one) puts it a few hundred metres off.
+      if (shifted) fix[@"datum"] = @"GCJ-02";
+      reply(fix, nil);
     };
     sPending = once;
     [manager requestLocation];

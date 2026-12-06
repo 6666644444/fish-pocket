@@ -279,6 +279,10 @@ test('maps renders distances and durations the way a person says them', () => {
   assert.match(routed, /via 中山路/);
   assert.match(routed, /向北走 \(120 m\)/);
 
+  assert.match(render('search', { places: [{ name: '同仁堂', address: '朝阳区' }], total: 1 }), /同仁堂 {2}朝阳区/);
+  // What `eta` and `route` take comes with each place, so routing to one needs no second lookup.
+  assert.match(render('search', { places: [{ name: '同仁堂', address: '朝阳区', latitude: 39.9208123, longitude: 116.4434 }], total: 1 }),
+               /同仁堂 {2}朝阳区 {2}\(39\.92081, 116\.44340\)/);
   assert.match(render('search', { places: [], total: 0 }), /No places found/);
 });
 

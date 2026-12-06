@@ -18,6 +18,8 @@ struct ToolCall: Identifiable, Hashable {
     var meta: JSON = .null
     /// `tool/ptc-dispatch*`: what a `run_code` program called, in dispatch order.
     var subCalls: [ToolCall] = []
+    /// What the native commands this call ran did, for the cards under it (`DeviceCards`).
+    var device: [DeviceOutcome] = []
     /// For `todo_write`: the list recorded before this call; nil when there was none in the loaded window.
     var previousTodos: [TodoItem]?
     /// The loaded events reach the start of the session, so no earlier list can exist.
@@ -628,6 +630,10 @@ struct TimelineBuilder {
     /// Older pages exist, so a `todo_write` without a recorded list has an unknown baseline.
     var historyComplete = true
     private var toolIndex: [String: (item: Int, block: Int)] = [:]
+    /// Native outcomes whose call is not in the loaded window yet, by call id.
+    private var pendingDevice: [String: [DeviceOutcome]] = [:]
+    /// The places and positions cards have shown so far, oldest first, to name a later route's ends.
+    private var namedPoints: [NamedPoint] = []
     private var currentTurn: Int?
     private var turnStartSeq: Int?
     /// Last recorded `todo/write` list.
@@ -742,6 +748,8 @@ struct TimelineBuilder {
         case "session/title":
             title = data["title"].string ?? title
             return false
+        case DeviceOutcome.record:
+            return applyDeviceOutcome(data)
         default:
             return false
         }
@@ -859,6 +867,7 @@ struct TimelineBuilder {
                     call.previousTodos = lastTodos
                     call.historyComplete = historyComplete
                 }
+                if let outcomes = pendingDevice.removeValue(forKey: call.id) { call.device = outcomes }
                 blocks.append(.tool(call))
             default:
                 break
@@ -943,6 +952,23 @@ struct TimelineBuilder {
             if !info.producedPaths.contains(path) { info.producedPaths.append(path) }
             turnInfo[t] = info
         }
+        return true
+    }
+
+    /// A native command's outcome, onto the call that ran it.
+    private mutating func applyDeviceOutcome(_ data: JSON) -> Bool {
+        guard let callId = data["callId"].string, var outcome = DeviceOutcome(data) else { return false }
+        outcome = outcome.namingRouteEnds(after: namedPoints)
+        namedPoints += NamedPoint.points(in: outcome.card)
+        guard let location = toolIndex[callId],
+              case .assistant(let t, var blocks, let started, let ended) = items[location.item],
+              case .tool(var call) = blocks[location.block] else {
+            pendingDevice[callId, default: []].append(outcome)
+            return false
+        }
+        call.device.append(outcome)
+        blocks[location.block] = .tool(call)
+        items[location.item] = .assistant(turn: t, blocks: blocks, startedAt: started, endedAt: ended)
         return true
     }
 

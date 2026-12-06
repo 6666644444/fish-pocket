@@ -18,7 +18,7 @@ static const NSUInteger kMaxReminders = 200;
 static const NSUInteger kMaxNotesLength = 500;
 
 static NSString *const kDeniedMessage =
-  @"reminders access is off for this app. The user can turn it on in "
+  DSH_REFUSED("denied") @"reminders access is off for this app. The user can turn it on in "
   @"Settings > Privacy & Security > Reminders. iOS only asks once, so it cannot be requested again from here";
 
 static void with_access(void (^next)(BOOL granted, NSString *error)) {
@@ -59,6 +59,8 @@ static NSDictionary *reminder_json(EKReminder *reminder) {
   // When it was ticked off, so "what did I finish this week" can be told apart
   // from what was finished years ago.
   if (reminder.completed && reminder.completionDate != nil) entry[@"completedAt"] = DshISO8601(reminder.completionDate);
+  NSString *color = DshCalendarColorHex(reminder.calendar);
+  if (color != nil) entry[@"color"] = color;
   return entry;
 }
 
@@ -269,8 +271,9 @@ static void create_reminder(NSDictionary *args, DshNativeReply reply) {
             reply(nil, saveError.localizedDescription ?: @"the reminder could not be saved");
             return;
           }
+          // `reminder` is for the card the app shows under the command.
           reply(@{@"action": DshNativeActionSaved, @"saved": @YES,
-                  @"id": reminder.calendarItemIdentifier ?: @"",
+                  @"id": reminder.calendarItemIdentifier ?: @"", @"reminder": reminder_json(reminder),
                   @"auditSummary": summary}, nil);
         });
       });
@@ -321,7 +324,8 @@ static void complete_reminder(NSDictionary *args, DshNativeReply reply) {
           reply(nil, saveError.localizedDescription ?: @"the reminder could not be updated");
           return;
         }
-        reply(@{@"action": DshNativeActionSaved, @"saved": @YES, @"auditSummary": summary}, nil);
+        reply(@{@"action": DshNativeActionSaved, @"saved": @YES, @"reminder": reminder_json(reminder),
+                @"auditSummary": summary}, nil);
       });
     });
   });
@@ -331,6 +335,7 @@ static void delete_reminder(NSDictionary *args, DshNativeReply reply) {
 
   with_reminder(args[@"id"], reply, ^(EKEventStore *store, EKReminder *reminder) {
     NSString *summary = reminder_summary(reminder);
+    NSDictionary *was = reminder_json(reminder);
     DshNativeConfirmWrite(@"reminders", @"delete", summary, YES, ^(BOOL confirmed, NSString *refusal) {
       dispatch_async(DshEventKitQueue(), ^{
         if (refusal != nil) { reply(nil, refusal); return; }
@@ -343,7 +348,8 @@ static void delete_reminder(NSDictionary *args, DshNativeReply reply) {
           reply(nil, removeError.localizedDescription ?: @"the reminder could not be deleted");
           return;
         }
-        reply(@{@"action": DshNativeActionDeleted, @"deleted": @YES, @"auditSummary": summary}, nil);
+        reply(@{@"action": DshNativeActionDeleted, @"deleted": @YES, @"reminder": was,
+                @"auditSummary": summary}, nil);
       });
     });
   });

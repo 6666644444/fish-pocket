@@ -11,10 +11,11 @@ import UserNotifications
 /// 「本机能力」：智能体能用到手机的哪些东西，各自要不要系统授权——以及由你在这里
 /// 一项项打开。
 ///
-/// 这一页是**唯一**会弹出系统授权框的地方。能力本身在没拿到授权时直接拒绝调用，
-/// 不会自己去弹框（docs/native-services.md §5.5），所以「某个插件碰巧调了一下，
-/// 用户就被按头要权限」这件事不会发生；反过来，这一页要是不好找，这些能力就
-/// 永远开不起来——它在侧边栏有自己的入口，不只藏在设置里。
+/// 系统授权框只在用户亲手点「开启」时出现：这一页，和智能体被拒后聊天里那张开启卡
+/// （`DeviceCards`）。能力本身在没拿到授权时直接拒绝调用，不会自己去弹框
+/// （docs/native-services.md §5.5），所以「某个插件碰巧调了一下，用户就被按头要权限」
+/// 这件事不会发生；反过来，这一页要是不好找，这些能力就永远开不起来——它在侧边栏
+/// 有自己的入口，不只藏在设置里。
 ///
 /// 清单来自 addon 的能力表（`DshNativeCapabilityList`），不是这里写死的一份拷贝——
 /// 判定调用和展示清单读同一张表，两者就不会悄悄对不上（§9.3）。这里只负责文案：
@@ -148,7 +149,7 @@ struct NativeCapabilitySections: View {
         refreshPermissions()
     }
 
-    /// 让用户亲自开一项。这是 App 里唯一一处会把系统授权框叫出来的调用。
+    /// 让用户亲自开一项。
     private func enable(_ capability: NativeCapability) {
         // 没有系统授权可问的那几项，开关就在本机：按下就是开了。
         if capability.appGated {
@@ -158,93 +159,27 @@ struct NativeCapabilitySections: View {
         }
         guard let permission = capability.systemPermission, requesting == nil else { return }
         requesting = permission
-        // 回调按约定在主线程上，但那是 ObjC 头里的承诺，Swift 的并发检查看不见，
-        // 所以照这页另一处的写法再过一次 MainActor。
-        DshNativeRequestPermission(permission) { _, error in
-            Task { @MainActor in
-                requesting = nil
-                // 用户说「不允许」时 error 是空的：那不是故障，刷新后这一项会显示
-                // 「已关闭」，并给出去系统设置的路。
-                if let error, !error.isEmpty { failure = error }
-                refreshPermissions()
-            }
+        Task { @MainActor in
+            let error = await CapabilityAccess.request(capability)
+            requesting = nil
+            // 用户说「不允许」时没有 error：那不是故障，刷新后这一项会显示
+            // 「已关闭」，并给出去系统设置的路。
+            if let error { failure = error }
+            refreshPermissions()
         }
     }
 
-    private func openSystemSettings() {
-        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-        UIApplication.shared.open(url)
-    }
+    private func openSystemSettings() { CapabilityAccess.openSettings() }
 
-    /// 健康数据的授权不在本 App 的系统设置页里，只在「健康」App 里能逐项改。
-    /// 「健康」打不开的机器（比如 iPad 上没装）才退回系统设置，总比按了没反应强。
-    private func openHealthApp() {
-        guard let url = URL(string: "x-apple-health://") else { return }
-        UIApplication.shared.open(url) { opened in
-            if !opened { openSystemSettings() }
-        }
-    }
+    private func openHealthApp() { CapabilityAccess.openHealth() }
 
     /// 只问清单里真的出现过的那些授权，别为一个这个构建没有的能力去碰框架。
+    /// 闹钟查不到（没有提供方）时不写：漏了它这一行会落到「随时可用」，连「开启」按钮都没有，
+    /// 所以有提供方时一定要查到。
     private func refreshPermissions() {
-        let needed = Set(capabilities.compactMap(\.systemPermission))
-        // EventKit 是同步查询，不用回调。日历和提醒的档位含义一样，所以共用一个映射。
-        for (permission, entity) in [
-            (NativeCapability.calendarPermission, EKEntityType.event),
-            (NativeCapability.remindersPermission, EKEntityType.reminder),
-        ] where needed.contains(permission) {
-            permissions[permission] = .ofEventKit(EKEventStore.authorizationStatus(for: entity))
-        }
-        if needed.contains(NativeCapability.locationPermission) {
-            // Synchronous, like EventKit: reading the status costs nothing and
-            // raises nothing. Only `requestWhenInUseAuthorization` shows a dialog.
-            permissions[NativeCapability.locationPermission] = .ofLocation(CLLocationManager().authorizationStatus)
-        }
-        if needed.contains(NativeCapability.speechPermission) {
-            permissions[NativeCapability.speechPermission] = .ofSpeech(SFSpeechRecognizer.authorizationStatus())
-        }
-        if needed.contains(NativeCapability.photosPermission) {
-            permissions[NativeCapability.photosPermission] =
-                .ofPhotos(PHPhotoLibrary.authorizationStatus(for: .readWrite))
-        }
-        if needed.contains(NativeCapability.contactsPermission) {
-            permissions[NativeCapability.contactsPermission] =
-                .ofContacts(CNContactStore.authorizationStatus(for: .contacts))
-        }
-        if needed.contains(NativeCapability.musicPermission) {
-            permissions[NativeCapability.musicPermission] = .ofMusic(MPMediaLibrary.authorizationStatus())
-        }
-        if needed.contains(NativeCapability.alarmPermission), let alarms = DshAlarmCurrentProvider() {
-            // 闹钟的状态在 Swift 提供方手里（AlarmKit 没有 ObjC 接口）。这个查询只读
-            // 不弹框。漏了它的话这一行会落到「随时可用」，连「开启」按钮都没有。
-            alarms.alarmAuthorizationState { state in
-                Task { @MainActor in
-                    permissions[NativeCapability.alarmPermission] = .ofAlarm(state)
-                }
-            }
-        }
-        if needed.contains(NativeCapability.homeKitPermission) {
-            // HomeKit has no free status query — creating the manager IS the
-            // prompt — so this asks what the app has already seen iOS answer.
-            permissions[NativeCapability.homeKitPermission] = DshHomeKitAccessGranted()
-                ? .allowed
-                : (DshHomeKitAccessRefused() ? .denied : .notDetermined)
-        }
-        if needed.contains(NativeCapability.healthPermission) {
-            // The only capability that cannot report whether it was allowed.
-            DshHealthRequestStatus { status in
-                Task { @MainActor in
-                    // 1 is "would still ask"; 2 is "has been asked", which is NOT
-                    // "was allowed" and must never be shown as 已开启.
-                    permissions[NativeCapability.healthPermission] = status == 2 ? .asked : .notDetermined
-                }
-            }
-        }
-        if needed.contains(NativeCapability.notificationPermission) {
-            UNUserNotificationCenter.current().getNotificationSettings { settings in
-                Task { @MainActor in
-                    permissions[NativeCapability.notificationPermission] = .ofNotifications(settings.authorizationStatus)
-                }
+        for permission in Set(capabilities.compactMap(\.systemPermission)) {
+            Task { @MainActor in
+                if let status = await CapabilityAccess.status(of: permission) { permissions[permission] = status }
             }
         }
     }
@@ -378,6 +313,102 @@ enum CapabilityPermission {
 
 enum CapabilityAction { case none, enable, settings, health }
 
+/// 一项能力现在开没开，以及让用户开它：本机能力页和聊天里的开启卡（`DeviceCards`）共用，
+/// 两处看到的档位就不会对不上。只查不问，除了 `request`——它只在用户点了「开启」时调用。
+enum CapabilityAccess {
+    /// 系统当场就答得出的那几项授权的档位；闹钟、健康、通知要等回调，这里给 nil。
+    /// 聊天里的开启卡第一次画时用它，免得先空一帧再长出来、把对话顶得跳一下。
+    @MainActor
+    static func immediateStatus(of permission: String) -> CapabilityPermission? {
+        switch permission {
+        // EventKit 是同步查询。日历和提醒的档位含义一样，共用一个映射。
+        case NativeCapability.calendarPermission: return .ofEventKit(EKEventStore.authorizationStatus(for: .event))
+        case NativeCapability.remindersPermission: return .ofEventKit(EKEventStore.authorizationStatus(for: .reminder))
+        // 读状态不花钱也不弹框，只有 `requestWhenInUseAuthorization` 才弹。
+        case NativeCapability.locationPermission: return .ofLocation(CLLocationManager().authorizationStatus)
+        case NativeCapability.speechPermission: return .ofSpeech(SFSpeechRecognizer.authorizationStatus())
+        case NativeCapability.photosPermission: return .ofPhotos(PHPhotoLibrary.authorizationStatus(for: .readWrite))
+        case NativeCapability.contactsPermission: return .ofContacts(CNContactStore.authorizationStatus(for: .contacts))
+        case NativeCapability.musicPermission: return .ofMusic(MPMediaLibrary.authorizationStatus())
+        case NativeCapability.homeKitPermission:
+            // HomeKit 没有免费的状态查询——建管理器本身就是弹框——所以问的是 App 已经见过的答复。
+            return DshHomeKitAccessGranted() ? .allowed : (DshHomeKitAccessRefused() ? .denied : .notDetermined)
+        default:
+            return nil
+        }
+    }
+
+    /// 同上，按能力问，App 自己把门的那几项也算上。
+    @MainActor
+    static func immediateStatus(of capability: NativeCapability) -> CapabilityPermission? {
+        if capability.appGated { return DshNativeCapabilityEnabled(capability.id) ? .allowed : .notDetermined }
+        guard let permission = capability.systemPermission else { return .notNeeded }
+        return immediateStatus(of: permission)
+    }
+
+    /// 一项授权现在的档位。只查不问，不会弹框；这台机器查不到时是 nil（比如没有闹钟提供方）。
+    @MainActor
+    static func status(of permission: String) async -> CapabilityPermission? {
+        if let now = immediateStatus(of: permission) { return now }
+        switch permission {
+        case NativeCapability.alarmPermission:
+            // 闹钟的状态在 Swift 提供方手里（AlarmKit 没有 ObjC 接口），这个查询只读不弹框。
+            guard let alarms = DshAlarmCurrentProvider() else { return nil }
+            return await withCheckedContinuation { done in
+                alarms.alarmAuthorizationState { done.resume(returning: .ofAlarm($0)) }
+            }
+        case NativeCapability.healthPermission:
+            // 唯一一项说不出允没允许的：1 是「还会问」，2 是「问过了」，**不是**「允许了」。
+            return await withCheckedContinuation { done in
+                DshHealthRequestStatus { status in done.resume(returning: status == 2 ? .asked : .notDetermined) }
+            }
+        case NativeCapability.notificationPermission:
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            return .ofNotifications(settings.authorizationStatus)
+        default:
+            return nil
+        }
+    }
+
+    /// 一项能力现在的档位，App 自己把门的那几项也算上。
+    @MainActor
+    static func status(of capability: NativeCapability) async -> CapabilityPermission {
+        if capability.appGated { return DshNativeCapabilityEnabled(capability.id) ? .allowed : .notDetermined }
+        guard let permission = capability.systemPermission else { return .notNeeded }
+        return await status(of: permission) ?? .notNeeded
+    }
+
+    /// 用户点了「开启」：App 自己把门的直接打开，要系统授权的弹出系统授权框。
+    /// 返回 iOS 自己出的错；用户点「不允许」不算错，返回 nil，档位会变成已关闭。
+    @MainActor
+    static func request(_ capability: NativeCapability) async -> String? {
+        if capability.appGated {
+            DshNativeSetCapabilityEnabled(capability.id, true)
+            return nil
+        }
+        guard let permission = capability.systemPermission else { return nil }
+        return await withCheckedContinuation { done in
+            DshNativeRequestPermission(permission) { _, error in
+                done.resume(returning: error.flatMap { $0.isEmpty ? nil : $0 })
+            }
+        }
+    }
+
+    static func openSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    /// 健康数据的授权不在本 App 的系统设置页里，只在「健康」App 里能逐项改。
+    /// 「健康」打不开的机器（比如 iPad 上没装）才退回系统设置，总比按了没反应强。
+    static func openHealth() {
+        guard let url = URL(string: "x-apple-health://") else { return }
+        UIApplication.shared.open(url) { opened in
+            if !opened { openSettings() }
+        }
+    }
+}
+
 /// 一项本机能力，连同它的中文说明。
 struct NativeCapability: Identifiable {
     static let notificationPermission = "notifications"
@@ -402,6 +433,9 @@ struct NativeCapability: Identifiable {
     let appGated: Bool
 
     var canWrite: Bool { !writeOps.isEmpty }
+
+    /// 能力表里 id 是这个的那一项。
+    static func named(_ id: String) -> NativeCapability? { all.first { $0.id == id } }
 
     /// addon 的能力表。表在二进制里是固定的，读一次就够——设置页那行计数会随
     /// SwiftUI 每次重绘求值，不该每次都过一遍桥。

@@ -258,9 +258,12 @@ NSArray<NSDictionary<NSString *, id> *> *DshNativeCapabilityList(void) {
 }
 
 void DshNativeRequestPermission(NSString *permission, void (^done)(BOOL granted, NSString *error)) {
-  // The screen is the caller, so settle where it can use the answer.
+  // The screen is the caller, so settle where it can use the answer. A refusal (`DSH_REFUSED`:
+  // the user chose Don't Allow, a partial grant, a restriction) is the user's answer, not a
+  // failure: the screen reads the new status and shows that. Only an error of iOS's own comes back.
   void (^reply)(BOOL, NSString *) = ^(BOOL granted, NSString *error) {
-    dsh_native_on_main(^{ done(granted, error); });
+    NSString *shown = [error hasPrefix:@"[refused:"] ? nil : error;
+    dsh_native_on_main(^{ done(granted, shown); });
   };
 
   // Only a permission some capability in the table actually asks for. A name
@@ -495,7 +498,7 @@ static napi_value invoke(napi_env env, napi_callback_info info) {
   if (cap->appGated && !DshNativeCapabilityEnabled(capabilityName)) {
     finish(call, nil,
            [NSString stringWithFormat:
-            @"the user has not switched '%@' on for this app yet. Nothing was read or changed. Tell "
+            DSH_REFUSED("off") @"the user has not switched '%@' on for this app yet. Nothing was read or changed. Tell "
              "them they can turn it on themselves under Device capabilities in Connectors on the app's Explore "
              "tab (in the sidebar on an iPad before iOS 18) — only they can do it.", capabilityName]);
     return promise;

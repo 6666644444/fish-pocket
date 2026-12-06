@@ -1,11 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 350" role="img" aria-label="本机桥：device、browser、desk-pet、open 等命令和常驻的 notify 工具都经过原生 addon，addon 管权限和记录，再调 iOS 系统框架，要界面的交给 App">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 380" role="img" aria-label="本机桥：device、browser、desk-pet、open 等命令和常驻的 notify 工具都经过原生 addon，addon 管权限和记录，再调 iOS 系统框架，要界面的交给 App；命令的结果和拒绝由插件经会话事件交给 App，画成聊天卡片">
 <style>text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei','Segoe UI',Helvetica,Arial,sans-serif;fill:#1f2328}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}</style>
 <defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#59636e"/></marker><marker id="u" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9a6700"/></marker></defs>
-<rect width="900" height="350" fill="#ffffff"/>
+<rect width="900" height="380" fill="#ffffff"/>
 <path d="M280.0 68.0L310.0 68.0L310.0 120.0L340.0 120.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
 <path d="M280.0 166.0L310.0 166.0L310.0 156.0L340.0 156.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
 <path d="M280.0 256.0L310.0 256.0L310.0 192.0L340.0 192.0" stroke="#59636e" stroke-width="1.5" fill="none" stroke-dasharray="5 4" marker-end="url(#a)"/>
 <path d="M455.0 270.0L455.0 216.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M40.0 68.0L20.0 68.0L20.0 330.0L340.0 330.0" stroke="#9a6700" stroke-width="1.5" fill="none" stroke-dasharray="5 4" marker-end="url(#u)"/>
 <path d="M570.0 126.0L600.0 126.0L600.0 68.0L630.0 68.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
 <path d="M570.0 186.0L600.0 186.0L600.0 209.0L630.0 209.0" stroke="#9a6700" stroke-width="1.5" fill="none" stroke-dasharray="5 4" marker-end="url(#u)"/>
 <g class="n"><rect x="40" y="30" width="240" height="76" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
@@ -28,9 +29,10 @@
 <text x="455.0" y="173.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">权限 · 写策略 · 使用记录</text>
 <text x="455.0" y="191.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">检查全在这里，JS 不做决定</text>
 </g>
-<g class="n"><rect x="340" y="270" width="230" height="60" rx="12" fill="#0969da" stroke="none" stroke-width="1.5"/>
-<text x="455.0" y="296.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#ffffff">App 的「本机能力」页</text>
-<text x="455.0" y="317.0" text-anchor="middle" font-size="12.5" style="fill:#ddf4ff">开关 · 使用记录</text>
+<g class="n"><rect x="340" y="270" width="230" height="76" rx="12" fill="#0969da" stroke="none" stroke-width="1.5"/>
+<text x="455.0" y="295.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#ffffff">「本机能力」页 · 聊天卡片</text>
+<text x="455.0" y="316.0" text-anchor="middle" font-size="12.5" style="fill:#ddf4ff">开关 · 使用记录</text>
+<text x="455.0" y="334.0" text-anchor="middle" font-size="12.5" style="fill:#ddf4ff">拒绝时的开启卡 · 结果卡</text>
 </g>
 <g class="n"><rect x="630" y="30" width="230" height="76" rx="12" fill="#eaeef2" stroke="none" stroke-width="1.5"/>
 <text x="745.0" y="55.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">iOS 系统框架</text>
@@ -44,6 +46,8 @@
 <text x="745.0" y="235.0" text-anchor="middle" font-size="12.5" style="fill:#ddf4ff">写操作确认 NativeBridge</text>
 <text x="745.0" y="253.0" text-anchor="middle" font-size="12.5" style="fill:#ddf4ff">闹钟 · 天气 · 通话 · 桌宠</text>
 </g>
-<rect x="405.3" y="235" width="99.5" height="19" rx="4" fill="#ffffff"/>
-<text x="455" y="248" text-anchor="middle" font-size="12.5" style="fill:#59636e">读写开关和记录</text>
+<rect x="369.8" y="235" width="170.5" height="19" rx="4" fill="#ffffff"/>
+<text x="455" y="248" text-anchor="middle" font-size="12.5" style="fill:#59636e">读写开关和记录 · 请求授权</text>
+<rect x="149.0" y="309" width="62.0" height="19" rx="4" fill="#ffffff"/>
+<text x="180" y="322" text-anchor="middle" font-size="12.5" style="fill:#9a6700">会话事件</text>
 </svg>

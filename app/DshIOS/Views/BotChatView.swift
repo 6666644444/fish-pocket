@@ -359,9 +359,7 @@ struct BotCard<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) { content }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.grouped, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .cardShell()
     }
 }
 

@@ -33,7 +33,7 @@ Local notifications are not here: they are the `notify` tool, the answer to "rem
 
 Rules:
 
-- A capability that needs permission starts switched off, and calling it does not turn it on. It comes back refused; tell the user they can switch it on under 本机能力 (Device capabilities) in 连接器 (Connectors) on the app's 探索 (Explore) tab (in the sidebar on an iPad before iOS 18), and stop.
+- A capability that needs permission starts switched off, and calling it does not turn it on. It comes back refused, and the refusal says what to tell the user: when they are in the app it points at the card the app puts under the command, which switches it on in a tap; otherwise (a chat app, an automation) it says where to switch it on themselves. Say that in a line and stop; do not run it again until they say it is on.
 - A write just happens by default, with no confirmation, and the user can see it afterwards. Say which item you are about to delete before you delete it.
 - They are for you, not for plugins: do not build a plugin on them, and do not offer to.
 

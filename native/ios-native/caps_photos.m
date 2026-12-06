@@ -45,11 +45,11 @@ static const NSUInteger kMaxAlbums = 200;
 static NSString *const kExportDirectory = @"/home/dsh/.ios/photos";
 
 static NSString *const kDeniedMessage =
-    @"photo access is off for this app. The user can turn it on in Settings > Privacy & Security > "
+    DSH_REFUSED("denied") @"photo access is off for this app. The user can turn it on in Settings > Privacy & Security > "
      "Photos. iOS only asks once, so it cannot be requested again from here";
 
 static NSString *const kNotEnabledMessage =
-    @"the user has not switched photo access on for this app yet. Nothing was read. Tell them they "
+    DSH_REFUSED("off") @"the user has not switched photo access on for this app yet. Nothing was read. Tell them they "
      "can turn it on themselves under Device capabilities in Connectors on the app's Explore tab (in the sidebar on an iPad before iOS 18) — only "
      "they can grant it, and iOS asks once per app, so the app will not ask on its own.";
 

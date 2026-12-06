@@ -46,19 +46,19 @@ static const NSUInteger kMaxQueuedSongs = 200;
 static const NSTimeInterval kPrepareTimeout = 20;
 
 static NSString *const kDeniedMessage =
-    @"music library access is off for this app. The user can turn it on in Settings > Privacy & "
+    DSH_REFUSED("denied") @"music library access is off for this app. The user can turn it on in Settings > Privacy & "
      "Security > Media & Apple Music. iOS only asks once, so it cannot be requested again from here";
 
 /// `Restricted` is not this user saying no: Screen Time or a management profile
 /// has closed the media library to apps, and no switch in this app changes that.
 static NSString *const kRestrictedMessage =
-    @"the music library is restricted on this device, most likely by Screen Time or a management "
+    DSH_REFUSED("restricted") @"the music library is restricted on this device, most likely by Screen Time or a management "
      "profile. Nothing was read or played, and the app cannot lift that restriction";
 
 /// Names the screen's place rather than its title: this file is not translated
 /// and the screen is, so a quoted title would drift from the one on display.
 static NSString *const kNotEnabledMessage =
-    @"the user has not switched music access on for this app yet. Nothing was read or played. Tell "
+    DSH_REFUSED("off") @"the user has not switched music access on for this app yet. Nothing was read or played. Tell "
      "them they can turn it on themselves under Device capabilities in Connectors on the app's Explore "
      "tab (in the sidebar on an iPad before iOS 18) — only they can grant it, and iOS asks once per app, so the app will not ask on its own.";
 

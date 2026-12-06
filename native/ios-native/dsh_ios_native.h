@@ -17,6 +17,15 @@ typedef void (^DshNativeReply)(NSDictionary *result, NSString *error);
 /// arguments object (never nil; empty when the caller passed none).
 typedef void (*DshNativeHandler)(NSString *op, NSDictionary *args, DshNativeReply reply);
 
+/// Marks a refusal the user can do something about, ahead of the sentence the agent
+/// reads: `off` (not switched on yet), `denied` (off in iOS Settings), `restricted`
+/// (Screen Time or a management profile), `insufficient` (a tier too low for this,
+/// such as add-only calendar access) and `read-only` (the user's write setting).
+/// The engine takes the mark off before anyone sees the sentence, and the app puts
+/// a card under the command that answers it. A string literal, so it joins the
+/// message's own literal: `DSH_REFUSED("denied") @"calendar access is off…"`.
+#define DSH_REFUSED(kind) @"[refused:" kind "] "
+
 // Capability handlers. One per caps_*.m.
 void dsh_native_device(NSString *op, NSDictionary *args, DshNativeReply reply);
 void dsh_native_notify(NSString *op, NSDictionary *args, DshNativeReply reply);

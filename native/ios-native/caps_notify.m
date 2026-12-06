@@ -12,12 +12,12 @@
 static NSString *const kIdentifierPrefix = @"dsh.agent.";
 
 static NSString *const kDeniedMessage =
-    @"notifications are turned off for this app; turn them on in Settings > Notifications";
+    DSH_REFUSED("denied") @"notifications are turned off for this app; turn them on in Settings > Notifications";
 
 /// The not-asked-yet refusal; see the matching one in eventkit_shared.m for why
 /// it names the screen rather than quoting its localised title.
 static NSString *const kNotEnabledMessage =
-    @"the user has not switched notifications on for this app yet. Nothing was scheduled. "
+    DSH_REFUSED("off") @"the user has not switched notifications on for this app yet. Nothing was scheduled. "
      "Tell them they can turn it on themselves under Device capabilities in Connectors on the app's Explore "
      "tab (in the sidebar on an iPad before iOS 18) — only they can grant it, and iOS asks once per app, so the app will not ask on its own.";
 

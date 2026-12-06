@@ -199,7 +199,143 @@ enum TimelineFixture {
             // More images than fit across a phone: the thumbnails wrap.
             user("这几张截图里的蓝牙设备都是什么？", images: 7),
         ]
-        return turn1 + rest + math
+        return turn1 + rest + math + deviceCards
     }()
+
+    /// `device …` commands and the cards under them: what each did, and the capabilities that refused.
+    private static func device(_ callId: String, _ capability: String, _ action: String, card: JSON = .null, refused: String? = nil) -> JSON {
+        var data: [String: JSON] = ["callId": .string(callId), "capability": .string(capability), "action": .string(action)]
+        if !card.isNull { data["card"] = card }
+        if let refused { data["refused"] = .string(refused) }
+        return event("plugin:ios-native/device", .object(data))
+    }
+
+    /// Local time `days` from today, as the native side writes it.
+    private static func iso(_ days: Int, _ hour: Int, _ minute: Int = 0) -> JSON {
+        let calendar = Calendar.current
+        let day = calendar.date(byAdding: .day, value: days, to: calendar.startOfDay(for: .now)) ?? .now
+        let date = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = .current
+        return .string(formatter.string(from: date))
+    }
+
+    private static func refusal(_ id: String, _ kind: String, _ text: String) -> JSON {
+        result(id, "Error: " + text, isError: true, error: ["name": "NativeRefusal", "code": .string("NATIVE_REFUSED_" + kind.uppercased().replacingOccurrences(of: "-", with: "_"))])
+    }
+
+    private static var deviceCards: [JSON] {
+        let standup: JSON = ["title": "产品周会", "start": iso(1, 15), "end": iso(1, 16), "allDay": false, "calendar": "工作", "color": "#1BADF8", "location": "3 楼大会议室"]
+        let shell = { (id: String, command: String) in call(id, "bash", ["command": .string(command)]) }
+        return [
+            user("明天下午三点加个产品周会，顺便把周五的体检挪到下午"),
+            event("turn/start", ["turn": 9]),
+            assistant(9, id: "m10", [
+                shell("d1", "device calendar create --title 产品周会 --start 2026-12-06T15:00 --end 2026-12-06T16:00"),
+                shell("d3", "device calendar update --id E2 --start 2026-12-09T14:00"),
+                ["type": "text", "text": "加好了：明天 15:00 的产品周会在「工作」日历里，体检挪到了周五下午两点。"],
+            ]),
+            device("d1", "calendar", "create", card: ["kind": "event", "action": "created", "event": standup]),
+            result("d1", "{\"saved\":true}"),
+            device("d3", "calendar", "update", card: ["kind": "event", "action": "updated",
+                "event": ["title": "体检", "start": iso(4, 14), "end": iso(4, 16), "allDay": false, "calendar": "家庭", "color": "#63DA38", "location": "社区医院"],
+                "before": ["title": "体检", "start": iso(4, 9), "end": iso(4, 11), "allDay": false, "calendar": "家庭", "color": "#63DA38"]]),
+            result("d3", "{\"saved\":true}"),
+            event("turn/end", ["turn": 9, "reason": ["kind": "completed"]]),
+
+            user("提醒我买牛奶，闹钟设成工作日早上 7 点，取消周末那个，再把交房租勾掉、删掉周三的会"),
+            event("turn/start", ["turn": 10]),
+            assistant(10, id: "m11", [
+                shell("d4", "device reminders create --title 买牛奶 --due 2026-12-05T18:00"),
+                shell("d6", "device reminders complete --id R3"),
+                shell("d7", "device alarm create --hour 7 --minute 0 --repeat monday,tuesday,wednesday,thursday,friday"),
+                shell("d9", "device alarm cancel --id A2"),
+                shell("d10", "device calendar delete --id E9"),
+                ["type": "text", "text": "都办好了。"],
+            ]),
+            device("d4", "reminders", "create", card: ["kind": "reminder", "action": "created", "reminder": ["title": "买牛奶", "due": iso(0, 18), "list": "购物", "color": "#FF9500", "completed": false]]),
+            result("d4", "{\"saved\":true}"),
+            device("d6", "reminders", "complete", card: ["kind": "reminder", "action": "completed", "reminder": ["title": "交房租", "due": iso(2, 10), "list": "提醒", "color": "#0A84FF", "completed": true]]),
+            result("d6", "{\"saved\":true}"),
+            device("d7", "alarm", "create", card: ["kind": "alarm", "action": "created", "alarm": ["title": "起床", "hour": 7, "minute": 0, "repeatWeekdays": ["monday", "tuesday", "wednesday", "thursday", "friday"]]]),
+            result("d7", "{\"created\":true}"),
+            device("d9", "alarm", "cancel", card: ["kind": "alarm", "action": "cancelled", "alarm": ["hour": 9, "minute": 30, "repeatWeekdays": ["saturday", "sunday"]]]),
+            result("d9", "{\"cancelled\":true}"),
+            device("d10", "calendar", "delete", card: ["kind": "event", "action": "deleted", "event": ["title": "部门例会", "start": iso(3, 10), "end": iso(3, 11), "allDay": false, "calendar": "工作", "color": "#1BADF8"]]),
+            result("d10", "{\"deleted\":true}"),
+            event("turn/end", ["turn": 10, "reason": ["kind": "completed"]]),
+
+            // Only looking: a turn that also changed what it listed shows the change, not the lists.
+            user("这周还有什么安排？提醒和闹钟呢？"),
+            event("turn/start", ["turn": 11]),
+            assistant(11, id: "m12", [
+                shell("d2", "device calendar list --days 7"),
+                shell("d5", "device reminders list"),
+                shell("d8", "device alarm list"),
+                ["type": "text", "text": "这周还有 5 个安排，4 条提醒没做完，闹钟有 4 个。"],
+            ]),
+            device("d2", "calendar", "list", card: ["kind": "events", "total": 5, "events": [
+                standup,
+                ["title": "体检", "start": iso(4, 14), "end": iso(4, 16), "allDay": false, "calendar": "家庭", "color": "#63DA38"],
+                ["title": "妈妈生日", "start": iso(5, 0), "end": iso(6, 0), "allDay": true, "calendar": "家庭", "color": "#63DA38"],
+            ]]),
+            result("d2", "{\"events\":[]}"),
+            device("d5", "reminders", "list", card: ["kind": "reminders", "total": 4, "reminders": [
+                ["title": "买牛奶", "due": iso(0, 18), "list": "购物", "color": "#FF9500", "completed": false],
+                ["title": "取快递", "due": iso(1, 19), "list": "提醒", "color": "#0A84FF", "completed": false],
+                ["title": "给猫买罐头", "list": "购物", "color": "#FF9500", "completed": false],
+            ]]),
+            result("d5", "{\"reminders\":[]}"),
+            device("d8", "alarm", "list", card: ["kind": "alarms", "total": 4, "alarms": [
+                ["title": "起床", "hour": 7, "minute": 0, "repeatWeekdays": ["monday", "tuesday", "wednesday", "thursday", "friday"]],
+                ["title": "倒垃圾", "hour": 20, "minute": 0, "repeatWeekdays": ["sunday"]],
+                ["title": "体检别吃早饭", "date": "2026-12-20", "hour": 6, "minute": 30],
+            ]]),
+            result("d8", "{\"alarms\":[]}"),
+            event("turn/end", ["turn": 11, "reason": ["kind": "completed"]]),
+
+            user("我现在在哪？附近有什么咖啡馆？开车去第一家要多久？"),
+            event("turn/start", ["turn": 12]),
+            assistant(12, id: "m13", [
+                shell("d11", "device location current"),
+                shell("d12", "device maps search --query 咖啡 --near 31.2276,121.4697"),
+                shell("d13", "device maps eta --from 31.2276,121.4697 --to 31.2337,121.4790 --mode driving"),
+                ["type": "text", "text": "你在静安寺附近。最近的是 Manner Coffee，开车大约 8 分钟。"],
+            ]),
+            device("d11", "location", "current", card: ["kind": "here", "latitude": 31.2276, "longitude": 121.4697, "accuracyMeters": 35]),
+            result("d11", "{\"latitude\":31.2276}"),
+            device("d12", "maps", "search", card: ["kind": "places", "total": 8, "query": "咖啡", "places": [
+                ["name": "Manner Coffee（南京西路店）", "address": "南京西路 1266 号", "latitude": 31.2337, "longitude": 121.4790, "mapsUrl": "maps://?ll=31.2337,121.4790&q=Manner"],
+                ["name": "Seesaw Coffee", "address": "延安中路 1218 号", "latitude": 31.2255, "longitude": 121.4612, "mapsUrl": "maps://?ll=31.2255,121.4612&q=Seesaw"],
+                ["name": "星巴克臻选上海烘焙工坊", "address": "南京西路 789 号", "latitude": 31.2366, "longitude": 121.4655, "mapsUrl": "maps://?ll=31.2366,121.4655&q=Starbucks"],
+            ]]),
+            result("d12", "{\"places\":[]}"),
+            // Only coordinates, as cards.mjs writes it: the ends are named after the two cards above.
+            device("d13", "maps", "eta", card: ["kind": "route", "seconds": 480, "meters": 2300, "mode": "driving", "name": "南京西路",
+                "from": ["latitude": 31.22761, "longitude": 121.46968],
+                "to": ["latitude": 31.2337, "longitude": 121.4790]]),
+            result("d13", "{\"seconds\":480}"),
+            event("turn/end", ["turn": 12, "reason": ["kind": "completed"]]),
+
+            user("把这周的照片整理成相簿，看看通讯录里有没有张三，开一下客厅的灯，再把周会改到四点"),
+            event("turn/start", ["turn": 13]),
+            assistant(13, id: "m14", [
+                shell("d14", "device photos list --days 7"),
+                shell("d15", "device contacts search --query 张三"),
+                shell("d16", "device homekit list"),
+                shell("d17", "device calendar update --id E1 --start 2026-12-06T16:00"),
+                ["type": "text", "text": "照片、通讯录还没开，周会也改不了，在上面的卡片里点一下就行。"],
+            ]),
+            device("d14", "photos", "list", refused: "off"),
+            refusal("d14", "off", "the user has not switched photo access on for this app yet."),
+            device("d15", "contacts", "search", refused: "denied"),
+            refusal("d15", "denied", "contacts access is off for this app."),
+            device("d16", "homekit", "list", refused: "restricted"),
+            refusal("d16", "restricted", "home data is restricted on this device."),
+            device("d17", "calendar", "update", refused: "read-only"),
+            refusal("d17", "read-only", "the user has set 'calendar' to read-only."),
+            event("turn/end", ["turn": 13, "reason": ["kind": "completed"]]),
+        ]
+    }
 }
 #endif

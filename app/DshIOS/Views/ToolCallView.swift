@@ -23,7 +23,7 @@ struct ToolCallView: View {
                     systemImage: ToolStyle.icon(for: call.name),
                     text: line(row, ask: ask, outcome: outcome),
                     truncation: row.showsPath ? .middle : .tail,
-                    tint: state == .error ? Palette.removed : state == .stopped ? Palette.waiting : Palette.secondary,
+                    tint: ask == nil ? row.tint(state) : state == .error ? Palette.removed : state == .stopped ? Palette.waiting : Palette.secondary,
                     outcome: outcome,
                     busy: state == .preparing || state == .running
                 )

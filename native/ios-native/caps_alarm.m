@@ -36,14 +36,14 @@ NSString *const DshAlarmAuthorizationUnsupported = @"unsupported";
 static const NSUInteger kMaxTitleLength = 100;
 
 static NSString *const kDeniedMessage =
-    @"alarms are turned off for this app. The user can turn them back on in Settings, under this "
+    DSH_REFUSED("denied") @"alarms are turned off for this app. The user can turn them back on in Settings, under this "
      "app's own settings. iOS only asks once, so it cannot be requested again from here";
 
 /// The not-asked-yet refusal; the matching ones live in caps_notify.m and
 /// eventkit_shared.m, and it names the screen rather than quoting its localised
 /// title for the reason given there.
 static NSString *const kNotEnabledMessage =
-    @"the user has not switched alarms on for this app yet. Nothing was scheduled. "
+    DSH_REFUSED("off") @"the user has not switched alarms on for this app yet. Nothing was scheduled. "
      "Tell them they can turn it on themselves under Device capabilities in Connectors on the app's Explore "
      "tab (in the sidebar on an iPad before iOS 18) — only they can grant it, and iOS asks once per app, so the app will not ask on its own.";
 

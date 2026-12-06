@@ -61,8 +61,10 @@ Worker 用完留着给下一个脚本，但跑完后堆超过 64 MB 的不留，
 
 本机能力的工具由中层的 `ios-native` 插件登记，实际的检查和调用都在原生 addon（`native/ios-native`）里：权限、写策略、使用记录都由它管，JavaScript 这边什么都不决定。第三方插件也够得到 addon，拦不住，所以不对插件做任何承诺，详见 [本机服务接入设计](native-services.md)。
 
+`device` 命令的结果（日程、提醒、闹钟、地点和路线）和被拒绝的调用，由 `ios-native` 插件写成会话事件交给 App，画成聊天里的卡片；这些事件不进模型的历史。拒绝时的卡片直接请求系统授权，和「本机能力」页走的是 addon 的同一个入口。
+
 <p align="center">
-  <img src="assets/architecture/bridge.svg" width="100%" alt="本机桥：工具和 open 命令都经过原生 addon，addon 管权限和记录，再调 iOS 系统框架，要界面的交给 App">
+  <img src="assets/architecture/bridge.svg" width="100%" alt="本机桥：工具和 open 命令都经过原生 addon，addon 管权限和记录，再调 iOS 系统框架，要界面的交给 App；命令的结果和拒绝经会话事件画成聊天卡片">
 </p>
 
 ### 中层：引擎怎么起来，插件从哪来

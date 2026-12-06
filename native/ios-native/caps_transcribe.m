@@ -53,21 +53,21 @@ static const NSTimeInterval kMaxSeconds = 10 * 60;
 static const NSTimeInterval kWaitFloorSeconds = 60;
 
 static NSString *const kDeniedMessage =
-    @"speech recognition is turned off for this app; the user can turn it on in Settings > Privacy "
+    DSH_REFUSED("denied") @"speech recognition is turned off for this app; the user can turn it on in Settings > Privacy "
      "& Security > Speech Recognition";
 
 /// `Restricted` is not this user saying no. The device does not allow speech
 /// recognition at all — Screen Time, or a configuration profile — and no switch
 /// in this app can change that, so the agent should not send them looking for one.
 static NSString *const kRestrictedMessage =
-    @"this device does not allow speech recognition at all: it is restricted by Screen Time or by a "
+    DSH_REFUSED("restricted") @"this device does not allow speech recognition at all: it is restricted by Screen Time or by a "
      "configuration profile, which neither this app nor the user can change from here";
 
 /// The not-asked-yet refusal; same shape and same reasoning as the one in
 /// caps_notify.m — it describes where the switch is instead of quoting the
 /// screen's title, because this file is not translated and the screen is.
 static NSString *const kNotEnabledMessage =
-    @"the user has not switched speech recognition on for this app yet. Nothing was transcribed. "
+    DSH_REFUSED("off") @"the user has not switched speech recognition on for this app yet. Nothing was transcribed. "
      "Tell them they can turn it on themselves under Device capabilities in Connectors on the app's Explore "
      "tab (in the sidebar on an iPad before iOS 18) — only they can grant it, and iOS asks once per app, so the app will not ask on its own.";
 

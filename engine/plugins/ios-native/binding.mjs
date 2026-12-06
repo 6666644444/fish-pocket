@@ -9,6 +9,7 @@
 // permission model does not distinguish callers, because it cannot
 // (docs/native-services.md §2.2, §4.1). What matters is that the addon itself
 // holds every check — there is no unchecked variant of a capability in here.
+import { HarnessError } from '@deepseek-ai/dsh-llm';
 
 let cached;
 
@@ -70,5 +71,47 @@ export function describe(capability) {
 export async function invoke(capability, op, args = {}, callerClaim = null) {
   const addon = binding();
   if (addon === null) throw new Error('native capabilities are only available in the iOS app');
-  return JSON.parse(await addon.invoke(capability, op, JSON.stringify(args), callerClaim ?? ''));
+  let reply;
+  try {
+    reply = await addon.invoke(capability, op, JSON.stringify(args), callerClaim ?? '');
+  } catch (error) {
+    throw refusalOf(capability, error) ?? error;
+  }
+  return JSON.parse(reply);
+}
+
+/**
+ * A refusal the user can do something about: the capability is not switched on yet (`off`), is
+ * off in iOS Settings (`denied`), is blocked by Screen Time or a management profile
+ * (`restricted`), has too low a tier of access (`insufficient`), or is set to read-only by the
+ * user (`read-only`). The addon marks these (`DSH_REFUSED` in native/ios-native); the mark is
+ * taken off here, so the sentence reads as before, and the kind travels as the error's code: the
+ * tool result keeps it, the app puts a card under the command that answers it.
+ */
+export class NativeRefusal extends HarnessError {
+  constructor(capability, kind, message) {
+    super(message, refusalCode(kind));
+    this.name = 'NativeRefusal';
+    this.capability = capability;
+    this.kind = kind;
+  }
+}
+
+const MARK = /^\[refused:([a-z-]+)\] /;
+const CODE_PREFIX = 'NATIVE_REFUSED_';
+
+/** `off` → `NATIVE_REFUSED_OFF`, `read-only` → `NATIVE_REFUSED_READ_ONLY`. */
+export const refusalCode = kind => CODE_PREFIX + kind.toUpperCase().replace(/-/g, '_');
+
+/** The kind a refusal code stands for, or undefined for any other error. */
+export function refusalKind(code) {
+  if (typeof code !== 'string' || !code.startsWith(CODE_PREFIX)) return undefined;
+  return code.slice(CODE_PREFIX.length).toLowerCase().replace(/_/g, '-');
+}
+
+/** The addon's rejection as a `NativeRefusal` when it carries the mark, else undefined. */
+export function refusalOf(capability, error) {
+  const message = typeof error === 'string' ? error : error?.message;
+  const mark = typeof message === 'string' ? MARK.exec(message) : null;
+  return mark ? new NativeRefusal(capability, mark[1], message.slice(mark[0].length)) : undefined;
 }

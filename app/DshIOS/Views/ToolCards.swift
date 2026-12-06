@@ -116,9 +116,28 @@ struct ToolPresentation {
 
     private var hasDescription: Bool { call.arguments["description"].string?.isEmpty == false }
 
+    /// A native command refused for something the user can see to (switched off, read-only): the
+    /// card under the row answers it. Not a failure: it waits on them.
+    var refusal: String? {
+        guard base != .stopped else { return nil }
+        return call.device.last { $0.refused != nil }?.refused
+    }
+
+    /// The colour of the row's icon and outcome.
+    func tint(_ state: State) -> Color {
+        if refusal != nil { return Palette.waiting }
+        return state == .error ? Palette.removed : state == .stopped ? Palette.waiting : Palette.secondary
+    }
+
     /// How the call ended when that is news; the raw error waits in the sheet.
     func outcome(_ state: State) -> String? {
         if call.autoReviewDenied { return String(localized: "已拒绝") }
+        switch refusal {
+        case "read-only"?: return String(localized: "只能查看")
+        case "restricted"?: return String(localized: "受限制")
+        case .some: return String(localized: "未开启")
+        case nil: break
+        }
         switch state {
         case .error: return String(localized: "失败")
         case .stopped: return String(localized: "已停止")

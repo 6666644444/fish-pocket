@@ -53,7 +53,7 @@ static NSString *const kUnavailableMessage =
 /// it describes where the switch is instead of quoting the screen's localised
 /// title.
 static NSString *const kNotEnabledMessage =
-    @"the user has not switched health on for this app yet. Nothing was read. Tell them they can "
+    DSH_REFUSED("off") @"the user has not switched health on for this app yet. Nothing was read. Tell them they can "
      "turn it on themselves under Device capabilities in Connectors on the app's Explore tab (in the sidebar on an iPad before iOS 18) — only they "
      "can grant it, and iOS asks once per app, so the app will not ask on its own.";
 

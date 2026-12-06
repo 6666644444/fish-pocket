@@ -87,12 +87,14 @@ export default function IosNative(ctx) {
   // which only through the `device` and `browser` commands: cli.mjs.
   ctx.inject(['tools'], (toolsCtx) => {
     const definitions = [];
+    const capabilityOf = new Map();
     for (const [capability, tool] of Object.entries(TOOLS)) {
       if (available[capability] === undefined) continue;
       const definition = typeof tool === 'function' ? tool(toolsCtx) : tool;
       definitions.push(definition);
+      capabilityOf.set(definition.name, capability);
     }
-    registerDeviceTools(toolsCtx, definitions);
+    registerDeviceTools(toolsCtx, definitions, capabilityOf);
     toolsCtx.logger.info('native capabilities: %s', Object.keys(available).join(', '));
   });
 }

@@ -173,18 +173,19 @@ function bridge() {
   const cmd = { x: 40, y: 128, w: 240, h: 76, kind: 'low', title: 'device · browser · open', lines: ['just-bash 里的命令', '还有 desk-pet · end-call'] };
   const third = { x: 40, y: 226, w: 240, h: 60, kind: 'ext', title: '第三方插件', lines: ['够得到，但不承诺'] };
   const addon = { x: 340, y: 96, w: 230, h: 120, kind: 'bridge', title: '原生 addon', lines: ['`native/ios-native`', '权限 · 写策略 · 使用记录', '检查全在这里，JS 不做决定'] };
-  const page = { x: 340, y: 270, w: 230, h: 60, kind: 'app', title: 'App 的「本机能力」页', lines: ['开关 · 使用记录'] };
+  const page = { x: 340, y: 270, w: 230, h: 76, kind: 'app', title: '「本机能力」页 · 聊天卡片', lines: ['开关 · 使用记录', '拒绝时的开启卡 · 结果卡'] };
   const fw = { x: 630, y: 30, w: 230, h: 76, kind: 'os', title: 'iOS 系统框架', lines: ['EventKit · HealthKit · Photos', 'Vision · CoreLocation …'] };
   const app = { x: 630, y: 150, w: 230, h: 118, kind: 'app', title: 'App（Swift）', lines: ['要界面或 Swift 框架的交给它', '浏览器 BrowserAgent', '写操作确认 NativeBridge', '闹钟 · 天气 · 通话 · 桌宠'] };
   return {
-    h: 350,
-    label: '本机桥：device、browser、desk-pet、open 等命令和常驻的 notify 工具都经过原生 addon，addon 管权限和记录，再调 iOS 系统框架，要界面的交给 App',
+    h: 380,
+    label: '本机桥：device、browser、desk-pet、open 等命令和常驻的 notify 工具都经过原生 addon，addon 管权限和记录，再调 iOS 系统框架，要界面的交给 App；命令的结果和拒绝由插件经会话事件交给 App，画成聊天卡片',
     boxes: [tools, cmd, third, addon, page, fw, app],
     edges: [
       edge(tools, addon, { from: 'r', to: 'l', toAt: 0.2, via: 310 }),
       edge(cmd, addon, { from: 'r', to: 'l', toAt: 0.5, via: 310 }),
       edge(third, addon, { from: 'r', to: 'l', toAt: 0.8, via: 310, dashed: true }),
-      edge(page, addon, { from: 't', to: 'b', label: '读写开关和记录', labelAt: [455, 248] }),
+      edge(page, addon, { from: 't', to: 'b', label: '读写开关和记录 · 请求授权', labelAt: [455, 248] }),
+      edge(tools, page, { from: 'l', to: 'l', points: [[20, 68], [20, 330]], toAt: 60 / 76, tone: 'up', dashed: true, label: '会话事件', labelAt: [180, 322] }),
       edge(addon, fw, { from: 'r', to: 'l', fromAt: 0.25, via: 600 }),
       edge(addon, app, { from: 'r', to: 'l', fromAt: 0.75, via: 600, tone: 'up', dashed: true }),
     ],

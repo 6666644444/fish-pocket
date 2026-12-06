@@ -29,7 +29,7 @@ static const NSUInteger kMaxNotesLength = 500;
 // user can do about it. iOS prompts once per app for the lifetime of the install:
 // after a refusal there is no second prompt, only Settings.
 static NSString *const kDeniedMessage =
-  @"calendar access is off for this app. The user can turn it on in "
+  DSH_REFUSED("denied") @"calendar access is off for this app. The user can turn it on in "
   @"Settings > Privacy & Security > Calendars. iOS only asks once, so it cannot be requested again from here";
 
 static void with_full_access(void (^next)(BOOL granted, NSString *error)) {
@@ -64,6 +64,8 @@ static NSDictionary *event_json(EKEvent *event) {
   } mutableCopy];
   if (event.location.length > 0) entry[@"location"] = event.location;
   if (event.notes.length > 0) entry[@"notes"] = truncated(event.notes, kMaxNotesLength);
+  NSString *color = DshCalendarColorHex(event.calendar);
+  if (color != nil) entry[@"color"] = color;
   return entry;
 }
 
@@ -234,7 +236,7 @@ static void create_event(NSDictionary *args, DshNativeReply reply) {
 
       DshWritePolicy policy = DshNativeWritePolicyFor(@"calendar");
       if (policy == DshWritePolicyBlocked) {
-        reply(nil, @"the user has set 'calendar' to read-only under Device capabilities in Connectors on the app's Explore tab (in the sidebar on an iPad before iOS 18). Nothing was added. Only they can change that setting.");
+        reply(nil, DSH_REFUSED("read-only") @"the user has set 'calendar' to read-only under Device capabilities in Connectors on the app's Explore tab (in the sidebar on an iPad before iOS 18). Nothing was added. Only they can change that setting.");
         return;
       }
       if (policy == DshWritePolicyDirect) {
@@ -247,8 +249,10 @@ static void create_event(NSDictionary *args, DshNativeReply reply) {
           reply(nil, saveError.localizedDescription ?: @"the event could not be saved");
           return;
         }
+        // `event` is for the card the app shows under the command; the agent's
+        // text says only whether it was added.
         reply(@{@"action": DshNativeActionSaved, @"saved": @YES,
-                @"id": event.eventIdentifier ?: @"",
+                @"id": event.eventIdentifier ?: @"", @"event": event_json(event),
                 @"auditSummary": event_summary(event)}, nil);
         return;
       }
@@ -267,7 +271,14 @@ static void create_event(NSDictionary *args, DshNativeReply reply) {
         if (identifier != nil) result[@"id"] = identifier;
         // Only a save is worth an audit line; a cancelled editor changed nothing.
         if (saved) result[@"auditSummary"] = event_summary(event);
-        reply(result, nil);
+        if (!saved) { reply(result, nil); return; }
+        // The user may have changed the time or the calendar in the editor, so the
+        // card shows the event as it was saved, read back from the store.
+        dispatch_async(DshEventKitQueue(), ^{
+          EKEvent *stored = identifier.length > 0 ? [store eventWithIdentifier:identifier] : nil;
+          result[@"event"] = event_json(stored ?: event);
+          reply(result, nil);
+        });
       }];
     });
   });
@@ -297,6 +308,7 @@ static void update_event(NSDictionary *args, DshNativeReply reply) {
 
   with_event(args[@"id"], reply, ^(EKEventStore *store, EKEvent *event) {
     NSString *before = event_summary(event);
+    NSDictionary *was = event_json(event);
 
     NSString *dateError = nil;
     NSDate *start = date_arg(args, @"start", &dateError);
@@ -336,6 +348,7 @@ static void update_event(NSDictionary *args, DshNativeReply reply) {
           return;
         }
         reply(@{@"action": DshNativeActionSaved, @"saved": @YES, @"id": event.eventIdentifier ?: @"",
+                @"event": event_json(event), @"before": was,
                 @"auditSummary": summary}, nil);
       });
     });
@@ -346,6 +359,7 @@ static void delete_event(NSDictionary *args, DshNativeReply reply) {
 
   with_event(args[@"id"], reply, ^(EKEventStore *store, EKEvent *event) {
     NSString *summary = event_summary(event);
+    NSDictionary *was = event_json(event);
     DshNativeConfirmWrite(@"calendar", @"delete", summary, YES, ^(BOOL confirmed, NSString *refusal) {
       dispatch_async(DshEventKitQueue(), ^{
         if (refusal != nil) { reply(nil, refusal); return; }
@@ -358,7 +372,8 @@ static void delete_event(NSDictionary *args, DshNativeReply reply) {
           reply(nil, removeError.localizedDescription ?: @"the event could not be deleted");
           return;
         }
-        reply(@{@"action": DshNativeActionDeleted, @"deleted": @YES, @"auditSummary": summary}, nil);
+        reply(@{@"action": DshNativeActionDeleted, @"deleted": @YES, @"event": was,
+                @"auditSummary": summary}, nil);
       });
     });
   });

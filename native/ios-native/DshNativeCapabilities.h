@@ -74,7 +74,8 @@ void DshNativeSetWritePolicy(NSString *capability, DshWritePolicy policy);
 /// This is the ONLY place in the app that raises a system permission dialog. The
 /// capability handlers refuse a permission iOS has not been asked about instead
 /// of prompting, so a dialog only ever appears because the user tapped for it on
-/// the capability screen — not because a plugin called something
+/// the capability screen or on the card a refusal leaves in the conversation —
+/// not because a plugin called something
 /// (docs/native-services.md §5.5).
 ///
 /// Already answered, either way: `done` reports that answer without a dialog,

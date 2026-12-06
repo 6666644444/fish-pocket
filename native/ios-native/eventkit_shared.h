@@ -20,6 +20,9 @@ dispatch_queue_t DshEventKitQueue(void);
 /// ISO 8601 with the device's own UTC offset, so neither the model nor the user
 /// has to guess which timezone a time is in. Empty string for nil.
 NSString *DshISO8601(NSDate *date);
+/// The calendar or list's colour as `#RRGGBB`, or nil when it has none: the dot on
+/// the card the app shows under a command, the colour the user gave it in Calendar.
+NSString *DshCalendarColorHex(EKCalendar *calendar);
 
 /// Check full access to `type` and run `next` — which may run on any thread.
 ///

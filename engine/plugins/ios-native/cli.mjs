@@ -10,7 +10,12 @@
 // `schedule_create` unless `notify` is in the list beside it. Those stay ordinary tools, always
 // listed, which keeps the list fixed all the same.
 import { randomUUID } from 'node:crypto';
-import { withActionCaller } from '../../runtime/action-command.mjs';
+import { appendPluginRecord } from '@deepseek-ai/dsh-session';
+import { currentActionCaller, withActionCaller } from '../../runtime/action-command.mjs';
+import { refusalKind } from './binding.mjs';
+import { cardFor, CARD_TOOLS } from './cards.mjs';
+import { refusalBesideCard } from './refusals.mjs';
+import { cardSeen } from './turn-source.mjs';
 
 /** Capabilities listed as ordinary tools rather than behind `device`. */
 export const LISTED = new Set(['notify']);
@@ -19,9 +24,23 @@ export const LISTED = new Set(['notify']);
 const selected = new WeakMap();
 const devices = new WeakMap(); // Static definitions may be registered by more than one engine.
 
-export function registerDeviceTools(ctx, definitions) {
+/**
+ * The app's record of one native call, beside the tool call that ran it: a card for what it
+ * did (`card`, see cards.mjs) or the kind of refusal the user can answer (`refused`). The call is
+ * the model's own: the `bash` call for a `device` command, the tool call for a listed tool. A
+ * plugin record stays out of the model's history; the app reads it from the session's events.
+ */
+export const DEVICE_RECORD = 'plugin:ios-native/device';
+
+export function registerDeviceTools(ctx, definitions, capabilityOf = new Map()) {
   if (!definitions.length) return;
   const { tools } = ctx;
+  const native = new Set(definitions.filter(definition => definition.name !== 'browser').map(definition => definition.name));
+  ctx.on('tools/execute', async (exec, next) => {
+    if (!exec.agent || !native.has(exec.name)) return next();
+    const result = await next();
+    return answered(exec, result, capabilityOf.get(exec.name) ?? exec.name);
+  });
   for (const definition of definitions) {
     if (LISTED.has(definition.name)) {
       ctx.effect(() => tools.register(definition), 'ios-native ' + definition.name + ' tool');
@@ -42,7 +61,7 @@ export function registerDeviceTools(ctx, definitions) {
   const screenshots = new WeakMap();
   ctx.on('tools/execute', async (exec, next) => {
     if (exec.name !== 'bash' || !exec.agent) return next();
-    const owner = { agent: exec.agent, agents: ctx.get('agents'), tools, signal: exec.signal, images: [] };
+    const owner = { agent: exec.agent, agents: ctx.get('agents'), tools, signal: exec.signal, images: [], callId: exec.callId };
     try {
       return await withActionCaller(owner, next);
     } finally {
@@ -60,6 +79,51 @@ export function registerDeviceTools(ctx, definitions) {
       || decision.kind !== 'accept' || Object.hasOwn(decision, 'content') || Object.hasOwn(decision, 'value')) return decision;
     return { ...decision, content: [...result.content, ...images] };
   });
+}
+
+/**
+ * Note what a native call did for the app, and when it was refused in a turn the user typed in the
+ * app, tell the agent the card under the command answers it (refusals.mjs). Recording never fails
+ * the call: the card is extra, the result is what matters.
+ */
+function answered(exec, result, capability) {
+  const session = exec.agent.session;
+  const owner = currentActionCaller();
+  const callId = owner?.agent === exec.agent && owner.callId ? owner.callId : exec.callId;
+  const args = argumentsOf(exec.arguments);
+  const base = { callId, capability, ...(typeof args.action === 'string' ? { action: args.action } : {}) };
+  if (result.isError) {
+    const kind = refusalKind(result.error?.info?.code);
+    if (kind === undefined) return result;
+    const recorded = record(session, { ...base, refused: kind });
+    if (!recorded || !cardSeen(session)) return result;
+    const message = refusalBesideCard(kind, capability, result.error.message);
+    if (message === result.error.message) return result;
+    return { ...result, error: { ...result.error, message }, content: [{ type: 'text', text: 'Error: ' + message }] };
+  }
+  if (CARD_TOOLS.has(exec.name)) {
+    const card = cardFor(exec.name, args, result.value);
+    if (card !== undefined) record(session, { ...base, card });
+  }
+  return result;
+}
+
+function argumentsOf(value) {
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { return {}; }
+  }
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+function record(session, data) {
+  if (!session) return false;
+  try {
+    appendPluginRecord(session, DEVICE_RECORD, data);
+    return true;
+  } catch {
+    // A session that cannot take a record (closing, read-only) just shows no card.
+    return false;
+  }
 }
 
 export function deviceDefinitions(tools, agent) {
