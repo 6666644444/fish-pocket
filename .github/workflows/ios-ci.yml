@@ -208,11 +208,9 @@ jobs:
           key: spm-${{ runner.os }}-${{ hashFiles('app/project.yml') }}
 
       # 找一台可用的 iPhone 模拟器（arm64），测试需要具体设备，generic 目的地跑不了测试。
-      # 优先选普通机型（iPhone 17 / iPhone 17 Pro 这类）：上次随手取了最后一台「iPhone Duo」
-      # （预览镜像里的新机型），装测试程序时模拟器服务崩溃（Mach error -308）。
-      # 选好后先启动并等它完全就绪，不让 xcodebuild 在冷启动中途安装。
-      # 设备从 xcodebuild -showdestinations 里选，而不是 simctl：镜像里有两套 iOS 27.2 运行时，
-      # simctl 列出的「iPhone 17 (27.2)」xcodebuild 并不认（Unable to find a device matching…）。
+      # Prefer regular iPhone models on the oldest available runtime. The preview
+      # runner exposed iOS 27.2 during discovery, then lost it before tests started
+      # (run 47661933259); the same runner still listed iOS 27.0 phones.
       - name: Pick and boot simulator
         id: sim
         working-directory: app
@@ -220,18 +218,23 @@ jobs:
           dests="$(xcodebuild -project DshIOS.xcodeproj -scheme DshIOS -showdestinations 2>/dev/null \
             | grep -F 'platform:iOS Simulator' | grep -F 'arch:arm64' | grep -F 'name:iPhone' | grep -vE 'name:iPhone (Duo|Fold)')"
           echo "$dests"
-          # 普通机型优先（iPhone 17 / iPhone 18 Pro），同名取 OS 最高的。
-          line="$( { echo "$dests" | grep -E 'name:iPhone [0-9]+( Pro)? \}'; echo "$dests"; } \
-            | awk -F'OS:' 'NF>1{split($2,a,","); print a[1]"\t"$0}' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 | cut -f2-)"
-          first_plain="$(echo "$dests" | grep -E 'name:iPhone [0-9]+( Pro)? \}' \
-            | awk -F'OS:' 'NF>1{split($2,a,","); print a[1]"\t"$0}' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 | cut -f2-)"
-          [ -n "$first_plain" ] && line="$first_plain"
-          udid="$(echo "$line" | sed -nE 's/.*id:([0-9A-F-]{36}).*/\1/p')"
-          [ -n "$udid" ] || { echo "no iPhone simulator xcodebuild accepts" >&2; exit 1; }
-          echo "picked: $line"
-          xcrun simctl boot "$udid" || true
-          xcrun simctl bootstatus "$udid" -b
-          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          candidates="$(echo "$dests" | awk -F'OS:' 'NF>1 {
+            split($2,a,","); split(a[1], v, ".");
+            printf "%04d%04d%04d\t%d\t%s\n", v[1], v[2], v[3], ($0 !~ /name:iPhone [0-9]+( Pro)? *\}/), $0
+          }' | sort | cut -f3-)"
+          while IFS= read -r line; do
+            udid="$(echo "$line" | sed -nE 's/.*id:([0-9A-F-]{36}).*/\1/p')"
+            [ -n "$udid" ] || continue
+            xcrun simctl boot "$udid" || true
+            if xcrun simctl bootstatus "$udid" -b && \
+               xcodebuild -project DshIOS.xcodeproj -scheme DshIOS -showdestinations 2>/dev/null | grep -F "id:$udid" >/dev/null; then
+              echo "picked: $line"
+              echo "udid=$udid" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done <<< "$candidates"
+          echo "no booted iPhone simulator still accepted by xcodebuild" >&2
+          exit 1
 
       # vendored 的 xcframework 只有 arm64，所以固定 ARCHS=arm64。不签名。
       - name: Build and test (iOS simulator)
