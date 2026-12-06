@@ -210,7 +210,8 @@ test('engine commands write through the confined filesystem view', async () => {
   try {
     assert.equal((await pool.exec([ws], 'write inside.txt', opts({ cwd: ws }))).stdout, 'ok\n');
     assert.equal(fs.readFileSync(path.join(ws, 'inside.txt'), 'utf8'), 'written');
-    const escape = await pool.exec([ws], `write ${outside}/x.txt`, opts({ cwd: ws }));
+    // Use the shell's path syntax so Windows backslashes are not parsed as escapes.
+    const escape = await pool.exec([ws], `write ../${path.basename(outside)}/x.txt`, opts({ cwd: ws }));
     assert.notEqual(escape.exitCode, 0);
     assert.match(escape.stderr, /EROFS/);
     assert.equal(fs.existsSync(path.join(outside, 'x.txt')), false);

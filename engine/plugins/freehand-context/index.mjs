@@ -5,7 +5,7 @@ import { freehandTurnMode } from '../../runtime/freehand-admission.mjs';
 import { observeWorkspaceChanges, previewWorkspaceChanges } from '../../runtime/freehand-workspace.mjs';
 import {
   activeContextTurnSignal, admitContextTurn, contextCandidates, forgetContextTurn, hasContextDispatch,
-  limitContextToolDispatch, measureContextToolDispatch, settleContextTurn, stageContextEdit,
+  limitContextToolDispatch, measureContextToolDispatch, settleContextTurn, stageContextEdit, suggestContextToolTimeout,
 } from '../../runtime/freehand-context.mjs';
 
 const editContext = (ordinary) => defineTool({
@@ -55,7 +55,7 @@ export default class FreehandContext {
       }
     });
     ctx.on('tools/execute', (execution, next) => measureContextToolDispatch(execution.agent?.session,
-      () => limitContextToolDispatch(execution, limits, next)));
+      () => limits.has(execution.name) && execution.agent && ordinary(execution) ? limitContextToolDispatch(execution, limits, next) : next()));
     ctx.on('agent/pre-step', ({ agent, messages, signal, turn, step }, next) => {
       if (step === 1) {
         forgetContextTurn(agent.session);
@@ -72,6 +72,22 @@ export default class FreehandContext {
     ctx.effect(() => ctx.tools.register(editContext(ordinary), {
       when: (scope) => hasContextDispatch() && ordinary(scope),
     }), 'freehand-context: context editor');
+    if (limits.size) ctx.effect(() => ctx.tools.register(defineTool({
+      name: 'suggest_tool_timeout',
+      deferLoading: true,
+      description: 'Shorten the cooperative timeout for a configured tool in later tool batches of this user turn, starting at the next batch. Cannot extend a timeout or change permissions. Prefer the existing limit unless a shorter wait would help.',
+      parameters: {
+        tool: { type: 'string', enum: [...limits.keys()], required: true },
+        timeoutMs: { type: 'number', description: 'Requested timeout in milliseconds, at least 100', required: true },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      execute: (args, { agent, signal }) => {
+        signal?.throwIfAborted();
+        if (!ordinary({ agent })) return { applied: false, reason: 'No eligible turn.' };
+        return suggestContextToolTimeout(agent.session, limits, args);
+      },
+    }), { when: (scope) => hasContextDispatch() && ordinary(scope) }),
+    'freehand-context: tool timeout suggestions');
     ctx.inject?.(['workspaceChanges'], (scope) => {
       scope.effect(() => scope.tools.register(defineTool({
         name: 'preview_workspace_changes',

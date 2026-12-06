@@ -96,7 +96,7 @@ async function runMeasuredBatch(session, meter, size, run) {
   const started = performance.now();
   meter.toolBatches++;
   meter.toolCallsRequested += size;
-  const batch = { session, meter, open: true };
+  const batch = { session, meter, open: true, timeoutSuggestions: meter.toolTimeoutSuggestions && new Map(meter.toolTimeoutSuggestions) };
   try { return await activeToolBatches.run(batch, run); }
   finally {
     batch.open = false;
@@ -110,12 +110,29 @@ export function measureContextToolDispatch(session, run) {
   return runMeasuredToolDispatch(batch.meter, run);
 }
 
+// Suggestions can only tighten configured limits for the rest of this turn.
+// They never grant a tool, affect another session, or alter a running call.
+export function suggestContextToolTimeout(session, limits, { tool, timeoutMs }) {
+  const meter = metersBySession.get(session);
+  if (!activeContextTurnSignal(session) || meter?.ended !== undefined) return { applied: false, reason: 'No eligible turn.' };
+  const ceiling = limits.get(tool);
+  if (!ceiling) return { applied: false, reason: 'No configured limit for that tool.' };
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 100) return { applied: false, reason: 'Use an integer timeout of at least 100 ms.' };
+  const suggestions = meter.toolTimeoutSuggestions ??= new Map();
+  const previous = suggestions.get(tool) ?? ceiling;
+  const effective = Math.min(previous, timeoutMs);
+  if (effective < previous) suggestions.set(tool, effective);
+  return { applied: effective < previous, tool, effectiveTimeoutMs: effective, expires: 'turn-end' };
+}
+
 // This is a cooperative limit, never a Promise.race: the executor still waits
 // until the tool stops, so an expired call cannot be mistaken for a safe retry.
 export function limitContextToolDispatch(execution, limits, run) {
   const batch = activeToolBatches.getStore();
   if (!batch?.open || batch.meter.mode !== 'edit' || batch.session !== execution.agent?.session) return run();
-  const ms = limits?.get(execution.name);
+  if (batch.meter !== metersBySession.get(batch.session) || batch.meter.ended !== undefined || batch.meter.signal.aborted) return run();
+  const configured = limits?.get(execution.name);
+  const ms = Math.min(configured ?? 0, batch.timeoutSuggestions?.get(execution.name) ?? Infinity);
   if (!ms || execution.signal.aborted) return run();
   return runWithToolLimit(execution, batch.meter, ms, run);
 }

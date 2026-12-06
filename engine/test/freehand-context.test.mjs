@@ -10,7 +10,7 @@ import ToolsService, { defineTool } from '@deepseek-ai/dsh-tools';
 import * as nativeExecutor from '@deepseek-ai/dsh-tool-executor-native';
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
 import { Session } from '@deepseek-ai/dsh-session';
-import { activeContextTurnSignal, admitContextTurn, contextCandidates, contextTurnMeter, dispatchContextRequest, limitContextToolDispatch, measureContextToolBatch, settleContextTurn, stageContextEdit } from '../runtime/freehand-context.mjs';
+import { activeContextTurnSignal, admitContextTurn, contextCandidates, contextTurnMeter, dispatchContextRequest, limitContextToolDispatch, measureContextToolBatch, settleContextTurn, stageContextEdit, suggestContextToolTimeout } from '../runtime/freehand-context.mjs';
 import { freehandTurnMode } from '../runtime/freehand-admission.mjs';
 import { observedPromptTokens } from '../runtime/freehand-rates.mjs';
 import { patchInstalledModule } from '../runtime/package-compatibility.mjs';
@@ -19,7 +19,7 @@ import { installModuleRedirects } from '../runtime/module-redirects.mjs';
 const text = (value) => ({ type: 'text', text: value });
 const user = (value) => createUserMessage({ source: { kind: 'user' }, content: [text(value)] });
 
-test('DSH native executor records an expired tool as aborted only after its body settles', { timeout: 3000 }, async (t) => {
+test('DSH native executor applies a shorter turn timeout and waits for cleanup before recording cancellation', { timeout: 1600 }, async (t) => {
   const ctx = new Context();
   await ctx.plugin(SystemPrompt, {});
   await ctx.plugin(ToolsService, {});
@@ -32,7 +32,7 @@ test('DSH native executor records an expired tool as aborted only after its body
   agent.ctx = scope.ctx;
   t.after(() => scope.rawDispose());
   const tools = ctx.get('tools');
-  const limits = new Map([['test_deadline', 20]]);
+  const limits = new Map([['test_deadline', 2500]]);
   let settled = false;
   let abortReason;
   ctx.on('tools/execute', (exec, next) => limitContextToolDispatch(exec, limits, next));
@@ -49,6 +49,11 @@ test('DSH native executor records an expired tool as aborted only after its body
   const toolSet = await tools.resolve({ agent, modelSelection, signal });
   t.after(() => toolSet.dispose());
   admitContextTurn(session, signal, 1);
+  assert.equal(suggestContextToolTimeout(session, limits, { tool: 'other', timeoutMs: 100 }).applied, false);
+  assert.equal(suggestContextToolTimeout(session, limits, { tool: 'test_deadline', timeoutMs: -1 }).applied, false);
+  assert.equal(suggestContextToolTimeout(session, limits, { tool: 'test_deadline', timeoutMs: 5000 }).effectiveTimeoutMs, 2500);
+  assert.equal(suggestContextToolTimeout(session, limits, { tool: 'test_deadline', timeoutMs: 100 }).applied, true);
+  assert.equal(suggestContextToolTimeout(session, limits, { tool: 'test_deadline', timeoutMs: 300 }).effectiveTimeoutMs, 100);
   const batch = await measureContextToolBatch(session, signal, 1, () => tools.execute({ agent, signal, toolSet,
     calls: [{ type: 'tool-call', id: 'test_deadline_call', name: 'test_deadline', arguments: '{}' }] }));
   assert.equal(settled, true);
@@ -56,6 +61,10 @@ test('DSH native executor records an expired tool as aborted only after its body
   assert.equal(signal.aborted, false);
   assert.equal(batch.results[0].result.error.info.code, 'ABORTED');
   assert.equal(contextTurnMeter(session).toolTimeoutSignals, 1);
+  settleContextTurn(session, { turn: 1 });
+  assert.equal(suggestContextToolTimeout(session, limits, { tool: 'test_deadline', timeoutMs: 100 }).applied, false);
+  admitContextTurn(session, new AbortController().signal, 2);
+  assert.equal(suggestContextToolTimeout(session, limits, { tool: 'test_deadline', timeoutMs: 5000 }).effectiveTimeoutMs, 2500);
 });
 
 test('a configured tool deadline waits for cleanup and preserves caller cancellation', async () => {
@@ -401,6 +410,7 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   let sessionEvent;
   let tool;
   let preview;
+  let timeoutTool;
   const changes = { summary: () => assert.fail('no workspace changes were recorded') };
   const ctx = {
     on: (name, handler) => {
@@ -417,6 +427,7 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
       assert.equal(options.when({ agent: { session: { header: { origin: 'subagent' } } } }), false);
       assert.equal(options.when({ agent: { session: { header: { delegationDepth: 1 } } } }), false);
       if (definition.name === 'preview_workspace_changes') preview = definition;
+      else if (definition.name === 'suggest_tool_timeout') timeoutTool = definition;
       else tool = definition;
     } },
   };
@@ -431,11 +442,14 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   assert.equal(contextTurnMeter(session).attempts, 1);
   assert.equal(tool, undefined);
   assert.equal(preview, undefined);
-  new FreehandContext(ctx, { enabled: true });
+  assert.equal(timeoutTool, undefined);
+  new FreehandContext(ctx, { enabled: true, toolTimeoutsMs: { read: 4000 } });
+  assert.equal((await timeoutTool.execute({ tool: 'read', timeoutMs: 200 }, { agent })).applied, false);
   assert.match((await preview.execute({}, { agent })).reason, /user-started/);
   const first = new AbortController();
   hook({ agent, signal: first.signal, step: 1, messages: [user('Continue the task')] }, () => {});
   const invocation = { agent, signal: AbortSignal.any([first.signal]) };
+  assert.equal((await timeoutTool.execute({ tool: 'read', timeoutMs: 200 }, invocation)).effectiveTimeoutMs, 200);
   const inspect = await tool.execute({ action: 'inspect' }, invocation);
   assert.ok((await tool.execute({ action: 'shorten', revision: inspect.revision, ids: [result.id] }, invocation)).staged);
   first.abort();
@@ -452,6 +466,7 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   hook({ agent, signal: background.signal, step: 1, messages: [createUserMessage({ source: { kind: 'heartbeat' }, content: [text('Check in')] })] }, () => {});
   assert.equal(await send(session, background), background);
   assert.match((await preview.execute({}, { agent })).reason, /user-started/);
+  assert.equal((await timeoutTool.execute({ tool: 'read', timeoutMs: 200 }, { agent })).applied, false);
   assert.match((await tool.execute({ action: 'inspect' }, { agent })).reason, /user-started/);
   const last = new AbortController();
   hook({ agent, signal: last.signal, turn: 4, step: 1, messages: [user('Next task')] }, () => {});
