@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
+import { Session } from '@deepseek-ai/dsh-session';
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection';
 import IosHost, { createRestartRequester, refuseBuilds } from '../plugins/ios-host/index.mjs';
 
 const profile = (policy) => {
@@ -12,6 +14,30 @@ const profile = (policy) => {
   return dir;
 };
 const policyOf = (dir) => fs.readFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'utf8');
+
+test('iOS host registers a replayable turn outcome without adding it to the session summary', async () => {
+  const ctx = new Context();
+  const registry = ctx.plugin(SessionProjectionRegistry);
+  ctx.provide('pluginManager');
+  ctx.provide('agents');
+  ctx.set('pluginManager', { change: async () => ({}) });
+  ctx.set('agents', { list: () => [] });
+  const host = ctx.plugin(IosHost);
+  try {
+    await new Promise(setImmediate);
+    const session = Session.create('native-turn-outcome');
+    session.append('turn/start', { turn: 1 });
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } });
+    const key = 'fireflyTurnOutcome';
+    assert.deepEqual(ctx.sessionProjections.snapshot(session, [key]).values[key], { turn: 1, phase: 'completed' });
+    assert.equal(ctx.sessionProjections.summaryKeys().has(key), false);
+    await host.dispose();
+    assert.equal(ctx.sessionProjections.snapshot(session, [key]).values[key], undefined);
+  } finally {
+    await host.dispose();
+    await registry.dispose();
+  }
+});
 
 test('restart waits for running agents, then fires once', async () => {
   let busy = true;

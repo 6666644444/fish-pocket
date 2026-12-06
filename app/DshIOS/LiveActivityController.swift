@@ -24,6 +24,7 @@ final class LiveActivityController {
     private weak var app: AppModel?
     private var activity: Activity<DshActivityAttributes>?
     private var last: State?
+    private var focusedTurn: (session: String, turn: Int)?
     private var cleaned = false
     /// The session list briefly reads idle between a prompt and its turn; end only after a quiet spell.
     private var pendingFinish: Task<Void, Never>?
@@ -86,7 +87,11 @@ final class LiveActivityController {
         hold(Self.runningSessions(in: app).first?.id)
         let held = held
         // A voice call has its own activity (`CallActivity`): the agent's waits until it ends.
-        let next = withObservationTracking { CallCenter.shared.active ? nil : Self.state(of: app, held: held) } onChange: { [weak self] in
+        let next = withObservationTracking {
+            let state = CallCenter.shared.active ? nil : Self.state(of: app, held: held)
+            if let state { _ = app.control(state.sessionId, "fireflyTurnOutcome") }
+            return state
+        } onChange: { [weak self] in
             // Not at once: what it reads changes with every piece of a reply as it streams, and
             // the activity is not drawn that often. A few times a second is as fresh as it shows.
             Task { @MainActor in
@@ -135,6 +140,10 @@ final class LiveActivityController {
                 self?.finish(at: idleAt)
             }
             return
+        }
+        if focusedTurn?.session != next.sessionId { focusedTurn = nil }
+        if let outcome = BackgroundKeeper.shared.turnOutcome(session: next.sessionId), outcome.phase == .running {
+            focusedTurn = (next.sessionId, outcome.turn)
         }
         pendingFinish?.cancel()
         pendingFinish = nil
@@ -197,12 +206,28 @@ final class LiveActivityController {
         }
     }
 
-    /// Seen on screen there is nothing to report; otherwise 已完成 for a few minutes
-    /// on the lock screen, while the island lets go at once.
+    /// Leave a completion on the lock screen only after a confirmed successful local turn.
     private func finish(at endedAt: Date) {
         guard let activity, var state = last else { return }
         self.activity = nil
         last = nil
+        let tracked = focusedTurn
+        focusedTurn = nil
+        let outcome = BackgroundKeeper.shared.turnOutcome(session: state.sessionId)
+        if let tracked, tracked.session == state.sessionId {
+            guard outcome?.turn == tracked.turn, outcome?.phase == .completed,
+                  !BackgroundKeeper.shared.showedSystemCompletion(session: tracked.session, turn: tracked.turn) else {
+                Task { await activity.end(nil, dismissalPolicy: .immediate) }
+                return
+            }
+        } else if let outcome, outcome.phase == .failed || outcome.phase == .cancelled {
+            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+            return
+        } else if RemoteStore.sessionId(of: state.sessionId) == nil {
+            // An idle local list alone cannot confirm the activity's turn.
+            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+            return
+        }
         state.phase = .done
         state.detail = nil
         state.step = nil

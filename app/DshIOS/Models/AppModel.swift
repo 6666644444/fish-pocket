@@ -377,8 +377,11 @@ final class AppModel {
         return held.value
     }
 
-    private func setControl(_ id: String, _ key: String, _ value: JSON?) {
+    private func setControl(_ id: String, _ key: String, _ value: JSON?, live: Bool = false) {
         if let held = controlValues[id]?[key] { held.value = value } else { controlValues[id, default: [:]][key] = Tracked(value) }
+        if key == "fireflyTurnOutcome" {
+            BackgroundKeeper.shared.updateTurnOutcome(session: id, outcome: TurnOutcome(value), live: live)
+        }
     }
 
     private func eventCount(_ event: String) -> Tracked<Int> {
@@ -743,7 +746,7 @@ final class AppModel {
             MiniAppPublisher.agentBusy = busy
             if !busy { MiniAppStore.shared.refresh() }
         }
-        BackgroundKeeper.shared.update(running: runningWork.map(\.title), keepAlive: keepsAppAlive)
+        BackgroundKeeper.shared.update(running: runningWork.map(\.title), sessions: Set(running.map(\.id)), keepAlive: keepsAppAlive)
     }
 
     /// Rows without cached projections carry no title; read them once (no agent is resumed).
@@ -836,6 +839,7 @@ final class AppModel {
     /// Per-session projections for every visible session: a baseline, then the keys each event changed.
     private func followControl() {
         controlTask?.cancel()
+        BackgroundKeeper.shared.invalidateTurnOutcomes()
         controlTask = Task {
             while !Task.isCancelled {
                 do {
@@ -857,7 +861,7 @@ final class AppModel {
                             if let id = frame["sessionId"].string {
                                 for change in frame["changes"].array {
                                     guard let key = change["key"].string else { continue }
-                                    setControl(id, key, change["val"])
+                                    setControl(id, key, change["val"], live: true)
                                     if key == "sessionListMetadata" { noteListMetadata(id, change["val"]) }
                                 }
                             }
@@ -868,6 +872,8 @@ final class AppModel {
                 } catch {
                     if Task.isCancelled { return }
                 }
+                guard !Task.isCancelled else { return }
+                BackgroundKeeper.shared.invalidateTurnOutcomes()
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -893,6 +899,7 @@ final class AppModel {
                 }
                 eventsClientId = nil
                 connected = false
+                BackgroundKeeper.shared.markContinuedOutcomeUncertain()
                 approvals = [:]
                 questionRequests = [:]
                 runningStatus = [:]

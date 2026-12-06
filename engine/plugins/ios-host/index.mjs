@@ -19,6 +19,7 @@ import { pinFor, pinRefusal } from './pins.mjs';
 import { enableBuiltins } from './builtins.mjs';
 import { installImageGenNotes } from './image-gen-notes.mjs';
 import { watchStartup } from './startup.mjs';
+import { iosTurnOutcome } from './turn-outcome.mjs';
 
 /**
  * Debounced restart request: waits `settleMs` so the change's RPC answer
@@ -74,6 +75,9 @@ export default class IosHost {
   static inject = ['pluginManager', 'agents'];
 
   constructor(ctx) {
+    ctx.inject(['sessionProjections'], async (scope) => {
+      await scope.sessionProjections.register(iosTurnOutcome);
+    });
     // The launch screen says when only the user's own plugins are left (startup.mjs).
     ctx.effect(() => watchStartup(ctx), 'ios-host start-up progress');
     // Markups reach the model as attachments, not through dsh-image-gen's canvas (image-gen-notes.mjs).

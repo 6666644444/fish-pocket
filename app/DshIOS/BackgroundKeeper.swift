@@ -49,6 +49,11 @@ final class BackgroundKeeper {
     private var leaving = false
     /// Titles of the places with sessions at work (the continued task's subtitle).
     private var running: [String] = []
+    private var runningSessions = Set<String>()
+    private var turnOutcomes: [String: TurnOutcome] = [:]
+    private var systemCompletions: [String: Int] = [:]
+    private var lease = ContinuedTurnLease()
+    private var pendingOutcome: Task<Void, Never>?
     /// The 活动 tab lists work that needs the engine: sessions, jobs, automations, chat apps (`update`).
     private var listed = false
     /// What the keeper goes by: the 活动 tab's verdict, or in a debug build the probe's.
@@ -103,17 +108,20 @@ final class BackgroundKeeper {
     }
 
     /// After every change to what the 活动 tab lists: the places with sessions at work, and
-    /// whether anything at all needs the engine. Each refresh follows engine activity, so while
-    /// busy it also counts as progress.
-    func update(running titles: [String], keepAlive: Bool) {
+    /// whether anything at all needs the engine. A list refresh by itself is not progress.
+    func update(running titles: [String], sessions: Set<String>, keepAlive: Bool) {
         running = titles
+        runningSessions = sessions
         if keepAlive != listed { KeepAliveDiagnostics.note("work \(keepAlive ? "listed" : "none") background=\(inBackground)") }
         listed = keepAlive
         if titles.isEmpty {
-            finishContinued(reason: .workNoLongerListed)
+            halted = false
+            settleContinuedIfIdle()
         } else {
+            pendingOutcome?.cancel()
+            pendingOutcome = nil
             if leaving { startContinued() }
-            tick()
+            updateContinuedProgress()
         }
         guard inBackground else { return }
         if !enabled {
@@ -126,6 +134,32 @@ final class BackgroundKeeper {
             settle()
         }
     }
+
+    func updateTurnOutcome(session: String, outcome: TurnOutcome?, live: Bool) {
+        turnOutcomes[session] = outcome
+        if systemCompletions[session] != outcome?.turn { systemCompletions.removeValue(forKey: session) }
+        if submitted != nil || continued != nil {
+            lease.observe(session: session, outcome: outcome, isRunning: runningSessions.contains(session),
+                          liveStart: live && outcome?.phase == .running)
+        }
+        updateContinuedProgress()
+        if running.isEmpty { settleContinuedIfIdle() }
+    }
+
+    func invalidateTurnOutcomes() {
+        turnOutcomes.removeAll()
+        systemCompletions.removeAll()
+        markContinuedOutcomeUncertain()
+    }
+
+    func markContinuedOutcomeUncertain() {
+        // Losing a stream removes our proof of success, not the system's execution window.
+        if submitted != nil || continued != nil { lease.markEvidenceInterrupted() }
+    }
+
+    func turnOutcome(session: String) -> TurnOutcome? { turnOutcomes[session] }
+
+    func showedSystemCompletion(session: String, turn: Int) -> Bool { systemCompletions[session] == turn }
 
     /// A switch changed; while off screen it takes effect at once. Turning 任务续跑
     /// off ends a live or pending task; turning it on applies from the next time
@@ -280,6 +314,7 @@ final class BackgroundKeeper {
         do {
             try BGTaskScheduler.shared.submit(request)
             submitted = (identifier, initialSubtitle)
+            lease = ContinuedTurnLease(running: runningSessions, outcomes: turnOutcomes)
         } catch {
             halted = true
             print("[keepalive] continued task not submitted: \(error)")
@@ -301,7 +336,6 @@ final class BackgroundKeeper {
         }
         continued = task
         continuedSubtitle = request.subtitle
-        task.progress.totalUnitCount = 10
         task.expirationHandler = { [weak self] in
             Task { @MainActor in
                 guard let self, self.continued === task else { return }
@@ -309,15 +343,18 @@ final class BackgroundKeeper {
                 self.finishContinued(reason: .expired)
             }
         }
-        tick()
+        updateContinuedProgress()
     }
 
-    /// The end of agent work is unknown, so the bar keeps moving without filling:
-    /// n events show as n / (n + 10).
-    private func tick() {
+    private func updateContinuedProgress() {
+        guard submitted != nil || continued != nil else { return }
+        for id in runningSessions { lease.observe(session: id, outcome: turnOutcomes[id], isRunning: true) }
         guard #available(iOS 26.0, *), let task = continued as? BGContinuedProcessingTask else { return }
-        task.progress.completedUnitCount += 1
-        task.progress.totalUnitCount = task.progress.completedUnitCount + 10
+        let total = Int64(max(1, lease.count))
+        let completed = Int64(lease.completed)
+        if task.progress.totalUnitCount != total { task.progress.totalUnitCount = total }
+        if task.progress.completedUnitCount != completed { task.progress.completedUnitCount = completed }
+        guard !running.isEmpty else { return }
         let currentSubtitle = subtitle
         if continuedSubtitle != currentSubtitle {
             continuedSubtitle = currentSubtitle
@@ -325,13 +362,32 @@ final class BackgroundKeeper {
         }
     }
 
+    private func settleContinuedIfIdle() {
+        guard submitted != nil || continued != nil else { return }
+        if let success = lease.success {
+            finishContinued(reason: success ? .completed : .unsuccessful)
+            return
+        }
+        guard pendingOutcome == nil else { return }
+        // Status and projection frames use separate streams. Give the durable end a chance
+        // to arrive, but never convert missing evidence into success.
+        pendingOutcome = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self, self.running.isEmpty else { return }
+            self.finishContinued(reason: .unknown)
+        }
+    }
+
     private enum ContinuedEnd: String {
-        case workNoLongerListed, disabled, expired
+        case completed, unsuccessful, unknown, disabled, expired
     }
 
     private func finishContinued(reason: ContinuedEnd) {
         guard #available(iOS 26.0, *) else { return }
-        if reason == .workNoLongerListed { halted = false }
+        pendingOutcome?.cancel()
+        pendingOutcome = nil
+        let completedTurns = lease.completedTurns
+        lease = ContinuedTurnLease()
         if let request = submitted {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: request.id)
             submitted = nil
@@ -341,11 +397,12 @@ final class BackgroundKeeper {
         continuedSubtitle = nil
         task.expirationHandler = nil
         KeepAliveDiagnostics.note("continued ended: \(reason.rawValue)")
-        // Keep the current idle completion behavior until the session list can carry
-        // authoritative terminal outcomes. Disabling or expiration is never success.
-        let endedNormally = reason == .workNoLongerListed
-        if endedNormally { task.progress.completedUnitCount = task.progress.totalUnitCount }
-        task.setTaskCompleted(success: endedNormally)
+        if reason == .completed {
+            systemCompletions.merge(completedTurns) { _, latest in latest }
+            let done = String(localized: "已完成")
+            task.updateTitle(done, subtitle: done)
+        }
+        task.setTaskCompleted(success: reason == .completed)
     }
 }
 
