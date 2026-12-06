@@ -463,6 +463,9 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   assert.ok(activeContextTurnSignal(session));
   mkdirSync(join(home, 'bot'));
   writeFileSync(join(home, 'bot', 'state.json'), JSON.stringify({ bots: { b: { sessionId: session.id } } }));
+  // A tool can already be in the request's catalog when ownership changes.
+  assert.match((await tool.execute({ action: 'inspect' }, { agent })).reason, /user-started/);
+  assert.match((await preview.execute({}, { agent })).reason, /user-started/);
   hook({ agent, signal: migrated.signal, turn: 5, step: 2, messages: [] }, () => {});
   assert.equal(activeContextTurnSignal(session), undefined);
   const afterMigration = { ...request(), signal: migrated.signal };

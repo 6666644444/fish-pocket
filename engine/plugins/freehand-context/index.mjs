@@ -8,7 +8,7 @@ import {
   limitContextToolDispatch, measureContextToolDispatch, settleContextTurn, stageContextEdit,
 } from '../../runtime/freehand-context.mjs';
 
-const editContext = defineTool({
+const editContext = (ordinary) => defineTool({
   name: 'edit_working_context',
   deferLoading: true,
   description: 'Inspect older large tool results. Shorten redundant results, retain an exact middle excerpt in addition to the ends, or restore the original. Use sparingly; edits can invalidate a cached prefix.',
@@ -23,7 +23,7 @@ const editContext = defineTool({
     signal?.throwIfAborted();
     const session = agent.session;
     const turnSignal = activeContextTurnSignal(session);
-    if (!turnSignal) return { available: false, reason: 'A user-started conversation turn is required.' };
+    if (!turnSignal || !ordinary({ agent })) return { available: false, reason: 'A user-started conversation turn is required.' };
     if (args.action === 'inspect') return contextCandidates(session);
     return stageContextEdit(session, args, turnSignal);
   },
@@ -69,7 +69,7 @@ export default class FreehandContext {
       return next();
     });
     if (!measurement.contextEdits) return;
-    ctx.effect(() => ctx.tools.register(editContext, {
+    ctx.effect(() => ctx.tools.register(editContext(ordinary), {
       when: (scope) => hasContextDispatch() && ordinary(scope),
     }), 'freehand-context: context editor');
     ctx.inject?.(['workspaceChanges'], (scope) => {
@@ -80,8 +80,9 @@ export default class FreehandContext {
         parameters: { turn: { type: 'number', description: 'Turn to inspect; omit for the latest available turn' } },
         output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
         execute: (args, { agent, signal }) => {
-          if (!activeContextTurnSignal(agent.session)) return { available: false, reason: 'A user-started conversation turn is required.' };
-          return previewWorkspaceChanges(scope.workspaceChanges, agent.session, args, signal);
+          const turnSignal = activeContextTurnSignal(agent.session);
+          if (!turnSignal || !ordinary({ agent })) return { available: false, reason: 'A user-started conversation turn is required.' };
+          return previewWorkspaceChanges(scope.workspaceChanges, agent.session, args, signal ? AbortSignal.any([signal, turnSignal]) : turnSignal);
         },
       }), { when: ordinary }), 'freehand-context: read-only workspace preview');
     });
