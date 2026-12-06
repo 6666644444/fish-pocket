@@ -398,6 +398,7 @@ private struct GoalSection: View {
 struct QueuedMessages: View {
     let model: SessionModel
     @State private var busy: String?
+    @State private var editing: QueueRow?
 
     private var composer: ComposerModel { model.composer }
 
@@ -405,6 +406,13 @@ struct QueuedMessages: View {
         let rows = composer.queueRows
         let steering = composer.steerRows
         let sending = composer.visiblePending.filter { $0.placement != .transcript }
+        queueContent(rows: rows, steering: steering, sending: sending)
+            .sheet(item: $editing) { row in
+                QueuedMessageEditor(row: row, composer: composer)
+            }
+    }
+
+    @ViewBuilder private func queueContent(rows: [QueueRow], steering: [QueueRow], sending: [PendingSubmission]) -> some View {
         if !rows.isEmpty || !steering.isEmpty || !sending.isEmpty {
             VStack(alignment: .trailing, spacing: 14) {
                 ForEach(steering) { row in
@@ -420,14 +428,16 @@ struct QueuedMessages: View {
                         }
                         .foregroundStyle(Palette.secondary)
                     }
+                    .contextMenu { editButton(row) }
                 }
                 ForEach(rows) { row in
-                    message(row) { EmptyView() }
+                    message(row) { Text("排队发送").foregroundStyle(Palette.secondary) }
                         .contextMenu {
                             if model.running {
                                 // DSH's steer: the running turn takes it at its next step, nothing is stopped.
-                                Button { steer(row) } label: { Label("立即发送", systemImage: "paperplane") }
+                                Button { steer(row) } label: { Label("插话发送", systemImage: "paperplane") }
                             }
+                            editButton(row)
                             Button { withdraw(row) } label: { Label("取消", systemImage: "arrow.uturn.backward") }
                         }
                 }
@@ -446,6 +456,13 @@ struct QueuedMessages: View {
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .animation(.snappy, value: rows.map(\.id) + steering.map(\.id))
+        }
+    }
+
+    @ViewBuilder private func editButton(_ row: QueueRow) -> some View {
+        if row.canEdit {
+            Button { editing = row } label: { Label("编辑消息", systemImage: "pencil") }
+                .disabled(busy != nil)
         }
     }
 
@@ -508,6 +525,62 @@ struct QueuedMessages: View {
         Task {
             await work()
             if busy == row.id { busy = nil }
+        }
+    }
+}
+
+private struct QueuedMessageEditor: View {
+    let row: QueueRow
+    let composer: ComposerModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: String
+    @State private var saving = false
+    @State private var saveError: String?
+
+    init(row: QueueRow, composer: ComposerModel) {
+        self.row = row
+        self.composer = composer
+        _draft = State(initialValue: row.text)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 8) {
+                TextEditor(text: $draft)
+                    .font(.body)
+                    .padding(.horizontal, 12)
+                    .accessibilityLabel("编辑消息")
+                    .disabled(saving)
+                if let saveError { Text(saveError).font(.footnote).foregroundStyle(Palette.removed).padding() }
+            }
+            .navigationTitle("编辑消息")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(saving) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存", action: save)
+                        .disabled(saving || row.editAction(draft) == nil)
+                }
+            }
+            .steadyBar()
+        }
+        .interactiveDismissDisabled(saving)
+        .presentationDetents([.medium, .large])
+    }
+
+    private func save() {
+        guard !saving, row.editAction(draft) != nil else { return }
+        saving = true
+        saveError = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await composer.editQueued(row, text: draft)
+                dismiss()
+            } catch {
+                let line = composer.errorText(error)
+                saveError = String(localized: "保存失败：\(line)")
+            }
         }
     }
 }

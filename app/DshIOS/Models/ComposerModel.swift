@@ -169,6 +169,15 @@ struct QueueRow: Identifiable, Equatable {
     var requestId: String?
     var preview: String
     var attachments: [String]
+    let isUserMessage: Bool
+
+    /// The pinned DSH edit operation replaces all blocks. Leave mixed content intact.
+    var canEdit: Bool { isUserMessage && attachments.isEmpty && !text.isEmpty }
+
+    func editAction(_ draft: String) -> JSON? {
+        guard canEdit, draft != text, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return ["kind": "edit", "content": [["type": "text", "text": .string(draft)]]]
+    }
 }
 
 /// The session's goal (`goal` projection, C-121).
@@ -369,7 +378,8 @@ final class ComposerModel {
     private func inboxRows(_ lane: String, shows: (String?) -> Bool) -> [QueueRow] {
         let inTranscript = Set(pending.filter { $0.placement == .transcript }.map(\.id))
         return projection("inbox")[lane].array.compactMap { item in
-            guard shows(item["source"]["kind"].string) else { return nil }
+            let kind = item["source"]["kind"].string
+            guard shows(kind), let id = item["id"].string ?? item["itemId"].string else { return nil }
             if let rpc = item["source"]["rpcId"].string, inTranscript.contains(rpc) { return nil }
             let content = item["content"].array
             let texts = content.filter { $0["type"].string == "text" }.compactMap { $0["text"].string }
@@ -378,11 +388,12 @@ final class ComposerModel {
             }
             let joined = texts.joined()
             return QueueRow(
-                id: item["id"].string ?? item["itemId"].string ?? UUID().uuidString,
+                id: id,
                 text: joined,
                 requestId: item["source"]["rpcId"].string,
                 preview: MessageQuotes.preview(joined),
-                attachments: attachments
+                attachments: attachments,
+                isUserMessage: kind == "user"
             )
         }
     }
@@ -743,6 +754,15 @@ final class ComposerModel {
     }
 
     // MARK: Queue (C-95)
+
+    func editQueued(_ row: QueueRow, text: String) async throws {
+        guard let session, let action = row.editAction(text) else { throw CancellationError() }
+        guard let current = (queueRows + steerRows).first(where: { $0.id == row.id }),
+              current.canEdit, current.text == row.text else {
+            throw EngineError(code: "session/queue-item-changed", message: String(localized: "暂时不可用，请重新打开菜单重试"), detail: [:])
+        }
+        try await session.updateQueue(row.id, action: action)
+    }
 
     /// 「立即发送」 on a message queued for the next turn: DSH's steer. One the agent could no
     /// longer take (stopped, or already picked up) is silent.
