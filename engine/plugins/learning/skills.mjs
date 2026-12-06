@@ -14,6 +14,7 @@
 // deleted from here. Names starting with `learning-` are kept for the app's own modes.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { isSkillName } from '@deepseek-ai/dsh-skill';
 import { isAlias, isScalar, parseDocument } from 'yaml';
 import { LearningError } from './store.mjs';
@@ -91,7 +92,7 @@ function checkName(name, { creating = false } = {}) {
 /** Write `text` to `file` whole: a temporary file beside it, then a rename. */
 function writeWhole(file, text) {
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(temp, text, { mode: 0o600 });
+  fs.writeFileSync(temp, text, { mode: 0o600, flag: 'wx' });
   try {
     fs.renameSync(temp, file);
   } catch (error) {
@@ -104,6 +105,87 @@ function entryAt(file) {
   try { return fs.lstatSync(file); } catch (error) {
     if (error.code === 'ENOENT') return undefined;
     throw error;
+  }
+}
+
+function skillInput({ name, description, whenToUse, body }) {
+  checkName(name, { creating: true });
+  return {
+    name,
+    description: field(description, 'description', SKILL_LIMITS.description, { line: true }),
+    whenToUse: field(whenToUse, 'whenToUse', SKILL_LIMITS.whenToUse, { required: false, line: true }),
+    body: field(body, 'body', SKILL_LIMITS.body),
+  };
+}
+
+const candidateHash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+// Internal host API. Do not register approval as a model tool or a general HTTP route.
+// Staging is outside the DSH skill catalog; only a reviewed exact version may enter it.
+export class SkillCandidates {
+  constructor(skills) {
+    this.skills = skills;
+    this.dir = path.join(path.dirname(skills.dir), 'firefly-skill-candidates');
+  }
+
+  #file(digest, create = false) {
+    if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) throw new LearningError('invalid', 'invalid candidate hash');
+    const root = entryAt(this.dir);
+    if (root && !root.isDirectory()) throw new LearningError('conflict', 'the candidate root is not a regular directory');
+    if (create && !root) fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    return path.join(this.dir, `${digest}.json`);
+  }
+
+  stage(input) {
+    const skill = skillInput(input);
+    const bytes = JSON.stringify({ version: 1, skill });
+    const digest = candidateHash(bytes);
+    const file = this.#file(digest, true);
+    if (entryAt(file)) return this.preview(digest);
+    writeWhole(file, bytes);
+    return this.preview(digest);
+  }
+
+  preview(digest) {
+    const file = this.#file(digest);
+    const entry = entryAt(file);
+    if (!entry) throw new LearningError('not-found', 'candidate does not exist');
+    if (!entry.isFile() || entry.size > 1024 * 1024) throw new LearningError('conflict', 'invalid candidate file');
+    const bytes = fs.readFileSync(file);
+    if (candidateHash(bytes) !== digest) throw new LearningError('conflict', 'candidate changed after it was staged');
+    let record;
+    try { record = JSON.parse(bytes); } catch { throw new LearningError('invalid', 'invalid candidate record'); }
+    if (record?.version !== 1 || !record.skill) throw new LearningError('invalid', 'unsupported candidate version');
+    const skill = skillInput(record.skill);
+    return { digest, skill, proposedFile: renderSkill(skill) };
+  }
+
+  approve(digest) {
+    const { skill } = this.preview(digest);
+    const receipt = `${this.#file(digest)}.published`;
+    if (entryAt(receipt)) throw new LearningError('conflict', 'this candidate already has a publication receipt');
+    const published = this.skills.create(skill);
+    const entry = fs.lstatSync(path.join(this.skills.dir, skill.name, 'SKILL.md'));
+    writeWhole(receipt, JSON.stringify([entry.dev, entry.ino, entry.birthtimeMs]));
+    return { digest, published };
+  }
+
+  reject(digest) {
+    this.preview(digest);
+    if (entryAt(`${this.#file(digest)}.published`)) throw new LearningError('conflict', 'roll back the published candidate first');
+    fs.unlinkSync(this.#file(digest));
+    return { rejected: true };
+  }
+
+  rollback(digest) {
+    const { skill, proposedFile } = this.preview(digest);
+    const receipt = `${this.#file(digest)}.published`;
+    const entry = entryAt(receipt);
+    if (!entry?.isFile() || entry.size > 256) throw new LearningError('conflict', 'missing publication receipt');
+    const result = this.skills.delete({ name: skill.name, expectedHash: candidateHash(proposedFile),
+      expectedIdentity: fs.readFileSync(receipt, 'utf8') });
+    fs.unlinkSync(receipt);
+    return result;
   }
 }
 
@@ -183,14 +265,9 @@ export class SkillFiles {
     return { ...this.#summary(name, at.kind, at.file), body: parseSkill(text)?.body ?? text };
   }
 
-  create({ name, description, whenToUse, body }) {
-    checkName(name, { creating: true });
-    const skill = {
-      name,
-      description: field(description, 'description', SKILL_LIMITS.description, { line: true }),
-      whenToUse: field(whenToUse, 'whenToUse', SKILL_LIMITS.whenToUse, { required: false, line: true }),
-      body: field(body, 'body', SKILL_LIMITS.body),
-    };
+  create(input) {
+    const skill = skillInput(input);
+    const { name } = skill;
     if (this.#locate(name)) throw new LearningError('conflict', `a skill or file named ${name} already exists`);
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const folder = path.join(this.dir, name);
@@ -226,8 +303,17 @@ export class SkillFiles {
   }
 
   /** Delete a skill this module created: its SKILL.md and then its (now empty) folder. */
-  delete({ name }) {
+  delete({ name, expectedHash, expectedIdentity }) {
     const at = this.#mine(name);
+    if (expectedIdentity !== undefined) {
+      const entry = fs.lstatSync(at.file);
+      if (JSON.stringify([entry.dev, entry.ino, entry.birthtimeMs]) !== expectedIdentity) {
+        throw new LearningError('conflict', 'the published file was replaced; it was left intact');
+      }
+    }
+    if (expectedHash !== undefined && candidateHash(fs.readFileSync(at.file)) !== expectedHash) {
+      throw new LearningError('conflict', 'the skill changed after approval; it was left intact');
+    }
     const folder = path.dirname(at.file);
     const others = fs.readdirSync(folder).filter((entry) => entry !== 'SKILL.md');
     if (others.length) throw new LearningError('conflict', `${name} holds other files (${others.join(', ')}), so it is left as it is`);

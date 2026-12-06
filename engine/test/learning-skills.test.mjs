@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { parse as parseYaml } from 'yaml';
 import Learning, { ROUTE } from '../plugins/learning/index.mjs';
-import { MARK_KEY, MARK_VALUE, SKILL_LIMITS, SkillFiles, parseSkill, renderSkill, skillsDir } from '../plugins/learning/skills.mjs';
+import { MARK_KEY, MARK_VALUE, SKILL_LIMITS, SkillCandidates, SkillFiles, parseSkill, renderSkill, skillsDir } from '../plugins/learning/skills.mjs';
 
 const root = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-learning-skills-')), 'skills');
 
@@ -243,4 +243,49 @@ test('skill routes work without opening the learning library', async () => {
   assert.equal((await post('skills.get', { name: 'nope' })).status, 404);
   assert.deepEqual((await post('skills.delete', { name: 'exam-review' })).body, { ok: true, result: { deleted: true } });
   assert.equal(fs.existsSync(path.dirname(file)), false);
+});
+
+test('candidate review survives restart and publication is exact, deduplicated, and reversible', (t) => {
+  const dir = root();
+  t.after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
+  const skills = new SkillFiles(dir);
+  const proposals = new SkillCandidates(skills);
+  const { digest, proposedFile } = proposals.stage(sample);
+  assert.equal(proposals.stage(sample).digest, digest);
+  assert.deepEqual(skills.list(), []);
+  const reopened = new SkillCandidates(skills);
+  assert.equal(reopened.preview(digest).proposedFile, proposedFile);
+  assert.equal(reopened.approve(digest).published.name, sample.name);
+  assert.equal(fs.readFileSync(path.join(dir, sample.name, 'SKILL.md'), 'utf8'), proposedFile);
+  assert.throws(() => reopened.approve(digest), { kind: 'conflict' });
+  assert.deepEqual(reopened.rollback(digest), { deleted: true });
+  assert.deepEqual(skills.list(), []);
+  reopened.approve(digest);
+  skills.update({ name: sample.name, body: 'User edited this later.' });
+  assert.throws(() => reopened.rollback(digest), { kind: 'conflict' });
+  assert.equal(skills.get({ name: sample.name }).body.trim(), 'User edited this later.');
+});
+
+test('candidate approval refuses stale bytes, rejected hashes and occupied names', (t) => {
+  const dir = root();
+  t.after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
+  const skills = new SkillFiles(dir);
+  const proposals = new SkillCandidates(skills);
+  const { digest } = proposals.stage(sample);
+  const filename = path.join(proposals.dir, `${digest}.json`);
+  const originalBytes = fs.readFileSync(filename);
+  fs.appendFileSync(filename, ' ');
+  assert.throws(() => proposals.approve(digest), { kind: 'conflict' });
+  fs.writeFileSync(filename, originalBytes);
+  assert.throws(() => proposals.preview('../skills'), { kind: 'invalid' });
+  assert.deepEqual(skills.list(), []);
+  const second = proposals.stage({ ...sample, body: 'Alternative' });
+  assert.deepEqual(proposals.reject(second.digest), { rejected: true });
+  assert.throws(() => proposals.approve(second.digest), { kind: 'not-found' });
+  const third = proposals.stage({ ...sample, body: 'New proposal' });
+  skills.create(sample);
+  assert.throws(() => proposals.approve(third.digest), { kind: 'conflict' });
+  const identical = proposals.stage(sample);
+  assert.throws(() => proposals.rollback(identical.digest), { kind: 'conflict' });
+  assert.equal(skills.get({ name: sample.name }).body.trim(), sample.body);
 });
