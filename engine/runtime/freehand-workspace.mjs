@@ -18,7 +18,9 @@ export function observeWorkspaceChanges(session, event) {
 // user's home. Keep those paths in the host diff viewer, out of model output.
 function workspaceRelative(path) {
   if (typeof path !== 'string' || !path || /[\\:\u0000-\u001f\u007f]/.test(path)) return false;
-  return path.split('/').every((part) => part && part !== '.' && part !== '..' && part.toLowerCase() !== '.git');
+  // Windows may fold terminal dots or spaces when the displayed path is used
+  // later. Do not offer an ambiguous path in the cross-platform model preview.
+  return path.split('/').every((part) => part && !/[. ]$/.test(part) && part.toLowerCase() !== '.git');
 }
 
 export function previewWorkspaceChanges(service, session, { turn }, signal) {
@@ -32,7 +34,8 @@ export function previewWorkspaceChanges(service, session, { turn }, signal) {
     if (!summary || summary.turn !== requested || !Array.isArray(summary.files)) {
       return { available: false, reason: 'The live workspace preview is no longer available for that turn.' };
     }
-    const visible = summary.files.filter(({ path, display }) => workspaceRelative(path) && workspaceRelative(display));
+    // DSH provides identical relative and display paths for entries under cwd.
+    const visible = summary.files.filter(({ path, display }) => path === display && workspaceRelative(path));
     return { available: true, turn: summary.turn, total: summary.total,
       files: visible.slice(0, MAX_FILES).map(({ display, added, deleted, binary, oversized }) =>
         ({ display, added, deleted, binary, oversized })),

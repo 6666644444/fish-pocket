@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { Context } from '@deepseek-ai/cordis';
+import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
 import { createAssistantMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm';
 import { interruptedTurnClosers, Session, TOOL_NOT_STARTED, TOOL_OUTCOME_UNKNOWN } from '@deepseek-ai/dsh-session';
 import { apply as installPersistence } from '@deepseek-ai/dsh-session-persistence-jsonl';
@@ -97,18 +98,42 @@ test('workspace preview reads only the owning session’s summary and never read
     assert.deepEqual([id, seq], ['owner', 13]);
     const files = Array.from({ length: 70 }, () => ({ path: 'notes.md', display: 'notes.md', added: 1, deleted: 0, content: 'not exposed' }));
     files.unshift({ path: '/private/secret.md', display: '~/secret.md' }, { path: '../other.md', display: '../other.md' },
-      { path: 'C:\\secret.md', display: 'secret.md' }, { path: 'nested/.git/config', display: 'nested/.git/config' });
+      { path: 'C:\\secret.md', display: 'secret.md' }, { path: 'nested/.git/config', display: 'nested/.git/config' },
+      { path: 'nested/.GIT /config', display: 'nested/.GIT /config' }, { path: '.. /other.md', display: '.. /other.md' },
+      { path: 'notes.md', display: 'different.md' });
     return { turn: 2, total: files.length, files };
   }, diff: () => assert.fail('must not read content') };
   const view = previewWorkspaceChanges(service, session, {});
   assert.equal(view.files.length, 50);
   assert.equal(view.truncated, true);
-  assert.equal(view.withheld, 4);
+  assert.equal(view.withheld, 7);
   assert.ok(view.files.every(({ display }) => display === 'notes.md'));
   assert.equal(view.restoreAllowed, false);
   assert.equal(view.files[0].content, undefined);
   assert.equal(previewWorkspaceChanges(service, session, { turn: 1 }).available, false);
   assert.equal(previewWorkspaceChanges({ summary: () => ({ turn: 1, files: [] }) }, session, { turn: 2 }).available, false);
+});
+
+test('DSH filesystem recovery prerequisites: exact UTF-8 bytes and stale-version refusal', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'firefly-workspace-version-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, 'notes.txt');
+  const original = Buffer.from('\ufeff第一行\r\nsecond\nno final newline', 'utf8');
+  await writeFile(file, original);
+  const fs = new LocalFileSystem(new Context(), { cwd: root, diffBasisMaxBytes: 4096 });
+  const target = await fs.resolve('notes.txt');
+  const before = await fs.stat(target);
+  const saved = Buffer.from(await fs.readBytes(target, undefined, 4096));
+  assert.deepEqual(saved, original);
+  await assert.rejects(fs.readBytes(target, undefined, 4), { code: 'FS_TOO_LARGE' });
+
+  const agent = await fs.writeText(target, 'agent edit\n', { kind: 'replaceIfVersion', version: before.version });
+  const { version: restored } = await fs.writeText(target, saved.toString('utf8'), { kind: 'replaceIfVersion', version: agent.version });
+  assert.deepEqual(await readFile(file), original);
+
+  await writeFile(file, 'user edited after review\n');
+  await assert.rejects(fs.writeText(target, 'old contents', { kind: 'replaceIfVersion', version: restored }), { code: 'FS_STALE_VERSION' });
+  assert.equal(await readFile(file, 'utf8'), 'user edited after review\n');
 });
 
 for (const hasGit of [false, true]) test(`the real DSH recorder supplies a preview ${hasGit ? 'with a dirty Git index' : 'outside Git'}`, async (t) => {
