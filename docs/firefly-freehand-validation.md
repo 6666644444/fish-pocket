@@ -1,8 +1,10 @@
 # Firefly FreeHand 交付验收记录
 
-本记录按验证环境区分证据。候选提交 `18eb060`；最终发布状态尚未满足。源码与十九章进度见 [融合记录](firefly-freehand.md)。
+本记录按提交及验证环境区分证据，最终发布条件尚未满足。源码与十九章进度见 [融合记录](firefly-freehand.md)。
 
-下一候选固定在 `6c46f92`，包含 `18eb060` 之后的请求与 Bot 隔离、用量和延迟计量、工具软超时、Bash 排队公平性、设置备份并发与目录保护。此候选的 [iOS 和引擎验收](https://github.com/6666644444/fish-pocket/actions/runs/47585806794)及 [设备 IPA 构建](https://github.com/6666644444/fish-pocket/actions/runs/47585809536) 使用同一提交，避免开发分支继续推送时取消验收。设备构建已通过，下载的[未签名产物](https://github.com/6666644444/fish-pocket/actions/runs/47585809536/artifacts/15960538554)通过归档校验：版本 1.2.3 (13)，包含分享和实时活动扩展，252,737,397 字节，SHA-256 `d68d97c6e0ee6e0ce2ffc88e2dc2a2908507a571d015110beb0e9f49a02d9200`。固定验收的引擎任务已通过，iOS 模拟器验收尚在运行；该包没有经过真机重签和升级验收。下表成功结果仍仅归属 `18eb060`。
+候选 `6c46f92` 包含 `18eb060` 之后的请求与 Bot 隔离、用量和延迟计量、工具软超时、Bash 排队公平性、设置备份并发与目录保护。其 [iOS 和引擎验收](https://github.com/6666644444/fish-pocket/actions/runs/47585806794)通过：Linux 597 项通过、30 项跳过、0 失败；依赖检查无已知漏洞；iOS 模拟器 87 项通过，SQLite、Python、容器迁移、原生引擎与界面冒烟均通过。[设备 IPA 构建](https://github.com/6666644444/fish-pocket/actions/runs/47585809536)使用同一个提交；下载的[未签名产物](https://github.com/6666644444/fish-pocket/actions/runs/47585809536/artifacts/15960538554)通过归档校验：版本 1.2.3 (13)，包含分享和实时活动扩展，252,737,397 字节，SHA-256 `d68d97c6e0ee6e0ce2ffc88e2dc2a2908507a571d015110beb0e9f49a02d9200`。尚未在真机重签和验证升级。
+
+新候选固定在 `2a0c3de`，增加实际适配器回退验证、附件保护回归、执行时会话归属检查、单轮超时建议、跨轮用量统计和工作区路径限制。本地专项 57 项通过；同一提交的 [iOS 和引擎验收](https://github.com/6666644444/fish-pocket/actions/runs/47589101692)及[设备 IPA 构建](https://github.com/6666644444/fish-pocket/actions/runs/47589075342)已启动，前两版的结果不计入该提交。
 
 中间固定提交 `d97a31a` 的[独立验收](https://github.com/6666644444/fish-pocket/actions/runs/47582709441)已经完成：Linux 590 项通过、30 项跳过，iOS 87 项通过，NodeMobile、容器迁移、引擎和界面冒烟均通过。该提交包含原生执行器软超时，但早于后续 Bash 公平调度与设置备份并发修复，不能把此结果归给 `6c46f92`。
 
