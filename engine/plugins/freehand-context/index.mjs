@@ -39,6 +39,8 @@ export default class FreehandContext {
     const team = new TeamIndex(() => teamFile(process.env.DSH_HOME || os.homedir()));
     const measurement = { measureBot: config.measureBot === true, measureGroup: config.measureGroup === true,
       contextEdits: config.contextEdits !== false };
+    const control = (name) => config[name] === undefined ? measurement.contextEdits : config[name] === true;
+    const controls = { taskUsage: control('taskUsage'), toolTimeouts: control('toolTimeouts'), workspacePreview: control('workspacePreview') };
     const limits = new Map(Object.entries(config.toolTimeoutsMs ?? {}).filter(([, ms]) =>
       Number.isSafeInteger(ms) && ms >= 100 && ms <= 600_000));
     const ordinary = ({ agent }) => {
@@ -69,17 +71,16 @@ export default class FreehandContext {
           const current = team.resolveOwner(agent.session.id);
           return current.known && current.owner?.kind === owner.kind &&
             current.owner.botId === owner.botId && current.owner.roomId === owner.roomId;
-        });
+        }, !owner ? controls : undefined);
       } else {
         recheckContextTurnOwner(agent.session);
       }
       return next();
     });
-    if (!measurement.contextEdits) return;
-    ctx.effect(() => ctx.tools.register(editContext(ordinary), {
+    if (measurement.contextEdits) ctx.effect(() => ctx.tools.register(editContext(ordinary), {
       when: (scope) => hasContextDispatch() && ordinary(scope),
     }), 'freehand-context: context editor');
-    ctx.effect(() => ctx.tools.register(defineTool({
+    if (controls.taskUsage === true) ctx.effect(() => ctx.tools.register(defineTool({
       name: 'track_task_usage',
       deferLoading: true,
       description: 'Track observed model and tool usage for a task across user turns in this live conversation. Start includes the current turn so far. Inspect reads totals; finish freezes them and excludes calls made after it. This is an estimate, not a spending limit or bill.',
@@ -91,7 +92,7 @@ export default class FreehandContext {
         return contextTaskMeter(agent.session, action);
       },
     }), { when: (scope) => hasContextDispatch() && ordinary(scope) }), 'freehand-context: task usage window');
-    if (limits.size) ctx.effect(() => ctx.tools.register(defineTool({
+    if (controls.toolTimeouts === true && limits.size) ctx.effect(() => ctx.tools.register(defineTool({
       name: 'suggest_tool_timeout',
       deferLoading: true,
       description: 'Shorten the cooperative timeout for a configured tool in later tool batches of this user turn, starting at the next batch. Cannot extend a timeout or change permissions. Prefer the existing limit unless a shorter wait would help.',
@@ -107,7 +108,7 @@ export default class FreehandContext {
       },
     }), { when: (scope) => hasContextDispatch() && ordinary(scope) }),
     'freehand-context: tool timeout suggestions');
-    ctx.inject?.(['workspaceChanges'], (scope) => {
+    if (controls.workspacePreview === true) ctx.inject?.(['workspaceChanges'], (scope) => {
       scope.effect(() => scope.tools.register(defineTool({
         name: 'preview_workspace_changes',
         deferLoading: true,
@@ -115,7 +116,7 @@ export default class FreehandContext {
         parameters: { turn: { type: 'number', description: 'Turn to inspect; omit for the latest available turn' } },
         output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
         execute: (args, { agent, signal }) => {
-          const turnSignal = activeContextTurnSignal(agent.session);
+          const turnSignal = activeContextTurnSignal(agent.session, 'workspacePreview');
           if (!turnSignal || !ordinary({ agent })) return { available: false, reason: 'A user-started conversation turn is required.' };
           return previewWorkspaceChanges(scope.workspaceChanges, agent.session, args, signal ? AbortSignal.any([signal, turnSignal]) : turnSignal);
         },

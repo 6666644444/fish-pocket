@@ -647,7 +647,28 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   assert.equal(preview, undefined);
   assert.equal(timeoutTool, undefined);
   assert.equal(taskTool, undefined);
+  new FreehandContext(ctx, { enabled: true, contextEdits: false, taskUsage: true, workspacePreview: true,
+    toolTimeouts: false, toolTimeoutsMs: { read: 4000 } });
+  const isolated = new AbortController().signal;
+  hook({ agent, signal: isolated, turn: 4, step: 1, messages: [user('Observe without rewriting')] }, () => {});
+  const untouched = { ...request(), signal: isolated };
+  assert.equal(await send(session, untouched), untouched);
+  assert.equal(tool, undefined);
+  assert.equal(timeoutTool, undefined);
+  assert.equal((await taskTool.execute({ action: 'start' }, { agent, signal: isolated })).available, true);
+  sessionEvent(session, { type: 'workspace/changes', seq: 11, data: { turn: 4 } });
+  assert.equal((await preview.execute({}, { agent, signal: isolated })).available, true);
+  const unchangedExecution = { agent, name: 'read', signal: isolated };
+  await measureContextToolBatch(session, isolated, 1, () =>
+    limitContextToolDispatch(unchangedExecution, new Map([['read', 100]]), () => {
+      assert.equal(unchangedExecution.signal, isolated);
+    }));
+  sessionEvent(session, { type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } });
+  const observation2 = new AbortController().signal;
+  hook({ agent, signal: observation2, turn: 5, step: 1, messages: [user('Inspect the previous usage')] }, () => {});
+  assert.equal((await taskTool.execute({ action: 'inspect' }, { agent, signal: observation2 })).attempts, 1);
   new FreehandContext(ctx, { enabled: true, toolTimeoutsMs: { read: 4000 } });
+  hook({ agent, signal: isolated, turn: 6, step: 1, messages: [] }, () => {});
   assert.equal((await timeoutTool.execute({ tool: 'read', timeoutMs: 200 }, { agent })).applied, false);
   assert.match((await preview.execute({}, { agent })).reason, /user-started/);
   const first = new AbortController();

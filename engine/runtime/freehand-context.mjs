@@ -22,18 +22,20 @@ let dispatchAvailable = false;
 
 export function markContextDispatchAvailable() { dispatchAvailable = true; }
 export function hasContextDispatch() { return dispatchAvailable; }
-export function activeContextTurnSignal(session) {
+export function activeContextTurnSignal(session, capability = 'contextEdits') {
   const signal = eligibleTurns.get(session);
   const meter = metersBySession.get(session);
-  return !signal || signal.aborted || meter?.mode !== 'edit' || !ownsContextMeter(session, meter) ? undefined : signal;
+  return !signal || signal.aborted || !meter?.capabilities[capability] || !ownsContextMeter(session, meter) ? undefined : signal;
 }
 export function ownsLiveWorkspaceTurn(session, turn) {
-  return Boolean(activeContextTurnSignal(session)) && metersBySession.get(session)?.turn === turn;
+  return Boolean(activeContextTurnSignal(session, 'workspacePreview')) && metersBySession.get(session)?.turn === turn;
 }
 
-export function admitContextTurn(session, signal, turn, mode = 'edit', rates, stillOwned) {
+export function admitContextTurn(session, signal, turn, mode = 'edit', rates, stillOwned, controls = {}) {
   eligibleTurns.set(session, signal);
-  metersBySession.set(session, { signal, turn, mode, rates, stillOwned, cost: new Map(), pricedAttempts: 0,
+  const capabilities = { contextEdits: mode === 'edit', taskUsage: controls.taskUsage ?? mode === 'edit',
+    toolTimeouts: controls.toolTimeouts ?? mode === 'edit', workspacePreview: controls.workspacePreview ?? mode === 'edit' };
+  metersBySession.set(session, { signal, turn, mode, rates, stillOwned, capabilities, cost: new Map(), pricedAttempts: 0,
     started: performance.now(), attempts: 0, retries: 0,
     finished: 0, failed: 0, cancelled: 0, modelElapsedMs: 0, lastPosition: undefined,
     toolBatches: 0, toolCallsRequested: 0, toolBatchElapsedMs: 0,
@@ -118,7 +120,7 @@ export function forgetContextTaskMeter(session) { taskMeters.delete(session); }
 // on user/model text and no change to DSH accounting or persisted chat events.
 export function contextTaskMeter(session, action = 'inspect') {
   const current = metersBySession.get(session);
-  if (!activeContextTurnSignal(session) || !current) return { available: false, reason: 'No eligible turn.' };
+  if (!activeContextTurnSignal(session, 'taskUsage') || !current) return { available: false, reason: 'No eligible turn.' };
   let task = taskMeters.get(session);
   if (action === 'start' && (!task || task.closed)) {
     task = { turns: [], closed: false };
@@ -162,7 +164,7 @@ export function settleContextTurn(session, { turn, reason }) {
     discardPendingEdit(session, meter.signal);
     if (meter.attempts > 0) {
       const view = meterView(meter);
-      const task = meter.mode === 'edit' && taskMeters.get(session);
+      const task = meter.capabilities.taskUsage && taskMeters.get(session);
       if (task && !task.closed) {
         task.turns.push(view);
         if (task.turns.length >= MAX_TASK_TURNS) task.closed = true;
@@ -201,7 +203,7 @@ export function measureContextToolDispatch(session, run) {
 // They never grant a tool, affect another session, or alter a running call.
 export function suggestContextToolTimeout(session, limits, { tool, timeoutMs }) {
   const meter = metersBySession.get(session);
-  if (!activeContextTurnSignal(session) || meter?.ended !== undefined) return { applied: false, reason: 'No eligible turn.' };
+  if (!activeContextTurnSignal(session, 'toolTimeouts') || meter?.ended !== undefined) return { applied: false, reason: 'No eligible turn.' };
   const ceiling = limits.get(tool);
   if (!ceiling) return { applied: false, reason: 'No configured limit for that tool.' };
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 100) return { applied: false, reason: 'Use an integer timeout of at least 100 ms.' };
@@ -216,7 +218,7 @@ export function suggestContextToolTimeout(session, limits, { tool, timeoutMs }) 
 // until the tool stops, so an expired call cannot be mistaken for a safe retry.
 export function limitContextToolDispatch(execution, limits, run) {
   const batch = activeToolBatches.getStore();
-  if (!batch?.open || batch.meter.mode !== 'edit' || batch.session !== execution.agent?.session) return run();
+  if (!batch?.open || !batch.meter.capabilities.toolTimeouts || batch.session !== execution.agent?.session) return run();
   if (batch.meter.ended !== undefined || batch.meter.signal.aborted || !ownsContextMeter(batch.session, batch.meter)) return run();
   const configured = limits?.get(execution.name);
   const ms = Math.min(configured ?? 0, batch.timeoutSuggestions?.get(execution.name) ?? Infinity);
