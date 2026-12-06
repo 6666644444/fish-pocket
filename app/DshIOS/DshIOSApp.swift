@@ -92,7 +92,15 @@ final class EngineConnection {
         generation = current
         let model = AppModel(launchURL: url)
         await model.connect()
-        if current == generation { app = model }
+        if current == generation {
+            app = model
+            CompanionLifecycleSync.shared.engineConnected { state in
+                _ = try await LearningClient(engine: model.client).call(
+                    "companion.lifecycle", ["state": .string(state)], as: JSON.self
+                )
+                if state == "foreground" { model.heartbeatBindings.refreshCompanionMeta(engine: model.client) }
+            }
+        }
     }
 }
 

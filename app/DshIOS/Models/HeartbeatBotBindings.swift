@@ -345,19 +345,40 @@ final class FishBotBindings {
 @MainActor
 final class CompanionLifecycleSync {
     static let shared = CompanionLifecycleSync()
-    private var lastState: String?
+    private var desired = "foreground"
+    private var delivered: String?
+    private var send: (@MainActor (String) async throws -> Void)?
+    private(set) var synchronization: Task<Void, Never>?
+
+    func engineConnected(send: @escaping @MainActor (String) async throws -> Void) {
+        synchronization?.cancel()
+        synchronization = nil
+        delivered = nil
+        self.send = send
+        synchronize()
+    }
 
     func scenePhaseChanged(to phase: ScenePhase) {
-        let state = phase == .active ? "foreground" : "background"
-        guard state != lastState else { return }
-        lastState = state
-        guard let app = EngineConnection.shared.app else { return }
-        Task {
-            _ = try? await LearningClient(engine: app.client).call(
-                "companion.lifecycle", ["state": .string(state)], as: JSON.self
-            )
-            if phase == .active {
-                app.heartbeatBindings.refreshCompanionMeta(engine: app.client)
+        desired = phase == .active ? "foreground" : "background"
+        synchronize()
+    }
+
+    private func synchronize() {
+        guard synchronization == nil, delivered != desired, let send else { return }
+        synchronization = Task {
+            defer { if !Task.isCancelled { synchronization = nil } }
+            while !Task.isCancelled, delivered != desired {
+                let state = desired
+                do { try await send(state) }
+                catch {
+                    guard !Task.isCancelled else { return }
+                    // The server may have applied the update before the connection failed.
+                    delivered = nil
+                    if state == desired { return }
+                    continue
+                }
+                guard !Task.isCancelled else { return }
+                delivered = state
             }
         }
     }
