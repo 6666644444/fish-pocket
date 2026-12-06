@@ -30,10 +30,12 @@ Linux 基线的 30 个跳过项已逐组核对。5 项依赖 macOS libgit2 测�
 | --- | --- | --- |
 | `runtime/agent.py` 工作记录编辑 | 融入 DSH 原请求边界。将通用可写文件收敛成按消息 ID 的受控编辑。 | 真实 Session 事件快照、恢复与中断用例。 |
 | `runtime/compaction.py` | 先保留 DSH 压缩和溢出处理。后续可复用按配对边界选段、保留最近上下文、减少才生效的原则。 | DSH `compactSurfaceRegion` 已验证摘要期间原范围是否变动。此阶段无新增摘要调用。 |
-| `runtime/providers.py`、`runtime/auth.py`、`runtime/wsclient.py` | 由 DSH Provider 与当前账号和代理体系承担网络与凭据。比较各协议的拒绝、失败分类和工具结果重放。 | 此阶段无 Provider 或登录修改。真实供应商兼容待测。 |
-| `runtime/calltrace.py`、`meter.py`、`runtime/progress.py` | 将去重计量和进度反馈接到既有流与会话事件。使用有界统计，避免默认留存完整请求。 | DSH `TokenUsage` 已将未缓存、缓存读写分开，Timeline 已聚合部分字段。待补失败尝试、设备性能与真实费率。 |
-| `session.py`、`snapshots.py` | 会话继续由 DSH 拥有。工作区快照只借鉴差异预览、并发检查与按路径恢复。 | Firefly 恢复模块现有备份主要面向设置。后续单独验证文件归属和未知外部副作用。 |
-| `mcp.py`、`runtime/shellenv.py`、`prompt.md` | 使用 Firefly 原工具和审批。按现有能力边界接入，避免把桌面 POSIX 子进程、MCP 守护进程和单 Bash 提示整体复制到 iOS。 | Worker、审批和模型工具契约现存，端到端对照待完成。 |
+| `runtime/providers.py`、`runtime/auth.py`、`runtime/wsclient.py` | FreeHand 的 OAuth 存储、回调与 WebSocket 传输各自独立。Firefly 继续走 DSH Provider、凭据和授权服务；请求投影发生在这些适配器之前。账户与传输由既有线路处理，未移植 Python OAuth 存储或 WebSocket 客户端。 | 四条实际适配器的本机 HTTP 请求契约已通过；真实登录、刷新、代理和传输回退尚未做成对验收。 |
+| `runtime/calltrace.py`、`meter.py`、`runtime/progress.py` | Call Trace 对应既有 DSH 流事件和 FreeHand 数值统计；`meter.py` 是终端绘制，不是用量账本。`progress.py` 的提醒只随既有模型请求送出；Firefly 保留既有进度事件，未新增进度提示或额外模型请求。 | 单轮失败、重试、缓存字段和普通会话跨轮统计有专项覆盖；完整追踪导出、真实费率和提醒行为未移植或实测。 |
+| `session.py` | FreeHand 自己管理配置、创建/分叉、归档与导出。Firefly 继续由 DSH 管理会话和持久事件，在原会话内附加已接受的投影检查点；不另建历史库。 | 已覆盖会话重载和进程中断；原版会话文件迁移不在此实现内。 |
+| `snapshots.py` | FreeHand 用独立对象库保存开始与结束版本，整组恢复前检查其他会话重叠，以及结束后文件是否又有变化。DSH 现有服务只提供临时摘要和差异，不能证明编辑归属；Firefly 只向模型提供受限路径预览。 | 无 Git 时实际 DSH 记录器的变更预览已通过。持久工作区快照、受审批的逐文件恢复仍未实现。 |
+| `mcp.py` | FreeHand 有 stdio、HTTP 及复用进程的本地守护逻辑。Firefly 使用现有 MCP 能力及工具审批；不新建守护进程或增加工具权限。 | MCP 真实连接配置与授权复测待完成。 |
+| `runtime/shellenv.py`、`prompt.md` | 保留 iOS 的 Shell 环境过滤、Bash Worker、PTC、原生工具与工具发现。用既有原生执行器配置短时限，不复制单 Bash 工具提示。 | 有 Worker 排队、停止、隔离与超时专项；PTC、设备资源和应用多任务共存的对照仍待完成。 |
 
 没有复制 Microsoft 或 pi-mono 代码。原版独立执行循环、无审批 Bash 工具、桌面会话目录和账号登录不能直接接入 Firefly。能力比较要看同模型、同权限、同初始环境下的任务质量、时间、缓存、用量与失败恢复。
 
@@ -46,7 +48,7 @@ Linux 基线的 30 个跳过项已逐组核对。5 项依赖 macOS libgit2 测�
 | 1 总体目标 | 原 DSH 循环接入实验请求投影 | 跨任务收益与防退化验证 |
 | 2 基线 | 固定两个仓库、隔离工作区、Git bundle 和既有 CI | 真机和性能基线、应用数据恢复演练 |
 | 3 统一执行 | 已验证 rc.5 请求边界，保留现有适配器与工具 | 后续策略接入契约 |
-| 4 能力映射 | `agent.py` 可编辑记录、`compaction.py` 可选摘要、`providers.py` 和 `calltrace.py` 的源码审查开始 | 快照、会话、MCP、计量、进展、Shell、鉴权与连接的逐项源码映射 |
+| 4 能力映射 | 见上面的源模块、Firefly 接入点与取舍表 | 尚未移植或缺少端到端证据的项目见对应能力行 |
 | 5 模型自主 | 模型决定是否查看及缩短，无自动模型调用 | 各模型工具发现和主动调用的实际对照 |
 | 6 上下文 | 请求内缩短、保留精确中段证据与恢复；校验并发版本、取消、原消息保留和接受后持久化。请求开始与流结束时复查会话归属，只接受正常读完且恰有一个成功结束标志的流 | 百万 Token 级实测、供应商对照及更广的编辑操作 |
 | 7 缓存 | 现有 DSH 压缩和重试继续运行，不新增定时摘要 | 实测缓存收益与预算策略 |
