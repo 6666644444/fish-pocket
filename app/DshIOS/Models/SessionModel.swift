@@ -451,23 +451,26 @@ final class SessionModel {
     func loadOlder(minMessages: Int = 30, beforePrepending: (@MainActor () -> Void)? = nil) async {
         guard !Task.isCancelled, hasMoreHistory, !loadingOlder, let first = events.first?["seq"].int else { return }
         let epoch = historyEpoch
+        let through = cursor
         loadingOlder = true
         defer { if historyEpoch == epoch { loadingOlder = false } }
         do {
             let reply = try await client.call("session/page", ["request": [
                 "address": subagentAddress ?? ["kind": "session", "sessionId": .string(sessionId)],
-                "throughSeq": .number(Double(cursor)),
+                "throughSeq": .number(Double(through)),
                 "beforeSeq": .number(Double(first)),
                 "maxMessages": .number(Double(max(200, minMessages))),
                 "turnWindow": ["minMessages": .number(Double(minMessages)), "minTurns": 2],
             ]])
             // A snapshot arriving meanwhile replaced the window; this page no longer joins it.
             guard !Task.isCancelled, historyEpoch == epoch, events.first?["seq"].int == first else { return }
-            let page = reply["records"].array.map { $0["event"] }.filter { ($0["seq"].int ?? first) < first }
-            let more = reply["hasMore"].bool ?? false
-            if !page.isEmpty || !more { beforePrepending?() }
-            events.insert(contentsOf: page, at: 0)
-            hasMoreHistory = more
+            guard let page = SessionHistoryPage(reply, before: first, through: through) else {
+                app.showToast(String(localized: "加载失败"))
+                return
+            }
+            beforePrepending?()
+            events.insert(contentsOf: page.events, at: 0)
+            hasMoreHistory = page.hasMore
             refold(running: timeline.running)
             publishTimeline()
         } catch {
