@@ -10,7 +10,7 @@ import ToolsService, { defineTool } from '@deepseek-ai/dsh-tools';
 import * as nativeExecutor from '@deepseek-ai/dsh-tool-executor-native';
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
 import { Session } from '@deepseek-ai/dsh-session';
-import { activeContextTurnSignal, admitContextTurn, contextCandidates, contextTurnMeter, dispatchContextRequest, limitContextToolDispatch, measureContextToolBatch, settleContextTurn, stageContextEdit, suggestContextToolTimeout } from '../runtime/freehand-context.mjs';
+import { activeContextTurnSignal, admitContextTurn, contextCandidates, contextTaskMeter, contextTurnMeter, dispatchContextRequest, limitContextToolDispatch, measureContextToolBatch, settleContextTurn, stageContextEdit, suggestContextToolTimeout } from '../runtime/freehand-context.mjs';
 import { freehandTurnMode } from '../runtime/freehand-admission.mjs';
 import { observedPromptTokens } from '../runtime/freehand-rates.mjs';
 import { patchInstalledModule } from '../runtime/package-compatibility.mjs';
@@ -104,6 +104,37 @@ test('prompt occupancy uses provider totals without assuming missing cache bucke
   assert.equal(observedPromptTokens({ ...usage, totalTokens: 17 }), null);
   assert.equal(observedPromptTokens({ ...usage, cacheWriteTokens: 0 }), 15);
   assert.equal(observedPromptTokens({ ...usage, cacheWriteTokens: 0, totalTokens: 20 }), null);
+});
+
+test('task usage combines settled user turns only once, ignores meter-only turns, and freezes on finish', async () => {
+  const { session, request } = fixture();
+  const other = fixture().session;
+  async function dispatch(turn, inputTokens, mode = 'edit') {
+    const signal = new AbortController().signal;
+    admitContextTurn(session, signal, turn, mode);
+    for await (const _ of dispatchContextRequest(session, { ...request(), signal }, async function* () {
+      yield { type: 'usage', usage: { inputTokens } };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    }, { turn, step: 1 })) { /* drain provider */ }
+  }
+  await dispatch(1, 12);
+  assert.deepEqual(contextTaskMeter(session, 'start').usage.inputTokens, { reportedAttempts: 1, observed: 12 });
+  settleContextTurn(session, { turn: 1 });
+  settleContextTurn(session, { turn: 1 });
+  await dispatch(2, 100, 'meter');
+  assert.equal(contextTaskMeter(session).available, false);
+  settleContextTurn(session, { turn: 2 });
+  await dispatch(3, 5);
+  assert.equal(contextTaskMeter(other).available, false);
+  const closed = contextTaskMeter(session, 'finish');
+  assert.equal(closed.partialLastTurn, true);
+  assert.equal(closed.attempts, 2);
+  assert.deepEqual(closed.usage.inputTokens, { reportedAttempts: 2, observed: 17 });
+  assert.deepEqual(closed.usage.outputTokens, { reportedAttempts: 0, observed: null });
+  settleContextTurn(session, { turn: 3 });
+  await dispatch(4, 30);
+  assert.deepEqual(contextTaskMeter(session), closed);
+  assert.equal(contextTaskMeter(session, 'start').usage.inputTokens.observed, 30);
 });
 
 test('Bot and group metering stays opt-in and rejects replay, work, memory and other relays', () => {
@@ -411,6 +442,7 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   let tool;
   let preview;
   let timeoutTool;
+  let taskTool;
   const changes = { summary: () => assert.fail('no workspace changes were recorded') };
   const ctx = {
     on: (name, handler) => {
@@ -428,6 +460,7 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
       assert.equal(options.when({ agent: { session: { header: { delegationDepth: 1 } } } }), false);
       if (definition.name === 'preview_workspace_changes') preview = definition;
       else if (definition.name === 'suggest_tool_timeout') timeoutTool = definition;
+      else if (definition.name === 'track_task_usage') taskTool = definition;
       else tool = definition;
     } },
   };
@@ -443,12 +476,14 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   assert.equal(tool, undefined);
   assert.equal(preview, undefined);
   assert.equal(timeoutTool, undefined);
+  assert.equal(taskTool, undefined);
   new FreehandContext(ctx, { enabled: true, toolTimeoutsMs: { read: 4000 } });
   assert.equal((await timeoutTool.execute({ tool: 'read', timeoutMs: 200 }, { agent })).applied, false);
   assert.match((await preview.execute({}, { agent })).reason, /user-started/);
   const first = new AbortController();
   hook({ agent, signal: first.signal, step: 1, messages: [user('Continue the task')] }, () => {});
   const invocation = { agent, signal: AbortSignal.any([first.signal]) };
+  assert.equal((await taskTool.execute({ action: 'start' }, invocation)).available, true);
   assert.equal((await timeoutTool.execute({ tool: 'read', timeoutMs: 200 }, invocation)).effectiveTimeoutMs, 200);
   const inspect = await tool.execute({ action: 'inspect' }, invocation);
   assert.ok((await tool.execute({ action: 'shorten', revision: inspect.revision, ids: [result.id] }, invocation)).staged);

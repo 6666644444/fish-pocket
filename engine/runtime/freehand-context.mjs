@@ -14,6 +14,8 @@ const USAGE_FIELDS = ['inputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'out
 const editsBySession = new WeakMap();
 const eligibleTurns = new WeakMap();
 const metersBySession = new WeakMap();
+const taskMeters = new WeakMap();
+const MAX_TASK_TURNS = 32;
 const activeToolBatches = new AsyncLocalStorage();
 let dispatchAvailable = false;
 
@@ -74,6 +76,46 @@ function meterView(meter) {
 }
 
 export function contextTurnMeter(session) { return meterView(metersBySession.get(session)); }
+export function forgetContextTaskMeter(session) { taskMeters.delete(session); }
+
+// An explicitly started window on this live conversation; no heuristic based
+// on user/model text and no change to DSH accounting or persisted chat events.
+export function contextTaskMeter(session, action = 'inspect') {
+  const current = metersBySession.get(session);
+  if (!activeContextTurnSignal(session) || !current) return { available: false, reason: 'No eligible turn.' };
+  let task = taskMeters.get(session);
+  if (action === 'start' && (!task || task.closed)) {
+    task = { turns: [], closed: false };
+    taskMeters.set(session, task);
+  }
+  if (!task) return { available: false, reason: 'No task tracking window.' };
+  const includeCurrent = !task.closed && current.attempts > 0;
+  if (action === 'finish' && !task.closed) {
+    if (includeCurrent) task.turns.push(meterView(current));
+    task.closed = true;
+    task.partialLastTurn = true;
+  }
+  const views = !task.closed && includeCurrent ? [...task.turns, meterView(current)] : task.turns;
+  const sum = (key) => views.reduce((total, view) => total + view[key], 0);
+  const usage = Object.fromEntries(USAGE_FIELDS.map((field) => {
+    const reportedAttempts = views.reduce((total, view) => total + view.usage[field].reportedAttempts, 0);
+    return [field, { reportedAttempts, observed: reportedAttempts
+      ? views.reduce((total, view) => total + (view.usage[field].observed ?? 0), 0) : null }];
+  }));
+  const attempts = sum('attempts');
+  const pricedAttempts = views.reduce((total, view) => total + (view.estimatedCost?.pricedAttempts ?? 0), 0);
+  const totals = new Map();
+  for (const view of views) for (const [currency, cost] of Object.entries(view.estimatedCost?.totals ?? {})) {
+    if (totals.get(currency) === null) continue;
+    const combined = (totals.get(currency) ?? 0) + cost;
+    totals.set(currency, Number.isFinite(combined) ? combined : null);
+  }
+  return { available: true, closed: task.closed, turnLimit: MAX_TASK_TURNS, turns: views.length,
+    partialLastTurn: task.partialLastTurn === true || (!task.closed && includeCurrent),
+    attempts, retries: sum('retries'), toolDispatches: sum('toolDispatches'), usage,
+    estimatedCost: pricedAttempts ? { pricedAttempts, complete: pricedAttempts === attempts && ![...totals.values()].includes(null),
+      totals: Object.fromEntries(totals) } : null };
+}
 
 export function settleContextTurn(session, { turn, reason }) {
   const meter = metersBySession.get(session);
@@ -82,7 +124,15 @@ export function settleContextTurn(session, { turn, reason }) {
     meter.outcome = reason?.kind ?? null;
     if (eligibleTurns.get(session) === meter.signal) eligibleTurns.delete(session);
     discardPendingEdit(session, meter.signal);
-    if (meter.attempts > 0) return meterView(meter);
+    if (meter.attempts > 0) {
+      const view = meterView(meter);
+      const task = meter.mode === 'edit' && taskMeters.get(session);
+      if (task && !task.closed) {
+        task.turns.push(view);
+        if (task.turns.length >= MAX_TASK_TURNS) task.closed = true;
+      }
+      return view;
+    }
   }
 }
 

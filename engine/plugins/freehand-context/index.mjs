@@ -4,7 +4,7 @@ import { TeamIndex, teamFile } from '../../runtime/bot-compatibility.mjs';
 import { freehandTurnMode } from '../../runtime/freehand-admission.mjs';
 import { observeWorkspaceChanges, previewWorkspaceChanges } from '../../runtime/freehand-workspace.mjs';
 import {
-  activeContextTurnSignal, admitContextTurn, contextCandidates, forgetContextTurn, hasContextDispatch,
+  activeContextTurnSignal, admitContextTurn, contextCandidates, contextTaskMeter, forgetContextTaskMeter, forgetContextTurn, hasContextDispatch,
   limitContextToolDispatch, measureContextToolDispatch, settleContextTurn, stageContextEdit, suggestContextToolTimeout,
 } from '../../runtime/freehand-context.mjs';
 
@@ -60,10 +60,12 @@ export default class FreehandContext {
       if (step === 1) {
         forgetContextTurn(agent.session);
         const { known, owner } = team.resolveOwner(agent.session.id);
+        if (!known || owner) forgetContextTaskMeter(agent.session);
         const mode = known ? freehandTurnMode(agent.session, owner, messages, measurement) : undefined;
         if (mode) admitContextTurn(agent.session, signal, turn, mode, config.rates);
       } else if (activeContextTurnSignal(agent.session) && !ordinary({ agent })) {
         // Ownership can change after admission, for example during a Bot migration.
+        forgetContextTaskMeter(agent.session);
         forgetContextTurn(agent.session);
       }
       return next();
@@ -72,6 +74,18 @@ export default class FreehandContext {
     ctx.effect(() => ctx.tools.register(editContext(ordinary), {
       when: (scope) => hasContextDispatch() && ordinary(scope),
     }), 'freehand-context: context editor');
+    ctx.effect(() => ctx.tools.register(defineTool({
+      name: 'track_task_usage',
+      deferLoading: true,
+      description: 'Track observed model and tool usage for a task across user turns in this live conversation. Start includes the current turn so far. Inspect reads totals; finish freezes them and excludes calls made after it. This is an estimate, not a spending limit or bill.',
+      parameters: { action: { type: 'string', enum: ['start', 'inspect', 'finish'], required: true } },
+      output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      execute: ({ action }, { agent, signal }) => {
+        signal?.throwIfAborted();
+        if (!ordinary({ agent })) return { available: false, reason: 'No eligible turn.' };
+        return contextTaskMeter(agent.session, action);
+      },
+    }), { when: (scope) => hasContextDispatch() && ordinary(scope) }), 'freehand-context: task usage window');
     if (limits.size) ctx.effect(() => ctx.tools.register(defineTool({
       name: 'suggest_tool_timeout',
       deferLoading: true,
