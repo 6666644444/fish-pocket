@@ -342,6 +342,7 @@ export function contextCandidates(session) {
 
 export function stageContextEdit(session, { action, revision, ids, excerpt }, signal) {
   const state = stateFor(session);
+  if (state.routeUnknown) return { staged: false, reason: 'The current provider route is not verified for context editing.' };
   if (state.revision !== revision || state.pending) return { staged: false, reason: 'View the current context again before editing.' };
   if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_EDITS || new Set(ids).size !== ids.length) {
     return { staged: false, reason: 'Provide unique result IDs from the current context view.' };
@@ -392,8 +393,10 @@ function projectContextRequest(session, request, binding) {
       state.revision++;
     }
     state.route = undefined;
+    state.routeUnknown = true;
     return undefined;
   }
+  state.routeUnknown = false;
   if (state.route && (state.route.provider !== request.provider || state.route.model !== request.model ||
     state.route.binding?.digest !== binding?.digest || state.route.binding?.snapshot !== binding?.snapshot)) {
     invalidateEdits(session, state, request, binding);

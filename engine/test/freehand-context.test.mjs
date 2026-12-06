@@ -248,6 +248,8 @@ test('a prepared route change cannot reuse accepted or pending edits for the sam
   assert.equal(stageContextEdit(session, { action: 'shorten', revision: contextCandidates(session).revision, ids: [result.id] }, signal).staged, true);
   assert.equal(await drain(null), control, 'unknown prepared calls retain the full request');
   assert.equal(contextCandidates(session).pending, false);
+  assert.match(stageContextEdit(session, { action: 'shorten', revision: contextCandidates(session).revision,
+    ids: [result.id] }, signal).reason, /not verified/);
 });
 
 function fixture() {
