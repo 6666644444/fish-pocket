@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { Context } from '@deepseek-ai/cordis';
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
 import { captureWorkspaceFile, exportWorkspaceCheckpoint, loadWorkspaceCheckpoint, saveWorkspaceCheckpoint, workspaceCheckpointStatus } from '../runtime/freehand-file-checkpoint.mjs';
@@ -77,4 +80,23 @@ test('concurrent recovery copies never overwrite each other or the live workspac
   await assert.rejects(exportWorkspaceCheckpoint(store, second, '../workspace/notes.txt'), /Invalid checkpoint path/);
   assert.deepEqual(await loadWorkspaceCheckpoint(store), first);
   assert.deepEqual((await readdir(store)).sort(), ['recovered.txt', 'workspace-checkpoint.json']);
+});
+
+test('local host command persists across invocations and never restores in place', async (t) => {
+  const { cwd, store } = await fixture(t);
+  const cli = fileURLToPath(new URL('../freehand-checkpoint-cli.mjs', import.meta.url));
+  const invoke = (storage, ...args) => promisify(execFile)(process.execPath,
+    [cli, '--workspace', cwd, '--storage', storage, ...args], { timeout: 5000 });
+  const source = join(cwd, 'draft.txt');
+  await writeFile(source, 'before\r\n');
+  assert.deepEqual(JSON.parse((await invoke(store, 'inspect')).stdout), { available: false });
+  await assert.rejects(invoke(cwd, 'create', 'draft.txt'), /storage must be separate/);
+  const created = JSON.parse((await invoke(store, 'create', 'draft.txt')).stdout);
+  assert.deepEqual(Object.keys(created).sort(), ['bytes', 'path', 'sha256']);
+  await writeFile(source, 'user work\n');
+  assert.deepEqual(JSON.parse((await invoke(store, 'inspect')).stdout), { available: true, ...created, status: 'changed' });
+  const exported = JSON.parse((await invoke(store, 'export')).stdout);
+  assert.equal(await readFile(exported.file, 'utf8'), 'before\r\n');
+  await assert.rejects(invoke(store, 'export'), /EEXIST/);
+  assert.equal(await readFile(source, 'utf8'), 'user work\n');
 });
