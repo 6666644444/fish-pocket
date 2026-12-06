@@ -218,7 +218,7 @@ final class SessionModel {
         waitTimers = [:]
     }
 
-    private func apply(_ frame: JSON) {
+    func apply(_ frame: JSON) {
         switch frame["type"].string {
         case "snapshot":
             invalidateHistoryRequests()
@@ -449,13 +449,20 @@ final class SessionModel {
     /// Read the page before the oldest loaded event (C-11). Smaller pages keep the non-lazy
     /// timeline responsive while scrolling up; turn jumps still ask for larger batches (`anchor`).
     func loadOlder(minMessages: Int = 30, beforePrepending: (@MainActor () -> Void)? = nil) async {
+        await loadOlder(minMessages: minMessages, beforePrepending: beforePrepending) { request in
+            try await client.call("session/page", request)
+        }
+    }
+
+    func loadOlder(minMessages: Int = 30, beforePrepending: (@MainActor () -> Void)? = nil,
+                   fetch: @MainActor (JSON) async throws -> JSON) async {
         guard !Task.isCancelled, hasMoreHistory, !loadingOlder, let first = events.first?["seq"].int else { return }
         let epoch = historyEpoch
         let through = cursor
         loadingOlder = true
         defer { if historyEpoch == epoch { loadingOlder = false } }
         do {
-            let reply = try await client.call("session/page", ["request": [
+            let reply = try await fetch(["request": [
                 "address": subagentAddress ?? ["kind": "session", "sessionId": .string(sessionId)],
                 "throughSeq": .number(Double(through)),
                 "beforeSeq": .number(Double(first)),
