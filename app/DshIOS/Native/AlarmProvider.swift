@@ -150,6 +150,15 @@ extension AlarmProvider: DshAlarmProviding {
         }
     }
 
+    @objc(createAlarmWithTitle:at:completion:)
+    func createAlarm(withTitle title: String, at moment: Date, completion done: @escaping (String?, String?) -> Void) {
+        if #available(iOS 26.0, *) {
+            AlarmProvider.create(title: title, schedule: .fixed(moment), done: done)
+        } else {
+            done(nil, nil)
+        }
+    }
+
     @objc(cancelAlarmWithIdentifier:completion:)
     func cancelAlarm(withIdentifier identifier: String, completion done: @escaping (String?) -> Void) {
         if #available(iOS 26.0, *) {
@@ -213,6 +222,12 @@ extension AlarmProvider {
                 repeats: days.isEmpty ? .never : .weekly(days)
             )
         )
+        create(title: title, schedule: schedule, done: done)
+    }
+
+    /// 定在某一天的闹钟走 `.fixed`：哪天几点已经由 `caps_alarm.m` 按手机当前时区算成了
+    /// 一个时刻。
+    static func create(title: String, schedule: Alarm.Schedule, done: @escaping (String?, String?) -> Void) {
         let attributes = AlarmAttributes<DshAlarmMetadata>(
             presentation: AlarmPresentation(alert: alert(titled: title)),
             metadata: DshAlarmMetadata(label: title),
@@ -308,16 +323,11 @@ struct AppAlarm: Identifiable, Equatable {
     /// The time of day it rings; nil for one set to a fixed moment.
     let hour: Int?
     let minute: Int?
+    /// The moment it rings, for one set for a day.
     let date: Date?
     /// The weekdays it rings on, Monday first; empty when it rings once.
     let weekdays: [Locale.Weekday]
     let ringing: Bool
-
-    /// Minutes into the day (or the fixed moment), to list them in order.
-    fileprivate var order: Double {
-        if let hour, let minute { return Double(hour * 60 + minute) }
-        return date?.timeIntervalSince1970 ?? .infinity
-    }
 }
 
 /// The app's alarms, followed for as long as the 活动 tab shows. Reading them never asks for permission:
@@ -349,8 +359,9 @@ final class AppAlarms {
 
 @available(iOS 26.0, *)
 extension AlarmProvider {
+    /// In AlarmKit's order: the 活动 tab puts them in the order they ring, which moves with the clock.
     static func listed(_ alarms: [Alarm]) -> [AppAlarm] {
-        alarms.map(appAlarm).sorted { $0.order < $1.order }
+        alarms.map(appAlarm)
     }
 
     static func appAlarm(_ alarm: Alarm) -> AppAlarm {

@@ -68,7 +68,8 @@ extern NSString *const DshAlarmAuthorizationUnsupported;
 /// Each entry carries `id` and `state`, plus `title`, `hour` and `minute` and an
 /// optional `repeatWeekdays` for a recurring one, or `at` (seconds since 1970)
 /// for one set to a fixed moment. Keys are absent rather than null when AlarmKit
-/// has nothing to report for them.
+/// has nothing to report for them. caps_alarm.m turns `at` into the day and time
+/// the agent reads; a provider reports the moment as AlarmKit has it.
 - (void)listAlarmsWithCompletion:(void (^)(NSArray<NSDictionary<NSString *, id> *> *_Nullable alarms,
                                            NSString *_Nullable error))done;
 
@@ -82,6 +83,13 @@ extern NSString *const DshAlarmAuthorizationUnsupported;
                         hour:(NSInteger)hour
                       minute:(NSInteger)minute
                     weekdays:(nullable NSArray<NSString *> *)weekdays
+                  completion:(void (^)(NSString *_Nullable identifier,
+                                       NSString *_Nullable error))done;
+
+/// Set one alarm that rings once, at `moment`. caps_alarm.m has already turned
+/// the day and time the agent asked for into it, and checked it is still ahead.
+- (void)createAlarmWithTitle:(NSString *)title
+                          at:(NSDate *)moment
                   completion:(void (^)(NSString *_Nullable identifier,
                                        NSString *_Nullable error))done;
 

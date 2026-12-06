@@ -65,6 +65,9 @@ test('device CLI accepts every original device action and its native schema type
   assert.deepEqual(parse('photos', 'favorite', '--ids', '["first","second"]', '--value', 'false').args,
     { action: 'favorite', ids: ['first', 'second'], value: false });
   assert.deepEqual(parse('alarm', 'create', '--repeat-weekdays', '[2,4]').args.repeatWeekdays, [2, 4]);
+  // A day stays the string it was written as; it is not read as a number or a moment.
+  assert.equal(parse('alarm', 'create', '--date', '2026-12-20').args.date, '2026-12-20');
+  assert.match(parse('alarm', '--help').help, /--date .*YYYY-MM-DD/);
   assert.deepEqual(parse('open_url', 'https://example.org').args, { url: 'https://example.org' });
   assert.throws(() => parse('notify', 'schedule', '--after-seconds', 'NaN'), /number/);
   assert.throws(() => parse('photos', 'favorite', '--ids', '{}'), /JSON array/);

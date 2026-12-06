@@ -66,7 +66,7 @@ struct ActivityPage: View {
             if !alarmList.isEmpty {
                 Section {
                     ForEach(alarmList.prefix(Self.first)) { alarm in
-                        AlarmLine(alarm: alarm, large: false).alarmActions { removingAlarm = alarm }
+                        AlarmLine(alarm: alarm, large: false).alarmActions(alarm, removing: $removingAlarm, alarms: alarms)
                     }
                     if alarmList.count > Self.first {
                         NavigationLink { ActivityAlarms(alarms: alarms) } label: { more(Text("全部 \(alarmList.count) 个闹钟")) }
@@ -148,7 +148,6 @@ struct ActivityPage: View {
         .onChange(of: app.liveJobs) { old, new in jobs.follow(from: old, to: new) }
         .onAppear { jobs.wake(app.liveJobs) }
         .stopJobDialog($stopping) { job in Task { await stop(job, app: app) } }
-        .modifier(AlarmRemoval(removing: $removingAlarm, alarms: alarms))
         // A sheet, as a link from the chat opens it: a look at the page, put away with the chevron.
         .sheet(isPresented: Binding(get: { shownBrowser != nil }, set: { if !$0 { shownBrowser = nil } })) {
             if let shownBrowser {
@@ -597,7 +596,8 @@ extension AppAlarm {
 }
 
 /// A system alarm, as the Clock app shows one: the time large, what for and on which days beside it
-/// (under it on the full list, larger still).
+/// (under it on the full list, larger still). One set for a day shows that day where the others show
+/// their days of the week.
 private struct AlarmLine: View {
     let alarm: AppAlarm
     let large: Bool
@@ -612,14 +612,14 @@ private struct AlarmLine: View {
             if large {
                 VStack(alignment: .leading, spacing: 0) {
                     time
-                    Text(verbatim: [title, Self.repeats(of: alarm)].joined(separator: " · "))
+                    Text(verbatim: [title, Self.days(of: alarm)].joined(separator: " · "))
                         .font(.footnote).foregroundStyle(Palette.secondary).lineLimit(2)
                 }
             } else {
                 time.frame(minWidth: 88, alignment: .leading)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: title).font(.subheadline).foregroundStyle(Palette.ink).lineLimit(1)
-                    Text(verbatim: Self.repeats(of: alarm)).font(.caption).foregroundStyle(Palette.secondary).lineLimit(1)
+                    Text(verbatim: Self.days(of: alarm)).font(.caption).foregroundStyle(Palette.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
@@ -631,16 +631,31 @@ private struct AlarmLine: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// When it rings: the time of day, or the date and time of one set to a fixed moment.
+    /// The time of day it rings.
     static func time(of alarm: AppAlarm) -> String {
         if let hour = alarm.hour, let minute = alarm.minute,
            let date = Calendar.current.date(from: DateComponents(hour: hour, minute: minute)) {
             return date.formatted(date: .omitted, time: .shortened)
         }
-        return alarm.date?.formatted(date: .abbreviated, time: .shortened) ?? ""
+        return alarm.date?.formatted(date: .omitted, time: .shortened) ?? ""
     }
 
-    /// The days it rings on.
+    /// The day and time of one set for a day, otherwise the time: what the user is asked about
+    /// before it goes.
+    static func when(of alarm: AppAlarm) -> String {
+        alarm.date?.formatted(date: .abbreviated, time: .shortened) ?? time(of: alarm)
+    }
+
+    /// The day it rings on, for one set for a day (the year too when it is not this one), or the
+    /// days of the week.
+    static func days(of alarm: AppAlarm) -> String {
+        guard let date = alarm.date else { return repeats(of: alarm) }
+        let day = Date.FormatStyle.dateTime.month(.abbreviated).day().weekday(.abbreviated)
+        let thisYear = Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
+        return date.formatted(thisYear ? day : day.year())
+    }
+
+    /// The days of the week it rings on.
     static func repeats(of alarm: AppAlarm) -> String {
         let days = Set(alarm.weekdays)
         switch days {
@@ -658,26 +673,29 @@ private struct AlarmLine: View {
 
 private extension View {
     /// Swiping deletes an alarm, as the Clock app cannot (it does not show them).
-    func alarmActions(remove: @escaping () -> Void) -> some View {
+    func alarmActions(_ alarm: AppAlarm, removing: Binding<AppAlarm?>, alarms: AppAlarms) -> some View {
         swipeActions {
-            Button(action: remove) { Label("删除", systemImage: "trash") }
+            Button { removing.wrappedValue = alarm } label: { Label("删除", systemImage: "trash") }
                 .tint(Palette.removed)
         }
         .contextMenu {
-            Button(role: .destructive, action: remove) { Label("删除", systemImage: "trash") }
+            Button(role: .destructive) { removing.wrappedValue = alarm } label: { Label("删除", systemImage: "trash") }
         }
+        .modifier(AlarmRemoval(alarm: alarm, removing: removing, alarms: alarms))
     }
 }
 
-/// Asks before an alarm goes, then cancels it with the system.
+/// Asks before an alarm goes, then cancels it with the system. On the alarm's own row: from iOS 26
+/// the question is a popover pointing at what it came from, and on the page it pointed at the top.
 private struct AlarmRemoval: ViewModifier {
+    let alarm: AppAlarm
     @Binding var removing: AppAlarm?
     let alarms: AppAlarms
     @Environment(AppModel.self) private var app
 
     func body(content: Content) -> some View {
-        content.confirmationDialog("删除这个闹钟？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                                   titleVisibility: .visible, presenting: removing) { alarm in
+        content.confirmationDialog("删除这个闹钟？", isPresented: Binding(get: { removing?.id == alarm.id }, set: { if !$0 { removing = nil } }),
+                                   titleVisibility: .visible) {
             Button("删除", role: .destructive) {
                 if alarms.cancel(alarm) {
                     Haptics.firm()
@@ -686,8 +704,8 @@ private struct AlarmRemoval: ViewModifier {
                     app.showToast(String(localized: "无法删除闹钟"), tone: .warning)
                 }
             }
-        } message: { alarm in
-            Text(verbatim: "\(AlarmLine.time(of: alarm)) \(alarm.title ?? String(localized: "闹钟"))")
+        } message: {
+            Text(verbatim: "\(AlarmLine.when(of: alarm)) \(alarm.title ?? String(localized: "闹钟"))")
         }
     }
 }
@@ -705,7 +723,7 @@ private struct ActivityAlarms: View {
         List {
             Section {
                 ForEach(shown) { alarm in
-                    AlarmLine(alarm: alarm, large: true).alarmActions { removing = alarm }
+                    AlarmLine(alarm: alarm, large: true).alarmActions(alarm, removing: $removing, alarms: alarms)
                 }
             } footer: {
                 Text("到点由系统响铃，不需要 App 在运行。这些闹钟在系统「时钟」App 里看不到。")
@@ -714,7 +732,6 @@ private struct ActivityAlarms: View {
         .modifier(SearchWhenLong(long: all.count > 6, text: $query))
         .navigationTitle(Text("闹钟"))
         .navigationBarTitleDisplayMode(.inline)
-        .modifier(AlarmRemoval(removing: $removing, alarms: alarms))
     }
 }
 

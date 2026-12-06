@@ -140,6 +140,36 @@ test('an alarm that was set is reported as set', () => {
   assert.match(render({ action: 'cancelled', created: false }), /no alarm was set/);
 });
 
+test('an alarm set for a day is listed with its day', () => {
+  // caps_alarm.m reports one set with `date` as that day and time of day; the agent reads the
+  // day first, as it would say it, and an alarm without one reads as before.
+  const list = TOOLS.alarm.output.render({ action: 'list' }, {
+    alarms: [
+      { id: 'F-1', state: 'scheduled', title: '赶火车', date: '2026-12-20', hour: 6, minute: 5 },
+      { id: 'R-1', state: 'scheduled', title: '起床', hour: 7, minute: 30, repeatWeekdays: ['monday'] },
+    ],
+  })[0].text.split('\n');
+  assert.equal(list[0], '2026-12-20  06:05  scheduled  赶火车  F-1');
+  assert.equal(list[1], '07:30  monday  scheduled  起床  R-1');
+  const cancel = (value) => TOOLS.alarm.output.render({ action: 'cancel' }, value)[0].text;
+  assert.equal(cancel({ cancelled: true, alarm: { id: 'F-1', state: 'scheduled', title: '赶火车', date: '2026-12-20', hour: 6, minute: 5 } }),
+    'Alarm turned off: 2026-12-20  06:05  赶火车.');
+  assert.equal(cancel({ cancelled: true }), 'Alarm turned off.');
+  assert.match(cancel({ cancelled: false }), /still set/);
+});
+
+test('a day goes to the addon as given, and never with repeating weekdays', async () => {
+  // Whether the day is real and still ahead is the phone's to say, in its own time zone
+  // (caps_alarm.m); a day that repeats is wrong anywhere.
+  const create = { action: 'create', title: 'x', hour: 6, minute: 0, date: '2026-12-20' };
+  await assert.rejects(TOOLS.alarm.execute({ ...create, repeatWeekdays: ['monday'] }, {}),
+    /`date` sets an alarm that rings once/);
+  await assert.rejects(TOOLS.alarm.execute(create, {}), /only available in the iOS app/);
+  await assert.rejects(TOOLS.alarm.execute({ ...create, repeatWeekdays: [] }, {}), /only available in the iOS app/);
+  const native = readFileSync(new URL('../../native/ios-native/caps_alarm.m', import.meta.url), 'utf8');
+  assert.match(native, /args\[@"date"\]/);
+});
+
 test('the flags render the same whether the addon sends booleans or 0/1', () => {
   // On a real device `@(a > b)` once boxed a C int, so `default` and `truncated`
   // arrived as 0/1 while `writable` next to them arrived as true/false

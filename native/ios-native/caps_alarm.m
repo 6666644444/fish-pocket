@@ -77,14 +77,18 @@ static NSDictionary<NSString *, NSString *> *weekday_abbreviations(void) {
 
 /// Build the line the confirmation sheet and the audit list both show.
 ///
-/// Takes boxed numbers so the cancel path can hand it an alarm as the provider
-/// reported it, missing keys and all, without unpacking it twice.
+/// Takes boxed numbers so the cancel path can hand it an alarm as `list` reports
+/// it, missing keys and all, without unpacking it twice. The day of an alarm set
+/// for a date is written YYYY-MM-DD, the same data the agent passed, for the
+/// reason the weekdays are abbreviations: this line is not translated.
 static NSString *alarm_summary(NSString *title, NSNumber *hour, NSNumber *minute,
-                               NSArray<NSString *> *weekdays) {
+                               NSArray<NSString *> *weekdays, NSString *date) {
   BOOL named = [title isKindOfClass:NSString.class] && title.length > 0;
   NSMutableString *summary = [NSMutableString stringWithString:named ? title : @"(untitled)"];
   if ([hour isKindOfClass:NSNumber.class] && [minute isKindOfClass:NSNumber.class]) {
-    [summary appendFormat:@"\n%02ld:%02ld", (long)hour.integerValue, (long)minute.integerValue];
+    [summary appendString:@"\n"];
+    if ([date isKindOfClass:NSString.class] && date.length > 0) [summary appendFormat:@"%@ ", date];
+    [summary appendFormat:@"%02ld:%02ld", (long)hour.integerValue, (long)minute.integerValue];
   }
   if ([weekdays isKindOfClass:NSArray.class] && weekdays.count > 0) {
     NSMutableArray<NSString *> *days = [NSMutableArray array];
@@ -97,6 +101,113 @@ static NSString *alarm_summary(NSString *title, NSNumber *hour, NSNumber *minute
   }
   return summary;
 }
+
+#pragma mark - Dates
+
+/// The calendar a `date` is read and reported in.
+///
+/// Gregorian whatever calendar the phone displays, because "2026-12-20" is an ISO
+/// day and a Buddhist or Japanese calendar would read its year as something else.
+/// The phone's own time zone, because that is where the alarm rings and the only
+/// one the agent can mean by "6 in the morning". Made per call: the user can cross
+/// a time zone between two of them.
+static NSCalendar *alarm_calendar(void) {
+  NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+  calendar.timeZone = NSTimeZone.localTimeZone;
+  return calendar;
+}
+
+static const NSCalendarUnit kDayAndTime = NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
+                                          NSCalendarUnitHour | NSCalendarUnitMinute;
+
+/// "2026-12-20", from components of `alarm_calendar()`.
+static NSString *day_string(NSDateComponents *parts) {
+  return [NSString stringWithFormat:@"%04ld-%02ld-%02ld", (long)parts.year, (long)parts.month, (long)parts.day];
+}
+
+/// "2026-12-20 06:00" for a moment, in `alarm_calendar()`.
+static NSString *moment_string(NSDate *moment) {
+  NSDateComponents *parts = [alarm_calendar() components:kDayAndTime fromDate:moment];
+  return [NSString stringWithFormat:@"%@ %02ld:%02ld", day_string(parts), (long)parts.hour, (long)parts.minute];
+}
+
+/// Turn `date` with `hour` and `minute` into the moment the alarm rings.
+///
+/// Returns nil and sets `error` when the day is malformed, not on the calendar
+/// (2026-02-30 — NSCalendar would quietly roll it into March), a time the clocks
+/// skip that night, or already past. Each says which, because the agent fixes a
+/// typo, a nonexistent hour and a wrong year differently. The past one carries the
+/// phone's own clock: an agent that got it wrong usually has the wrong day or time
+/// zone in mind, and seeing the phone's is how it gets it right on the next try.
+static NSDate *read_moment(id requested, NSInteger hour, NSInteger minute, NSString **error) {
+  NSString *date = [requested isKindOfClass:NSString.class] ? requested : nil;
+  BOOL shaped = date.length == 10 && [date characterAtIndex:4] == '-' && [date characterAtIndex:7] == '-';
+  for (NSUInteger i = 0; shaped && i < date.length; i++) {
+    if (i == 4 || i == 7) continue;
+    unichar c = [date characterAtIndex:i];
+    shaped = c >= '0' && c <= '9';
+  }
+  if (!shaped) {
+    *error = @"'date' must be a day written YYYY-MM-DD, like \"2026-12-20\"";
+    return nil;
+  }
+  NSDateComponents *wanted = [[NSDateComponents alloc] init];
+  wanted.year = [date substringWithRange:NSMakeRange(0, 4)].integerValue;
+  wanted.month = [date substringWithRange:NSMakeRange(5, 2)].integerValue;
+  wanted.day = [date substringWithRange:NSMakeRange(8, 2)].integerValue;
+  wanted.hour = hour;
+  wanted.minute = minute;
+
+  NSCalendar *calendar = alarm_calendar();
+  NSDate *moment = [calendar dateFromComponents:wanted];
+  NSDateComponents *got = moment ? [calendar components:kDayAndTime fromDate:moment] : nil;
+  if (got == nil || got.year != wanted.year || got.month != wanted.month || got.day != wanted.day) {
+    // A time the clocks skip lands on the same day, an hour on; a day that is not
+    // on the calendar lands on another day whatever the time.
+    *error = [NSString stringWithFormat:@"'date' is not a day on the calendar: %@", date];
+    return nil;
+  }
+  if (got.hour != hour || got.minute != minute) {
+    *error = [NSString stringWithFormat:@"%02ld:%02ld does not exist on %@ in this phone's time zone, "
+                                         "because the clocks go forward that night",
+                                        (long)hour, (long)minute, date];
+    return nil;
+  }
+  NSDate *now = [NSDate date];
+  if ([moment compare:now] != NSOrderedDescending) {
+    *error = [NSString stringWithFormat:@"%@ %02ld:%02ld has already passed: it is %@ on this phone now",
+                                        date, (long)hour, (long)minute, moment_string(now)];
+    return nil;
+  }
+  return moment;
+}
+
+/// An alarm as `list` reports it to the agent.
+///
+/// The provider reports one set for a fixed moment as `at`, seconds since 1970,
+/// which is AlarmKit's own form. The agent set it as a day and a time of day, so
+/// that is what it reads back: `date`, `hour` and `minute`, in the same calendar
+/// and time zone `create` read them in. Nothing else about the entry changes.
+static NSDictionary<NSString *, id> *reported_alarm(NSDictionary<NSString *, id> *alarm) {
+  id at = alarm[@"at"];
+  if (![at isKindOfClass:NSNumber.class]) return alarm;
+  NSDateComponents *parts = [alarm_calendar() components:kDayAndTime
+                                                fromDate:[NSDate dateWithTimeIntervalSince1970:[at doubleValue]]];
+  NSMutableDictionary<NSString *, id> *reported = [alarm mutableCopy];
+  [reported removeObjectForKey:@"at"];
+  reported[@"date"] = day_string(parts);
+  reported[@"hour"] = @(parts.hour);
+  reported[@"minute"] = @(parts.minute);
+  return reported;
+}
+
+static NSArray<NSDictionary<NSString *, id> *> *reported_alarms(NSArray<NSDictionary<NSString *, id> *> *alarms) {
+  NSMutableArray *reported = [NSMutableArray arrayWithCapacity:alarms.count];
+  for (NSDictionary<NSString *, id> *alarm in alarms) [reported addObject:reported_alarm(alarm)];
+  return reported;
+}
+
+#pragma mark - Provider
 
 /// Written once at launch from the main thread, read from Node's thread. Same
 /// shape and same reasoning as the bridge's own registration in bridge.m: a
@@ -189,9 +300,10 @@ static void list_alarms(DshNativeReply reply) {
         reply(nil, listError);
         return;
       }
-      // Forwarded as they came, in AlarmKit's own order. Which alarm matters is
-      // the caller's judgement about the user's day, not ours (§4.5).
-      reply(@{@"alarms": alarms ?: @[], @"total": @(alarms.count)}, nil);
+      // In AlarmKit's own order, each as it came but for a fixed moment written as
+      // a day. Which alarm matters is the caller's judgement about the user's
+      // day, not ours (§4.5).
+      reply(@{@"alarms": reported_alarms(alarms ?: @[]), @"total": @(alarms.count)}, nil);
     }];
   });
 }
@@ -251,8 +363,25 @@ static void create_alarm(NSDictionary *args, DshNativeReply reply) {
     reply(nil, weekdayError);
     return;
   }
+  // A day, for an alarm further off than the next time that clock time comes
+  // round ("wake me at 6 on December 20th"). It rings once, on that day.
+  id requestedDate = args[@"date"];
+  BOOL dated = requestedDate != nil && ![requestedDate isKindOfClass:NSNull.class];
+  NSDate *moment = nil;
+  if (dated) {
+    if (weekdays != nil) {
+      reply(nil, @"'date' sets an alarm that rings once, so it cannot go with 'repeatWeekdays'");
+      return;
+    }
+    NSString *dateError = nil;
+    moment = read_moment(requestedDate, hour.integerValue, minute.integerValue, &dateError);
+    if (moment == nil) {
+      reply(nil, dateError);
+      return;
+    }
+  }
 
-  NSString *summary = alarm_summary(title, hour, minute, weekdays);
+  NSString *summary = alarm_summary(title, hour, minute, weekdays, dated ? requestedDate : nil);
 
   id<DshAlarmProviding> provider = require_provider(reply);
   if (provider == nil) return;
@@ -275,11 +404,7 @@ static void create_alarm(NSDictionary *args, DshNativeReply reply) {
         reply(@{@"action": DshNativeActionCancelled, @"created": @NO}, nil);
         return;
       }
-      [provider createAlarmWithTitle:title
-                                hour:hour.integerValue
-                              minute:minute.integerValue
-                            weekdays:weekdays
-                          completion:^(NSString *identifier, NSString *createError) {
+      void (^created)(NSString *, NSString *) = ^(NSString *identifier, NSString *createError) {
         if (createError != nil) {
           reply(nil, createError);
           return;
@@ -287,7 +412,16 @@ static void create_alarm(NSDictionary *args, DshNativeReply reply) {
         reply(@{@"action": DshNativeActionSaved, @"created": @YES,
                 @"id": identifier ?: @"",
                 @"auditSummary": summary}, nil);
-      }];
+      };
+      if (moment != nil) {
+        [provider createAlarmWithTitle:title at:moment completion:created];
+      } else {
+        [provider createAlarmWithTitle:title
+                                  hour:hour.integerValue
+                                minute:minute.integerValue
+                              weekdays:weekdays
+                            completion:created];
+      }
     });
   });
 }
@@ -322,7 +456,7 @@ static void cancel_alarm(NSDictionary *args, DshNativeReply reply) {
         id candidate = alarm[@"id"];
         if ([candidate isKindOfClass:NSString.class] &&
             [(NSString *)candidate isEqualToString:identifier]) {
-          found = alarm;
+          found = reported_alarm(alarm);
           break;
         }
       }
@@ -331,7 +465,7 @@ static void cancel_alarm(NSDictionary *args, DshNativeReply reply) {
         return;
       }
       NSString *summary = alarm_summary(found[@"title"], found[@"hour"], found[@"minute"],
-                                        found[@"repeatWeekdays"]);
+                                        found[@"repeatWeekdays"], found[@"date"]);
       DshNativeConfirmWrite(@"alarm", @"cancel", summary, YES, ^(BOOL confirmed, NSString *refusal) {
         if (refusal != nil) {
           reply(nil, refusal);
@@ -346,8 +480,10 @@ static void cancel_alarm(NSDictionary *args, DshNativeReply reply) {
             reply(nil, cancelError);
             return;
           }
+          // The alarm as `list` reports it, so the agent reads which one went —
+          // with its day, when it was set for one.
           reply(@{@"action": DshNativeActionDeleted, @"cancelled": @YES,
-                  @"id": identifier,
+                  @"id": identifier, @"alarm": found,
                   @"auditSummary": summary}, nil);
         }];
       });

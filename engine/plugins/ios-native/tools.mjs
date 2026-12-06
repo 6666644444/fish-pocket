@@ -1147,6 +1147,15 @@ const homekit = defineTool({
   },
 });
 
+/** One alarm as `list` and `cancel` report it: its day when it was set for one, then the time. */
+function alarmLine(item, listed) {
+  const at = typeof item.hour === 'number'
+    ? `${String(item.hour).padStart(2, '0')}:${String(item.minute ?? 0).padStart(2, '0')}`
+    : '';
+  const days = (item.repeatWeekdays ?? []).join(' ');
+  return [item.date, at, days, listed && item.state, item.title ?? '', listed && item.id].filter(Boolean).join('  ');
+}
+
 const alarm = defineTool({
   name: 'alarm',
   description:
@@ -1171,6 +1180,12 @@ const alarm = defineTool({
       description: 'optional; lowercase English weekday names to repeat on, e.g. ["monday","friday"]. '
         + 'Omit for a one-off alarm at the next occurrence of that time.',
     },
+    date: {
+      type: 'string',
+      description: 'optional; the day a one-off alarm rings, YYYY-MM-DD in the phone\'s time zone, '
+        + 'e.g. "2026-12-20" with hour 6 for "wake me at 6 on December 20th". Must be in the future; '
+        + 'not with repeatWeekdays. Omit for the next occurrence of that time.',
+    },
     id: { type: 'string', description: 'the alarm to cancel, as create or list returned it' },
   },
   output: {
@@ -1179,16 +1194,11 @@ const alarm = defineTool({
       if (args.action === 'list') {
         const list = value.alarms ?? [];
         if (list.length === 0) return text('No alarms set.');
-        return text(list.map((item) => {
-          const at = typeof item.hour === 'number'
-            ? `${String(item.hour).padStart(2, '0')}:${String(item.minute ?? 0).padStart(2, '0')}`
-            : '';
-          const days = (item.repeatWeekdays ?? []).join(' ');
-          return [at, days, item.state, item.title ?? '', item.id].filter(Boolean).join('  ');
-        }).join('\n'));
+        return text(list.map((item) => alarmLine(item, true)).join('\n'));
       }
       if (args.action === 'cancel') {
-        return text(value.cancelled ? 'Alarm turned off.' : 'They declined; the alarm is still set.');
+        if (!value.cancelled) return text('They declined; the alarm is still set.');
+        return text(value.alarm ? `Alarm turned off: ${alarmLine(value.alarm, false)}.` : 'Alarm turned off.');
       }
       return text(value.created ? `Alarm set (id ${value.id}).` : 'They declined; no alarm was set.');
     },
@@ -1198,11 +1208,15 @@ const alarm = defineTool({
       if (!args.title) throw new Error('alarm: creating needs `title`');
       if (typeof args.hour !== 'number') throw new Error('alarm: creating needs `hour`');
       if (typeof args.minute !== 'number') throw new Error('alarm: creating needs `minute`');
+      if (args.date !== undefined && args.repeatWeekdays?.length) {
+        throw new Error('alarm: `date` sets an alarm that rings once, so it cannot go with `repeatWeekdays`');
+      }
       return invoke('alarm', 'create', {
         title: args.title,
         hour: args.hour,
         minute: args.minute,
         ...(args.repeatWeekdays === undefined ? {} : { repeatWeekdays: args.repeatWeekdays }),
+        ...(args.date === undefined ? {} : { date: args.date }),
       });
     }
     if (args.action === 'cancel') {
