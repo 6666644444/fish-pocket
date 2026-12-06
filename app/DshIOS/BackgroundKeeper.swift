@@ -84,7 +84,8 @@ final class BackgroundKeeper {
     private var lingerTask: Task<Void, Never>?
     /// The live `BGContinuedProcessingTask` (typed loosely: the deployment target is iOS 17).
     private var continued: AnyObject?
-    private var submitted: String?
+    private var submitted: (id: String, subtitle: String)?
+    private var continuedSubtitle: String?
     /// The scheduler refused this round, or the user stopped it: no new request
     /// until the sessions go idle.
     private var halted = false
@@ -109,7 +110,7 @@ final class BackgroundKeeper {
         if keepAlive != listed { KeepAliveDiagnostics.note("work \(keepAlive ? "listed" : "none") background=\(inBackground)") }
         listed = keepAlive
         if titles.isEmpty {
-            finishContinued()
+            finishContinued(reason: .workNoLongerListed)
         } else {
             if leaving { startContinued() }
             tick()
@@ -130,7 +131,7 @@ final class BackgroundKeeper {
     /// off ends a live or pending task; turning it on applies from the next time
     /// the app leaves the screen (requests can only be submitted in the foreground).
     func settingsChanged() {
-        if !continuedEnabled { finishContinued() }
+        if !continuedEnabled { finishContinued(reason: .disabled) }
         guard inBackground else { return }
         if shouldPlay { audio.start() } else { stopKeeping() }
     }
@@ -270,14 +271,15 @@ final class BackgroundKeeper {
         // continued-processing handlers may be registered after launch.
         let identifier = "\(Self.taskPrefix).\(UUID().uuidString)"
         let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
-            MainActor.assumeIsolated { self.run(task) }
+            MainActor.assumeIsolated { self.run(task, submittedAs: identifier) }
         }
         guard registered else { return }
-        let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: String(localized: "DSH 任务进行中"), subtitle: subtitle)
+        let initialSubtitle = subtitle
+        let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: String(localized: "DSH 任务进行中"), subtitle: initialSubtitle)
         request.strategy = .fail
         do {
             try BGTaskScheduler.shared.submit(request)
-            submitted = identifier
+            submitted = (identifier, initialSubtitle)
         } catch {
             halted = true
             print("[keepalive] continued task not submitted: \(error)")
@@ -285,21 +287,26 @@ final class BackgroundKeeper {
     }
 
     @available(iOS 26.0, *)
-    private func run(_ task: BGTask) {
+    private func run(_ task: BGTask, submittedAs identifier: String) {
         guard let task = task as? BGContinuedProcessingTask else { return }
+        // Cancellation is asynchronous; a late delivery cannot claim a newer request's slot.
+        guard let request = submitted, request.id == identifier else {
+            task.setTaskCompleted(success: false)
+            return
+        }
         submitted = nil
         guard continuedEnabled, !running.isEmpty else {
-            task.setTaskCompleted(success: true)
+            task.setTaskCompleted(success: false)
             return
         }
         continued = task
+        continuedSubtitle = request.subtitle
         task.progress.totalUnitCount = 10
         task.expirationHandler = { [weak self] in
             Task { @MainActor in
                 guard let self, self.continued === task else { return }
-                self.continued = nil
                 self.halted = true
-                task.setTaskCompleted(success: false)
+                self.finishContinued(reason: .expired)
             }
         }
         tick()
@@ -311,20 +318,34 @@ final class BackgroundKeeper {
         guard #available(iOS 26.0, *), let task = continued as? BGContinuedProcessingTask else { return }
         task.progress.completedUnitCount += 1
         task.progress.totalUnitCount = task.progress.completedUnitCount + 10
-        task.updateTitle(String(localized: "DSH 任务进行中"), subtitle: subtitle)
+        let currentSubtitle = subtitle
+        if continuedSubtitle != currentSubtitle {
+            continuedSubtitle = currentSubtitle
+            task.updateTitle(String(localized: "DSH 任务进行中"), subtitle: currentSubtitle)
+        }
     }
 
-    private func finishContinued() {
+    private enum ContinuedEnd: String {
+        case workNoLongerListed, disabled, expired
+    }
+
+    private func finishContinued(reason: ContinuedEnd) {
         guard #available(iOS 26.0, *) else { return }
-        halted = false
-        if let identifier = submitted {
-            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
+        if reason == .workNoLongerListed { halted = false }
+        if let request = submitted {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: request.id)
             submitted = nil
         }
         guard let task = continued as? BGContinuedProcessingTask else { return }
         continued = nil
-        task.progress.completedUnitCount = task.progress.totalUnitCount
-        task.setTaskCompleted(success: true)
+        continuedSubtitle = nil
+        task.expirationHandler = nil
+        KeepAliveDiagnostics.note("continued ended: \(reason.rawValue)")
+        // Keep the current idle completion behavior until the session list can carry
+        // authoritative terminal outcomes. Disabling or expiration is never success.
+        let endedNormally = reason == .workNoLongerListed
+        if endedNormally { task.progress.completedUnitCount = task.progress.totalUnitCount }
+        task.setTaskCompleted(success: endedNormally)
     }
 }
 
