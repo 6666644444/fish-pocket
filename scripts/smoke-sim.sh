@@ -56,10 +56,15 @@ fi
 # The engine prints its URL with the launch token into the app's data container;
 # every launch has a new token, so a 303 means this launch's engine is up.
 data_dir() { xcrun simctl get_app_container "$device" "$bundle" data; }
-engine_up() {
-  local url
-  url="$(cat "$(data_dir)/Library/Application Support/dsh-ios/root/home/dsh/.ios/web-url" 2>/dev/null)" || return 1
-  [ "$(curl -s -o /dev/null -m 3 -w '%{http_code}' "$url")" = 303 ]
+data="$(data_dir)/Library/Application Support/dsh-ios/root/home/dsh/.ios"
+engine_url() { cat "$data/web-url" 2>/dev/null; }
+startup_diagnostic() {
+  # The URL contains a bearer token. Do not copy it to public CI logs.
+  printf 'screen=%s launch=%s endpoint=%s http=%s\n' "$1" "$2" "$3" "$4" >&2
+  if [ -r "$data/recovery-state.json" ]; then
+    node -e 'try { const r=JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); console.error(JSON.stringify({state:r.state,thirdPartyStarting:r.thirdPartyStarting,relaunch:r.relaunch,pluginRestart:r.pluginRestart})); } catch { console.error("recovery state unreadable"); }' \
+      "$data/recovery-state.json"
+  fi
 }
 # iPhone Duo has more than one screen and `simctl io` wants to be told which:
 # display 1 is its primary one. The posture is set in Device Hub by hand; this
@@ -69,7 +74,11 @@ shot() {
     xcrun simctl io "$device" screenshot --display=1 "$1" >/dev/null 2>&1
 }
 missed=0
+web_url=""
+jar="$(mktemp -t dsh-smoke)"
+trap 'rm -f "$jar"' EXIT
 for name in "${screens[@]}"; do
+  previous_url="$(engine_url || true)"
   xcrun simctl terminate "$device" "$bundle" >/dev/null 2>&1 || true
   args=()
   [ "$name" = home ] || args+=(-dshOpen "$name")
@@ -78,26 +87,49 @@ for name in "${screens[@]}"; do
   case "$name" in store|miniapps|todo|deskpet) args+=(-dsh.lastPlace sessions) ;; esac
   # The first launch after a cold boot of an older runtime can fail with "the
   # system shell probably crashed"; the next attempt finds it up.
+  launched=no
   for attempt in 1 2 3; do
-    SIMCTL_CHILD_DSH_IOS_PORT="$port" xcrun simctl launch "$device" "$bundle" ${args[@]+"${args[@]}"} >/dev/null 2>&1 && break
-    sleep 6
+    if SIMCTL_CHILD_DSH_IOS_PORT="$port" xcrun simctl launch "$device" "$bundle" ${args[@]+"${args[@]}"}; then
+      launched=yes
+      break
+    fi
+    [ "$attempt" = 3 ] || sleep 6
   done
+  [ "$launched" = yes ] || { startup_diagnostic "$name" failed none none; exit 1; }
   # A page drawn before the engine answers is a skeleton: wait for the engine,
-  # then for the page to settle.
-  for _ in $(seq 45); do engine_up && break; sleep 1; done
-  engine_up || { echo "engine did not start for $name" >&2; exit 1; }
+  # then for the page to settle. Do not accept an endpoint from a previous launch.
+  endpoint=missing
+  code=none
+  web_url=""
+  for _ in $(seq 45); do
+    candidate="$(engine_url || true)"
+    if [ -n "$candidate" ]; then
+      if [ "$candidate" = "$previous_url" ]; then
+        endpoint=stale
+      else
+        endpoint=fresh
+        code="$(curl -s -c "$jar" -o /dev/null -m 3 -w '%{http_code}' "$candidate" || true)"
+        if [ "$code" = 303 ]; then web_url="$candidate"; break; fi
+      fi
+    fi
+    sleep 1
+  done
+  [ -n "$web_url" ] || { startup_diagnostic "$name" ok "$endpoint" "$code"; exit 1; }
   sleep 10
   shot "$out/$name.png" || { echo "no screenshot of $name" >&2; missed=$((missed + 1)); }
 done
 echo "screens: $out"
 
-web_url="$(cat "$(data_dir)/Library/Application Support/dsh-ios/root/home/dsh/.ios/web-url")"
-jar="$(mktemp -t dsh-smoke)"
-trap 'rm -f "$jar"' EXIT
+# A built-in plugin may have restarted the last screen's engine while it settled.
+current_url="$(engine_url || true)"
+if [ "$current_url" != "$web_url" ]; then
+  [ -n "$current_url" ] || { startup_diagnostic "$name" ok missing none; exit 1; }
+  code="$(curl -s -c "$jar" -o /dev/null -m 3 -w '%{http_code}' "$current_url" || true)"
+  [ "$code" = 303 ] || { startup_diagnostic "$name" ok changed "$code"; exit 1; }
+  web_url="$current_url"
+fi
 host="$(printf '%s' "$web_url" | sed -E 's#^[a-z]+://([^/]+)/.*#\1#')"
 printf 'engine at %s\n' "$host"
-code="$(curl -s -c "$jar" -o /dev/null -w '%{http_code}' "$web_url")"
-[ "$code" = 303 ] || { echo "launch token refused ($code): $web_url" >&2; exit 1; }
 call() { # call <endpoint> <args json>
   curl -s -b "$jar" -H 'Content-Type: application/json' \
     -d "{\"type\":\"client-request\",\"rpcId\":\"smoke\",\"method\":\"$1\",\"payload\":{\"args\":$2}}" \
