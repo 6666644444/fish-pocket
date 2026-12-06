@@ -103,6 +103,28 @@ final class ChatTextLayoutTests: XCTestCase {
     }
 
     @MainActor
+    func testPrependingUsesVisibleRowInsteadOfUnrelatedGrowthBelowIt() async {
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        scroll.contentSize = CGSize(width: 320, height: 1000)
+        scroll.contentOffset = CGPoint(x: 0, y: 132)
+        let visible = UIView(frame: CGRect(x: 0, y: 120, width: 320, height: 55))
+        scroll.addSubview(visible)
+        let timeline = TimelineScroll.Box()
+        timeline.scrollView = scroll
+        timeline.track(visible, id: "visible-row")
+        timeline.preservePosition()
+
+        visible.frame.origin.y += 270
+        scroll.contentSize.height += 350 // 80 points of streamed or reflowed content below.
+        await withCheckedContinuation { (settled: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { settled.resume() }
+        }
+
+        XCTAssertEqual(scroll.contentOffset.y, 402, accuracy: 0.5)
+        XCTAssertEqual(visible.frame.minY - scroll.contentOffset.y, -12, accuracy: 0.5)
+    }
+
+    @MainActor
     func testPlainTapDismissesAwayFromSelectionHandles() {
         let handle = CGRect(x: 80, y: 70, width: 2, height: 10)
         XCTAssertTrue(ActiveTextSelectionCoordinator.shouldDismiss(at: CGPoint(x: 240, y: 100), handles: [handle]))

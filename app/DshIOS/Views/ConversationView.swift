@@ -965,15 +965,46 @@ private struct TimelineBottomFollow: ViewModifier {
 struct TimelineScroll: Equatable {
     final class Box {
         weak var scrollView: UIScrollView?
+        private let anchors = NSMapTable<NSString, UIView>(keyOptions: .strongMemory, valueOptions: .weakMemory)
         private var observation: NSKeyValueObservation?
         private var adjustment: UUID?
+
+        @MainActor
+        func track(_ view: UIView, id: String) { anchors.setObject(view, forKey: id as NSString) }
+
+        @MainActor
+        func untrack(_ view: UIView, id: String) {
+            let key = id as NSString
+            if anchors.object(forKey: key) === view { anchors.removeObject(forKey: key) }
+        }
+
+        @MainActor
+        private func position(of view: UIView, in scroll: UIScrollView) -> CGRect? {
+            guard view.isDescendant(of: scroll), view.bounds.height > 0 else { return nil }
+            return view.convert(view.bounds, to: scroll)
+        }
 
         @MainActor
         func preservePosition() {
             guard let scrollView else { return }
             let height = scrollView.contentSize.height
             let offset = scrollView.contentOffset.y
+            let inset = scrollView.adjustedContentInset
+            let top = offset + inset.top
+            let bottom = offset + scrollView.bounds.height - inset.bottom
+            var rowKey: NSString?
+            var rowY = CGFloat.infinity
+            let keys = anchors.keyEnumerator()
+            while let key = keys.nextObject() as? NSString {
+                if let candidate = anchors.object(forKey: key), let bounds = position(of: candidate, in: scrollView), bounds.maxY > top,
+                   bounds.minY < bottom, bounds.minY < rowY {
+                    rowY = bounds.minY
+                    rowKey = key
+                }
+            }
             let id = UUID()
+            let initialRowY = rowY
+            let initialRowKey = rowKey
             adjustment = id
             observation = scrollView.observe(\.contentSize, options: [.new]) { [weak self, weak scrollView] _, _ in
                 // A content-size notification can arrive inside layout. Restore after UIKit
@@ -981,12 +1012,14 @@ struct TimelineScroll: Equatable {
                 DispatchQueue.main.async {
                     guard let self, let scrollView, self.scrollView === scrollView, self.adjustment == id else { return }
                     let delta = scrollView.contentSize.height - height
-                    guard abs(delta) > 0.5 else { return }
+                    let rowDelta = initialRowKey.flatMap { self.anchors.object(forKey: $0) }
+                        .flatMap { self.position(of: $0, in: scrollView) }.map { $0.minY - initialRowY }
+                    guard abs(delta) > 0.5 || abs(rowDelta ?? 0) > 0.5 else { return }
                     self.clearAdjustment(id)
                     let inset = scrollView.adjustedContentInset
                     let minimum = -inset.top
                     let maximum = max(minimum, scrollView.contentSize.height - scrollView.bounds.height + inset.bottom)
-                    let y = min(maximum, max(minimum, offset + delta))
+                    let y = min(maximum, max(minimum, offset + (rowDelta ?? delta)))
                     if abs(scrollView.contentOffset.y - y) > 0.5 {
                         scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: y), animated: false)
                     }
@@ -1027,11 +1060,46 @@ struct TimelineScroll: Equatable {
     @MainActor
     func preservePosition() { box.preservePosition() }
 
+    @MainActor
+    func track(_ view: UIView, id: String) { box.track(view, id: id) }
+
+    @MainActor
+    func untrack(_ view: UIView, id: String) { box.untrack(view, id: id) }
+
     func containsVertically(_ frame: CGRect) -> Bool {
         height > 0 && frame.maxY > top && frame.minY < top + height
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.box === rhs.box && lhs.top == rhs.top && lhs.height == rhs.height }
+}
+
+private struct TimelineRowAnchor: UIViewRepresentable {
+    @Environment(\.timelineScroll) private var scroll
+    let id: String
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        if let detach = context.coordinator.detach { detach(view) }
+        let scroll = scroll
+        let id = id
+        scroll.track(view, id: id)
+        context.coordinator.detach = { scroll.untrack($0, id: id) }
+    }
+
+    final class Coordinator {
+        var detach: (@MainActor (UIView) -> Void)?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    @MainActor
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) { coordinator.detach?(view) }
 }
 
 struct TimelineScrollAttachment: UIViewRepresentable {
@@ -1443,6 +1511,7 @@ private struct TimelineList: View {
                         arrives: arrives(item)
                     )
                     .equatable()
+                    .background(TimelineRowAnchor(id: row.id))
                     .id(row.id)
                 }
             }
