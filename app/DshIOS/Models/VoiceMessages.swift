@@ -81,13 +81,7 @@ final class VoiceMessageSync {
 
     private func payload(_ app: AppModel) async -> [String: JSON] {
         let settings = VoiceMessageSettings.shared
-        let team = app.botTeam
-        var bots = Set<String>()
-        var groups = Set<String>()
-        for bot in team.bots { bots.insert(bot.sessionId); bots.formUnion(bot.parts) }
-        for room in team.rooms { groups.insert(room.sessionId); groups.formUnion(room.sessions) }
-        bots.remove("")
-        groups.remove("")
+        let (bots, groups) = app.botTeam.chatSessions
         let ready = await SynthesisVoice.available()
         return [
             "allowSessions": .bool(settings.allowSessions),

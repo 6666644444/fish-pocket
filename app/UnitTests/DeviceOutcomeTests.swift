@@ -85,6 +85,20 @@ enum DeviceOutcomeTests {
         ])
         expect(retried == ["a#0"], "a refusal the agent got past is left out")
 
+        // A service asked for twice in a turn: one card, the later. Another service, a refusal and a
+        // change beside them are their own.
+        func offer(_ id: String) -> DeviceOutcome {
+            record("connectors", card: .object(["kind": .string("connector"), "id": .string(id), "name": .string(id)]))
+        }
+        expect(offer("github").isConnectorOffer && !offer("github").isList && !offer("github").isWrite, "an offer is neither a list nor a change")
+        expect(!record("alarm", card: alarmSet).isConnectorOffer, "a capability's card is no offer")
+        let offered = DeviceOutcome.hidden(in: [
+            ("a", [offer("github")]),
+            ("b", [offer("notion"), record("alarm", refused: "off")]),
+            ("c", [offer("github"), record("alarm", card: alarmSet)]),
+        ])
+        expect(offered == ["a#0", "b#1"], "the earlier card for the same service goes; the other service stays")
+
         print(failures == 0 ? "all passed" : "\(failures) failed")
         exit(failures == 0 ? 0 : 1)
     }

@@ -438,6 +438,17 @@ final class BotModel {
     func capabilityStatus(_ name: String, of bot: BotInfo) -> JSON { live["capabilityStatuses"]?[bot.id][name] ?? .null }
     /// The connectors view: `{connectors:[Row], mail:{accounts, google, allowedRecipients, noDraftFor, pending?}}`.
     var connectors: [JSON] { live["connectors"]?["connectors"].array ?? [] }
+    /// The Sessions that are Bot chats (each with its earlier parts) and those of group chats (the
+    /// group's own and its members'): where the engine leaves things to DS Bot.
+    var chatSessions: (bots: Set<String>, groups: Set<String>) {
+        var bots = Set<String>()
+        var groups = Set<String>()
+        for bot in self.bots { bots.insert(bot.sessionId); bots.formUnion(bot.parts) }
+        for room in rooms { groups.insert(room.sessionId); groups.formUnion(room.sessions) }
+        bots.remove("")
+        groups.remove("")
+        return (bots, groups)
+    }
     var mail: JSON { live["connectors"]?["mail"] ?? .null }
     func connector(_ id: String) -> JSON? { connectors.first { $0["id"].string == id } }
     /// `{name, purpose, scope:'all'|[botId], requestedBy, createdAt, updatedAt}`; values never leave the engine.
@@ -450,7 +461,10 @@ final class BotModel {
     /// The connectors view comes back from every connector call; it is live data, so it is kept at once.
     func applyConnectors(_ value: JSON) {
         if value["connectors"].array.isEmpty && value["mail"].isNull { return }
-        if live["connectors"] != value { live["connectors"] = value }
+        if live["connectors"] != value {
+            live["connectors"] = value
+            ConnectorsSync.shared.sync()
+        }
     }
 
     /// The plugin's colour names (`colors`).
@@ -771,12 +785,17 @@ final class BotModel {
                 GroupBrowsers.forget(rooms: goneRooms, sessions: goneGroupSessions)
                 // A member's new Session in a group still carries its name: whose it is, kept.
                 GroupBrowsers.learn(in: app)
-                // Which sessions are Bot chats and which belong to groups decides where voice messages go.
+                // Which sessions are Bot chats and which belong to groups decides where voice messages
+                // go, and where the `connectors` command leaves it to DS Bot.
                 VoiceMessageSync.shared.sync()
+                ConnectorsSync.shared.sync()
             }
             if !value["activity"].isNull, activity != value["activity"].object { activity = value["activity"].object }
             if !value["work"].isNull, work != value["work"] { work = value["work"]; announceApprovals() }
-            for key in Self.liveKeys where !value[key].isNull && live[key] != value[key] { live[key] = value[key] }
+            for key in Self.liveKeys where !value[key].isNull && live[key] != value[key] {
+                live[key] = value[key]
+                if key == "connectors" { ConnectorsSync.shared.sync() }
+            }
             revision = value["revision"].double
             liveKey = value["liveKey"].string
             if ChatPlugin.mood.enabled(in: app.plugins) || !app.moodBindings.bots.isEmpty {

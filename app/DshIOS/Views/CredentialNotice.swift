@@ -166,6 +166,8 @@ struct CardIconTile: View {
 /// it, a row of capsule buttons, and optionally a row of its own under them.
 struct ConversationCard<Actions: View, Below: View>: View {
     let icon: String?
+    /// In place of `icon`, a tile of its own: a connector's mark.
+    var tile: AnyView?
     let title: Text
     let detail: Text
     let actions: Actions
@@ -189,7 +191,7 @@ struct ConversationCard<Actions: View, Below: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
-                if let icon { CardIconTile(systemImage: icon) }
+                if let tile { tile } else if let icon { CardIconTile(systemImage: icon) }
                 VStack(alignment: .leading, spacing: 3) {
                     title.font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
                     detail.font(.footnote).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
@@ -217,5 +219,10 @@ extension ConversationCard where Below == EmptyView {
 
     init(title: Text, detail: Text, icon: String? = nil, @ViewBuilder actions: () -> Actions) {
         self.init(title: title, detail: detail, icon: icon, actions: actions) { EmptyView() }
+    }
+
+    init(title: Text, detail: Text, tile: some View, @ViewBuilder actions: () -> Actions) {
+        self.init(title: title, detail: detail, actions: actions) { EmptyView() }
+        self.tile = AnyView(tile)
     }
 }

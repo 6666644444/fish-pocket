@@ -49,6 +49,8 @@ struct DeviceOutcome: Hashable {
     var isList: Bool { card["kind"].string.map { !card[$0].array.isEmpty } ?? false }
     /// A card for something it changed: an event added, a reminder done, an alarm set.
     var isWrite: Bool { refused == nil && card["action"].string != nil }
+    /// A service the agent asked the user to connect (`connectors connect`), not a capability's card.
+    var isConnectorOffer: Bool { refused == nil && card["kind"].string == "connector" }
 
     /// Which outcomes of a turn not to draw, as `key(callId, index)`, the turn's calls in order:
     /// - a refusal that a later outcome of the same capability made moot (the agent ran it again,
@@ -56,14 +58,20 @@ struct DeviceOutcome: Hashable {
     /// - a list from a capability that also changed something in the turn. It was the agent
     ///   looking before or checking after; the card for the change is what the user asked for,
     ///   and the list beside it only shows the same thing again.
+    /// - a service the agent asked to connect again later in the turn: one card for it is enough.
     static func hidden(in turn: [(callId: String, outcomes: [DeviceOutcome])]) -> Set<String> {
         var lastRefusal: [String: String] = [:]
+        var lastOffer: [String: String] = [:]
         var lists: [String: [String]] = [:]
         var wrote: Set<String> = []
         var hidden: Set<String> = []
         for (callId, outcomes) in turn {
             for (index, outcome) in outcomes.enumerated() {
                 let key = key(callId, index)
+                if outcome.isConnectorOffer {
+                    if let earlier = lastOffer.updateValue(key, forKey: outcome.card["id"].string ?? "") { hidden.insert(earlier) }
+                    continue
+                }
                 if let earlier = lastRefusal.removeValue(forKey: outcome.capability) { hidden.insert(earlier) }
                 if outcome.refused != nil { lastRefusal[outcome.capability] = key }
                 if outcome.isList { lists[outcome.capability, default: []].append(key) }

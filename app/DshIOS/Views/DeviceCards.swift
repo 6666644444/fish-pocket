@@ -2,8 +2,9 @@ import SwiftUI
 import MapKit
 
 /// The cards under a call that ran native commands (`device …` in bash, or a listed device tool):
-/// what a command did (the event it added, the places it found, the route), and, where a
-/// capability refused, a card that switches it on in a tap. The engine writes what to show beside
+/// what a command did (the event it added, the places it found, the route), where a capability
+/// refused, a card that switches it on in a tap, and a service the agent asked the user to connect
+/// (`connectors connect`). The engine writes what to show beside
 /// the call (`DeviceOutcome`); the model never sees it, so nothing here touches its history.
 ///
 /// A conversation's turn shows them under the call while its work is open and on their own when
@@ -22,6 +23,8 @@ struct DeviceCards: View {
                 ForEach(shown, id: \.offset) { _, outcome in
                     if let kind = outcome.refused {
                         PermissionCard(callId: call.id, capabilityId: outcome.capability, kind: kind)
+                    } else if outcome.isConnectorOffer {
+                        ConnectorOfferCard(callId: call.id, card: outcome.card)
                     } else {
                         DeviceResultCard(card: outcome.card)
                     }

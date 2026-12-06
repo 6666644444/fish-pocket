@@ -132,6 +132,10 @@
     # aloud there. Offered only where the user allows it (app settings); the engine makes no audio.
     - id: ios-voice-message
       name: ./plugins/ios-voice-message/index.mjs
+    # `connectors` in an ordinary conversation: DS Bot's connector list, sent by the app, and a
+    # card under the command that connects one (a Bot asks with DS Bot's own card instead).
+    - id: ios-connectors
+      name: ./plugins/ios-connectors/index.mjs
     # Third model route next to the DeepSeek account and API-key routes: DeepSeek
     # models paid with Fish Pocket credits. Its own entry, never a profile in
     # llm-pi-ai's settings: config for llm-pi-ai here would override the user's

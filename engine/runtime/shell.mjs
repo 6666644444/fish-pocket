@@ -14,6 +14,7 @@ import { endCallCommand } from './end-call.mjs';
 import { deskPetAvailable, deskPetCommand } from './desk-pet.mjs';
 import { browserAvailable, browserCommand } from './browser-cli.mjs';
 import { deviceAvailable, deviceCommand } from './device-cli.mjs';
+import { connectorsCommand } from './connectors-cli.mjs';
 
 export const SHELLS = new Set(['bash', 'sh', 'dash', 'zsh']);
 export const BIN = '/bin';
@@ -44,7 +45,7 @@ function nodeLikeCommand(name, script) {
 
 /**
  * The commands that need the engine's thread: the action commands (device,
- * browser, desk-pet, end-call) act for the conversation that runs them, the
+ * connectors, browser, desk-pet, end-call) act for the conversation that runs them, the
  * JavaScript CLIs start Node workers, the linked programs (git, Python,
  * ffmpeg, open) reach the app's native addons. A shell worker
  * (shell-worker.mjs) runs each of them back on the engine's thread
@@ -55,6 +56,7 @@ function engineCommands(writable) {
   return [
     endCallCommand(defineCommand),
     ...(deviceAvailable() ? [deviceCommand(defineCommand)] : []),
+    connectorsCommand(defineCommand),
     ...(browserAvailable() ? [browserCommand(defineCommand)] : []),
     ...(deskPetAvailable() ? [deskPetCommand(defineCommand)] : []),
     nodeLikeCommand('node'),
