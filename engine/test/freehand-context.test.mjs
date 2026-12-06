@@ -204,6 +204,25 @@ test('meter-only admission preserves the original request even when a previous e
   assert.deepEqual(contextCandidates(session).shortened, [result.id]);
 });
 
+test('observational metering stops if the admitted Bot changes owner', async () => {
+  const { session, request } = fixture();
+  const signal = new AbortController().signal;
+  let currentOwner = 'original';
+  admitContextTurn(session, signal, 1, 'meter', undefined, () => currentOwner === 'original');
+  const input = { ...request(), signal };
+  assert.equal(await send(session, input), input);
+  assert.equal(contextTurnMeter(session).attempts, 1);
+  currentOwner = 'different';
+  let meterAtDispatch;
+  for await (const _chunk of dispatchContextRequest(session, input, async function* (sent) {
+    assert.equal(sent, input);
+    meterAtDispatch = contextTurnMeter(session);
+    yield { type: 'finish', reason: { kind: 'stop' } };
+  })) { /* Drain. */ }
+  assert.equal(meterAtDispatch, null);
+  assert.equal(contextTurnMeter(session), null);
+});
+
 function fixture() {
   const callId = 'call-1';
   const call = createAssistantMessage({ source: { provider: 'test', model: 'test' },

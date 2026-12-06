@@ -29,9 +29,9 @@ export function ownsLiveWorkspaceTurn(session, turn) {
   return Boolean(activeContextTurnSignal(session)) && metersBySession.get(session)?.turn === turn;
 }
 
-export function admitContextTurn(session, signal, turn, mode = 'edit', rates, stillOrdinary) {
+export function admitContextTurn(session, signal, turn, mode = 'edit', rates, stillOwned) {
   eligibleTurns.set(session, signal);
-  metersBySession.set(session, { signal, turn, mode, rates, stillOrdinary, cost: new Map(), pricedAttempts: 0,
+  metersBySession.set(session, { signal, turn, mode, rates, stillOwned, cost: new Map(), pricedAttempts: 0,
     started: performance.now(), attempts: 0, retries: 0,
     finished: 0, failed: 0, cancelled: 0, modelElapsedMs: 0, lastPosition: undefined,
     toolBatches: 0, toolCallsRequested: 0, toolBatchElapsedMs: 0,
@@ -447,7 +447,7 @@ async function* streamContextRequest(session, request, stream, position) {
     yield* stream(request);
     return;
   }
-  if (meter?.mode === 'edit' && meter.stillOrdinary && !meter.stillOrdinary()) {
+  if (meter?.stillOwned && !meter.stillOwned()) {
     forgetContextTaskMeter(session);
     forgetContextTurn(session);
     yield* stream(request);
@@ -496,7 +496,7 @@ async function* streamContextRequest(session, request, stream, position) {
       yield chunk;
     }
     drained = true;
-    const stillOwned = !meter?.stillOrdinary || meter.stillOrdinary();
+    const stillOwned = !meter?.stillOwned || meter.stillOwned();
     if (!stillOwned && metersBySession.get(session) === meter) {
       forgetContextTaskMeter(session);
       forgetContextTurn(session);
