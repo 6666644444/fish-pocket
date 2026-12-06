@@ -87,6 +87,8 @@ final class SessionModel {
     /// The events themselves, oldest first: a page of older history refolds from the start.
     @ObservationIgnored private var events: [JSON] = []
     @ObservationIgnored private var cursor = -1
+    /// A replacement snapshot may have the same first sequence as the old window.
+    @ObservationIgnored private var historyEpoch: UInt64 = 0
     @ObservationIgnored private var followTask: Task<Void, Never>?
     @ObservationIgnored private var projectionTask: Task<Void, Never>?
     @ObservationIgnored private var liveAttempt: String?
@@ -142,6 +144,7 @@ final class SessionModel {
                     ])
                     for try await frame in stream {
                         await self.app.arrivalLanded()
+                        guard !Task.isCancelled else { return }
                         self.apply(frame)
                     }
                 } catch {
@@ -206,6 +209,7 @@ final class SessionModel {
     }
 
     func stop() {
+        invalidateHistoryRequests()
         followTask?.cancel()
         followTask = nil
         waitClaims.values.forEach { $0.cancel() }
@@ -217,6 +221,7 @@ final class SessionModel {
     private func apply(_ frame: JSON) {
         switch frame["type"].string {
         case "snapshot":
+            invalidateHistoryRequests()
             events = frame["records"].array.map { $0["event"] }
             // A message sent as the stream dropped comes back in the snapshot, not as an event:
             // its echo is done with here, or its bubble would show twice.
@@ -436,22 +441,28 @@ final class SessionModel {
         self.timeline = timeline
     }
 
+    private func invalidateHistoryRequests() {
+        historyEpoch &+= 1
+        loadingOlder = false
+    }
+
     /// Read the page before the oldest loaded event (C-11). Smaller pages keep the non-lazy
     /// timeline responsive while scrolling up; turn jumps still ask for larger batches (`anchor`).
     func loadOlder(minMessages: Int = 30, beforePrepending: (@MainActor () -> Void)? = nil) async {
-        guard hasMoreHistory, !loadingOlder, let first = events.first?["seq"].int else { return }
+        guard !Task.isCancelled, hasMoreHistory, !loadingOlder, let first = events.first?["seq"].int else { return }
+        let epoch = historyEpoch
         loadingOlder = true
-        defer { loadingOlder = false }
+        defer { if historyEpoch == epoch { loadingOlder = false } }
         do {
             let reply = try await client.call("session/page", ["request": [
-                "address": ["kind": "session", "sessionId": .string(sessionId)],
+                "address": subagentAddress ?? ["kind": "session", "sessionId": .string(sessionId)],
                 "throughSeq": .number(Double(cursor)),
                 "beforeSeq": .number(Double(first)),
                 "maxMessages": .number(Double(max(200, minMessages))),
                 "turnWindow": ["minMessages": .number(Double(minMessages)), "minTurns": 2],
             ]])
             // A snapshot arriving meanwhile replaced the window; this page no longer joins it.
-            guard events.first?["seq"].int == first else { return }
+            guard !Task.isCancelled, historyEpoch == epoch, events.first?["seq"].int == first else { return }
             let page = reply["records"].array.map { $0["event"] }.filter { ($0["seq"].int ?? first) < first }
             let more = reply["hasMore"].bool ?? false
             if !page.isEmpty || !more { beforePrepending?() }
@@ -460,6 +471,7 @@ final class SessionModel {
             refold(running: timeline.running)
             publishTimeline()
         } catch {
+            guard !Task.isCancelled, historyEpoch == epoch, !(error is CancellationError) else { return }
             app.showToast(String(localized: "加载失败：") + error.localizedDescription)
         }
     }
