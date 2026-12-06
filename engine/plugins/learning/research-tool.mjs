@@ -30,7 +30,7 @@ async function runPythonSnippet(code, signal) {
   return { output: out.slice(0, 4_000) || '(no output)' };
 }
 import { appleQueryVectors } from './embed.mjs';
-import { extractPdfBuffer, isPdfBytes, isPdfUrl, MAX_PDF_BYTES, renderPdfView } from './pdf.mjs';
+import { extractPdfBuffer, isPdfBytes, isPdfUrl, MAX_PDF_BYTES, parsePageRange, renderPdfView } from './pdf.mjs';
 import { LearningError, RESEARCH_MODES } from './store.mjs';
 import { estimateResearchCostCny, estimateTokens, readResearchConfig, resolveResearchRuntime } from './research-config.mjs';
 import { plain } from './wire.mjs';
@@ -140,20 +140,31 @@ async function fetchPdfBinary(url, { signal, fetchImpl = fetch } = {}) {
  */
 export async function fetchPage(web, url, signal, { fetchImpl, pageRange, query, pdfCache } = {}) {
   if (!/^https?:\/\//i.test(url)) throw new Error('only http(s) pages can be read');
+  signal?.throwIfAborted();
 
-  // 0. Cached PDF hit (instant pageRange / query slicing on long 56-page PDFs).
-  if (pdfCache?.has(url)) {
-    return renderPdfView(pdfCache.get(url), { url, pageRange, query });
+  const range = parsePageRange(pageRange, Number.MAX_SAFE_INTEGER);
+  const cacheKey = (source) => range ? JSON.stringify([source, ...range]) : source;
+  const cached = pdfCache?.get(cacheKey(url));
+  if (cached) return renderPdfView(cached, { url, pageRange, query });
+  const initial = pdfCache?.get(url);
+  if (range && initial) {
+    const [from, to] = range;
+    const alreadyInspected = initial.pages.filter((page) => page.page >= from && page.page <= to).length;
+    if (alreadyInspected === Math.max(0, Math.min(to, initial.pageCount) - from + 1)) {
+      return renderPdfView(initial, { url, pageRange, query });
+    }
   }
 
   const tryPdf = async () => {
     const dl = await fetchPdfBinary(url, { signal, fetchImpl: fetchImpl ?? fetch }).catch(() => null);
+    signal?.throwIfAborted();
     if (!dl) return null;
-    const parsed = await extractPdfBuffer(dl.buffer, { signal });
+    const parsed = await extractPdfBuffer(dl.buffer, { signal, pageRange });
     if (pdfCache) {
-      if (pdfCache.size >= 12) pdfCache.delete(pdfCache.keys().next().value);
-      pdfCache.set(url, parsed);
-      if (dl.url !== url) pdfCache.set(dl.url, parsed);
+      for (const source of new Set([url, dl.url])) {
+        pdfCache.set(cacheKey(source), parsed);
+        if (pdfCache.size > 12) pdfCache.delete(pdfCache.keys().next().value);
+      }
     }
     return renderPdfView(parsed, { url: dl.url, pageRange, query });
   };

@@ -14,6 +14,7 @@ const execFileAsync = promisify(execFile);
 
 export const MAX_PDF_BYTES = 20 * 1024 * 1024;
 export const DEFAULT_PDF_VIEW_CHARS = 24_000;
+export const DEFAULT_PDF_PAGES = 200;
 
 /** Heuristic check for PDF URLs (ignoring query/hash). */
 export function isPdfUrl(url) {
@@ -54,13 +55,13 @@ function formatPages(pages) {
 }
 
 /** Tier 1: iOS native PDFKit + VisionKit OCR via `ios-native` (`vision.pdf`). */
-async function extractWithIosNative(buffer, { ocr = true, maxPages = 200, maxOcrPages = 40, caps = capabilities, call = invoke } = {}) {
+async function extractWithIosNative(buffer, { ocr = true, maxPages, startPage, endPage, maxOcrPages = 40, caps = capabilities, call = invoke } = {}) {
   const ops = caps?.()?.vision;
   if (!Array.isArray(ops) || !ops.includes('pdf')) return null;
   const tmpFile = path.join(os.tmpdir(), `dsh-pdf-${crypto.randomBytes(8).toString('hex')}.pdf`);
   try {
     await fs.writeFile(tmpFile, buffer);
-    const res = await call('vision', 'pdf', { path: tmpFile, ocr, maxPages, maxOcrPages }, 'learning');
+    const res = await call('vision', 'pdf', { path: tmpFile, ocr, maxPages, startPage, endPage, maxOcrPages }, 'learning');
     if (!res || !Array.isArray(res.pages)) return null;
     const pages = res.pages.map((p) => ({
       page: Number(p.page) || 1,
@@ -80,7 +81,7 @@ async function extractWithIosNative(buffer, { ocr = true, maxPages = 200, maxOcr
 }
 
 /** Tier 2: Pure-JS `unpdf` (zero native dependencies, works offline everywhere). */
-async function extractWithUnpdf(buffer, { maxPages = 200, signal } = {}) {
+async function extractWithUnpdf(buffer, { startPage, endPage, signal }) {
   const { getDocumentProxy } = await import('unpdf');
   const bytes = buffer instanceof Uint8Array
     ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
@@ -96,7 +97,7 @@ async function extractWithUnpdf(buffer, { maxPages = 200, signal } = {}) {
     const pages = [];
     // unpdf's convenience extractor reads every page before returning. Apply the
     // work limit before requesting each PDF.js page, using the same text assembly.
-    for (let page = 1; page <= Math.min(maxPages, pageCount); page += 1) {
+    for (let page = startPage; page <= Math.min(endPage, pageCount); page += 1) {
       signal?.throwIfAborted();
       const content = await (await proxy.getPage(page)).getTextContent();
       const text = content.items.filter((item) => item.str != null)
@@ -110,15 +111,16 @@ async function extractWithUnpdf(buffer, { maxPages = 200, signal } = {}) {
 }
 
 /** Tier 3: Optional `python3` + `pypdf` fallback when available on host. */
-async function extractWithPypdf(buffer, { signal, maxPages = 200 } = {}) {
+async function extractWithPypdf(buffer, { signal, startPage, endPage }) {
   const tmpFile = path.join(os.tmpdir(), `dsh-pypdf-${crypto.randomBytes(8).toString('hex')}.pdf`);
   const script = [
     'import json, sys',
     'from pypdf import PdfReader',
     'r = PdfReader(sys.argv[1])',
-    'limit = int(sys.argv[2])',
+    'first, end = int(sys.argv[2]), int(sys.argv[3])',
     'pages = []',
-    'for idx, p in enumerate(r.pages[:limit], 1):',
+    'for idx in range(first, min(end, len(r.pages)) + 1):',
+    '    p = r.pages[idx - 1]',
     '    pages.append({"page": idx, "text": (p.extract_text() or "").strip()})',
     'title = ""',
     'try:',
@@ -129,7 +131,7 @@ async function extractWithPypdf(buffer, { signal, maxPages = 200 } = {}) {
   ].join('\n');
   try {
     await fs.writeFile(tmpFile, buffer);
-    const { stdout } = await execFileAsync('python3', ['-c', script, tmpFile, String(maxPages)], {
+    const { stdout } = await execFileAsync('python3', ['-c', script, tmpFile, String(startPage), String(endPage)], {
       timeout: 20_000,
       maxBuffer: 8 * 1024 * 1024,
       signal,
@@ -164,14 +166,22 @@ export async function extractPdfBuffer(buffer, options = {}) {
   if (buf.length > MAX_PDF_BYTES) throw new Error(`PDF exceeds ${Math.round(MAX_PDF_BYTES / (1024 * 1024))} MB limit`);
   if (!isPdfBytes(buf)) throw new Error('response does not look like a PDF document');
 
+  const maxPages = Number.isSafeInteger(options.maxPages) ? Math.min(500, Math.max(1, options.maxPages)) : DEFAULT_PDF_PAGES;
+  const range = parsePageRange(options.pageRange, Number.MAX_SAFE_INTEGER);
+  const startPage = range?.[0] ?? 1;
+  const endPage = Math.min(range?.[1] ?? maxPages, Number.MAX_SAFE_INTEGER, startPage + maxPages - 1);
+  const window = { ...options, maxPages, startPage, endPage };
   const errors = [];
+  let unreadable;
   // Tier 1: iOS native PDFKit + VisionKit OCR
   try {
-    const native = await extractWithIosNative(buf, options);
+    const native = await extractWithIosNative(buf, window);
     signal?.throwIfAborted();
+    if (range && native?.pageCount > 0 && startPage > native.pageCount) return { ...native, text: '' };
     if (native && native.pages.some((p) => p.text.length > 0)) {
       return { ...native, text: formatPages(native.pages) };
     }
+    if (native?.pageCount > 0) unreadable = native;
   } catch (err) {
     signal?.throwIfAborted();
     errors.push(`ios-pdfkit: ${err?.message ?? err}`);
@@ -179,14 +189,16 @@ export async function extractPdfBuffer(buffer, options = {}) {
 
   // Tier 2: Bundled pure-JS unpdf
   try {
-    const jsResult = await extractWithUnpdf(buf, options);
+    const jsResult = await extractWithUnpdf(buf, window);
     signal?.throwIfAborted();
+    if (range && jsResult?.pageCount > 0 && startPage > jsResult.pageCount) return { ...jsResult, text: '' };
     if (jsResult && jsResult.pages.some((p) => p.text.length > 0)) {
       return { ...jsResult, text: formatPages(jsResult.pages) };
     }
     if (jsResult && jsResult.pageCount > 0) {
       // Keep zero-text result if Tier 3 also has no text (e.g. scanned PDF on desktop)
       errors.push('unpdf: PDF has no selectable text layer');
+      unreadable ??= jsResult;
     }
   } catch (err) {
     signal?.throwIfAborted();
@@ -195,16 +207,18 @@ export async function extractPdfBuffer(buffer, options = {}) {
 
   // Tier 3: Optional python3 + pypdf
   try {
-    const pyResult = await extractWithPypdf(buf, options);
+    const pyResult = await extractWithPypdf(buf, window);
     signal?.throwIfAborted();
     if (pyResult && pyResult.pages.some((p) => p.text.length > 0)) {
       return { ...pyResult, text: formatPages(pyResult.pages) };
     }
+    if (pyResult?.pageCount > 0) unreadable ??= pyResult;
   } catch (err) {
     signal?.throwIfAborted();
     errors.push(`pypdf: ${err?.message ?? err}`);
   }
 
+  if (range && unreadable) return { ...unreadable, text: '' };
   throw new Error(`unable to extract text from PDF (${errors.join('; ') || 'no text layer'})`);
 }
 
@@ -229,10 +243,10 @@ export function parsePageRange(rangeStr, totalPages) {
 /**
  * Render a parsed PDF for a Deep Research `fetch` turn:
  * - Preserves `[第 N 页]` citations
- * - Supports targeted `pageRange` (e.g. `"20-30"`) and `query` (keyword match across all pages)
+ * - Supports targeted `pageRange` (e.g. `"20-30"`) and `query` (keyword match across extracted pages)
  * - For long PDFs (e.g. 56-page score tables) without `pageRange`/`query`, includes BOTH
  *   the opening pages AND the closing pages (where summary totals often live) plus instructions
- *   to inspect remaining pages via `pageRange` or `query` (served from cache instantly).
+ *   to request remaining pages via `pageRange` or search the extracted text via `query`.
  */
 export function renderPdfView(parsed, { url, pageRange, query, maxChars = DEFAULT_PDF_VIEW_CHARS } = {}) {
   const pages = parsed.pages ?? [];
@@ -252,9 +266,14 @@ export function renderPdfView(parsed, { url, pageRange, query, maxChars = DEFAUL
     ? `；${readable.length} 页可用文本，${unavailable} 页没有可用文本，${unprocessed} 页未处理` : '';
   const header = `[PDF 文档：${title}｜共 ${total} 页${parsed.ocrPages ? `，含 ${parsed.ocrPages} 页 OCR` : ''}${coverage}]`;
 
-  const range = parsePageRange(pageRange, total);
+  const range = parsePageRange(pageRange, Number.MAX_SAFE_INTEGER);
   if (range) {
-    const [from, to] = range;
+    const [from, requestedEnd] = range;
+    if (from > total) {
+      return { url, title, isPdf: true, pageCount: total, backend: parsed.backend,
+        text: `${header}\n[第 ${from} 页不在此文档范围内。]`.slice(0, maxChars) };
+    }
+    const to = Math.min(total, requestedEnd);
     const slice = pages.filter((p) => p.page >= from && p.page <= to);
     const body = formatPages(slice);
     const requested = from === to ? `第 ${from} 页` : `第 ${from}-${to} 页`;

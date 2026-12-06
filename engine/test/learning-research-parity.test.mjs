@@ -111,6 +111,55 @@ test('a cancelled PDF extraction never returns parsed text', async () => {
   await assert.rejects(extractPdfBuffer(makeMinimalPdf(['Do not read this']), { signal }), /cancelled research PDF/);
 });
 
+test('an explicit PDF range can read beyond the initial window without polluting its cache', async () => {
+  const url = 'https://example.com/long.pdf';
+  const pdf = makeMinimalPdf(Array.from({ length: 202 }, (_, i) => `Unique text for PDF page number ${i + 1}.`));
+  let downloads = 0;
+  const fetchImpl = async () => {
+    downloads += 1;
+    return new Response(pdf, { headers: { 'content-type': 'application/pdf' } });
+  };
+  const web = { fetch: async () => assert.fail('a PDF must not fall back to HTML') };
+  const options = { fetchImpl, pdfCache: new Map() };
+  const full = await fetchPage(web, url, undefined, options);
+  assert.match(full.text, /2 页未处理/);
+  const late = await fetchPage(web, url, undefined, { ...options, pageRange: '201-202' });
+  assert.match(late.text, /\[第 201 页\][\s\S]*number 201\./);
+  assert.match(late.text, /\[第 202 页\][\s\S]*number 202\./);
+  assert.equal((await fetchPage(web, url, undefined, { ...options, pageRange: '201-202' })).text, late.text);
+  assert.match((await fetchPage(web, url, undefined, { ...options, pageRange: '203' })).text, /第 203 页不在此文档范围内/);
+  assert.equal((await fetchPage(web, url, undefined, options)).text, full.text);
+  assert.equal(downloads, 2);
+});
+
+test('PDF extraction distinguishes a blank selected page from a page outside the document', async () => {
+  const pdf = makeMinimalPdf(['Other research text', '']);
+  const url = 'https://example.com/blank-page.pdf';
+  const blank = await extractPdfBuffer(pdf, { pageRange: '2' });
+  assert.equal(blank.pageCount, 2);
+  assert.deepEqual(blank.pages.map(({ page, text }) => [page, text]), [[2, '']]);
+  assert.match(renderPdfView(blank, { url, pageRange: '2' }).text, /1 页没有可用文本/);
+  const outside = await extractPdfBuffer(pdf, { pageRange: '3' });
+  assert.equal(outside.pageCount, 2);
+  assert.deepEqual(outside.pages, []);
+  assert.match(renderPdfView(outside, { url, pageRange: '3' }).text, /第 3 页不在此文档范围内/);
+});
+
+test('the native PDF bridge receives a bounded window with original page numbers', async () => {
+  const pdf = makeMinimalPdf(['Fake bridge fixture']);
+  let request;
+  const result = await extractPdfBuffer(pdf, {
+    pageRange: '201-450', maxPages: 2,
+    caps: () => ({ vision: ['pdf'] }),
+    call: async (capability, operation, args, owner) => {
+      request = { capability, operation, owner, maxPages: args.maxPages, startPage: args.startPage, endPage: args.endPage };
+      return { pageCount: 450, pages: [{ page: 201, text: 'Native result' }] };
+    },
+  });
+  assert.deepEqual(request, { capability: 'vision', operation: 'pdf', owner: 'learning', maxPages: 2, startPage: 201, endPage: 202 });
+  assert.match(result.text, /\[第 201 页\]\nNative result/);
+});
+
 test('P0: fetchPage extracts multi-page network PDF via bundled unpdf, supports pageRange/query & caching', async () => {
   const pdfBuf = makeMinimalPdf([
     'Guangdong 2026 Score Table Page 1: 428 pts = 1 person, cumulative 1',
