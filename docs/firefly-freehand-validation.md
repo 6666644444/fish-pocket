@@ -59,3 +59,5 @@ Windows 基线对照：在两个隔离目录中，用 Node 26.13.0 和同一份�
 统一入口重测（Windows / Node 26.13.0，顺序交替的 12 对）：120 组工具消息从 7,970,900 降到 6,933,348 字节，中位 7.26→6.51 ms；800 组从 53,131,740 降到 52,094,188 字节，中位 54.29→53.50 ms。两组均保留全部 16 段指定证据。测量是本地序列化与投影，不能用来推断真实 Token、设备峰值内存或费用。
 
 `caa719b` 的[设备候选 IPA](https://github.com/6666644444/fish-pocket/actions/runs/47614182688/artifacts/15973083450)已通过流水线归档校验：252,771,235 字节，SHA-256 `5635feef8d2e7b11788fa0025c24e9a4376e7c11f4bf1d9c379f31a6452dbb7d`，签名字段为 `false`。当前分支在 `caa719b` 之后仅变更报告及本地基准脚本。真实模型和设备按[逐项用例](firefly-freehand-acceptance-cases.md)验收；尚未获得同签名升级、设备容器/扩展或真实账户的配对证据。
+
+该候选已被 `27e8d36` 替代。`caa719b` 模拟器结果为 87 通过、1 失败：从 XCTest 结果库确认，首次打开时缺少 `checkpoint.json`，Foundation 抛 Cocoa 错误 4；旧代码只捕获了另一种 Cocoa 错误。`27e8d36` 改用 POSIX `ENOENT` 表示无检查点，保留其他读错并拒绝符号链接。重新运行[固定 iOS 验收](https://github.com/6666644444/fish-pocket/actions/runs/47616250888)和[同提交候选构建](https://github.com/6666644444/fish-pocket/actions/runs/47616315978)。
