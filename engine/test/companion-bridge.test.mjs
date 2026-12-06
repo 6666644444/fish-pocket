@@ -169,6 +169,16 @@ test('companion bridge isolates heartbeat engine rooms, protects fish voice, arb
   assert.equal(notifications.length, 2);
   assert.equal(notifications[1].args.body, '鱼的主动问候');
 
+  emitTurn('session-bot-main', 5,
+    ['user/message', { source: { kind: 'fish-wake' } }],
+    ['assistant/message', { turn: 5, step: 1, text: '尚未完成' }],
+    ['turn/end', { turn: 5, reason: { kind: 'aborted' } }]);
+  emitTurn('session-bot-main', 6,
+    ['user/message', { source: { kind: 'heartbeat', plugin: 'heartbeat', form: 'snapshot', sections: [{ name: 'heartbeat-time', text: '9:00' }] } }],
+    ['assistant/message', { turn: 6, step: 1, text: '时间上下文不能认领这条消息' }],
+    ['turn/end', { turn: 6, reason: { kind: 'completed' } }]);
+  assert.equal(notifications.length, 2);
+
   // Foreground suppresses notification.
   bridge.setLifecycle({ state: 'foreground' });
   emitTurn('session-fish-home', 1,
