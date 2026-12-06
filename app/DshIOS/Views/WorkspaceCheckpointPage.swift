@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -130,9 +131,22 @@ struct WorkspaceCheckpointDocument: FileDocument, Codable, Sendable {
     }
 
     static func load(_ url: URL) throws -> Self? {
-        let data: Data
-        do { data = try boundedRead(url, limit: 2 * limit) }
-        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+        // Only an absent file means there is no checkpoint. Open explicitly so
+        // the result does not depend on Foundation's error mapping on iOS.
+        let (fd, code) = url.withUnsafeFileSystemRepresentation { path -> (Int32, Int32) in
+            guard let path else { return (-1, EINVAL) }
+            let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+            return (fd, fd < 0 ? errno : 0)
+        }
+        guard fd >= 0 else {
+            if code == ENOENT { return nil }
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { throw Invalid.record }
+        let data = try boundedRead(handle, limit: 2 * limit)
         let item = try JSONDecoder().decode(Self.self, from: data)
         guard item.bytes.count <= limit, item.digest == hash(item.bytes) else { throw Invalid.record }
         return item
@@ -141,6 +155,10 @@ struct WorkspaceCheckpointDocument: FileDocument, Codable, Sendable {
     private static func boundedRead(_ url: URL, limit: Int) throws -> Data {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
+        return try boundedRead(handle, limit: limit)
+    }
+
+    private static func boundedRead(_ handle: FileHandle, limit: Int) throws -> Data {
         var bytes = Data()
         while bytes.count <= limit {
             guard let chunk = try handle.read(upToCount: min(64 * 1024, limit + 1 - bytes.count)), !chunk.isEmpty else { break }

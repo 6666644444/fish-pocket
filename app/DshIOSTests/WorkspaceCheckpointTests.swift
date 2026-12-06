@@ -10,7 +10,12 @@ final class WorkspaceCheckpointTests: XCTestCase {
         let record = root.appendingPathComponent("checkpoint.json")
         let original = Data([0, 255, 13, 10])
         let later = Data("later user edit".utf8)
-        XCTAssertNil(try WorkspaceCheckpointDocument.load(record))
+        do {
+            let empty = try WorkspaceCheckpointDocument.load(record)
+            XCTAssertNil(empty, "A first launch has no saved file")
+        } catch {
+            return XCTFail("Cannot open a missing record: \(error)")
+        }
         try original.write(to: source)
         try WorkspaceCheckpointDocument.read(source).save(record)
         try later.write(to: source)
@@ -18,6 +23,9 @@ final class WorkspaceCheckpointTests: XCTestCase {
         XCTAssertEqual(saved.name, "draft.bin")
         XCTAssertEqual(saved.bytes, original)
         XCTAssertEqual(try Data(contentsOf: source), later)
+        let link = root.appendingPathComponent("checkpoint-link.json")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: record)
+        XCTAssertThrowsError(try WorkspaceCheckpointDocument.load(link))
 
         var corrupt = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: record)) as? [String: Any])
         corrupt["bytes"] = later.base64EncodedString()
