@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isSkillName } from '@deepseek-ai/dsh-skill';
+import { isAlias, isScalar, parseDocument } from 'yaml';
 import { LearningError } from './store.mjs';
 
 export const MARK_KEY = 'created-by';
@@ -31,22 +32,11 @@ export function skillsDir(home = process.env.DSH_HOME) {
 
 const codepoints = (value) => [...value].length;
 
-/** A YAML scalar written back as YAML reads it. */
-function scalar(raw) {
-  const value = raw.trim();
-  if (value.startsWith('"')) {
-    try { return JSON.parse(value); } catch { return value; }
-  }
-  if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) return value.slice(1, -1).replaceAll("''", "'");
-  return value;
-}
-
 /**
  * Split a SKILL.md into its frontmatter and its body, the way dsh-skill-filesystem
  * delimits them (a first line `---`, then the next line that is exactly `---`).
- * Only what this module shows or checks is read from the frontmatter: top-level
- * scalars, `|`/`>` blocks, and whether `metadata` carries this module's mark.
- * DSH parses the full YAML itself; this is not a YAML parser.
+ * Read only direct scalar fields. An alias or a nested key does not grant
+ * Learning permission to modify someone else's skill.
  * @returns {{ meta: Record<string,string>, managed: boolean, body: string } | undefined}
  *   undefined when there is no frontmatter.
  */
@@ -55,32 +45,16 @@ export function parseSkill(text) {
   if (lines[0] !== '---') return undefined;
   const end = lines.indexOf('---', 1);
   if (end < 0) return undefined;
+  const doc = parseDocument(lines.slice(1, end).join('\n'));
+  if (doc.errors.length) return undefined;
   const meta = {};
-  let managed = false;
-  let block;
-  let inMetadata = false;
-  for (const line of lines.slice(1, end)) {
-    const top = /^([A-Za-z][\w-]*):(.*)$/.exec(line);
-    if (top) {
-      block = undefined;
-      inMetadata = top[1] === 'metadata';
-      const value = top[2].trim();
-      if (/^[|>][+-]?$/.test(value)) {
-        block = { key: top[1], folded: value.startsWith('>'), parts: [] };
-        meta[top[1]] = '';
-      } else if (!inMetadata) {
-        meta[top[1]] = scalar(value);
-      }
-      continue;
-    }
-    if (block && (/^\s/.test(line) || line === '')) {
-      block.parts.push(line.trim());
-      meta[block.key] = block.parts.join(block.folded ? ' ' : '\n').trim();
-      continue;
-    }
-    const nested = /^\s+([\w-]+):(.*)$/.exec(line);
-    if (inMetadata && nested && nested[1] === MARK_KEY && scalar(nested[2]) === MARK_VALUE) managed = true;
+  for (const key of ['name', 'description', 'whenToUse']) {
+    const node = doc.getIn([key], true);
+    if (isScalar(node) && typeof node.value === 'string') meta[key] = node.value.trim();
   }
+  const metadata = doc.getIn(['metadata'], true);
+  const marker = doc.getIn(['metadata', MARK_KEY], true);
+  const managed = !isAlias(metadata) && isScalar(marker) && marker.value === MARK_VALUE;
   return { meta, managed, body: lines.slice(end + 1).join('\n').replace(/^\n+/, '') };
 }
 

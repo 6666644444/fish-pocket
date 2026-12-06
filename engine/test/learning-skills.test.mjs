@@ -199,6 +199,26 @@ test('parseSkill: CRLF, block scalars, the mark only under metadata, no frontmat
   assert.match(renderSkill(sample), /^---\nname: exam-review\n/);
 });
 
+test('a nested ownership marker or duplicate metadata must not grant edit or deletion rights', (t) => {
+  const dir = root();
+  t.after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
+  const folder = path.join(dir, sample.name);
+  fs.mkdirSync(folder, { recursive: true });
+  const filename = path.join(folder, 'SKILL.md');
+  const skills = new SkillFiles(dir);
+  for (const header of [
+    'metadata:\n  other:\n    created-by: dsh-learning',
+    'metadata:\n  created-by: dsh-learning\nmetadata:\n  owner: external',
+  ]) {
+    const original = `---\nname: ${sample.name}\ndescription: External\n${header}\n---\nOriginal body\n`;
+    fs.writeFileSync(filename, original);
+    assert.equal(skills.list()[0].managed, false);
+    assert.throws(() => skills.update({ name: sample.name, body: 'replacement' }), { kind: 'conflict' });
+    assert.throws(() => skills.delete({ name: sample.name }), { kind: 'conflict' });
+    assert.equal(fs.readFileSync(filename, 'utf8'), original);
+  }
+});
+
 test('skill routes work without opening the learning library', async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-learning-skill-routes-'));
   const file = path.join(base, 'learning', 'learning.db');
