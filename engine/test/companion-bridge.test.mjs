@@ -179,6 +179,22 @@ test('companion bridge isolates heartbeat engine rooms, protects fish voice, arb
     ['turn/end', { turn: 6, reason: { kind: 'completed' } }]);
   assert.equal(notifications.length, 2);
 
+  // A suspended app can deliver the terminal event long after a wake expired,
+  // without either plugin polling the other in the meantime.
+  const elapsed = t.mock.method(Date, 'now', () => 1_000_000);
+  try {
+    emitTurn('session-bot-main', 7,
+      ['user/message', { source: { kind: 'fish-wake' } }],
+      ['assistant/message', { turn: 7, step: 1, text: '已经过期的问候，不应发送' }]);
+    elapsed.mock.mockImplementation(() => 1_660_000);
+    ctx.emit('session/event', { id: 'session-bot-main' }, {
+      type: 'turn/end', data: { turn: 7, reason: { kind: 'completed' } },
+    });
+    assert.equal(notifications.length, 2);
+  } finally {
+    elapsed.mock.restore();
+  }
+
   // Foreground suppresses notification.
   bridge.setLifecycle({ state: 'foreground' });
   emitTurn('session-fish-home', 1,

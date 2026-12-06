@@ -439,6 +439,12 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
       }
       const active = activeProactive.get(sessionId);
       if (!active) return;
+      // A suspended app may receive the rest of a turn without another busy
+      // check. An expired wake must not post a stale lock-screen notification.
+      if (Date.now() - active.startedAt > PROACTIVE_TTL_MS) {
+        activeProactive.delete(sessionId);
+        return;
+      }
       if (type === 'user/message') {
         const source = data?.source;
         // Bundled Heartbeat 2.3 delivers the voice turn as a snapshot as well;
