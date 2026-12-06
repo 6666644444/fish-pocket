@@ -106,8 +106,9 @@ async function gateway(status = 200, listing = { object: 'list', data: [FLASH, P
         return;
       }
       requests.push({ url: req.url, headers: req.headers, body: JSON.parse(body) });
-      if (status !== 200) {
-        res.writeHead(status, { 'content-type': 'application/json' });
+      const replyStatus = state.replyStatus ?? status;
+      if (replyStatus !== 200) {
+        res.writeHead(replyStatus, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: { message: 'Fish Pocket 余额不足，请充值后继续。(insufficient balance)', type: 'insufficient_balance', code: 'insufficient_balance' } }));
         return;
       }
@@ -433,7 +434,17 @@ test('a projected request keeps tool-pair IDs and user turns on the actual Fish 
     admitContextTurn(session, signal, 1);
     assert.ok(stageContextEdit(session, { action: 'retain_excerpt', revision: contextCandidates(session).revision,
       ids: [result.id], excerpt: 'Exact evidence 296' }, signal).staged);
+    server.replyStatus = 402;
     await collect(dispatchContextRequest(session, request, (input) => prepared.stream(input), { turn: 1, step: 1 }));
+    assert.deepEqual(contextCandidates(session).shortened, []);
+    assert.equal(contextCandidates(session).pending, false);
+    server.replyStatus = 200;
+    await collect(dispatchContextRequest(session, request, (input) => prepared.stream(input), { turn: 2, step: 1 }));
+    assert.deepEqual(server.requests.at(-1).body, server.requests.at(-3).body, 'rejected edit never becomes a recovery point');
+    assert.ok(stageContextEdit(session, { action: 'retain_excerpt', revision: contextCandidates(session).revision,
+      ids: [result.id], excerpt: 'Exact evidence 296' }, signal).staged);
+    await collect(dispatchContextRequest(session, request, (input) => prepared.stream(input), { turn: 2, step: 2 }));
+    assert.deepEqual(contextCandidates(session).shortened, [result.id]);
     const [base, changed] = server.requests.slice(-2).map(({ body }) => body);
     assert.equal(base.messages.length, changed.messages.length);
     const tool = changed.messages.findIndex(({ role }) => role === 'tool');
