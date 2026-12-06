@@ -22,14 +22,17 @@ for (let i = 0; i < pairCount; i++) {
 }
 for (let i = 0; i < 13; i++) messages.push(createUserMessage({ source: { kind: 'user' }, content: [text(`Request ${i}`)] }));
 const session = { surface: { contentGeneration: 0 }, deriveMessages: () => messages };
+const controlSession = { surface: { contentGeneration: 0 }, deriveMessages: () => messages };
 const signal = new AbortController().signal;
 const request = Object.freeze({ ...route, signal, messages: Object.freeze(messages) });
 const send = async (edited, capture) => {
   const provider = async function* (input) { capture(input); yield { type: 'finish', reason: { kind: 'stop' } }; };
-  const stream = edited ? dispatchContextRequest(session, request, provider, { turn: 1, step: 1 }) : provider(request);
+  const stream = dispatchContextRequest(edited ? session : controlSession, request, provider, { turn: 1, step: 1 });
   for await (const _ of stream) { /* Drain. */ }
 };
 admitContextTurn(session, signal, 1);
+admitContextTurn(controlSession, signal, 1, 'meter');
+await send(false, (input) => assert.equal(input, request));
 for (const { id, marker } of selected) {
   const { revision } = contextCandidates(session);
   assert.ok(stageContextEdit(session, { action: 'retain_excerpt', revision, ids: [id], excerpt: marker }, signal).staged);
@@ -71,5 +74,6 @@ const summarize = (rows) => {
     medianHeapDeltaDuringEncoding: median(rows.map(({ transientHeapDelta }) => transientHeapDelta)) };
 };
 assert.ok(samples.projected[0].bytes < samples.baseline[0].bytes);
-console.log(JSON.stringify({ platform: process.platform, node: process.version, toolPairs: pairCount, baseline: summarize(samples.baseline),
+console.log(JSON.stringify({ platform: process.platform, node: process.version, toolPairs: pairCount,
+  control: 'meter-only, through the same dispatch entry', baseline: summarize(samples.baseline),
   projected: summarize(samples.projected), preservedEvidence: selected.length }, null, 2));
