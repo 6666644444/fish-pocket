@@ -10,10 +10,19 @@ import SwiftUI
 struct PinnedActionsSheet<Content: View, Actions: View>: View {
     /// One of the sheet's fields has focus.
     var typing = false
+    /// What is behind stays usable. Off for a question that has to be answered first.
+    var behindUsable = true
     @ViewBuilder let content: () -> Content
     @ViewBuilder let actions: () -> Actions
     @State private var contentHeight: CGFloat = 240
     @State private var actionsHeight: CGFloat = 80
+    /// What the height detent adds below the height it is given (`SheetBottomInset`).
+    @State private var bottomInset: CGFloat = 0
+    /// iPadOS 17, where UIKit presents the card (`cardSheet`): the presentation settings below are not read there.
+    @Environment(\.cardSheetSizing) private var sizing
+
+    /// The content and the actions, which run down to the sheet's real edge.
+    private var height: CGFloat { contentHeight + actionsHeight - bottomInset }
 
     var body: some View {
         ScrollView {
@@ -27,11 +36,85 @@ struct PinnedActionsSheet<Content: View, Actions: View>: View {
         }
         // Sized to the sheet's real edge; the actions carry their own margin above the home indicator.
         .ignoresSafeArea(typing ? .container : .all, edges: .bottom)
-        .presentationDetents([.height(contentHeight + actionsHeight)])
+        .background(SheetBottomInset { bottomInset = $0 })
+        .background(KeyboardBehindDown())
+        .presentationDetents([.height(height)])
         .presentationCornerRadius(36)
         .presentationDragIndicator(.visible)
         .presentationBackground(Palette.background)
-        .presentationBackgroundInteraction(.enabled)
+        // Up to the card's own detent: plain `.enabled` still dims the page on iOS 17 and 18, and a tap there closes the card.
+        .presentationBackgroundInteraction(behindUsable ? .enabled(upThrough: .height(height)) : .disabled)
+        .onChange(of: CardSheetSize(height: height, behindUsable: behindUsable), initial: true) { _, size in sizing?.report(size) }
+    }
+}
+
+/// What a height detent adds below the height it is given: the home indicator's safe area,
+/// under a sheet that stands on the bottom edge (any iPhone, an open iPhone Duo too, though both
+/// its size classes are regular; an iPad in a compact width); none under a form sheet in the
+/// middle of an iPad in a regular width and height. Read from the window, which has no keyboard in
+/// its safe area: a keyboard going up or down moves the sheet, and with it the sheet's own safe
+/// area, a little at each frame.
+private struct SheetBottomInset: UIViewRepresentable {
+    let report: (CGFloat) -> Void
+
+    func makeUIView(context: Context) -> Probe { Probe(report: report) }
+    func updateUIView(_ probe: Probe, context: Context) { probe.report = report }
+
+    final class Probe: UIView {
+        var report: (CGFloat) -> Void
+        private var reported: CGFloat?
+
+        init(report: @escaping (CGFloat) -> Void) {
+            self.report = report
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            check()
+        }
+
+        /// The card is laid out anew when its window changes size (an iPad window narrowed to a compact width).
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            check()
+        }
+
+        private func check() {
+            guard let window else { return }
+            let traits = window.traitCollection
+            let floats = traits.userInterfaceIdiom == .pad && traits.horizontalSizeClass == .regular && traits.verticalSizeClass == .regular
+            let inset = floats ? 0 : window.safeAreaInsets.bottom
+            guard inset != reported else { return }
+            reported = inset
+            // Not in the middle of SwiftUI's layout.
+            DispatchQueue.main.async { [report] in report(inset) }
+        }
+    }
+}
+
+/// Takes down the keyboard of the page behind (the composer's) as the card comes up. The page
+/// stays usable behind the card, so nothing else takes it down, and it would cover the card's
+/// actions. Tapping the composer again brings it back over the card.
+private struct KeyboardBehindDown: UIViewRepresentable {
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ probe: Probe, context: Context) {}
+
+    final class Probe: UIView {
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            window?.endEditing(true)
+        }
     }
 }
 

@@ -156,7 +156,7 @@ struct RemoteConversationView: View {
         .onChange(of: "\(model.meta?.unread == true)-\(scenePhase == .active)", initial: true) {
             if scenePhase == .active { app.remote.markRead(sessionId) }
         }
-        .sheet(item: interactionBinding(model)) { sheet(for: $0, model) }
+        .cardSheet(item: interactionBinding(model), isCard: \.isCard) { sheet(for: $0, model) }
         .sheet(item: $panel) { panel in
             Group {
                 switch panel {
@@ -305,6 +305,8 @@ struct RemoteConversationView: View {
             if case .notice(let notice) = self { return notice.isApproval }
             return false
         }
+
+        var isCard: Bool { if case .detail = self { false } else { true } }
     }
 
     private func interactions(_ model: RemoteSessionModel) -> [Interaction] {

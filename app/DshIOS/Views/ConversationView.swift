@@ -145,10 +145,10 @@ struct ConversationView: View {
             default: break
             }
         }
-        .sheet(item: $demoApproval) { approval in
+        .cardSheet(item: $demoApproval) { approval in
             ApprovalSheet(approval: approval, call: ToolCall(id: "demo", name: "bash", arguments: ["command": .string((1...30).map { "rm -rf build/cache-\($0)" }.joined(separator: " &&\n"))], rawArguments: ""), position: (1, 3)) { _ in demoApproval = nil }
         }
-        .sheet(item: $demoQuestion) { question in
+        .cardSheet(item: $demoQuestion) { question in
             if let model { QuestionSheet(model: model, question: question) }
         }
         #endif
@@ -498,7 +498,7 @@ struct ConversationView: View {
             if ids.isEmpty { approvalBatch = [] } else { approvalBatch.formUnion(ids) }
         }
         .task(id: app.questionRequests[sessionId]?.map(\.eventId)) { model.syncQuestionWaits() }
-        .sheet(item: interactionBinding(model)) { sheet(for: $0, model) }
+        .cardSheet(item: interactionBinding(model), isCard: \.isCard) { sheet(for: $0, model) }
         .sheet(isPresented: $showNewWorkspace) { NewWorkspaceView() }
         .sheet(isPresented: $showDeepSeekImport) { DeepSeekImportSheet(workspaceId: app.workspace(of: sessionId)?.id) }
         .sheet(item: $headerSheet) { sheet in
@@ -747,6 +747,7 @@ struct ConversationView: View {
             }
         }
         var isApproval: Bool { if case .approval = self { true } else { false } }
+        var isCard: Bool { if case .detail = self { false } else { true } }
     }
 
     /// Approvals before questions, oldest first, as the web composer takeover orders them.
