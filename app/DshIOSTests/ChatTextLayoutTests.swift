@@ -43,8 +43,8 @@ final class ChatTextLayoutTests: XCTestCase {
             let position = try XCTUnwrap(input.selectedTextRange?.end)
             let caret = input.caretRect(for: position)
             XCTAssertEqual(input.selectedRange, range)
-            XCTAssertGreaterThanOrEqual(caret.minY, input.bounds.minY - 1)
-            XCTAssertLessThanOrEqual(caret.maxY, input.bounds.maxY + 1)
+            XCTAssertGreaterThanOrEqual(caret.minY, input.bounds.minY - 1, "Caret at UTF-16 offset \(offset)")
+            XCTAssertLessThanOrEqual(caret.maxY, input.bounds.maxY + 1, "Caret at UTF-16 offset \(offset)")
         }
     }
 

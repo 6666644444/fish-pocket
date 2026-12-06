@@ -905,8 +905,6 @@ private struct ComposerInput: UIViewRepresentable {
         view.textContainerInset = UIEdgeInsets(top: InputTextView.composerVerticalInset, left: 0,
                                                bottom: InputTextView.composerVerticalInset, right: 0)
         view.textContainer.lineFragmentPadding = 0
-        view.contentInsetAdjustmentBehavior = .never
-        view.bounces = false
         view.scrollsToTop = false
         view.font = UIFont.preferredFont(forTextStyle: .body)
         view.adjustsFontForContentSizeCategory = true
@@ -1004,6 +1002,8 @@ final class InputTextView: UITextView {
 
     init() {
         super.init(frame: .zero, textContainer: nil)
+        contentInsetAdjustmentBehavior = .never
+        bounces = false
         prompt.isAccessibilityElement = false
         prompt.isUserInteractionEnabled = false
         prompt.adjustsFontForContentSizeCategory = true
@@ -1050,9 +1050,17 @@ final class InputTextView: UITextView {
         guard isFirstResponder, !isTracking, !isDecelerating, bounds.height > 0,
               selectedRange.length == 0, let position = selectedTextRange?.end else { return }
         let caret = caretRect(for: position)
-        if caret.minY < bounds.minY || caret.maxY > bounds.maxY {
-            scrollRectToVisible(caret, animated: false)
-        }
+        guard !caret.isEmpty, caret.minY.isFinite, caret.maxY.isFinite else { return }
+        var offset = contentOffset
+        if caret.minY < bounds.minY {
+            offset.y = max(-adjustedContentInset.top, caret.minY)
+        } else if caret.maxY > bounds.maxY {
+            // TextKit can return the insertion rect before updating the scroll view's
+            // content extent. scrollRectToVisible clamps to that old extent and may
+            // leave the final line hidden. Scroll just far enough for the actual caret.
+            offset.y += caret.maxY - bounds.maxY
+        } else { return }
+        setContentOffset(offset, animated: false)
     }
 }
 
