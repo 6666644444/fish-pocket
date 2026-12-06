@@ -471,7 +471,11 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   let preview;
   let timeoutTool;
   let taskTool;
-  const changes = { summary: () => assert.fail('no workspace changes were recorded') };
+  session.isOwnSeq = (seq) => seq === 11 || seq === 12;
+  const changes = { summary: (_sessionId, seq) => {
+    assert.equal(seq, 11, 'background changes are never exposed');
+    return { turn: 4, total: 1, files: [{ path: 'notes.md', display: 'notes.md', added: 1, deleted: 0 }] };
+  } };
   const ctx = {
     on: (name, handler) => {
       if (name === 'agent/pre-step') hook = handler;
@@ -534,17 +538,21 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   const last = new AbortController();
   hook({ agent, signal: last.signal, turn: 4, step: 1, messages: [user('Next task')] }, () => {});
   assert.ok((await tool.execute({ action: 'inspect' }, { agent })).candidates);
+  sessionEvent(session, { type: 'workspace/changes', seq: 11, data: { turn: 4 } });
   sessionEvent(session, { type: 'turn/end', data: { turn: 4, reason: { kind: 'blocked' } } });
   assert.match((await tool.execute({ action: 'inspect' }, { agent })).reason, /user-started/);
+  sessionEvent(session, { type: 'workspace/changes', seq: 12, data: { turn: 5 } });
   const migrated = new AbortController();
-  hook({ agent, signal: migrated.signal, turn: 5, step: 1, messages: [user('Read another report')] }, () => {});
+  hook({ agent, signal: migrated.signal, turn: 6, step: 1, messages: [user('Read another report')] }, () => {});
+  assert.equal((await preview.execute({}, { agent })).turn, 4);
+  assert.equal((await preview.execute({ turn: 5 }, { agent })).available, false);
   assert.ok(activeContextTurnSignal(session));
   mkdirSync(join(home, 'bot'));
   writeFileSync(join(home, 'bot', 'state.json'), JSON.stringify({ bots: { b: { sessionId: session.id } } }));
   // A tool can already be in the request's catalog when ownership changes.
   assert.match((await tool.execute({ action: 'inspect' }, { agent })).reason, /user-started/);
   assert.match((await preview.execute({}, { agent })).reason, /user-started/);
-  hook({ agent, signal: migrated.signal, turn: 5, step: 2, messages: [] }, () => {});
+  hook({ agent, signal: migrated.signal, turn: 6, step: 2, messages: [] }, () => {});
   assert.equal(activeContextTurnSignal(session), undefined);
   const afterMigration = { ...request(), signal: migrated.signal };
   assert.equal(await send(session, afterMigration), afterMigration);

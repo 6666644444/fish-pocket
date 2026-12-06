@@ -5,7 +5,7 @@ import { freehandTurnMode } from '../../runtime/freehand-admission.mjs';
 import { observeWorkspaceChanges, previewWorkspaceChanges } from '../../runtime/freehand-workspace.mjs';
 import {
   activeContextTurnSignal, admitContextTurn, contextCandidates, contextTaskMeter, forgetContextTaskMeter, forgetContextTurn, hasContextDispatch,
-  limitContextToolDispatch, measureContextToolDispatch, settleContextTurn, stageContextEdit, suggestContextToolTimeout,
+  limitContextToolDispatch, measureContextToolDispatch, ownsLiveWorkspaceTurn, settleContextTurn, stageContextEdit, suggestContextToolTimeout,
 } from '../../runtime/freehand-context.mjs';
 
 const editContext = (ordinary) => defineTool({
@@ -46,7 +46,8 @@ export default class FreehandContext {
       return known && !owner;
     };
     ctx.on('session/event', (session, event) => {
-      if (event.type === 'workspace/changes' && ordinary({ agent: { session } })) observeWorkspaceChanges(session, event);
+      if (event.type === 'workspace/changes' && ownsLiveWorkspaceTurn(session, event.data?.turn)
+        && ordinary({ agent: { session } })) observeWorkspaceChanges(session, event);
       if (event.type !== 'turn/end') return;
       const meter = settleContextTurn(session, event.data);
       if (meter && config.logMetrics === true) {

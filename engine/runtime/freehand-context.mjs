@@ -25,6 +25,9 @@ export function activeContextTurnSignal(session) {
   const signal = eligibleTurns.get(session);
   return signal?.aborted || metersBySession.get(session)?.mode !== 'edit' ? undefined : signal;
 }
+export function ownsLiveWorkspaceTurn(session, turn) {
+  return Boolean(activeContextTurnSignal(session)) && metersBySession.get(session)?.turn === turn;
+}
 
 export function admitContextTurn(session, signal, turn, mode = 'edit', rates, stillOrdinary) {
   eligibleTurns.set(session, signal);
