@@ -16,6 +16,7 @@ import { observedPromptTokens } from '../runtime/freehand-rates.mjs';
 import { patchInstalledModule } from '../runtime/package-compatibility.mjs';
 import { installModuleRedirects } from '../runtime/module-redirects.mjs';
 import { bindFreehandRoute, preparedFreehandRoute } from '../runtime/freehand-route.mjs';
+import { observeWorkspaceChanges, previewWorkspaceChanges } from '../runtime/freehand-workspace.mjs';
 
 const text = (value) => ({ type: 'text', text: value });
 const user = (value) => createUserMessage({ source: { kind: 'user' }, content: [text(value)] });
@@ -228,6 +229,20 @@ test('a pending tool deadline from an old admission cannot abort a tool or clear
     }));
   assert.equal(execution.signal, oldSignal);
   assert.equal(contextTurnMeter(session).toolBatches, 0);
+});
+
+test('workspace previews are dropped with the former owner’s admission', () => {
+  const { session } = fixture();
+  session.isOwnSeq = (seq) => seq === 10;
+  const signal = new AbortController().signal;
+  let owned = true;
+  admitContextTurn(session, signal, 1, 'edit', undefined, () => owned);
+  observeWorkspaceChanges(session, { type: 'workspace/changes', seq: 10, data: { turn: 1 } });
+  const service = { summary: () => ({ turn: 1, files: [], total: 0 }) };
+  assert.equal(previewWorkspaceChanges(service, session, {}).available, true);
+  owned = false;
+  assert.equal(activeContextTurnSignal(session), undefined);
+  assert.equal(previewWorkspaceChanges(service, session, {}).available, false);
 });
 
 test('a provider stream with conflicting terminal frames never commits the edit', async () => {

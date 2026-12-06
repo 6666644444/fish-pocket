@@ -4,6 +4,8 @@ const MAX_FILES = 50;
 const MAX_TURNS = 64;
 const recordedChanges = new WeakMap();
 
+export function forgetWorkspaceChanges(session) { recordedChanges.delete(session); }
+
 export function observeWorkspaceChanges(session, event) {
   if (event.type !== 'workspace/changes' || !Number.isSafeInteger(event.seq)
     || !Number.isSafeInteger(event.data?.turn) || !session.isOwnSeq(event.seq)) return;

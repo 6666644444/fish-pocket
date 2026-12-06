@@ -3,6 +3,7 @@ import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { estimateRequestCost, observedPromptTokens } from './freehand-rates.mjs';
+import { forgetWorkspaceChanges } from './freehand-workspace.mjs';
 
 const RECORD = 'plugin:firefly/freehand-context';
 const RECENT_MESSAGES = 12;
@@ -58,6 +59,7 @@ function ownsContextMeter(session, meter) {
 export function revokeContextOwnership(session) {
   forgetContextTaskMeter(session);
   forgetContextTurn(session);
+  forgetWorkspaceChanges(session);
   const state = editsBySession.get(session);
   if (state && (state.accepted.size || state.route || state.routeUnknown || state.lastRequest)) {
     state.accepted = new Map();
