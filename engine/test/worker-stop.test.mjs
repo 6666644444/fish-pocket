@@ -29,7 +29,19 @@ async function engine({ handles = true } = {}) {
       parentPort.postMessage('ready');
     })();
   `, { eval: true, workerData: { module, file, handles } });
-  await once(worker, 'message');
+  const beforeReady = new AbortController();
+  const options = { signal: AbortSignal.any([beforeReady.signal, AbortSignal.timeout(5000)]) };
+  try {
+    await Promise.race([
+      once(worker, 'message', options).then(([message]) => assert.equal(message, 'ready')),
+      once(worker, 'exit', options).then(([code]) => { throw new Error(`Test engine exited before ready: ${code}`); }),
+    ]);
+  } catch (error) {
+    await worker.terminate();
+    throw error;
+  } finally {
+    beforeReady.abort();
+  }
   return { worker, file };
 }
 

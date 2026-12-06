@@ -4,7 +4,13 @@
 
 候选 `6c46f92` 包含 `18eb060` 之后的请求与 Bot 隔离、用量和延迟计量、工具软超时、Bash 排队公平性、设置备份并发与目录保护。其 [iOS 和引擎验收](https://github.com/6666644444/fish-pocket/actions/runs/47585806794)通过：Linux 597 项通过、30 项跳过、0 失败；依赖检查无已知漏洞；iOS 模拟器 87 项通过，SQLite、Python、容器迁移、原生引擎与界面冒烟均通过。[设备 IPA 构建](https://github.com/6666644444/fish-pocket/actions/runs/47585809536)使用同一个提交；下载的[未签名产物](https://github.com/6666644444/fish-pocket/actions/runs/47585809536/artifacts/15960538554)通过归档校验：版本 1.2.3 (13)，包含分享和实时活动扩展，252,737,397 字节，SHA-256 `d68d97c6e0ee6e0ce2ffc88e2dc2a2908507a571d015110beb0e9f49a02d9200`。尚未在真机重签和验证升级。
 
-新候选固定在 `2a0c3de`，增加实际适配器回退验证、附件保护回归、执行时会话归属检查、单轮超时建议、跨轮用量统计和工作区路径限制。本地专项 57 项通过；同一提交的 [iOS 和引擎验收](https://github.com/6666644444/fish-pocket/actions/runs/47589101692)及[设备 IPA 构建](https://github.com/6666644444/fish-pocket/actions/runs/47589075342)已启动，前两版的结果不计入该提交。
+候选 `2a0c3de` 增加实际适配器回退验证、附件保护回归、执行时会话归属检查、单轮超时建议、跨轮用量统计和工作区路径限制。[固定验收](https://github.com/6666644444/fish-pocket/actions/runs/47589101692)通过：Linux 599 项通过、30 项跳过、0 失败，iOS 模拟器 87 项通过，界面冒烟通过，无已知依赖漏洞。[未签名 IPA](https://github.com/6666644444/fish-pocket/actions/runs/47589075342/artifacts/15962901706)已下载，7 个打包源码文件与该提交逐字节一致，252,739,304 字节，SHA-256 `fa96743f2f22bc69f03395d63f8e2bce840b5e43ff5a65a3a92cef86e8238a39`。未做真机升级。
+
+后续候选 `486c64f` 加入流结束时的会话归属复查、重复结束帧拒绝，以及模型工作区预览对后台轮次的隔离。同一提交的 [iOS 和引擎验收](https://github.com/6666644444/fish-pocket/actions/runs/47608857471)和[设备 IPA 构建](https://github.com/6666644444/fish-pocket/actions/runs/47608860217)已启动。
+
+Windows 基线对照：在两个隔离目录中，用 Node 26.13.0 和同一份依赖运行全量引擎测试（两提交的依赖清单与锁文件相同）。基线 `457cfe6` 为 506 通过、36 失败、6 跳过；`486c64f` 为 550 通过、34 失败、6 跳过。按用例名称比对，候选的 34 项失败均在基线复现，未观察到新增失败。此对照不代替 Linux 全量测试。`486c64f` 的[开发分支运行](https://github.com/6666644444/fish-pocket/actions/runs/47591326930)中，iOS 任务通过，Linux 全量任务到达 15 分钟上限被取消，报告没有完整的测试总数。通过与取消分别记录，以固定验收重跑核实。
+
+上游兼容性演练：Fish Pocket 已从 `5441a95` 更新至 `ebf4864`。用现有三方分析器对 `486c64f` 试算，18 个上游变动路径，无依赖版本变动，`DshIOSApp.swift`、`ConversationView.swift`、`MainView.swift` 存在文本冲突，结果为 `review`；没有自动合并。新增使用时长、休息提醒及未成年人模式涉及界面和 Bot 宿主，需独立核对其行为后再合入，不能将这次试算当成新上游已经同步。
 
 中间固定提交 `d97a31a` 的[独立验收](https://github.com/6666644444/fish-pocket/actions/runs/47582709441)已经完成：Linux 590 项通过、30 项跳过，iOS 87 项通过，NodeMobile、容器迁移、引擎和界面冒烟均通过。该提交包含原生执行器软超时，但早于后续 Bash 公平调度与设置备份并发修复，不能把此结果归给 `6c46f92`。
 
