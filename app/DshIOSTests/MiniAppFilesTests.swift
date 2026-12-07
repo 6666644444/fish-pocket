@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import JavaScriptCore
 import UIKit
@@ -18,6 +19,25 @@ final class MiniAppFilesTests: XCTestCase {
         XCTAssertEqual(Request(["method": "vibrate.long"]), .long)
         XCTAssertEqual(Request(["method": "camera.scanCode"]), .scanCode)
         XCTAssertNil(Request(["method": "camera.scanCode", "image": "unexpected"]))
+        XCTAssertEqual(Request(["method": "location.getCurrent", "accuracy": "approximate"]), .location(.approximate))
+        XCTAssertNil(Request(["method": "location.getCurrent", "accuracy": true]))
+        XCTAssertNil(Request(["method": "location.getCurrent", "accuracy": "precise", "watch": true]))
+    }
+
+    @MainActor
+    func testApproximateLocationNeverReturnsRawCoordinatesOrAltitude() {
+        let now = Date(timeIntervalSince1970: 60_000)
+        let point = CLLocationCoordinate2D(latitude: 35.12345, longitude: -122.12345)
+        let fix = CLLocation(coordinate: point, altitude: 80, horizontalAccuracy: 12, verticalAccuracy: 3, timestamp: now)
+        let approximate = MiniAppLocation.payload(for: fix, accuracy: .approximate, now: now)
+        XCTAssertEqual(approximate?["latitude"] as? Double, 35.12)
+        XCTAssertEqual(approximate?["longitude"] as? Double, -122.12)
+        XCTAssertEqual(approximate?["accuracy"] as? Double, 1000)
+        XCTAssertTrue(approximate?["altitude"] is NSNull)
+        let precise = MiniAppLocation.payload(for: fix, accuracy: .precise, now: now)
+        XCTAssertEqual(precise?["latitude"] as? Double, 35.12345)
+        XCTAssertEqual(precise?["altitude"] as? Double, 80)
+        XCTAssertNil(MiniAppLocation.payload(for: fix, accuracy: .approximate, now: now.addingTimeInterval(61)))
     }
 
     @MainActor
@@ -195,11 +215,17 @@ final class MiniAppFilesTests: XCTestCase {
         try withFolder { folder in
             try Data("<html></html>".utf8).write(to: folder.appending(path: "index.html"))
             let manifest = folder.appending(path: "app.json")
-            try Data(#"{"permissions":{"camera":"Show a preview","microphone":"Record a note"}}"#.utf8).write(to: manifest)
+            try Data(#"{"permissions":{"camera":"Show a preview","microphone":"Record a note","location":"Local weather","locationPrecise":"Set a pin"}}"#.utf8).write(to: manifest)
             XCTAssertTrue(MiniAppPublisher.build(folder))
             let grants = MiniAppMediaGrants(app: try XCTUnwrap(MiniApp.load(folder)))
             let camera = try XCTUnwrap(grants.declaration(.camera))
             let microphone = try XCTUnwrap(grants.declaration(.microphone))
+            let location = try XCTUnwrap(grants.declaration(.location))
+            let precise = try XCTUnwrap(grants.declaration(.locationPrecise))
+            XCTAssertTrue(grants.allow(.location, reviewed: location))
+            XCTAssertFalse(grants.isAllowed(.locationPrecise))
+            XCTAssertFalse(grants.allow(.locationPrecise, reviewed: location))
+            XCTAssertTrue(grants.allow(.locationPrecise, reviewed: precise))
             XCTAssertFalse(grants.allow(.microphone, reviewed: camera))
             XCTAssertTrue(grants.allow(.camera, reviewed: camera))
             XCTAssertTrue(grants.permits([.camera]))
@@ -208,10 +234,12 @@ final class MiniAppFilesTests: XCTestCase {
             XCTAssertTrue(grants.permits([.camera, .microphone]))
             grants.revokeAll()
             XCTAssertFalse(grants.permits([.camera]))
+            XCTAssertFalse(grants.isAllowed(.locationPrecise))
             try Data(#"{"permissions":{"camera":"A different purpose"}}"#.utf8).write(to: manifest)
             XCTAssertTrue(MiniAppPublisher.build(folder))
             XCTAssertFalse(grants.allow(.camera, reviewed: camera))
             XCTAssertFalse(grants.allow(.microphone, reviewed: microphone))
+            XCTAssertFalse(grants.allow(.locationPrecise, reviewed: precise))
             XCTAssertFalse(grants.permits([]))
         }
     }

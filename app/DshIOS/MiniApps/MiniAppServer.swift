@@ -21,7 +21,7 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
     static let agentMessageName = "fireflyAppAgent"
     static let deviceMessageName = "fireflyAppDevice"
     static func sdkSource(deviceCapabilities: [String]) -> String {
-        let names = deviceCapabilities.filter { ["vibrate", "screen", "camera"].contains($0) }
+        let names = deviceCapabilities.filter { ["vibrate", "screen", "camera", "location", "locationPrecise"].contains($0) }
         let literals = names.map { "'\($0)'" }.joined(separator: ",")
         return storageAPI.replacingOccurrences(of: "/* device-capabilities */", with: literals)
     }
@@ -124,6 +124,15 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
         }
         if (device && capabilities.includes('camera')) {
             sdk.camera = Object.freeze({ scanCode: async () => device.postMessage({ method: 'camera.scanCode' }) });
+        }
+        if (device && (capabilities.includes('location') || capabilities.includes('locationPrecise'))) {
+            sdk.location = Object.freeze({ getCurrent: async (options) => {
+                const accuracy = options?.accuracy ?? 'approximate';
+                if (accuracy !== 'approximate' && accuracy !== 'precise') throw new TypeError('Invalid location accuracy');
+                const permission = accuracy === 'precise' ? 'locationPrecise' : 'location';
+                if (!capabilities.includes(permission)) throw new Error('Location access unavailable');
+                return device.postMessage({ method: 'location.getCurrent', accuracy });
+            } });
         }
         window.fishpocket = Object.freeze(sdk);
     })();

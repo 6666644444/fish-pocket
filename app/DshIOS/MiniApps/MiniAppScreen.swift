@@ -200,6 +200,8 @@ struct MiniAppScreen: View {
         switch capability {
         case .camera: String(localized: "相机")
         case .microphone: String(localized: "miniapp.media.microphone")
+        case .location: String(localized: "miniapp.location.approximate")
+        case .locationPrecise: String(localized: "miniapp.location.precise")
         }
     }
 
@@ -285,6 +287,7 @@ final class MiniAppPage {
     func stopMedia() {
         mediaGrants?.revokeAll()
         deviceMessages?.cancelScan()
+        deviceMessages?.cancelLocation()
         webView?.setCameraCaptureState(.none) {}
         webView?.setMicrophoneCaptureState(.none) {}
     }

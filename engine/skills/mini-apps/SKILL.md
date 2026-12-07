@@ -74,6 +74,8 @@ Declare `permissions.vibrate` or `permissions.screen` with a brief reason in the
 
 For scanning QR codes and barcodes, declare `permissions.camera` with a reason and ask the user to allow camera access in the installed Mini App's menu. From a scan button call `fishpocket.camera.scanCode()` on supported devices. The native scanner returns `{text, format}` or `null` when the user closes it. An unavailable or revoked camera rejects the call. Handle the returned string as data; show it and let the user decide what to do with it.
 
+For a one-time position, declare `permissions.location`, then ask the user to allow approximate location in the Mini App menu. Call `fishpocket.location.getCurrent()` from a user action. It returns `{latitude, longitude, accuracy, altitude, timestamp}` (metres, milliseconds since epoch; approximate altitude is always `null`). `{accuracy: 'precise'}` additionally requires the distinct `permissions.locationPrecise` declaration, the user's grant for that option, and precise location enabled in iOS. Request only the accuracy the feature needs. Handle missing access and timeouts; the native SDK does not track or cache positions, and it does not override `navigator.geolocation`.
+
 If the app fails when the user opens it, they see the error with a button that starts a new conversation asking you to fix it, with the error and the app's path.
 
 ## Tell the user

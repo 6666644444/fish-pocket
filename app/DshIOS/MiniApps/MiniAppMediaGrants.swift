@@ -2,11 +2,11 @@ import Foundation
 import Observation
 
 /// Grants are private to Firefly and to a single opened publication. A newly
-/// published app must be reviewed again before using either capture device.
+/// published app must be reviewed again before using a protected capability.
 @MainActor @Observable
 final class MiniAppMediaGrants {
     enum Capability: String, CaseIterable, Identifiable {
-        case camera, microphone
+        case camera, microphone, location, locationPrecise
         var id: Self { self }
     }
 

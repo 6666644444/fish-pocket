@@ -64,6 +64,26 @@ test('camera SDK returns scanned data, distinguishes cancel and preserves permis
   assert.deepEqual(calls, Array.from({ length: 3 }, () => ({ method: 'camera.scanCode' })));
 });
 
+test('location SDK defaults to approximate and cannot silently upgrade the request', async () => {
+  const calls = [];
+  const window = { webkit: { messageHandlers: { fireflyAppDevice: { async postMessage(body) {
+    calls.push(JSON.parse(JSON.stringify(body)));
+    return { latitude: 1.23, longitude: -4.56, accuracy: 1000, altitude: null, timestamp: 1234 };
+  } } } } };
+  vm.runInNewContext(sdkSource([]), { window });
+  assert.equal(window.fishpocket.location, undefined);
+  vm.runInNewContext(sdkSource(['location']), { window });
+  await assert.rejects(window.fishpocket.location.getCurrent({ accuracy: 'precise' }), /unavailable/);
+  await assert.rejects(window.fishpocket.location.getCurrent({ accuracy: 'unknown' }), /Invalid/);
+  assert.equal((await window.fishpocket.location.getCurrent()).altitude, null);
+  vm.runInNewContext(sdkSource(['locationPrecise']), { window });
+  await assert.rejects(window.fishpocket.location.getCurrent(), /unavailable/);
+  await window.fishpocket.location.getCurrent({ accuracy: 'precise' });
+  assert.deepEqual(calls, [
+    { method: 'location.getCurrent', accuracy: 'approximate' }, { method: 'location.getCurrent', accuracy: 'precise' },
+  ]);
+});
+
 test('Agent SDK leaves absent bridges unavailable and sends only supported fields', async () => {
   const source = sdkSource();
   const handlers = {};
@@ -196,7 +216,9 @@ test('the checker reports draft permissions the native app would refuse', () => 
   assert.match(verify({ screen: ' ' }).out, /"screen" requires a nonblank reason/);
   assert.match(verify({ vibrate: 1 }).out, /"vibrate" requires a nonblank reason/);
   assert.match(verify(['agentDraft']).out, /must be an object/);
-  assert.equal(verify({ agentDraft: 'Review first', location: { en: 'Nearby' } }).code, 0);
+  assert.equal(verify({ agentDraft: 'Review first', location: 'Show nearby weather' }).code, 0);
+  assert.match(verify({ location: { en: 'Nearby' } }).out, /"location" requires a nonblank reason/);
+  assert.match(verify({ locationPrecise: ' ' }).out, /"locationPrecise" requires a nonblank reason/);
   assert.match(verify({ agentDraft: ' \n ' }).out, /nonblank reason/);
   assert.match(verify({ agentDraft: '😀'.repeat(251) }).out, /500 UTF-16/);
   assert.match(verify({ agentDraft: 'Review' }, { description: '鱼'.repeat(22_000) }).out, /64 KiB/);

@@ -84471,12 +84471,32 @@
     },
     "miniapp.media.revoke" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Revoke Camera and Microphone Access" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Revocar el acceso a la cámara y al micrófono" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "カメラとマイクのアクセス許可を取り消す" } },
-        "ko" : { "stringUnit" : { "state" : "translated", "value" : "카메라 및 마이크 접근 권한 취소" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "撤销相机和麦克风权限" } },
-        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "撤銷相機和麥克風權限" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Revoke Device Access" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Revocar el acceso al dispositivo" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "デバイスへのアクセス許可を取り消す" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "기기 접근 권한 취소" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "撤销设备访问权限" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "撤銷裝置取用權限" } }
+      }
+    },
+    "miniapp.location.approximate" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Approximate Location" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Ubicación aproximada" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "おおよその位置情報" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "대략적인 위치" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "大致位置" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "大約位置" } }
+      }
+    },
+    "miniapp.location.precise" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Precise Location" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Ubicación exacta" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "正確な位置情報" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "정확한 위치" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "精确位置" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "精確位置" } }
       }
     },
     "miniapp.media.microphone" : {

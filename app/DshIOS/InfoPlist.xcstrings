@@ -134,37 +134,37 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lets the agent read your position once, when you ask where you are or what is nearby. Read only when it is used, never tracked continuously. To answer your questions, the position is sent with the conversation to the model provider you chose."
+            "value" : "The agent or a Mini App you authorize can read your current location once when you use a feature that needs it. Your location is not tracked continuously. For location-based answers from the agent, your location is sent with the conversation to your chosen model provider."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "让智能体在你问「我在哪」「附近有什么」时读取一次当前位置。只在用到时读，不会持续记录。为回答你的问题，位置会随对话发送给你选择的模型服务商。"
+            "value" : "智能体或你授权的 Mini App 可在使用相关功能时读取一次当前位置，不会持续追踪。智能体回答位置相关问题时，位置会随对话发送给你选择的模型服务商。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "讓 AI 代理在你問「我在哪」「附近有什麼」時讀取一次目前位置。只在用到時讀取，不會持續記錄。為回答你的問題，位置會隨對話傳送給你選擇的模型服務供應商。"
+            "value" : "AI 代理或你授權的 Mini App 可在使用相關功能時讀取一次目前位置，不會持續追蹤。AI 代理回答位置相關問題時，位置會隨對話傳送給你選擇的模型服務供應商。"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Permite que el agente lea tu posición una sola vez, cuando preguntas dónde estás o qué hay cerca. Se lee solo cuando se usa, nunca se registra de forma continua. Para responder a tus preguntas, la posición se envía con la conversación al proveedor de modelos que hayas elegido."
+            "value" : "El agente o una Mini App que autorices pueden leer tu ubicación una vez cuando uses una función que la necesite. No se hace un seguimiento continuo. Para responder preguntas sobre tu ubicación, el agente la envía con la conversación al proveedor de modelos que hayas elegido."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「今どこにいる？」「近くに何がある？」と尋ねたときに、エージェントが現在地を1回だけ読み取ります。使うときだけ読み取り、継続して記録することはありません。質問に答えるため、位置情報は会話と一緒に、選択したモデルプロバイダへ送信されます。"
+            "value" : "位置情報が必要な機能を使うと、エージェントまたは許可した Mini App が現在地を1回だけ取得します。継続的に追跡することはありません。エージェントが現在地に関する質問に答えるときは、位置情報が会話と一緒に選択したモデルプロバイダへ送信されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "\"지금 어디야?\", \"근처에 뭐가 있어?\"라고 물을 때 에이전트가 현재 위치를 한 번 읽어요. 필요할 때만 읽고 계속 기록하지 않아요. 질문에 답하기 위해 위치가 대화와 함께 선택한 모델 제공업체로 전송돼요."
+            "value" : "위치가 필요한 기능을 사용하면 에이전트나 사용자가 허용한 Mini App이 현재 위치를 한 번 읽어요. 위치를 계속 추적하지는 않아요. 에이전트가 위치 관련 질문에 답할 때는 위치가 대화와 함께 선택한 모델 제공업체로 전송돼요."
           }
         }
       }

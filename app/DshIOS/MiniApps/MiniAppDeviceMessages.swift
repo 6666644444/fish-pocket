@@ -7,7 +7,7 @@ import WebKit
 @MainActor
 final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
     enum Request: Equatable {
-        case short(String), long, screen(Bool), scanCode
+        case short(String), long, screen(Bool), scanCode, location(MiniAppLocation.Accuracy)
 
         init?(_ body: Any) {
             guard let fields = body as? [String: Any], let method = fields["method"] as? String else { return nil }
@@ -26,6 +26,10 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
             case "camera.scanCode":
                 guard fields.count == 1 else { return nil }
                 self = .scanCode
+            case "location.getCurrent":
+                guard fields.count == 2, let raw = fields["accuracy"] as? String,
+                      let accuracy = MiniAppLocation.Accuracy(rawValue: raw) else { return nil }
+                self = .location(accuracy)
             default: return nil
             }
         }
@@ -36,6 +40,9 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
     private let vibration: MiniAppServer.PermissionDeclaration?
     private let screen: MiniAppServer.PermissionDeclaration?
     private let camera: MiniAppServer.PermissionDeclaration?
+    private let location: MiniAppServer.PermissionDeclaration?
+    private let preciseLocation: MiniAppServer.PermissionDeclaration?
+    private var locationRead: MiniAppLocation?
     private var scanID: UUID?
     private var scanner: MiniAppCodeScanner?
     private var scanMonitor: Task<Void, Never>?
@@ -50,17 +57,43 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
         vibration = MiniAppServer.permissionDeclaration("vibrate", in: app.folder)
         screen = MiniAppServer.permissionDeclaration("screen", in: app.folder)
         camera = MiniAppServer.permissionDeclaration("camera", in: app.folder)
+        location = MiniAppServer.permissionDeclaration("location", in: app.folder)
+        preciseLocation = MiniAppServer.permissionDeclaration("locationPrecise", in: app.folder)
     }
 
     var registered: Bool { !capabilities.isEmpty }
     var capabilities: [String] {
-        [vibration, screen, MiniAppCodeScanner.supported ? camera : nil].compactMap { $0?.capability }
+        [vibration, screen, MiniAppCodeScanner.supported ? camera : nil, location, preciseLocation].compactMap { $0?.capability }
     }
 
     func navigationChanged(committed: Bool) {
         self.committed = committed
         releaseScreen()
         cancelScan()
+        cancelLocation()
+    }
+
+    func cancelLocation() {
+        locationRead?.finish(nil)
+        locationRead = nil
+    }
+
+    private func readLocation(_ view: WKWebView, accuracy: MiniAppLocation.Accuracy,
+                              reply: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        let capability: MiniAppMediaGrants.Capability = accuracy == .precise ? .locationPrecise : .location
+        let declaration = accuracy == .precise ? preciseLocation : location
+        let allowed: @MainActor () -> Bool = { [weak self, weak view] in
+            guard let self, let view else { return false }
+            return self.allows(view, declaration) && self.page?.mediaGrants?.isAllowed(capability) == true
+        }
+        guard locationRead == nil, allowed() else { reply(nil, "Location access unavailable"); return }
+        let request = MiniAppLocation(accuracy: accuracy, isAllowed: allowed) { [weak self] value in
+            self?.locationRead = nil
+            guard let value, allowed() else { reply(nil, "Location access unavailable"); return }
+            reply(value, nil)
+        }
+        locationRead = request
+        request.start()
     }
 
     func cancelScan() {
@@ -167,6 +200,9 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
                                                    scheme: origin.protocol, host: origin.host),
                   let request = Request(message.body) else { replyHandler(nil, "Invalid device request"); return }
             switch request {
+            case .location(let accuracy):
+                readLocation(view, accuracy: accuracy, reply: replyHandler)
+                return
             case .scanCode:
                 startScan(view, reply: replyHandler)
                 return
@@ -183,7 +219,7 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
                         let feedback: UIImpactFeedbackGenerator.FeedbackStyle = style == "light" ? .light : style == "heavy" ? .heavy : .medium
                         UIImpactFeedbackGenerator(style: feedback).impactOccurred()
                     case .long: AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
-                    case .screen, .scanCode: break
+                    case .screen, .scanCode, .location: break
                     }
                 }
             }

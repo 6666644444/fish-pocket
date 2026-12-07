@@ -234,7 +234,7 @@ targetTemplates:
         NSPhotoLibraryAddUsageDescription: 把分享海报和交流群二维码保存到相册。
         # 本机能力「位置」。只要 when-in-use，不做任何后台或持续定位，所以第一句
         # 就说清楚是「用到的时候问一次」，免得用户以为我们在跟着他。
-        NSLocationWhenInUseUsageDescription: 让智能体在你问「我在哪」「附近有什么」时读取一次当前位置。只在用到时读，不会持续记录。为回答你的问题，位置会随对话发送给你选择的模型服务商。
+        NSLocationWhenInUseUsageDescription: 智能体或你授权的 Mini App 可在使用相关功能时读取一次当前位置，不会持续追踪。智能体回答位置相关问题时，位置会随对话发送给你选择的模型服务商。
         # 本机能力「健康」。iOS 查不到读权限的状态（Apple 故意不给，防推断），
         # 所以这个框是用户唯一一次被完整告知的机会，必须把「会发给模型服务商」
         # 说在前面（§6.1）。只读，App 从不请求写权限。
