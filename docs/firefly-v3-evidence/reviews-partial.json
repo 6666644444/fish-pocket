@@ -1,5 +1,5 @@
 {
-  "candidate": "30ea943d3eed7d1f2e2fdf6bfa2f18c72c6973b4",
+  "candidate": "45b0bb7db07cf2716ffb4f681dd2c19e802fc260",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -197,6 +197,18 @@
       "disposition": "Keep the original and simplified voice routes and retain a runnable staged-plugin regression in place of relying solely on substitute strings.",
       "remainingRisk": "This does not score actual conversation quality, iOS settings behavior or professional answers with the original combined prompt.",
       "evidenceFile": "review-packaged-chat-voice.md", "evidenceAnchor": "## Original voice through real plugin admission"
+    },
+    {
+      "round": 17, "area": 7,
+      "baseline": "414120880a6316827b4cdceedf32ac11d66bb572", "target": "45b0bb7db07cf2716ffb4f681dd2c19e802fc260",
+      "scope": "Automatic mode switching after replaced input or turn completion",
+      "sourceTrace": "Pinned loop inbox claim and final pre-step decision, Learning's mode tool and owner database, and the session turn-end event.",
+      "challengedAssumption": "A message present before the step waterfall is necessarily admitted, and permission for a reusable agent need not expire when the turn closes.",
+      "counterexample": "Replace the proposed learner message with a reminder in the decision, replay the call after the matching turn end, or steer a previously admitted turn with a reminder before calling the tool.",
+      "testResult": "The baseline failed to reject the replaced input. The revised tool rejects all three adversarial paths and still switches on an admitted learner request followed by an empty step. Windows full engine: 707 pass, 0 fail, 38 skip.",
+      "disposition": "Bind the permission to live owner, session and admitted turn; retain group and private mode behavior and same-turn closing guidance.",
+      "remainingRisk": "Real-model task classification, exact reply phrasing, and installed iOS execution are not established.",
+      "evidenceFile": "review-learning-mode-authority.md", "evidenceAnchor": "## Mode permission ends with the admitted learner turn"
     }
   ]
 }
