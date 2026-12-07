@@ -1,5 +1,5 @@
 {
-  "candidate": "09ecd740f24b1920cfd86d9078d3fa42e7f26757",
+  "candidate": "f2f606d5b9158234edf5b57a543b4434d7868500",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -302,6 +302,21 @@
       "remainingRisk": "Legacy app upgrade and PDFKit rendering on iOS remain unverified.",
       "evidenceFile": "review-knowledge-citation-identity.md",
       "evidenceAnchor": "## A citation follows its database snapshot across restore"
+    },
+    {
+      "round": 25,
+      "area": 30,
+      "baseline": "22ab9d7c8e27a25a1f0292120f7990d6ab3a2be1",
+      "target": "f2f606d5b9158234edf5b57a543b4434d7868500",
+      "scope": "Engine evidence required by the same-commit IPA acceptance gate",
+      "sourceTrace": "iOS CI Linux steps, attempt-specific jobs API, packaging verifier, and offline V3 delivery.",
+      "challengedAssumption": "A successful Linux engine job proves the dependency, plugin and regression steps ran.",
+      "counterexample": "Omit, skip, or duplicate each required audit, plugin or full regression step in an otherwise successful job snapshot.",
+      "testResult": "All nine negative cases were accepted by the baseline and rejected after the change. All nine Python test methods passed, including the exact-success and archive fixtures.",
+      "disposition": "Require unique completed and successful engine steps in addition to native steps and same-run-attempt identity.",
+      "remainingRisk": "Offline fixtures do not authenticate GitHub snapshots or prove that same-commit CI jobs and an actual IPA exist.",
+      "evidenceFile": "review-ipa-engine-gates.md",
+      "evidenceAnchor": "## A green engine job cannot stand in for missing regression evidence"
     }
   ]
 }
