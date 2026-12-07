@@ -1,5 +1,5 @@
 {
-  "candidate": "45b0bb7db07cf2716ffb4f681dd2c19e802fc260",
+  "candidate": "639b98b6435e0cf3c774d462e2c5f320d85e4667",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -209,6 +209,18 @@
       "disposition": "Bind the permission to live owner, session and admitted turn; retain group and private mode behavior and same-turn closing guidance.",
       "remainingRisk": "Real-model task classification, exact reply phrasing, and installed iOS execution are not established.",
       "evidenceFile": "review-learning-mode-authority.md", "evidenceAnchor": "## Mode permission ends with the admitted learner turn"
+    },
+    {
+      "round": 18, "area": 9,
+      "baseline": "e585cd652ef902200f344bdeb1eb402d2b6086e9", "target": "639b98b6435e0cf3c774d462e2c5f320d85e4667",
+      "scope": "Mood continuity across recipient reassignment and interruption",
+      "sourceTrace": "Feiyu Mood one-shot provider, Firefly's accepted context fallback, pinned DSH request refresh and live DS Bot ownership.",
+      "challengedAssumption": "A matching agent object, session ID, scope and signal prove that the recipient still owns the accepted mood.",
+      "counterexample": "Reassign an active session between two Bots without touching any request object; refresh, restore its original assignment, and retry a second accepted mood after a learning pause.",
+      "testResult": "The baseline returned the old owner's mood after reassignment. The revised request revokes the accepted note across both invalidations and accepts a newly assembled note after resuming. Windows engine 708 passed, 0 failed, 38 skipped.",
+      "disposition": "Recheck the live recipient and make an observed invalidation irreversible for the older accepted context.",
+      "remainingRisk": "Real conversational empathy, unobserved change-and-restore, independent plugin slot transitions and native lifecycle behavior remain unverified.",
+      "evidenceFile": "review-mood-recipient-refresh.md", "evidenceAnchor": "## An accepted mood stays bound to its live recipient"
     }
   ]
 }
