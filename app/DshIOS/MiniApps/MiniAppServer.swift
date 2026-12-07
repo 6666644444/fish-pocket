@@ -16,6 +16,20 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
     static let scheme = "fishapp"
     /// The message handler the page's error script posts to.
     static let messageName = "fishapp"
+    static let draftMessageName = "fireflyAgentDraft"
+    static let draftAPI = """
+    window.fireflyMiniApp = Object.freeze({ requestAgentDraft(text) {
+        if (typeof text !== 'string' || text.length > 500 || !text.trim()) return false;
+        window.webkit.messageHandlers.\(draftMessageName).postMessage(text);
+        return true;
+    }});
+    """
+
+    static func agentDraft(_ text: String) -> String? {
+        guard text.utf16.count <= 500 else { return nil }
+        let draft = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return draft.isEmpty ? nil : draft
+    }
 
     static func acceptsPageMessage(appId: String, isMainFrame: Bool, scheme: String, host: String) -> Bool {
         isMainFrame && scheme == Self.scheme && host == appId && MiniApp.validId(appId)

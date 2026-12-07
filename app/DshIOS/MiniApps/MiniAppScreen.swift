@@ -65,11 +65,16 @@ struct MiniAppScreen: View {
     /// The published copy is in place (made now the first time, or after the agent changed it).
     @State private var ready = false
     @State private var addingToHome = false
+    @State private var agentDraft: String?
 
     var body: some View {
         NavigationStack {
             Group {
-                if ready { MiniAppWebView(page: page, app: app) } else { Color(uiColor: .systemBackground) }
+                if ready {
+                    MiniAppWebView(page: page, app: app, requestDraft: { draft in
+                        if agentDraft == nil { agentDraft = draft }
+                    })
+                } else { Color(uiColor: .systemBackground) }
             }
                 .task {
                     await MiniAppPublisher.shared.prepare(app, agentBusy: MiniAppPublisher.agentBusy)
@@ -112,6 +117,12 @@ struct MiniAppScreen: View {
                 }
         }
         .sheet(isPresented: $addingToHome) { AddToHomeScreenSheet(target: .miniApp(app)) }
+        .alert("让 Agent 帮忙", isPresented: Binding(get: { agentDraft != nil }, set: { if !$0 { agentDraft = nil } }), presenting: agentDraft) { draft in
+            Button("继续") { MiniAppPresenter.askAgent(draft) }
+            Button("取消", role: .cancel) {}
+        } message: { draft in
+            Text(verbatim: draft)
+        }
     }
 
     private static var underBar: Bool {
@@ -180,14 +191,18 @@ final class MiniAppPage {
 private struct MiniAppWebView: UIViewRepresentable {
     let page: MiniAppPage
     let app: MiniApp
+    let requestDraft: (String) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(page: page, appId: app.id) }
+    func makeCoordinator() -> Coordinator { Coordinator(page: page, appId: app.id, requestDraft: requestDraft) }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: app.dataStoreId)
         configuration.setURLSchemeHandler(MiniAppServer(app: app), forURLScheme: MiniAppServer.scheme)
         configuration.userContentController.add(context.coordinator.messages, name: MiniAppServer.messageName)
+        configuration.userContentController.add(context.coordinator.messages, name: MiniAppServer.draftMessageName)
+        configuration.userContentController.addUserScript(WKUserScript(source: MiniAppServer.draftAPI,
+                                                                         injectionTime: .atDocumentStart, forMainFrameOnly: true))
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
         let view = PageWebView(frame: .zero, configuration: configuration)
@@ -212,6 +227,7 @@ private struct MiniAppWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.messageName)
+        view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.draftMessageName)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
@@ -220,8 +236,8 @@ private struct MiniAppWebView: UIViewRepresentable {
         /// Follows the page's background for `MiniAppPage.backdrop`, while the web view lives.
         var backdrop: NSKeyValueObservation?
 
-        init(page: MiniAppPage, appId: String) {
-            messages = Messages(page: page, appId: appId)
+        init(page: MiniAppPage, appId: String, requestDraft: @escaping (String) -> Void) {
+            messages = Messages(page: page, appId: appId, requestDraft: requestDraft)
             self.appId = appId
         }
 
@@ -229,10 +245,12 @@ private struct MiniAppWebView: UIViewRepresentable {
         final class Messages: NSObject, WKScriptMessageHandler {
             weak var page: MiniAppPage?
             private let appId: String
+            private let requestDraft: (String) -> Void
 
-            init(page: MiniAppPage, appId: String) {
+            init(page: MiniAppPage, appId: String, requestDraft: @escaping (String) -> Void) {
                 self.page = page
                 self.appId = appId
+                self.requestDraft = requestDraft
             }
 
             func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -241,7 +259,13 @@ private struct MiniAppWebView: UIViewRepresentable {
                 guard MiniAppServer.acceptsPageMessage(appId: appId, isMainFrame: frame.isMainFrame,
                                                         scheme: origin.protocol, host: origin.host),
                       let text = message.body as? String, !text.isEmpty, text.utf16.count <= 2_000 else { return }
-                MainActor.assumeIsolated { page?.report(text) }
+                MainActor.assumeIsolated {
+                    if message.name == MiniAppServer.draftMessageName {
+                        if let draft = MiniAppServer.agentDraft(text) { requestDraft(draft) }
+                    } else if message.name == MiniAppServer.messageName {
+                        page?.report(text)
+                    }
+                }
             }
         }
 

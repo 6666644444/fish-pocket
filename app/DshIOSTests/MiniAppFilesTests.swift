@@ -4,6 +4,13 @@ import XCTest
 @testable import DshIOS
 
 final class MiniAppFilesTests: XCTestCase {
+    func testAgentDraftLimitsAndWhitespace() {
+        XCTAssertEqual(MiniAppServer.agentDraft("  检查这份记录\n"), "检查这份记录")
+        XCTAssertNil(MiniAppServer.agentDraft("\n\t "))
+        XCTAssertNotNil(MiniAppServer.agentDraft(String(repeating: "😀", count: 250)))
+        XCTAssertNil(MiniAppServer.agentDraft(String(repeating: "😀", count: 251)))
+    }
+
     func testPageMessageRequiresTheOpenedMiniAppsMainFrame() {
         let checks: [(Bool, String, String, Bool)] = [
             (true, "fishapp", "fixture", true),
