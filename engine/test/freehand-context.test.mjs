@@ -483,7 +483,7 @@ test('a delayed stream from a previous turn cannot discard a newer staged edit',
   assert.match((await send(session, { ...request(), signal: second })).messages[2].content[0].text, /Middle omitted/);
 });
 
-test('a delayed dispatch cannot consume a later turn edit when DSH reuses its driver signal', async () => {
+test('a delayed dispatch cannot consume a later turn edit even with a shared signal', async () => {
   const { session, result, request } = fixture();
   const signal = new AbortController().signal;
   admitContextTurn(session, signal, 1);

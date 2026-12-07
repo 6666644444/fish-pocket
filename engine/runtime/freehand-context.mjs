@@ -511,7 +511,7 @@ function matchesContextPosition(meter, position) {
 
 async function* streamContextRequest(session, request, stream, position, meter) {
   // Async generators start on first iteration, which can be after dispatch
-  // returned. A DSH driver reuses its signal for more than one turn.
+  // returned. Bind it to the original admission even if the caller reuses a signal.
   if (metersBySession.get(session) !== meter || !matchesContextPosition(meter, position)
     || (request.signal && (eligibleTurns.get(session) !== request.signal || request.signal.aborted))) {
     yield* stream(request);
