@@ -1,5 +1,5 @@
 {
-  "candidate": "f2f606d5b9158234edf5b57a543b4434d7868500",
+  "candidate": "e733db55aaf532eb057ad07869474c2b88b517d1",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -317,6 +317,21 @@
       "remainingRisk": "Offline fixtures do not authenticate GitHub snapshots or prove that same-commit CI jobs and an actual IPA exist.",
       "evidenceFile": "review-ipa-engine-gates.md",
       "evidenceAnchor": "## A green engine job cannot stand in for missing regression evidence"
+    },
+    {
+      "round": 26,
+      "area": 25,
+      "baseline": "d33f4fefc67bdbb7c129cb90d2e116602e807248",
+      "target": "e733db55aaf532eb057ad07869474c2b88b517d1",
+      "scope": "File type checks for critical executable and extension IPA members",
+      "sourceTrace": "IPA ZIP metadata, executable/platform checks, extension plists, Office template checks and Python framework pointers.",
+      "challengedAssumption": "Valid-looking ZIP member bytes prove a file will be installed with the expected type.",
+      "counterexample": "Mark the main executable, share plist, DOCX template, Pillow pointer or Pillow binary as a symbolic link, keeping matching bytes.",
+      "testResult": "All five altered archives passed before the change and are rejected afterwards. All nine IPA acceptance/archive test methods passed with the normal archive still accepted.",
+      "disposition": "Reject explicitly linked or special members before validating their content; allow unspecified Unix type bits for compatible ZIP writers.",
+      "remainingRisk": "Signing, actual archive installation, runtime native imports and App Group entitlements still require native evidence.",
+      "evidenceFile": "review-ipa-regular-members.md",
+      "evidenceAnchor": "## Critical IPA entries must be real files as well as matching bytes"
     }
   ]
 }
