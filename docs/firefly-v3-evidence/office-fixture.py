@@ -35,7 +35,9 @@ slides = Presentation(root/'edited.pptx'); assert slides.slides[0].shapes[0].tex
 
 # A second producer writes shared strings, as typical Excel workbooks do.
 with SharedStringWorkbook(root/'shared-text.xlsx') as shared:
-    shared.add_worksheet('Primary').write('A1', text)
+    primary = shared.add_worksheet('Primary')
+    primary.write('A1', text)
+    primary.write_formula('A2', '=1+1', None, 99)
     shared.add_worksheet('Secondary').write('A1', text)
 
 for extension in ('docx','xlsx','pptx'):

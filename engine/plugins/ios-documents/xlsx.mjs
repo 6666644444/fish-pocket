@@ -7,7 +7,8 @@ export const MAX_XLSX_BYTES = 8 * 1024 * 1024;
 const script = fileURLToPath(new URL('./xlsx_inspect.py', import.meta.url));
 const publishScript = fileURLToPath(new URL('./publish_workbook.py', import.meta.url));
 const MAX_EDIT_REPLY = Math.ceil(MAX_XLSX_BYTES / 3) * 4 + 1024;
-const MAX_REPLY = 256 * 1024;
+// Up to 32 pairs of formula and stored string, each capped by the reader.
+const MAX_REPLY = 512 * 1024;
 let busy = false;
 
 async function runWorkbook(program, bytes, request, signal, replyLimit) {

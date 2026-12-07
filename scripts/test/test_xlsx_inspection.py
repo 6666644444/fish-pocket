@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import os
+import re
 import shutil
 import unittest
 from datetime import date
@@ -201,3 +202,29 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         rich = self.run_reader(source, action='edit_literal', version=version, sheet='hidden', address='B1', value='new')
         self.assertFalse(rich['ok'])
         self.assertIn('Rich text', rich['error'])
+
+    def test_formula_caches_are_stored_snapshot_values_not_recalculated(self):
+        def modify(part, data):
+            if part != 'xl/worksheets/sheet1.xml':
+                return data
+            data, count = re.subn(br'(<f>SUM\(C1:C2\)</f>)(?:<v\s*/>|<v></v>)', br'\g<1><v>99</v>', data)
+            self.assertEqual(count, 1)
+            return data.replace(b'</sheetData>', b'<row r="4">'
+                                b'<c r="A4" t="b"><f>FALSE()</f><v>0</v></c>'
+                                b'<c r="B4" t="e"><f>1/0</f><v>#DIV/0!</v></c>'
+                                b'<c r="C4" t="str"><f>"text"</f><v>' + b'x' * 550 +
+                                b'</v></c><c r="D4"><f>1+1</f><v/></c>'
+                                b'</row></sheetData>')
+        book = self.patch_book(modify)
+        result = self.run_reader(book, sheet=self.title, address='E1')['result']
+        self.assertFalse(result['recalculated'])
+        self.assertEqual(result['cells'][0]['value'], '=SUM(C1:C2)')
+        self.assertEqual(result['cells'][0]['cachedResult'],
+                         dict(state='stored_unverified', type='n', value=99, truncated=False))
+        cells = self.run_reader(book, sheet=self.title, address='A4:D4')['result']['cells']
+        self.assertIs(cells[0]['cachedResult']['value'], False)
+        self.assertEqual(cells[1]['cachedResult']['type'], 'e')
+        self.assertEqual(cells[1]['cachedResult']['value'], '#DIV/0!')
+        self.assertEqual(cells[2]['cachedResult']['value'], 'x' * 512)
+        self.assertTrue(cells[2]['cachedResult']['truncated'])
+        self.assertEqual(cells[3]['cachedResult'], dict(state='missing'))

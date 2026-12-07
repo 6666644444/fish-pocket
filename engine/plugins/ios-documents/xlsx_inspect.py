@@ -164,6 +164,47 @@ def inspect_package(data):
     return merged
 
 
+def bounded_value(value):
+    if isinstance(value, (datetime.datetime, datetime.date, datetime.time, datetime.timedelta)):
+        value = value.isoformat() if hasattr(value, "isoformat") else str(value)
+    elif not isinstance(value, (str, int, float, bool, type(None))):
+        value = getattr(value, "text", None)
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("Cell contains a non-finite numeric value.")
+    clipped = isinstance(value, str) and len(value) > 512
+    return (value[:512] if clipped else value), clipped
+
+
+def attach_formula_cache(data, sheet, coordinates, cells):
+    # data_only reads serialized cache values from the same snapshot. It does
+    # not evaluate or follow a formula, and is skipped for literal-only ranges.
+    from openpyxl import load_workbook
+
+    x1, y1, x2, y2 = coordinates
+    book = load_workbook(io.BytesIO(data), read_only=True, keep_links=False, data_only=True)
+    try:
+        rows = book[sheet].iter_rows(min_row=y1, max_row=y2, min_col=x1, max_col=x2)
+        try:
+            for y in range(y2 - y1 + 1):
+                row = next(rows, ())
+                for x in range(x2 - x1 + 1):
+                    entry = cells[y * (x2 - x1 + 1) + x]
+                    if entry["type"] != "f":
+                        continue
+                    cell = row[x] if x < len(row) else None
+                    stored = cell.value if cell is not None else None
+                    if stored is None:
+                        entry["cachedResult"] = {"state": "missing"}
+                    else:
+                        value, truncated = bounded_value(stored)
+                        entry["cachedResult"] = {"state": "stored_unverified", "type": cell.data_type,
+                                                 "value": value, "truncated": truncated}
+        finally:
+            rows.close()
+    finally:
+        book.close()
+
+
 def inspect(data, request):
     # Resolve the sheet and window before doing workbook-dependent work.
     from openpyxl import load_workbook
@@ -203,17 +244,13 @@ def inspect(data, request):
                 covered = any(a <= x <= c and b <= y <= d and (x, y) != (a, b) for a, b, c, d in ranges)
                 value = cell.value if cell is not None and not covered else None
                 kind = "merged" if covered else "blank" if value is None else cell.data_type
-                if isinstance(value, (datetime.datetime, datetime.date, datetime.time, datetime.timedelta)):
-                    value = value.isoformat() if hasattr(value, "isoformat") else str(value)
-                elif not isinstance(value, (str, int, float, bool, type(None))):
-                    value = getattr(value, "text", None)
-                if isinstance(value, float) and not math.isfinite(value):
-                    raise ValueError("Cell contains a non-finite numeric value.")
-                truncated = isinstance(value, str) and len(value) > 512
+                value, truncated = bounded_value(value)
                 fmt = getattr(cell, "number_format", None) if not covered else None
-                cells.append(dict(address=f"{get_column_letter(x)}{y}", type=kind, value=value[:512] if truncated else value,
+                cells.append(dict(address=f"{get_column_letter(x)}{y}", type=kind, value=value,
                                   truncated=truncated, numberFormat=fmt[:120] if fmt else None))
         rows.close()
+        if any(cell["type"] == "f" for cell in cells):
+            attach_formula_cache(data, sheet, (x1, y1, x2, y2), cells)
         return {"sheet": sheet, "cells": cells, "recalculated": False}
     finally:
         book.close()

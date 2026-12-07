@@ -31,7 +31,7 @@ export function documentTool(ctx, allowed, readWorkbook = inspectXlsx, writeWork
   return defineTool({
     name: 'workspace_document',
     deferLoading: true,
-    description: 'Inspect a Jupyter .ipynb by cell address or page, or edit one cell source into a new .ipynb copy. Inspect an .xlsx by listing worksheets or reading up to 32 cells by exact sheet name and A1 range, or edit one existing literal cell into a new .xlsx copy. Formulas are never recalculated. Uses workspace-relative file paths. Does not execute cells, open links, or expose stored outputs or attachments. A code edit clears that cell’s old execution count and outputs.',
+    description: 'Inspect a Jupyter .ipynb by cell address or page, or edit one cell source into a new .ipynb copy. Inspect an .xlsx by listing worksheets or reading up to 32 cells by exact sheet name and A1 range, or edit one existing literal cell into a new .xlsx copy. Formula caches, when present, are stored values of unknown freshness. Formulas are never recalculated. Uses workspace-relative file paths. Does not execute cells, open links, or expose stored outputs or attachments. A code edit clears that cell’s old execution count and outputs.',
     parameters: {
       action: { type: 'string', enum: ['inspect', 'edit_copy'], required: true },
       path: { type: 'string', required: true, description: 'Source .ipynb or .xlsx, relative to the session workspace.' },

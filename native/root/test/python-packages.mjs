@@ -84,3 +84,8 @@ const sharedSecondary = await inspectXlsx(sharedEdit.payload, { sheet: 'Secondar
 assert.equal(sharedPrimary.cells[0].value, 'Updated');
 assert.equal(sharedSecondary.cells[0].value, sharedBefore.cells[0].value);
 console.log('Shared-string editing preserves other worksheet references');
+
+const cached = await inspectXlsx(sharedEdit.payload, { sheet: 'Primary', address: 'A2' });
+assert.equal(cached.recalculated, false);
+assert.equal(cached.cells[0].value, '=1+1');
+assert.deepEqual(cached.cells[0].cachedResult, { state: 'stored_unverified', type: 'n', value: 99, truncated: false });
