@@ -353,13 +353,19 @@ test('a running command leaves direct eval in the engine alone', async () => {
 
 test('a spawn adds to the parent environment: the bash tool passes only its overrides', async () => {
   const sp = await runtime();
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-parent-env-'));
+  const inheritedHome = process.env.HOME;
   process.env.IOS_TEST_INHERITED = 'yes';
+  process.env.HOME = cwd;
   try {
-    const h = sp.spawn(spec(['bash', '-c', 'echo "$IOS_TEST_INHERITED $HOME $TERM"; echo ~'], os.tmpdir(), { env: { TERM: 'dumb' } }));
+    const h = sp.spawn(spec(['bash', '-c', 'echo "$IOS_TEST_INHERITED $HOME $TERM"; echo ~'], cwd, { env: { TERM: 'dumb' } }));
     assert.equal((await h.done).exitCode, 0);
-    assert.equal(h.collected.stdout.readFrom(0).text, `yes ${process.env.HOME} dumb\n${process.env.HOME}\n`);
+    assert.equal(h.collected.stdout.readFrom(0).text, `yes ${cwd} dumb\n${cwd}\n`);
   } finally {
+    if (inheritedHome === undefined) delete process.env.HOME;
+    else process.env.HOME = inheritedHome;
     delete process.env.IOS_TEST_INHERITED;
+    fs.rmdirSync(cwd);
   }
 });
 

@@ -439,11 +439,14 @@ test('a projected request keeps tool-pair IDs and user turns on the actual Fish 
     assert.deepEqual(contextCandidates(session).shortened, []);
     assert.equal(contextCandidates(session).pending, false);
     server.replyStatus = 200;
-    await collect(dispatchContextRequest(session, request, (input) => prepared.stream(input), { turn: 2, step: 1 }));
+    const recoverySignal = new AbortController().signal;
+    const recoveryRequest = { ...request, signal: recoverySignal };
+    admitContextTurn(session, recoverySignal, 2);
+    await collect(dispatchContextRequest(session, recoveryRequest, (input) => prepared.stream(input), { turn: 2, step: 1 }));
     assert.deepEqual(server.requests.at(-1).body, server.requests.at(-3).body, 'rejected edit never becomes a recovery point');
     assert.ok(stageContextEdit(session, { action: 'retain_excerpt', revision: contextCandidates(session).revision,
-      ids: [result.id], excerpt: 'Exact evidence 296' }, signal).staged);
-    await collect(dispatchContextRequest(session, request, (input) => prepared.stream(input), { turn: 2, step: 2 }));
+      ids: [result.id], excerpt: 'Exact evidence 296' }, recoverySignal).staged);
+    await collect(dispatchContextRequest(session, recoveryRequest, (input) => prepared.stream(input), { turn: 2, step: 2 }));
     assert.deepEqual(contextCandidates(session).shortened, [result.id]);
     const [base, changed] = server.requests.slice(-2).map(({ body }) => body);
     assert.equal(base.messages.length, changed.messages.length);
