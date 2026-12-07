@@ -121,6 +121,7 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
   const heartbeatEngineIds = new Set();
   const activeProactive = new Map();
   const proactiveHighWater = new WeakMap();
+  const disposedSessions = new WeakSet();
   // Process-local aggregates. Native enqueue is not evidence of presentation or reading.
   const notificationCounts = { requested: 0, scheduled: 0, failed: 0 };
   const notificationStatus = () => ({ ...notificationCounts, delivered: null, read: null });
@@ -431,9 +432,17 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     });
     if (typeof offBusy === 'function') disposers.push(offBusy);
 
+    const offDisposed = ctx.on('session/disposed', (session) => {
+      const sessionId = session?.header?.id ?? session?.id;
+      if (!sessionId) return;
+      disposedSessions.add(session);
+      if (activeProactive.get(sessionId)?.session === session) activeProactive.delete(sessionId);
+    });
+    if (typeof offDisposed === 'function') disposers.push(offDisposed);
+
     const offEvent = ctx.on('session/event', (session, event) => {
       const sessionId = session?.header?.id ?? session?.id;
-      if (!sessionId || !event) return;
+      if (!sessionId || !event || disposedSessions.has(session)) return;
       const type = event.type ?? event.kind;
       const data = event.data ?? event.payload;
       if (type === 'agent-preset/selected') {
@@ -450,13 +459,13 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
         proactiveHighWater.set(session, data.turn);
         if (!current || data.turn > current.turn) {
           const owner = notificationOwner(sessionId);
-          activeProactive.set(sessionId, { turn: data.turn, ownerKey: owner?.key, kind: null,
+          activeProactive.set(sessionId, { session, turn: data.turn, ownerKey: owner?.key, kind: null,
             suppressed: false, text: '', step: 0, startedAt: Date.now() });
         }
         return;
       }
       const active = activeProactive.get(sessionId);
-      if (!active) return;
+      if (!active || active.session !== session) return;
       // A suspended app may receive the rest of a turn without another busy
       // check. An expired wake must not post a stale lock-screen notification.
       if (Date.now() - active.startedAt > PROACTIVE_TTL_MS) {

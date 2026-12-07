@@ -122,16 +122,21 @@ test('companion bridge isolates heartbeat engine rooms, protects fish voice, arb
 
   // Dual-wake arbitration & background notification.
   bridge.setLifecycle({ state: 'background' });
+  const sessions = new Map();
+  const liveSession = (id) => {
+    if (!sessions.has(id)) sessions.set(id, { id });
+    return sessions.get(id);
+  };
   const emitTurn = (sessionId, turn, ...events) => {
     for (const [type, data] of [['turn/start', { turn }], ['step/start', { turn, step: 1 }], ...events]) {
-      ctx.emit('session/event', { id: sessionId }, { type, data });
+      ctx.emit('session/event', liveSession(sessionId), { type, data });
     }
   };
   emitTurn('session-bot-main', 1);
-  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'user/message', data: { source: { kind: 'heartbeat' } } });
+  ctx.emit('session/event', liveSession('session-bot-main'), { type: 'user/message', data: { source: { kind: 'heartbeat' } } });
   assert.equal(ctx.bail('dsh-fish/busy', 'session-bot-main'), true);
-  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'assistant/message', data: { turn: 1, step: 1, content: [{ type: 'text', text: '本轮沉默' }] } });
-  ctx.emit('session/event', { id: 'session-bot-main' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
+  ctx.emit('session/event', liveSession('session-bot-main'), { type: 'assistant/message', data: { turn: 1, step: 1, content: [{ type: 'text', text: '本轮沉默' }] } });
+  ctx.emit('session/event', liveSession('session-bot-main'), { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
   assert.equal(notifications.length, 0);
 
   // Real spoken heartbeat reply in background schedules native notification with sessionId + botId.
@@ -192,7 +197,7 @@ test('companion bridge isolates heartbeat engine rooms, protects fish voice, arb
       ['user/message', { source: { kind: 'fish-wake' } }],
       ['assistant/message', { turn: 7, step: 1, text: '已经过期的问候，不应发送' }]);
     elapsed.mock.mockImplementation(() => 1_660_000);
-    ctx.emit('session/event', { id: 'session-bot-main' }, {
+    ctx.emit('session/event', liveSession('session-bot-main'), {
       type: 'turn/end', data: { turn: 7, reason: { kind: 'completed' } },
     });
     assert.equal(notifications.length, 2);
@@ -211,7 +216,7 @@ test('companion bridge isolates heartbeat engine rooms, protects fish voice, arb
   assert.deepEqual(bridge.meta().proactiveNotifications, {
     requested: 3, scheduled: 2, failed: 1, delivered: null, read: null,
   });
-  const session = { id: 'session-bot-main' };
+  const session = liveSession('session-bot-main');
   const wake = (type, data) => ctx.emit('session/event', session, { type, data });
   const original = indexed.sessions.get(session.id);
   const start = () => wake('turn/start', { turn: 9 });
@@ -241,12 +246,28 @@ test('companion bridge isolates heartbeat engine rooms, protects fish voice, arb
   wake('assistant/message', { turn: 10, step: 1, text: '换归属时碰到的问候' });
   wake('turn/end', { turn: 10, reason: { kind: 'completed' } });
   assert.equal(notifications.length, 3, 'the wake source is subject to the same owner check');
+  wake('turn/start', { turn: 11 });
+  wake('user/message', { source: { kind: 'heartbeat' } });
+  assert.equal(ctx.bail('dsh-fish/busy', session.id), true);
+  ctx.emit('session/disposed', session);
+  assert.equal(ctx.bail('dsh-fish/busy', session.id), undefined, 'a disposed wake no longer blocks the other scheduler');
+  const reopenedSession = { id: session.id };
+  sessions.set(session.id, reopenedSession);
+  emitTurn(session.id, 12,
+    ['user/message', { source: { kind: 'fish-wake' } }]);
+  wake('assistant/message', { turn: 12, step: 1, text: '已关闭的实例不能发送通知' });
+  wake('turn/end', { turn: 12, reason: { kind: 'completed' } });
+  assert.equal(notifications.length, 3);
+  ctx.emit('session/event', reopenedSession, { type: 'assistant/message', data: { turn: 12, step: 1, text: '新会话实例的问候' } });
+  ctx.emit('session/event', reopenedSession, { type: 'turn/end', data: { turn: 12, reason: { kind: 'completed' } } });
+  assert.equal(notifications.length, 4);
+  assert.equal(notifications[3].args.body, '新会话实例的问候');
   bridge.setLifecycle({ state: 'foreground' });
   emitTurn('session-fish-home', 1,
     ['user/message', { source: { kind: 'fish-wake' } }],
     ['assistant/message', { turn: 1, step: 1, text: '醒来看看你。' }],
     ['turn/end', { turn: 1, reason: { kind: 'completed' } }]);
-  assert.equal(notifications.length, 3);
+  assert.equal(notifications.length, 4);
 
   // Heartbeat book reader works safely.
   const book = bridge.readHeartbeatBook({ name: 'ledger' });
