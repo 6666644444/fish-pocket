@@ -357,6 +357,9 @@ struct KnowledgeBasePage: View {
                 added += 1
             } catch is CancellationError {
                 break
+            } catch DoclingPDF.Failure.destinationChanged {
+                app.showToast(DoclingPDF.Failure.destinationChanged.localizedDescription, tone: .warning)
+                break
             } catch {
                 app.showToast("\(url.lastPathComponent)：\(error.localizedDescription)", tone: .warning)
             }

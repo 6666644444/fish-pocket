@@ -71,6 +71,20 @@ final class KnowledgeAPITests: XCTestCase {
         }
     }
 
+    func testKnowledgePDFImportStopsWhenDoclingDestinationIsStale() async throws {
+        let pdf = try makePDF(drawText: "Local fallback would succeed")
+        defer { try? FileManager.default.removeItem(at: pdf) }
+        let first = try XCTUnwrap(DoclingPDF.endpoint("https://reviewed.invalid"))
+        let other = try XCTUnwrap(DoclingPDF.endpoint("https://different.invalid"))
+        let stale = first == DoclingPDF.endpoint(DoclingPDF.address) ? other : first
+        do {
+            _ = try await KnowledgePDFImport.parse(pdf, token: nil, parser: .docling, docling: stale)
+            XCTFail("A stale upload approval must not be converted into a local import")
+        } catch {
+            XCTAssertEqual(error as? DoclingPDF.Failure, .destinationChanged)
+        }
+    }
+
     func testMinerURejectsAnUnexpectedUploadHost() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MinerUBadUploadFixture.self]

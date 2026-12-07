@@ -80,6 +80,10 @@ struct KnowledgePDFImport {
                     guard characters <= KnowledgeFiles.maxCharacters else { throw KnowledgeImportError.tooLong(characters) }
                     sections.append(page)
                 }
+            } catch DoclingPDF.Failure.destinationChanged {
+                // The user approved a specific destination. Do not continue
+                // the import or record a local fallback as a Docling result.
+                throw DoclingPDF.Failure.destinationChanged
             } catch let error as KnowledgeImportError {
                 if case .tooLong = error { throw error }
                 try Task.checkCancellation()
