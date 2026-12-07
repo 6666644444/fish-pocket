@@ -1,5 +1,5 @@
 {
-  "candidate": "a6aeec7ae790cfd09b886d01dda9bfe9ba99d350",
+  "candidate": "fa8012b335598aa41c42101fa3c76f46c6f33492",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -347,6 +347,36 @@
       "remainingRisk": "No iOS run. Already-started effects and a registry change during a later asynchronous wrapper are not covered.",
       "evidenceFile": "review-native-shell-owner-dispatch.md",
       "evidenceAnchor": "## A replacement conversation cannot inherit an earlier shell approval"
+    },
+    {
+      "round": 28,
+      "area": 26,
+      "scope": "Automatic prose-only sync boundary and latest Fish Pocket rehearsal",
+      "sourceTrace": "Git merge-base and merge-tree, upstream dependency paths, Markdown zero-context diff and full file reads.",
+      "challengedAssumption": "A change whose diff lacks Markdown fence markers cannot touch executable examples.",
+      "counterexample": "Change only an existing command in an otherwise unchanged backtick or tilde code block.",
+      "testResult": "The baseline classified the backtick fixture low-risk; both fenced edits now require review, and prose-only edits beside them still pass. All three planner tests passed. The real snapshot stayed review with 50 conflicts.",
+      "disposition": "Classify changed line ranges against full old and new documents; leave the new upstream range for selective integration.",
+      "remainingRisk": "The 50 conflicts and upstream distribution obligations still need individual dispositions and native regression.",
+      "evidenceAnchor": "## Preserve the manual review boundary for code in existing Markdown blocks",
+      "baseline": "a0221480b1be1adf0cf9eec784c2546762de49df",
+      "target": "fa8012b335598aa41c42101fa3c76f46c6f33492",
+      "evidenceFile": "review-upstream-49a7cee.md"
+    },
+    {
+      "round": 29,
+      "area": 1,
+      "scope": "Installed engine package baseline and bundled license attribution",
+      "sourceTrace": "Engine dependency manifest, lockfile integrity fields, iOS host pins, local license texts and iOS package pruning.",
+      "challengedAssumption": "The attribution document still matches packages and files chosen by the build rules.",
+      "counterexample": "The unpdf license files are present for a direct engine dependency that the attribution omits, and a pruned WebAssembly interpreter is described as shipped.",
+      "testResult": "Five installed package versions matched the lock and applicable host pins, three unpdf bundled license paths were present, and the final source and inventory assertions passed.",
+      "disposition": "Add unpdf and its bundled license pointers, and align the just-bash CPython note with build pruning.",
+      "remainingRisk": "This does not inspect an actual IPA or clear new upstream dependencies for redistribution.",
+      "evidenceAnchor": "## Package metadata and shipped-license rules must match the attribution record",
+      "baseline": "a0221480b1be1adf0cf9eec784c2546762de49df",
+      "target": "fa8012b335598aa41c42101fa3c76f46c6f33492",
+      "evidenceFile": "review-upstream-49a7cee.md"
     }
   ]
 }
