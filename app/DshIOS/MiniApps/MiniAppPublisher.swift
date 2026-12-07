@@ -45,7 +45,13 @@ actor MiniAppPublisher {
 
     /// The folder the user's copy is served from.
     nonisolated static func served(_ folder: URL) -> URL? {
-        guard let build = MiniAppFiles.directory(buildFolder, in: folder),
+        // A replacement moves the old snapshot aside before installing the new one.
+        // A failed move or a process exit between the two must not expose draft files.
+        snapshot(buildFolder, in: folder) ?? snapshot(previousFolder, in: folder)
+    }
+
+    private nonisolated static func snapshot(_ name: String, in folder: URL) -> URL? {
+        guard let build = MiniAppFiles.directory(name, in: folder),
               MiniAppFiles.regularFile(manifest, in: build) != nil else { return nil }
         return build
     }
@@ -54,7 +60,7 @@ actor MiniAppPublisher {
 
     /// The fingerprint the published copy was made from, if there is one.
     private nonisolated static func published(_ folder: URL) -> String? {
-        guard let file = MiniAppFiles.regularFile("\(buildFolder)/\(manifest)", in: folder),
+        guard let active = served(folder), let file = MiniAppFiles.regularFile(manifest, in: active),
               let data = try? Data(contentsOf: file),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return json["fingerprint"] as? String
@@ -115,6 +121,9 @@ actor MiniAppPublisher {
             let current = folder.appending(path: buildFolder, directoryHint: .isDirectory)
             let previous = folder.appending(path: previousFolder, directoryHint: .isDirectory)
             if files.fileExists(atPath: current.path) {
+                // An unusable current path does not supersede an intact backup. Leave
+                // both paths alone instead of discarding the only usable snapshot.
+                if snapshot(buildFolder, in: folder) == nil, snapshot(previousFolder, in: folder) != nil { return true }
                 try? files.removeItem(at: previous)
                 try files.moveItem(at: current, to: previous)
             }

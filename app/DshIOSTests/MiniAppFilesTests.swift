@@ -110,4 +110,34 @@ final class MiniAppFilesTests: XCTestCase {
             XCTAssertEqual(try request(app.id, "/pages/").status, 404)
         }
     }
+
+    func testInterruptedReplacementKeepsServingTheLastPublishedMiniApp() throws {
+        try withFolder { folder in
+            let files = FileManager.default
+            let home = folder.appending(path: "index.html")
+            try Data("<html>unfinished draft</html>".utf8).write(to: home)
+            let app = try XCTUnwrap(MiniApp.load(folder))
+            let server = MiniAppServer(app: app)
+            let current = folder.appending(path: MiniAppPublisher.buildFolder, directoryHint: .isDirectory)
+            let previous = folder.appending(path: MiniAppPublisher.previousFolder, directoryHint: .isDirectory)
+            try files.createDirectory(at: current, withIntermediateDirectories: false)
+            try Data("{}".utf8).write(to: current.appending(path: "build.json"))
+            try Data("<html>last published snapshot</html>".utf8).write(to: current.appending(path: "index.html"))
+
+            // The first rename of the replacement completed; the new snapshot never arrived.
+            try files.moveItem(at: current, to: previous)
+            let url = try XCTUnwrap(URL(string: "fishapp://\(app.id)/"))
+            func response() -> String {
+                String(decoding: server.respond(to: url, sourceFolder: { _ in folder }).body, as: UTF8.self)
+            }
+            XCTAssertTrue(response().contains("last published snapshot"))
+            XCTAssertFalse(response().contains("unfinished draft"))
+
+            try files.createDirectory(at: current, withIntermediateDirectories: false)
+            try Data("<html>next published snapshot</html>".utf8).write(to: current.appending(path: "index.html"))
+            XCTAssertTrue(response().contains("last published snapshot"), "a folder without a manifest is not published")
+            try Data("{}".utf8).write(to: current.appending(path: "build.json"))
+            XCTAssertTrue(response().contains("next published snapshot"))
+        }
+    }
 }
