@@ -56,11 +56,14 @@ fi
 # The engine prints its URL with the launch token into the app's data container;
 # every launch has a new token, so a 303 means this launch's engine is up.
 data_dir() { xcrun simctl get_app_container "$device" "$bundle" data; }
-data="$(data_dir)/Library/Application Support/dsh-ios/root/home/dsh/.ios"
+data_suffix="/Library/Application Support/dsh-ios/root/home/dsh/.ios"
+data="$(data_dir)$data_suffix"
 engine_url() { cat "$data/web-url" 2>/dev/null; }
+log_size() { wc -c 2>/dev/null < "$data/engine.log"; }
 startup_diagnostic() {
   # The URL contains a bearer token. Do not copy it to public CI logs.
-  printf 'screen=%s launch=%s endpoint=%s http=%s\n' "$1" "$2" "$3" "$4" >&2
+  printf 'screen=%s launch=%s endpoint=%s http=%s container=%s engine_log=%s\n' \
+    "$1" "$2" "$3" "$4" "$container_status" "$engine_log_status" >&2
   if [ -r "$data/recovery-state.json" ]; then
     node -e 'try { const r=JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); console.error(JSON.stringify({state:r.state,thirdPartyStarting:r.thirdPartyStarting,relaunch:r.relaunch,pluginRestart:r.pluginRestart})); } catch { console.error("recovery state unreadable"); }' \
       "$data/recovery-state.json"
@@ -75,13 +78,16 @@ shot() {
 }
 missed=0
 web_url=""
-jar="$(mktemp -t dsh-smoke)"
+jar="$(mktemp "${TMPDIR:-/tmp}/dsh-smoke.XXXXXX")"
 trap 'rm -f "$jar"' EXIT
 for name in "${screens[@]}"; do
   started=$SECONDS
   printf 'launching screen %s\n' "$name"
   previous_url="$(engine_url || true)"
-  xcrun simctl terminate "$device" "$bundle" >/dev/null 2>&1 || true
+  previous_data="$data"
+  previous_log_size="$(log_size || true)"
+  container_status=unknown
+  engine_log_status=unknown
   args=()
   [ "$name" = home ] || args+=(-dshOpen "$name")
   # These two are a tab and a page of a tab: the conversation the app would
@@ -91,13 +97,23 @@ for name in "${screens[@]}"; do
   # system shell probably crashed"; the next attempt finds it up.
   launched=no
   for attempt in 1 2 3; do
-    if SIMCTL_CHILD_DSH_IOS_PORT="$port" xcrun simctl launch "$device" "$bundle" ${args[@]+"${args[@]}"}; then
+    if SIMCTL_CHILD_DSH_IOS_PORT="$port" xcrun simctl launch --terminate-running-process "$device" "$bundle" ${args[@]+"${args[@]}"}; then
       launched=yes
       break
     fi
     [ "$attempt" = 3 ] || sleep 6
   done
   [ "$launched" = yes ] || { startup_diagnostic "$name" failed none none; exit 1; }
+  # Bind the readiness check to the container returned after this launch. The
+  # previous address is still refused even if it appears under a moved container.
+  if container="$(data_dir)" && [ -n "$container" ]; then
+    data="$container$data_suffix"
+    container_status=same
+    [ "$data" = "$previous_data" ] || container_status=changed
+  else
+    startup_diagnostic "$name" ok missing none
+    exit 1
+  fi
   # A page drawn before the engine answers is a skeleton: wait for the engine,
   # then for the page to settle. Do not accept an endpoint from a previous launch.
   endpoint=missing
@@ -116,7 +132,19 @@ for name in "${screens[@]}"; do
     fi
     sleep 1
   done
-  [ -n "$web_url" ] || { startup_diagnostic "$name" ok "$endpoint" "$code"; exit 1; }
+  if [ -z "$web_url" ]; then
+    if [ ! -r "$data/engine.log" ]; then
+      engine_log_status=missing
+    elif [ "$container_status" = changed ]; then
+      engine_log_status=present
+    elif [ "$(log_size || true)" != "$previous_log_size" ]; then
+      engine_log_status=changed
+    else
+      engine_log_status=unchanged
+    fi
+    startup_diagnostic "$name" ok "$endpoint" "$code"
+    exit 1
+  fi
   sleep 10
   shot "$out/$name.png" || { echo "no screenshot of $name" >&2; missed=$((missed + 1)); }
   printf 'checked screen %s in %s s\n' "$name" "$((SECONDS - started))"
