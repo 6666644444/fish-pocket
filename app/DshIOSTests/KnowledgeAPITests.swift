@@ -218,6 +218,16 @@ final class KnowledgeAPITests: XCTestCase {
         XCTAssertNil(KnowledgeFiles.extractZipEntry(incorrect, named: entry))
     }
 
+    func testDeflatedDocxPreservesChineseTextAndRejectsMismatchedLength() throws {
+        // Standard raw-DEFLATE ZIP produced by Python zipfile, containing word/document.xml.
+        let base64 = "UEsDBBQAAAAIAAAAIQAavgvBhwAAAKcAAAARAAAAd29yZC9kb2N1bWVudC54bWyzKbdKyU8uzU3NK1GoyM3JK7Yqt1XKKCkpsNLXL07OSM1NLNbLL0jNA8ql5RflJpYAuUXp+uX5RSkFRfnJqcXFmXnpuTn6RgYGZvq5iZl5SnY25VZJ+SmVILoARBSBiBK7p33dz/esfD6r5cmOtc+mtYPQwsU2+iApEFkEJgvAJES7PsJpdgBQSwECFAAUAAAACAAAACEAGr4LwYcAAACnAAAAEQAAAAAAAAAAAAAAgAEAAAAAd29yZC9kb2N1bWVudC54bWxQSwUGAAAAAAEAAQA/AAAAtgAAAAAA"
+        var zip = try XCTUnwrap(Data(base64Encoded: base64))
+        XCTAssertEqual(KnowledgeFiles.extractDocxText(zip), "压缩的中文文档")
+        let directory = try XCTUnwrap(zip.range(of: Data([0x50, 0x4B, 0x01, 0x02])))
+        zip[directory.lowerBound + 24] -= 1
+        XCTAssertNil(KnowledgeFiles.extractDocxText(zip))
+    }
+
     private func makeStoredZip(name: String, content: Data) -> Data {
         func u16(_ v: UInt16) -> [UInt8] { [UInt8(v & 0xFF), UInt8(v >> 8)] }
         func u32(_ v: UInt32) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)] }
