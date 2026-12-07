@@ -1,5 +1,5 @@
 {
-  "candidate": "32385015c5ed6f5b173ed8442668955b101148b3",
+  "candidate": "146e999ee3b39b53b97e1b54f9eda6f28c4f1828",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -89,6 +89,18 @@
       "disposition": "Require authenticated bytes at native publication and retain older unsigned drafts for inspection only.",
       "remainingRisk": "Swift Keychain and approval execution are pending. Executable plugins in the engine process and actors with direct catalog access are not isolated by this signature.",
       "evidenceFile": "review-skill-turn-and-withdrawal.md", "evidenceAnchor": "## Host authentication for newly staged drafts"
+    },
+    {
+      "round": 8, "area": 16,
+      "baseline": "8074efd55d2380d4cb04023d947849dda5574c4f", "target": "146e999ee3b39b53b97e1b54f9eda6f28c4f1828",
+      "scope": "Actual model argument omissions and the task-end durable boundary",
+      "sourceTrace": "Pinned pi-ai wire and AgentLoop, native tool executor, then skill-proposal-tool.observe/finish and the signed SkillCandidates inbox.",
+      "challengedAssumption": "A prompt that explicitly asks for task-end makes an optional trigger safe, and a skill tool's success text proves the draft is already on disk.",
+      "counterexample": "Qwen omitted trigger while supplying the required applicability condition. The old fallback staged it as a learner request even though only task-end was requested. The final schema was then exercised through a completed synthetic two-read task.",
+      "testResult": "A missing trigger now fails validation. A real complete call reported pending with zero inbox records, refused a duplicate, and wrote one authenticated draft after completion with result offsets 10 and 12. Windows engine 699 pass, 0 fail, 38 skips.",
+      "disposition": "Require explicit trigger and applicability condition in the opt-in schema; keep task-end drafting in memory until successful completion.",
+      "remainingRisk": "The successful trial used a directive prompt and a narrowed tool menu. Wrong valid trigger selection, natural model initiative, stronger models and installed iOS remain unproven.",
+      "evidenceFile": "review-skill-turn-and-withdrawal.md", "evidenceAnchor": "## Real Qwen turn with a completion-gated draft"
     }
   ]
 }
