@@ -42,12 +42,19 @@ final class MiniAppFilesTests: XCTestCase {
             [first[0], first[1], miniAppTurn(1, request: "other", answer: "private")[1], first[2], first[3]],
             [first[0], first[1], first[2], ["type": "turn/end", "data": ["turn": 1, "reason": ["kind": "aborted"]]]],
             [first[0], first[1], ["type": "assistant/message", "surfaceOp": "append", "data": ["turn": 1, "message": ["content": [["type": "text", "text": "before"], ["type": "tool-call"]]]]], first[3]],
+            [first[0], first[1], ["type": "assistant/message", "surfaceOp": "append", "data": ["turn": 1, "message": ["content": [["type": "tool-call"], ["type": "text", "text": "still the tool step"]]]]], first[3]],
+            [first[0], first[1], ["type": "assistant/message", "surfaceOp": "append", "data": ["turn": 1, "interrupted": true, "message": ["content": [["type": "text", "text": "partial"]]]]], first[3]],
+            [first[0], first[1], first[2], ["type": "assistant/attempt", "data": ["turn": 1]], first[3]],
         ]
         for events in scenarios {
             var reply = MiniAppAgentReply(requestID: "mine")
             events.forEach { reply.observe($0) }
             XCTAssertEqual(reply.outcome, .unavailable)
         }
+        var recovered = MiniAppAgentReply(requestID: "mine")
+        let failedAttempt: JSON = ["type": "assistant/attempt", "data": ["turn": 1]]
+        ([first[0], first[1], failedAttempt, first[2], first[3]]).forEach { recovered.observe($0) }
+        XCTAssertEqual(recovered.outcome, .reply("expected"))
     }
 
     private func miniAppTurn(_ turn: Int, request: String, answer: String) -> [JSON] {

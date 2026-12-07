@@ -44,10 +44,17 @@ struct MiniAppAgentReply {
             if owned && sharedInput { outcome = .unavailable }
         case "assistant/message":
             guard let turn, owned, data["turn"].int == turn, event["surfaceOp"].string == "append" else { return }
+            // Do not return partial text from an interrupted attempt or tool
+            // preamble. Some tools conclude the turn without a new answer.
+            text = ""
+            guard data["interrupted"].bool != true else { return }
             let blocks = data["message"]["content"].array
-            let finalBlocks = blocks.suffix(from: blocks.lastIndex { $0["type"].string == "tool-call" }.map { $0 + 1 } ?? 0)
-            text = finalBlocks.compactMap { $0["type"].string == "text" ? $0["text"].string : nil }
+            guard !blocks.contains(where: { $0["type"].string == "tool-call" }) else { return }
+            text = blocks.compactMap { $0["type"].string == "text" ? $0["text"].string : nil }
                 .joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        case "assistant/attempt":
+            guard let turn, owned, data["turn"].int == turn else { return }
+            text = ""
         case "turn/end":
             guard let turn, data["turn"].int == turn else { return }
             if owned {
