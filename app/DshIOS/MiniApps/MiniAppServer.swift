@@ -105,16 +105,24 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
 
     /// The one app this server is for; nil in the agent's browser, which may open any.
     let appId: String?
+    /// The native bridge authorizes this opened folder, so the server must not
+    /// follow a later catalog lookup to a different folder for the same app ID.
+    private let appFolder: URL?
+    private let sourceFolder: (String) -> URL?
     private let queue = DispatchQueue(label: "fishapp.server", qos: .userInitiated)
     /// Tasks WebKit stopped: answering them would throw.
     private var stopped = Set<ObjectIdentifier>()
 
-    init(app: MiniApp) {
+    init(app: MiniApp, sourceFolder: @escaping (String) -> URL? = MiniAppStore.folder) {
         appId = app.id
+        appFolder = app.folder
+        self.sourceFolder = sourceFolder
     }
 
     override init() {
         appId = nil
+        appFolder = nil
+        sourceFolder = MiniAppStore.folder
     }
 
     /// For the agent's browser: every app, each at its own address.
@@ -154,9 +162,10 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
         static let notFound = text("Not found", type: "text/plain", status: 404)
     }
 
-    func respond(to url: URL, sourceFolder: (String) -> URL? = MiniAppStore.folder) -> Response {
+    func respond(to url: URL, sourceFolder resolve: ((String) -> URL?)? = nil) -> Response {
         guard let host = url.host(), MiniApp.validId(host), appId == nil || host == appId,
-              let source = sourceFolder(host) else { return .notFound }
+              let source = (resolve ?? sourceFolder)(host),
+              appFolder == nil || source == appFolder else { return .notFound }
         // The normal opening tries to publish first. If that failed, never load the draft
         // into the user's WebView and persistent storage. Drafts belong to the preview.
         let published = appId == nil ? nil : MiniAppPublisher.served(source)

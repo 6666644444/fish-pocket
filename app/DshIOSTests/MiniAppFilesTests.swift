@@ -1,9 +1,71 @@
 import Foundation
 import JavaScriptCore
+import WebKit
 import XCTest
 @testable import DshIOS
 
 final class MiniAppFilesTests: XCTestCase {
+    @MainActor
+    func testPublishedWebViewStorageRejectsStaleAndDetachedPages() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString.lowercased())
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let home = folder.appending(path: "index.html")
+        func writeHome(_ title: String) throws {
+            try Data("<!doctype html><html><head><title>\(title)</title></head><body></body></html>".utf8).write(to: home)
+        }
+        try writeHome("initial")
+        let app = try XCTUnwrap(MiniApp.load(folder))
+        XCTAssertTrue(MiniAppPublisher.build(folder))
+        let url = try XCTUnwrap(URL(string: "fishapp://\(app.id)/"))
+
+        func open(_ title: String) async throws -> (WKWebView, MiniAppPage, MiniAppWebView.Coordinator) {
+            let page = MiniAppPage()
+            let coordinator = MiniAppWebView.Coordinator(page: page, app: app) { _ in
+                XCTFail("No Agent message should be routed by this fixture")
+            }
+            let config = MiniAppWebView.configuration(app: app, coordinator: coordinator, dataStore: .nonPersistent()) {
+                $0 == app.id ? app.folder : nil
+            }
+            let view = WKWebView(frame: .zero, configuration: config)
+            page.webView = view
+            let didFinish = expectation(description: "Loaded \(title) Mini App")
+            let observer = MiniAppTestNavigation(didFinish)
+            view.navigationDelegate = observer
+            view.load(URLRequest(url: url))
+            await fulfillment(of: [didFinish], timeout: 10)
+            withExtendedLifetime(observer) {}
+            XCTAssertEqual(view.title, title)
+            return (view, page, coordinator)
+        }
+
+        func script(_ body: String, in view: WKWebView) async throws -> String? {
+            try await view.callAsyncJavaScript(body, arguments: [:], contentWorld: .page) as? String
+        }
+
+        let (initial, initialPage, initialCoordinator) = try await open("initial")
+        defer { MiniAppWebView.dismantleUIView(initial, coordinator: initialCoordinator) }
+        let wrote = try await script("await fishpocket.storage.set('item', {title: '小岛'}); return (await fishpocket.storage.get('item')).title;", in: initial)
+        XCTAssertEqual(wrote, "小岛")
+
+        // Publish changed content without reloading the initial WebView.
+        try writeHome("next version")
+        XCTAssertTrue(MiniAppPublisher.build(folder))
+        let probe = "try { await fishpocket.storage.set('item', 'unexpected'); return 'accepted'; } catch { return 'refused'; }"
+        let stale = try await script(probe, in: initial)
+        XCTAssertEqual(stale, "refused")
+        XCTAssertTrue(initialPage.webView === initial)
+
+        let (current, currentPage, currentCoordinator) = try await open("next version")
+        defer { MiniAppWebView.dismantleUIView(current, coordinator: currentCoordinator) }
+        let persisted = try await script("return (await fishpocket.storage.get('item')).title;", in: current)
+        XCTAssertEqual(persisted, "小岛")
+        currentPage.webView = nil
+        let detached = try await script(probe, in: current)
+        XCTAssertEqual(detached, "refused")
+        XCTAssertEqual(try MiniAppStorage(appFolder: folder).read("item"), #"{"title":"小岛"}"#)
+    }
+
     func testSDKStorageBoundsAndIsolation() throws {
         try withFolder { first in
             try withFolder { second in
@@ -232,6 +294,14 @@ final class MiniAppFilesTests: XCTestCase {
             XCTAssertEqual(resource.status, 200)
             XCTAssertEqual(resource.body, marker)
             XCTAssertEqual(try request("different-app", "/").status, 404)
+            let homeURL = try XCTUnwrap(URL(string: "fishapp://\(app.id)/"))
+            try withFolder { differentFolder in
+                let otherBuild = differentFolder.appending(path: MiniAppPublisher.buildFolder, directoryHint: .isDirectory)
+                try files.createDirectory(at: otherBuild, withIntermediateDirectories: false)
+                try Data("{}".utf8).write(to: otherBuild.appending(path: "build.json"))
+                try Data("<html>different app</html>".utf8).write(to: otherBuild.appending(path: "index.html"))
+                XCTAssertEqual(server.respond(to: homeURL, sourceFolder: { _ in differentFolder }).status, 404)
+            }
 
             // A directory cannot serve as a page (including the implicit index route).
             let index = pages.appending(path: "index.html")
@@ -299,5 +369,15 @@ final class MiniAppFilesTests: XCTestCase {
             XCTAssertEqual(try String(contentsOf: stable.appending(path: "index.html"), encoding: .utf8), "<html>stable release</html>")
             XCTAssertNil(MiniAppFiles.regularFile("broken.jsx", in: stable))
         }
+    }
+}
+
+private final class MiniAppTestNavigation: NSObject, WKNavigationDelegate {
+    let finished: XCTestExpectation
+
+    init(_ finished: XCTestExpectation) { self.finished = finished }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        finished.fulfill()
     }
 }

@@ -204,12 +204,12 @@ final class MiniAppPage {
 
 /// The app's page in a web view of its own: its own storage, nothing of the user's sign-ins,
 /// and no way to the engine on this phone. It may use the network.
-private struct MiniAppAgentDraft {
+struct MiniAppAgentDraft {
     let text: String
     let publication: String
 }
 
-private struct MiniAppWebView: UIViewRepresentable {
+struct MiniAppWebView: UIViewRepresentable {
     let page: MiniAppPage
     let app: MiniApp
     let requestDraft: (MiniAppAgentDraft) -> Void
@@ -217,21 +217,7 @@ private struct MiniAppWebView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(page: page, app: app, requestDraft: requestDraft) }
 
     func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: app.dataStoreId)
-        configuration.setURLSchemeHandler(MiniAppServer(app: app), forURLScheme: MiniAppServer.scheme)
-        configuration.userContentController.add(context.coordinator.messages, name: MiniAppServer.messageName)
-        configuration.userContentController.addScriptMessageHandler(context.coordinator.storageMessages, contentWorld: .page,
-                                                                    name: MiniAppServer.storageMessageName)
-        configuration.userContentController.addUserScript(WKUserScript(source: MiniAppServer.storageAPI,
-                                                                         injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        if context.coordinator.draftAllowed {
-            configuration.userContentController.add(context.coordinator.messages, name: MiniAppServer.draftMessageName)
-            configuration.userContentController.addUserScript(WKUserScript(source: MiniAppServer.draftAPI,
-                                                                             injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        }
-        configuration.allowsInlineMediaPlayback = true
-        configuration.mediaTypesRequiringUserActionForPlayback = []
+        let configuration = Self.configuration(app: app, coordinator: context.coordinator)
         let view = PageWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
@@ -250,6 +236,27 @@ private struct MiniAppWebView: UIViewRepresentable {
             view.load(URLRequest(url: url))
         }
         return view
+    }
+
+    @MainActor static func configuration(app: MiniApp, coordinator: Coordinator,
+                                         dataStore: WKWebsiteDataStore? = nil,
+                                         sourceFolder: @escaping (String) -> URL? = MiniAppStore.folder) -> WKWebViewConfiguration {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = dataStore ?? WKWebsiteDataStore(forIdentifier: app.dataStoreId)
+        configuration.setURLSchemeHandler(MiniAppServer(app: app, sourceFolder: sourceFolder), forURLScheme: MiniAppServer.scheme)
+        configuration.userContentController.add(coordinator.messages, name: MiniAppServer.messageName)
+        configuration.userContentController.addScriptMessageHandler(coordinator.storageMessages, contentWorld: .page,
+                                                                    name: MiniAppServer.storageMessageName)
+        configuration.userContentController.addUserScript(WKUserScript(source: MiniAppServer.storageAPI,
+                                                                         injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        if coordinator.draftAllowed {
+            configuration.userContentController.add(coordinator.messages, name: MiniAppServer.draftMessageName)
+            configuration.userContentController.addUserScript(WKUserScript(source: MiniAppServer.draftAPI,
+                                                                             injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        configuration.allowsInlineMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = []
+        return configuration
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {}
