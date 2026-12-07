@@ -314,7 +314,7 @@ jobs:
           set -o pipefail
           xcrun xcresulttool get test-results tests --path app/build/TestResults.xcresult --compact \
             | tee app/build/Firefly-native-tests.json \
-            | python3 scripts/check-v3-native-tests.py
+            | python3 scripts/check-v3-native-tests.py --evidence-out app/build/Firefly-native-evidence.json
 
       # The learning plugin's SQLite on the real NodeMobile in the simulator booted above:
       # node:sqlite, the trigram tokenizer and the store under /home/dsh (DECISIONS.md D1, D4).
@@ -364,10 +364,11 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: TestResults
+          name: TestResults-attempt-${{ github.run_attempt }}
           path: |
             app/build/TestResults.xcresult
             app/build/Firefly-native-tests.json
+            app/build/Firefly-native-evidence.json
             app/build/RuntimeUnavailable.xcresult
             app/build/xctest-*.log
             app/build/smoke/**

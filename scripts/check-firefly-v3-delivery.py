@@ -90,7 +90,7 @@ def verify_reviews(manifest, candidate, evidence_root, verify_revisions):
 
 def check(checklist, commit, receipt=None, run=None, jobs=None, ipa=None,
           download=None, report=None, *, verify_ci=None, verify_ipa=None,
-          reviews=None, verify_revisions=None):
+          reviews=None, verify_revisions=None, native_evidence=None):
     errors = []
     items = checklist.get("gates", {})
     if set(items) != set(GATES):
@@ -122,6 +122,17 @@ def check(checklist, commit, receipt=None, run=None, jobs=None, ipa=None,
             verify_ci(run, jobs, REPOSITORY, commit, acceptance_id)
         except (ValueError, KeyError, TypeError) as error:
             errors.append(f"iOS acceptance: {error}")
+
+    if native_evidence is None:
+        errors.append("Supply Firefly-native-evidence.json from the exact acceptance attempt.")
+    elif not re.fullmatch(r"[1-9][0-9]*", acceptance_id) or type(acceptance_attempt) is not int or acceptance_attempt < 1:
+        errors.append("The IPA receipt must identify the run and attempt for native XCTest evidence.")
+    else:
+        try:
+            verify_native = runpy.run_path(str(HERE / "check-v3-native-tests.py"))["verify_evidence"]
+            verify_native(read(native_evidence), commit, acceptance_id, acceptance_attempt)
+        except (AttributeError, KeyError, OSError, TypeError, ValueError) as error:
+            errors.append(f"Native XCTest evidence: {error}")
 
     if receipt is None or ipa is None:
         errors.append("Supply the downloaded IPA and its Firefly-ipa-verification.json receipt.")
@@ -155,6 +166,7 @@ def main():
     parser.add_argument("--checklist", type=Path, default=HERE.parent / "docs/firefly-v3-delivery.json")
     for flag in ("receipt", "run", "jobs", "ipa", "report", "reviews"):
         parser.add_argument(f"--{flag}", type=Path)
+    parser.add_argument("--native-evidence", type=Path)
     parser.add_argument("--download")
     args = parser.parse_args()
     commit = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options", f"{args.candidate}^{{commit}}"],
@@ -168,7 +180,7 @@ def main():
     result = check(read(args.checklist), commit, *snapshots, args.ipa, args.download, args.report,
                    verify_ci=runpy.run_path(str(HERE / "check-ipa-acceptance.py"))["verify"],
                    verify_ipa=runpy.run_path(str(HERE / "verify-freehand-ipa.py"))["verify"],
-                   reviews=args.reviews, verify_revisions=verify_revisions)
+                   reviews=args.reviews, verify_revisions=verify_revisions, native_evidence=args.native_evidence)
     print(json.dumps(result, indent=2, ensure_ascii=False))
     return 0 if result["ready"] else 1
 

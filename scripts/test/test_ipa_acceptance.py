@@ -1,10 +1,13 @@
 import copy
 import hashlib
 import json
+import os
 import plistlib
 import runpy
 import stat
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -15,6 +18,12 @@ verify = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-ipa-acc
 ipa_verifier = runpy.run_path(str(Path(__file__).resolve().parents[1] / "verify-freehand-ipa.py"))
 delivery = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-firefly-v3-delivery.py"))
 native_tests = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-v3-native-tests.py"))
+
+
+def passing_native_results():
+    return {"testNodes": [dict(nodeType="Test Suite", name=suite, children=[
+        dict(nodeType="Test Case", name=f"{name}()", result="Passed") for name in names
+    ]) for suite, names in native_tests["REQUIRED"].items()]}
 
 
 class IPAAcceptanceTests(unittest.TestCase):
@@ -125,6 +134,24 @@ class IPAAcceptanceTests(unittest.TestCase):
 
 
 class NativeXCTestEvidenceTests(unittest.TestCase):
+    def test_workflow_cli_writes_only_validated_results_with_run_identity(self):
+        script = Path(__file__).resolve().parents[1] / "check-v3-native-tests.py"
+        root = script.parent.parent
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+        env = {**os.environ, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2"}
+        results = passing_native_results()
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "native.json"
+            cmd = [sys.executable, str(script), "--evidence-out", str(output)]
+            failed = subprocess.run(cmd, input='{"testNodes": []}', text=True, capture_output=True, cwd=root, env=env)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertFalse(output.exists())
+            passed = subprocess.run(cmd, input=json.dumps(results), text=True, capture_output=True, cwd=root, env=env)
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+            artifact = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(artifact, dict(commit=commit, runId="123", runAttempt=2, results=results))
+            native_tests["verify_evidence"](artifact, commit, "123", 2)
+
     def test_only_named_suite_passes_satisfy_the_native_gate(self):
         suites = [dict(nodeType="Test Suite", name=suite, children=[
             dict(nodeType="Test Case", name=f"{name}()", result="Passed") for name in names
@@ -266,6 +293,9 @@ class IPAArchiveTests(unittest.TestCase):
         for job in ci.jobs["jobs"]:
             job["head_sha"] = commit
         receipt = {**verified, "acceptanceRunId": "123", "acceptanceRunAttempt": 2}
+        native_evidence = ipa.with_suffix(".native.json")
+        valid_native = dict(commit=commit, runId="123", runAttempt=2, results=passing_native_results())
+        native_evidence.write_text(json.dumps(valid_native), encoding="utf-8")
         report = ipa.with_suffix(".md")
         report.write_text(f"{commit}\n{receipt['sha256']}\n", encoding="utf-8")
         reviews = ipa.with_suffix(".reviews.json")
@@ -284,10 +314,17 @@ class IPAArchiveTests(unittest.TestCase):
         def result(**overrides):
             return gate(**{**dict(checklist=checklist, commit=commit, receipt=receipt, run=run, jobs=ci.jobs, ipa=ipa,
                                  download="https://example.com/candidate", report=report,
-                                 verify_ci=verify, verify_ipa=ipa_verifier["verify"], reviews=reviews,
+                                 verify_ci=verify, verify_ipa=ipa_verifier["verify"], reviews=reviews, native_evidence=native_evidence,
                                  verify_revisions=lambda baseline, target, candidate: baseline == target == candidate), **overrides})
 
         self.assertTrue(result()["ready"])
+        self.assertFalse(result(native_evidence=None)["ready"])
+        for changes in ({"commit": "b" * 40}, {"runId": "124"}, {"runAttempt": 1}, {"runAttempt": "2"},
+                        {"results": {"testNodes": []}}):
+            with self.subTest(native_evidence=changes):
+                native_evidence.write_text(json.dumps({**valid_native, **changes}), encoding="utf-8")
+                self.assertTrue(any(error.startswith("Native XCTest evidence:") for error in result()["missingOrInvalidEvidence"]))
+        native_evidence.write_text(json.dumps(valid_native), encoding="utf-8")
         self.assertFalse(result(reviews=None)["ready"])
         for missing_or_duplicate in (
             rounds[:-1], rounds[:-1] + [{**rounds[-2], "round": 30, "area": 30}],
