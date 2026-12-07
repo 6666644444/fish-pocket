@@ -90,10 +90,11 @@ function checkName(name, { creating = false } = {}) {
 }
 
 /** Write `text` to `file` whole: a temporary file beside it, then a rename. */
-function writeWhole(file, text) {
+function writeWhole(file, text, beforeRename) {
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(temp, text, { mode: 0o600, flag: 'wx' });
   try {
+    beforeRename?.(fs.lstatSync(temp));
     fs.renameSync(temp, file);
   } catch (error) {
     fs.rmSync(temp, { force: true });
@@ -119,6 +120,7 @@ function skillInput({ name, description, whenToUse, body }) {
 }
 
 const candidateHash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const fileIdentity = (entry) => JSON.stringify([entry.dev, entry.ino, entry.birthtimeMs]);
 
 // Internal host API. Do not register approval as a model tool or a general HTTP route.
 // Staging is outside the DSH skill catalog; only a reviewed exact version may enter it.
@@ -164,9 +166,9 @@ export class SkillCandidates {
     const { skill } = this.preview(digest);
     const receipt = `${this.#file(digest)}.published`;
     if (entryAt(receipt)) throw new LearningError('conflict', 'this candidate already has a publication receipt');
-    const published = this.skills.create(skill);
-    const entry = fs.lstatSync(path.join(this.skills.dir, skill.name, 'SKILL.md'));
-    writeWhole(receipt, JSON.stringify([entry.dev, entry.ino, entry.birthtimeMs]));
+    // Record the identity of the prepared file before it becomes visible to DSH.
+    // An interruption before rename cannot authorize rollback of a different file.
+    const published = this.skills.create(skill, (entry) => writeWhole(receipt, fileIdentity(entry)));
     return { digest, published };
   }
 
@@ -265,14 +267,14 @@ export class SkillFiles {
     return { ...this.#summary(name, at.kind, at.file), body: parseSkill(text)?.body ?? text };
   }
 
-  create(input) {
+  create(input, beforePublish) {
     const skill = skillInput(input);
     const { name } = skill;
     if (this.#locate(name)) throw new LearningError('conflict', `a skill or file named ${name} already exists`);
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const folder = path.join(this.dir, name);
     fs.mkdirSync(folder, { mode: 0o700 });
-    writeWhole(path.join(folder, 'SKILL.md'), renderSkill(skill));
+    writeWhole(path.join(folder, 'SKILL.md'), renderSkill(skill), beforePublish);
     return this.get({ name });
   }
 
@@ -307,7 +309,7 @@ export class SkillFiles {
     const at = this.#mine(name);
     if (expectedIdentity !== undefined) {
       const entry = fs.lstatSync(at.file);
-      if (JSON.stringify([entry.dev, entry.ino, entry.birthtimeMs]) !== expectedIdentity) {
+      if (fileIdentity(entry) !== expectedIdentity) {
         throw new LearningError('conflict', 'the published file was replaced; it was left intact');
       }
     }

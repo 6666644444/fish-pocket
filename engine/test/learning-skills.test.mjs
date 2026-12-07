@@ -230,6 +230,7 @@ test('skill routes work without opening the learning library', async () => {
     connection: { fetch: { register: (route) => { routes.set(route.path, route); return () => {}; } } },
   };
   new Learning(ctx, { file, skillsDir: dir });
+  assert.equal([...routes.keys()].some((route) => /candidate|approv|rollback/i.test(route)), false);
   const post = async (method, body) => {
     const response = await routes.get(`${ROUTE}/${method}`).fetch(new Request(`http://x${ROUTE}/${method}`, { method: 'POST', body: JSON.stringify(body) }));
     return { status: response.status, body: await response.json() };
@@ -288,4 +289,24 @@ test('candidate approval refuses stale bytes, rejected hashes and occupied names
   const identical = proposals.stage(sample);
   assert.throws(() => proposals.rollback(identical.digest), { kind: 'conflict' });
   assert.equal(skills.get({ name: sample.name }).body.trim(), sample.body);
+});
+
+test('an interrupted approval keeps its rollback receipt once the skill is visible', (t) => {
+  const dir = root();
+  t.after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
+  const stop = new Error('engine stopped before approve returned');
+  class InterruptedSkillFiles extends SkillFiles {
+    create(...args) {
+      super.create(...args);
+      throw stop;
+    }
+  }
+  const interrupted = new SkillCandidates(new InterruptedSkillFiles(dir));
+  const { digest, proposedFile } = interrupted.stage(sample);
+  assert.throws(() => interrupted.approve(digest), stop);
+  const reopened = new SkillCandidates(new SkillFiles(dir));
+  const published = path.join(dir, sample.name, 'SKILL.md');
+  assert.equal(fs.readFileSync(published, 'utf8'), proposedFile);
+  assert.deepEqual(reopened.rollback(digest), { deleted: true });
+  assert.equal(fs.existsSync(published), false);
 });
