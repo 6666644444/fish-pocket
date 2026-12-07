@@ -26,6 +26,10 @@ struct LearningSkillsPage: View {
     @State private var deleting: LearningSkill?
     @State private var candidates: [LearningSkillCandidate] = []
     @State private var reviewing: LearningSkillCandidate?
+    @AppStorage("firefly.reviewedSkillDismissals.v1") private var dismissedCandidateIDs = ""
+
+    private var dismissedCandidates: Set<String> { Set(dismissedCandidateIDs.split(separator: "\n").map(String.init)) }
+    private var visibleCandidates: [LearningSkillCandidate] { candidates.filter { !dismissedCandidates.contains($0.id) } }
 
     private var candidateDirectory: URL {
         EnginePaths.dshHome.appendingPathComponent("firefly-skill-candidates", isDirectory: true)
@@ -35,10 +39,16 @@ struct LearningSkillsPage: View {
 
     var body: some View {
         List {
-            if !candidates.isEmpty {
+            if !visibleCandidates.isEmpty || !dismissedCandidateIDs.isEmpty {
                 Section("待审核的 Skills") {
-                    ForEach(candidates) { candidate in
+                    ForEach(visibleCandidates) { candidate in
                         Button(candidate.name) { reviewing = candidate }
+                            .swipeActions(allowsFullSwipe: false) {
+                                Button("暂不启用") { dismissCandidate(candidate.id) }
+                            }
+                    }
+                    if !dismissedCandidateIDs.isEmpty {
+                        Button("重新显示已隐藏的候选") { dismissedCandidateIDs = "" }
                     }
                 }
             }
@@ -154,6 +164,13 @@ struct LearningSkillsPage: View {
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
         }
+    }
+
+    private func dismissCandidate(_ id: String) {
+        var order = dismissedCandidateIDs.split(separator: "\n").map(String.init)
+        order.removeAll { $0 == id }
+        order.append(id)
+        dismissedCandidateIDs = order.suffix(512).joined(separator: "\n")
     }
 
     private func open(_ skill: LearningSkill) async {

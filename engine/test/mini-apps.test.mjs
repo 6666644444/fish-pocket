@@ -59,3 +59,15 @@ test('an app needs an entry with a default export', () => {
   assert.match(check(app({ 'app.json': manifest })).out, /no entry/);
   assert.match(check(app({ 'app.json': manifest, 'App.jsx': 'export function App() { return null; }\n' })).out, /default export/);
 });
+
+test('the checker reports draft permissions the native app would refuse', () => {
+  const verify = (permissions, fields = {}) => check(app({
+    'app.json': JSON.stringify({ ...JSON.parse(manifest), ...fields, permissions }),
+    'App.jsx': 'export default function App() { return null; }',
+  }));
+  assert.equal(verify({ agentDraft: '😀'.repeat(250) }).code, 0);
+  assert.match(verify({ agentDraft: true }).out, /permission names to text/);
+  assert.match(verify({ agentDraft: ' \n ' }).out, /nonblank reason/);
+  assert.match(verify({ agentDraft: '😀'.repeat(251) }).out, /500 UTF-16/);
+  assert.match(verify({ agentDraft: 'Review' }, { description: '鱼'.repeat(22_000) }).out, /64 KiB/);
+});

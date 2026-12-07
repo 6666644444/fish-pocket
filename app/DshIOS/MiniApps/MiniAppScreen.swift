@@ -118,7 +118,10 @@ struct MiniAppScreen: View {
         }
         .sheet(isPresented: $addingToHome) { AddToHomeScreenSheet(target: .miniApp(app)) }
         .alert("让 Agent 帮忙", isPresented: Binding(get: { agentDraft != nil }, set: { if !$0 { agentDraft = nil } }), presenting: agentDraft) { draft in
-            Button("继续") { MiniAppPresenter.askAgent(draft) }
+            Button("继续") {
+                guard MiniAppServer.permitsAgentDraft(in: app.folder) else { return }
+                MiniAppPresenter.askAgent(draft)
+            }
             Button("取消", role: .cancel) {}
         } message: { draft in
             Text(verbatim: draft)

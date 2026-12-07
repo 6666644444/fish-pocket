@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { FileSystemSkillProvider } from '@deepseek-ai/dsh-skill-filesystem';
 import { parse as parseYaml } from 'yaml';
 import Learning, { ROUTE } from '../plugins/learning/index.mjs';
 import { MARK_KEY, MARK_VALUE, SKILL_LIMITS, SkillCandidates, SkillFiles, parseSkill, renderSkill, skillsDir } from '../plugins/learning/skills.mjs';
@@ -20,6 +22,46 @@ function frontmatter(file) {
 }
 
 const sample = { name: 'exam-review', description: 'Review a chapter before an exam', body: '# Exam review\n\nAsk me three questions.' };
+
+test('DSH discovers a reviewed catalog file after the watcher has already started', async () => {
+  const catalog = root();
+  const home = path.dirname(catalog);
+  const controller = new AbortController();
+  let notify;
+  const invalidated = new Promise(resolve => { notify = resolve; });
+  const provider = new FileSystemSkillProvider({ get: () => undefined, logger: console }, {
+    signal: controller.signal, invalidate: notify,
+  }, { dshHome: home, agentsHome: path.join(home, 'agents'), watch: true, watchUsePolling: true });
+  try {
+    const candidates = new SkillCandidates(new SkillFiles(catalog));
+    candidates.stage({ ...sample, whenToUse: 'Before a test' });
+    const skills = result => Array.isArray(result) ? result : result.candidates;
+    assert.deepEqual(skills(await provider.list({})), []);
+    // Match the native publication layout: content without the Learning editor's ownership mark.
+    fs.mkdirSync(path.join(catalog, sample.name), { recursive: true });
+    const folder = path.join(catalog, sample.name);
+    const temporary = path.join(folder, '.approval-fixture');
+    fs.writeFileSync(temporary, '---\nname: exam-review\ndescription: "Review a chapter before an exam"\nwhenToUse: "Before a test"\n---\n\n' + sample.body + '\n');
+    fs.linkSync(temporary, path.join(folder, 'SKILL.md'));
+    fs.unlinkSync(temporary);
+    const deadline = new AbortController();
+    try {
+      await Promise.race([invalidated, delay(5_000, null, { signal: deadline.signal }).then(() => {
+        throw new Error('DSH did not invalidate discovery after native-style publication');
+      })]);
+    } finally {
+      deadline.abort();
+    }
+    const [entry] = skills(await provider.list({}));
+    assert.equal(entry?.name, sample.name);
+    assert.equal(entry.source, 'user-dsh');
+    assert.equal((await provider.get(entry, {})).content, sample.body);
+    assert.equal(entry.metadata, undefined);
+  } finally {
+    await provider.dispose();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test('the skill root is $DSH_HOME/skills, the root DSH scans for the user', () => {
   assert.equal(skillsDir('/home/dsh/.dsh'), path.join('/home/dsh/.dsh', 'skills'));
