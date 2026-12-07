@@ -2,7 +2,7 @@
 
 This is a map of available evidence to V3 §17. An entry records the part actually checked and the part still open. The 30 entries are requirements, not a claim that 30 complete reviews passed. See the [Windows follow-up evidence](firefly-v3-evidence/local-validation.md) for checked cases, negative model results and the limits of the test environment.
 
-The [partial packet](firefly-v3-evidence/reviews-partial.json) records 20 bounded rechecks in 15 distinct §17 areas. Its `candidate` identifies the latest source revision in that packet; each review names the baseline and target actually examined. The packet is historical input for a final manifest and does not meet the review gate.
+The [partial packet](firefly-v3-evidence/reviews-partial.json) records 21 bounded rechecks in 16 distinct §17 areas. Its `candidate` identifies the latest source revision in that packet; each review names the baseline and target actually examined. The packet is historical input for a final manifest and does not meet the review gate.
 
 The [baseline, turn and ownership recheck](firefly-v3-evidence/review-request-boundary.md) records two reproducible regressions, their failed assertions and the surrounding regression run for areas 1, 2, 11, 14 and 23. It supersedes the earlier assumption that checking only the cancellation signal or root JSON type is sufficient.
 
@@ -23,6 +23,8 @@ The [Mini App browser geolocation review](firefly-v3-evidence/review-mini-app-br
 The [skill turn and withdrawal recheck](firefly-v3-evidence/review-skill-turn-and-withdrawal.md) reproduced a mixed-input admission failure and exercised the installed DSH provider's publication and withdrawal watcher on Windows. Source authentication and native execution remain open.
 
 The [delivery review gate counter-review](firefly-v3-evidence/review-delivery-review-gate.md) verifies that a nominal checklist flag no longer substitutes for 30 traceable evidence entries. It does not certify any real review as complete.
+
+The [knowledge citation identity review](firefly-v3-evidence/review-knowledge-citation-identity.md) rechecks area 19 by deleting a source and opening the citation after the replacement reuses both SQLite IDs. It records the migration and the Windows engine results; the iOS PDF view remains pending.
 
 The frozen source baseline is `f0bb03e`; the current local regression snapshot is `97e1869`. The Windows Node 26.13.0 targeted run at that snapshot has 297 passes, no failures, and one privilege-related skip. Use `node --test` with the named files under `engine/test/` to rerun the engine cases. The previous full Windows run and the named iOS runs are described in the [development record](firefly-v3-development.md).
 

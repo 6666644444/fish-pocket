@@ -1,5 +1,5 @@
 {
-  "candidate": "930a0e0bbde57d0e99cf256e5406296d958a7d25",
+  "candidate": "422e42f023adb1b0b733713f35430787fde1233e",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -245,6 +245,18 @@
       "disposition": "Use scoped provenance from the previously shown fact and the existing DS Bot update path; preserve the resident prefix and original memory store.",
       "remainingRisk": "Actual model reasoning about stale history, unjournaled edits and broader move, batch and compaction scenarios remain unverified.",
       "evidenceFile": "review-topic-memory-corrections.md", "evidenceAnchor": "## An open conversation learns that a recalled topic fact changed"
+    },
+    {
+      "round": 21, "area": 19,
+      "baseline": "40b5bca16d2803c52a06a141a35691efdd520157", "target": "422e42f023adb1b0b733713f35430787fde1233e",
+      "scope": "Source identity when opening a saved knowledge citation",
+      "sourceTrace": "SQLite document and chunk allocation, citation projection, Learning routes, and Swift chunk and PDF navigation.",
+      "challengedAssumption": "A document title and its numeric document and chunk IDs prove the citation still points to the original source.",
+      "counterexample": "Delete the only PDF and import a same-title replacement. The new document and its first chunk both reuse the deleted IDs.",
+      "testResult": "Baseline returned replacement data instead of a conflict. The revision rejects stale chunk, document and PDF reads, and the migration preserves IDs and bytes. Windows Learning: 41 pass; full engine: 708 pass, 0 fail, 38 skip.",
+      "disposition": "Give each import an immutable revision, pass it on native citation reads, and show only the captured quote for an unversioned hit.",
+      "remainingRisk": "PDFKit and navigation still need iOS validation. Citation-specific restore, persisted research citations, numeric-only Bot reads and stale embedding writes are outside this check.",
+      "evidenceFile": "review-knowledge-citation-identity.md", "evidenceAnchor": "## A stale citation never substitutes a replacement document"
     }
   ]
 }
