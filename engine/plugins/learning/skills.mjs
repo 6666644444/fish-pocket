@@ -121,6 +121,7 @@ function skillInput({ name, description, whenToUse, body }) {
 
 const candidateHash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const fileIdentity = (entry) => JSON.stringify([entry.dev, entry.ino, entry.birthtimeMs]);
+const CANDIDATE_FILE = /^([a-f0-9]{64})\.json$/;
 
 // Internal host API. Do not register approval as a model tool or a general HTTP route.
 // Staging is outside the DSH skill catalog; only a reviewed exact version may enter it.
@@ -160,6 +161,42 @@ export class SkillCandidates {
     if (record?.version !== 1 || !record.skill) throw new LearningError('invalid', 'unsupported candidate version');
     const skill = skillInput(record.skill);
     return { digest, skill, proposedFile: renderSkill(skill) };
+  }
+
+  // A bounded native inbox can request the exact preview separately. Keep
+  // opaque or inconsistent records visible without treating them as approvals.
+  list({ after, limit = 20 } = {}) {
+    if (after !== undefined) this.#file(after);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) {
+      throw new LearningError('invalid', 'candidate page limit must be between 1 and 50');
+    }
+    const root = entryAt(this.dir);
+    if (!root) return { items: [], next: null };
+    if (!root.isDirectory()) throw new LearningError('conflict', 'the candidate root is not a regular directory');
+    const hashes = fs.readdirSync(this.dir).flatMap((name) => {
+      const digest = CANDIDATE_FILE.exec(name)?.[1];
+      return digest && (after === undefined || digest > after) ? [digest] : [];
+    }).sort();
+    return {
+      items: hashes.slice(0, limit).map((digest) => {
+        try {
+          const { skill, proposedFile } = this.preview(digest);
+          const receipt = `${this.#file(digest)}.published`;
+          const entry = entryAt(receipt);
+          let status = 'pending';
+          if (entry) {
+            const matches = entry.isFile() && entry.size <= 256 &&
+              this.skills.matchesPublication(skill.name, candidateHash(proposedFile), fs.readFileSync(receipt, 'utf8'));
+            status = matches ? 'published' : 'needs-attention';
+          }
+          return { digest, name: skill.name, description: skill.description, status };
+        } catch (error) {
+          if (!(error instanceof LearningError) && error?.code !== 'ENOENT') throw error;
+          return { digest, status: 'needs-attention' };
+        }
+      }),
+      next: hashes.length > limit ? hashes[limit - 1] : null,
+    };
   }
 
   approve(digest) {
@@ -286,6 +323,14 @@ export class SkillFiles {
       throw new LearningError('conflict', `${name} was not created in Learning, so it is not changed from here`);
     }
     return at;
+  }
+
+  matchesPublication(name, expectedHash, expectedIdentity) {
+    const at = this.#locate(checkName(name));
+    if (at?.kind !== 'bundle') return false;
+    const entry = entryAt(at.file);
+    return Boolean(entry?.isFile() && entry.size <= 1024 * 1024 &&
+      fileIdentity(entry) === expectedIdentity && candidateHash(fs.readFileSync(at.file)) === expectedHash);
   }
 
   /** Rewrite a skill this module created. Fields left out keep their value. */

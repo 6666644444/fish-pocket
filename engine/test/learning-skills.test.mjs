@@ -310,3 +310,31 @@ test('an interrupted approval keeps its rollback receipt once the skill is visib
   assert.deepEqual(reopened.rollback(digest), { deleted: true });
   assert.equal(fs.existsSync(published), false);
 });
+
+test('candidate review pages do not hide corrupt drafts or report edited skills as published', (t) => {
+  const dir = root();
+  t.after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
+  const skills = new SkillFiles(dir);
+  const candidates = new SkillCandidates(skills);
+  assert.deepEqual(candidates.list(), { items: [], next: null });
+  assert.equal(fs.existsSync(candidates.dir), false);
+  const pending = candidates.stage(sample).digest;
+  const published = candidates.stage({ ...sample, name: 'another-skill' }).digest;
+  const corrupt = candidates.stage({ ...sample, name: 'corrupt-record' }).digest;
+  candidates.approve(published);
+  fs.appendFileSync(path.join(candidates.dir, `${corrupt}.json`), ' ');
+  fs.writeFileSync(path.join(candidates.dir, 'temporary.tmp'), 'ignored');
+  const first = candidates.list({ limit: 1 });
+  const second = candidates.list({ after: first.next, limit: 2 });
+  const items = [...first.items, ...second.items];
+  assert.equal(second.next, null);
+  assert.deepEqual(items.map(({ digest }) => digest), [pending, published, corrupt].sort());
+  const status = (digest) => items.find((item) => item.digest === digest).status;
+  assert.equal(status(pending), 'pending');
+  assert.equal(status(published), 'published');
+  assert.equal(status(corrupt), 'needs-attention');
+  assert.equal(items.some((item) => 'body' in item || 'proposedFile' in item), false);
+  skills.update({ name: 'another-skill', body: 'Edited by the user.' });
+  assert.equal(candidates.list().items.find(({ digest }) => digest === published).status, 'needs-attention');
+  assert.equal(skills.get({ name: 'another-skill' }).body.trim(), 'Edited by the user.');
+});
