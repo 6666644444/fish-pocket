@@ -1,5 +1,5 @@
 {
-  "candidate": "11226551bb8ca89f93ac8cad712d4581254fc893",
+  "candidate": "32385015c5ed6f5b173ed8442668955b101148b3",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -77,6 +77,18 @@
       "disposition": "Scope native observation to its live grant and send cancellation only on the stream's original socket.",
       "remainingRisk": "The native timing fixtures, quiet WebKit revocation, app lifecycle and on-device I/O cost still need iOS execution.",
       "evidenceFile": "review-mini-app-session-ownership.md", "evidenceAnchor": "## Subscription cleanup and revocation without new frames"
+    },
+    {
+      "round": 7, "area": 16,
+      "baseline": "b899b7a35327926605d16f29d2d2ff49f5c78386", "target": "32385015c5ed6f5b173ed8442668955b101148b3",
+      "scope": "Host-authenticated candidate admission despite untrusted inbox writers",
+      "sourceTrace": "NodeEngine Keychain bootstrap, engine main and boot worker, SkillCandidates.preview, and LearningSkillCandidate native reread before approval.",
+      "challengedAssumption": "A candidate whose file name matches its SHA-256 necessarily came from the admitted proposal tool, or may be reused as an authenticated duplicate.",
+      "counterexample": "Add a legacy record with identical content and create another file with changed payload, a copied tag and a recomputed outer digest; reopen with a different key and simulate an unavailable signer.",
+      "testResult": "Signed staging kept its separate verified identity and was stable when reopened with the original key. The other records and missing signer were refused. Windows engine regression passed 699 tests, with 38 platform skips.",
+      "disposition": "Require authenticated bytes at native publication and retain older unsigned drafts for inspection only.",
+      "remainingRisk": "Swift Keychain and approval execution are pending. Executable plugins in the engine process and actors with direct catalog access are not isolated by this signature.",
+      "evidenceFile": "review-skill-turn-and-withdrawal.md", "evidenceAnchor": "## Host authentication for newly staged drafts"
     }
   ]
 }
