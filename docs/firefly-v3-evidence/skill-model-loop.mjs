@@ -20,6 +20,8 @@ assert.equal(baseURL.protocol, 'http:');
 assert.equal(baseURL.pathname, '/v1');
 const provider = 'firefly-local-probe';
 const model = process.env.FIREFLY_EVAL_MODEL ?? 'qwen';
+const timeoutMS = Number(process.env.FIREFLY_EVAL_TIMEOUT_MS ?? 90_000);
+assert.ok(Number.isSafeInteger(timeoutMS) && timeoutMS >= 1_000 && timeoutMS <= 300_000);
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'firefly-skill-model-'));
 const file = path.join(root, 'learning', 'learning.db');
 const skillsDir = path.join(root, 'skills');
@@ -82,7 +84,7 @@ try {
   if (process.env.FIREFLY_EVAL_NARROW_TOOLS === '1') {
     agent.ctx.tools.restrict({ allow: ['read_fixture_vertex', 'propose_learning_skill'] });
   }
-  const cancel = setTimeout(() => agent.cancel({ kind: 'user' }), 90_000);
+  const cancel = setTimeout(() => agent.cancel({ kind: 'user' }), timeoutMS);
   const prompt = process.env.FIREFLY_EVAL_PROMPT ?? 'Compare two measured points. Read point 1 and point 2 using read_fixture_vertex in two tool calls. Compute y2 minus y1. Then use propose_learning_skill with trigger task-end, name compare-checked-vertices, a description, whenToUse, and a concise reusable Markdown body. Finally tell me the difference.';
   agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: prompt }] }));
   try { await agent.whenIdle(); } finally { clearTimeout(cancel); stopRecording(); }
@@ -100,7 +102,7 @@ try {
     assert.equal(events.findLast(({ type }) => type === 'turn/end')?.data.reason.kind, 'completed');
   }
   console.log(JSON.stringify({
-    fixture: 'two synthetic vertices', model, prompt, narrowedTools: process.env.FIREFLY_EVAL_NARROW_TOOLS === '1', elapsedMS: Date.now() - started, queuedCounts, drafts,
+    fixture: 'two synthetic vertices', model, prompt, narrowedTools: process.env.FIREFLY_EVAL_NARROW_TOOLS === '1', timeoutMS, elapsedMS: Date.now() - started, queuedCounts, drafts,
     events: events.filter(({ type }) => ['turn/start', 'turn/end', 'step/end', 'request/header', 'tool/call', 'tool/result', 'assistant/message'].includes(type)).map(({ type, seq, data }) => {
       if (type === 'request/header') return { type, seq, tools: data.header.tools?.map(({ name }) => name) };
       if (type === 'assistant/message') return { type, seq, content: data.message.content, usage: data.usage };

@@ -1,5 +1,5 @@
 {
-  "candidate": "e5c39e2701ee01eafcd55e335afaa57f920d570f",
+  "candidate": "5e7b0ff94871195242885a20893d81350658518c",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -512,6 +512,36 @@
         "baseline": "65ab7f597bf324d64767f0b19b2956cfb76ab320",
         "target": "e5c39e2701ee01eafcd55e335afaa57f920d570f",
         "evidenceFile": "review-bot-memory-write-scope.md"
+      },
+      {
+        "round": 39,
+        "area": 28,
+        "scope": "Package acceptance for named native skill and Mini App test cases",
+        "sourceTrace": "iOS CI Test summary, xcresulttool tree and exact-attempt IPA receipt validator",
+        "challengedAssumption": "A green XCTest job with a positive aggregate is sufficient evidence that native skill and Mini App cases ran.",
+        "counterexample": "Supply a green run without the named-test verification step, and a test tree that omits or skips a required case while retaining other passing cases.",
+        "testResult": "The new validator rejected the missing workflow step and wrong, skipped, failed, expected-failure, duplicated and misattributed per-case results. The positive test tree passed.",
+        "disposition": "Require named XCTest evidence prior to V3 packaging; archive the native results JSON.",
+        "remainingRisk": "No Xcode execution on this host; named simulator cases do not establish installed-app behavior.",
+        "evidenceAnchor": "## Required native cases cannot be replaced by a green aggregate",
+        "baseline": "54fb53f09f7f4ef94de64913b888c76afe904c57",
+        "target": "5e7b0ff94871195242885a20893d81350658518c",
+        "evidenceFile": "review-delivery-review-gate.md"
+      },
+      {
+        "round": 40,
+        "area": 11,
+        "scope": "FreeHand projection costs as untouched history grows",
+        "sourceTrace": "freehand-context dispatch and JSON serialization through the meter-only and projected arms",
+        "challengedAssumption": "A high fractional reduction on a fixture with every tool reply edited predicts the same reduction in a long conversation.",
+        "counterexample": "Keep 16 edited results fixed and grow otherwise untouched history from 16 to 480 tool pairs.",
+        "testResult": "At three sizes all 16 evidence markers survived and exactly 1,037,552 serialized bytes were removed; the proportional reduction fell from 97.49% to 3.25%.",
+        "disposition": "Keep bounded edits opt-in and report workload coverage with performance numbers.",
+        "remainingRisk": "No provider cache, billing, model-quality or native-device performance data.",
+        "evidenceAnchor": "## Bounded FreeHand context edits at three history sizes",
+        "baseline": "5e7b0ff94871195242885a20893d81350658518c",
+        "target": "5e7b0ff94871195242885a20893d81350658518c",
+        "evidenceFile": "review-engine-recheck.md"
       }
   ]
 }

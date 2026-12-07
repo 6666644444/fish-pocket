@@ -25,3 +25,15 @@ npx --offline -y node@24.20.0 --test test/freehand-interrupted-tools.test.mjs te
 ## Retrieval without the native addon
 
 `learning-embed.test.mjs`: the route fixture imported Chinese text with native embeddings disabled. `kb.status` reported unavailable and `kb.search` reported `like`. `learning-kb.test.mjs` separately exercised matches and citations under short-query and no-trigram fallback conditions. The real iOS addon and live retrieval quality are outside these cases.
+
+## Bounded FreeHand context edits at three history sizes
+
+At `5e7b0ff`, [the benchmark](../../engine/test/freehand-benchmark.mjs) ran on Windows with Node 24.20.0 and exposed GC. From `engine`, run `npx --offline -y node@24.20.0 --expose-gc test/freehand-benchmark.mjs N` with `N=16`, `120` or `480`. Each row has 12 interleaved measurements per arm. The meter-only control and projected arm both use the same dispatch entry. Only 16 synthetic tool results are edited at each size; source messages and selected evidence markers are checked.
+
+| Tool pairs | Control bytes | Projected bytes | Median dispatch + JSON (ms), control / projected | Median transient heap delta (bytes), control / projected |
+|---:|---:|---:|---:|---:|
+| 16 | 1,064,284 | 26,732 | 2.46 / 0.33 | 1,066,712 / 72,032 |
+| 120 | 7,970,900 | 6,933,348 | 15.99 / 13.77 | 7,973,328 / 7,002,072 |
+| 480 | 31,879,580 | 30,842,028 | 67.57 / 65.85 | 31,882,008 / 30,991,360 |
+
+All sizes removed exactly 1,037,552 bytes in this fixture; the proportional reduction dropped from 97.49% to 3.25% as untouched history grew. This challenges extrapolating the small-history improvement to long conversations. It measures JSON size and local work only, with the model-server process resident. No provider tokens, cache hits, answer quality, peak app memory or iPhone power use were measured.

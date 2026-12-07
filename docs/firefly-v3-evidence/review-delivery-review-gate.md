@@ -8,3 +8,9 @@ This validates the shape and traceability of the packet, not the truth, independ
 # Follow-up: ambiguous evidence anchors
 
 Tested against `7c7aa22`: a 30-entry synthetic packet passed anchor validation when its final heading appeared twice, and when all referenced strings occurred only inside longer lines. The check looked for a substring and tracked references across rounds without counting occurrences inside the file. The verifier now compares complete normalized lines and requires one occurrence, with a case-equivalent duplicate and a substring-only heading covered in the end-to-end test. Python 3.13: all seven acceptance tests passed. Synthetic evidence here checks the verifier only.
+
+## Required native cases cannot be replaced by a green aggregate
+
+Baseline `54fb53f`, tested change `5e7b0ff`. The Test summary only required a positive aggregate test count. The previous IPA receipt validator accepted a successful synthetic run with no separate proof that the native skill or Mini App cases ran. The workflow now archives the xcresult test-node JSON and verifies eight named cases under their respective suites. Omission, skip, failure, expected failure, wrong suite and duplicate results are refused. The IPA acceptance validator additionally requires the new workflow step to have passed on the exact candidate's acceptance attempt.
+
+Windows Python 3.13: 11 offline tests passed. Workflow YAML parsed and all eight names matched the XCTest sources. The tree format was checked against the public [xcresulttool model](https://github.com/bitrise-io/go-xcode/blob/master/testresult/xcresult3/model3/testresults.go); actual Xcode output, native cases, and workflow execution at this revision remain unverified. A green result for these cases will still leave installed-app permission, model and Office-share acceptance separate.
