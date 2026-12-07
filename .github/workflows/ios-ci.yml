@@ -296,14 +296,14 @@ jobs:
         run: bash scripts/test-python-sim.sh
 
       - name: Native engine and moved-container smoke test
-        if: startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
+        if: github.ref == 'refs/heads/feat/firefly-v3' || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
         timeout-minutes: 10
         env:
           SIM_DEVICE: ${{ steps.sim.outputs.udid }}
         run: bash scripts/test-root-sim.sh
 
       - name: Engine and UI route smoke test
-        if: startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
+        if: github.ref == 'refs/heads/feat/firefly-v3' || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
         # This runs 17 separate simulator launches. Keep each launch check intact.
         timeout-minutes: 24
         env:
