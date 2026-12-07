@@ -5,6 +5,23 @@ import XCTest
 @testable import DshIOS
 
 final class MiniAppFilesTests: XCTestCase {
+    func testMiniAppSessionLedgerRejectsOtherAppsWorkspacesAndMissingSessions() throws {
+        var ledger = MiniAppSessionLedger()
+        let installation = UUID()
+        XCTAssertTrue(ledger.recordCreatedSession("s1", appID: "notes", workspaceID: "original", installation: installation))
+        XCTAssertFalse(ledger.recordCreatedSession("s1", appID: "other", workspaceID: "original", installation: UUID()))
+        let saved = try JSONEncoder().encode(ledger)
+        var reopened = try JSONDecoder().decode(MiniAppSessionLedger.self, from: saved)
+        XCTAssertTrue(reopened.permits("s1", appID: "notes", workspaceID: "original", installation: installation, liveSessions: ["s1"]))
+        XCTAssertFalse(reopened.permits("s1", appID: "other", workspaceID: "original", installation: installation, liveSessions: ["s1"]))
+        XCTAssertFalse(reopened.permits("s1", appID: "notes", workspaceID: "replacement", installation: installation, liveSessions: ["s1"]))
+        XCTAssertFalse(reopened.permits("s1", appID: "notes", workspaceID: "original", installation: UUID(), liveSessions: ["s1"]))
+        XCTAssertFalse(reopened.permits("s1", appID: "notes", workspaceID: "original", installation: installation, liveSessions: []))
+        XCTAssertFalse(reopened.permits("ordinary", appID: "notes", workspaceID: "original", installation: installation, liveSessions: ["ordinary"]))
+        reopened.removeWorkspace("original")
+        XCTAssertFalse(reopened.permits("s1", appID: "notes", workspaceID: "original", installation: installation, liveSessions: ["s1"]))
+    }
+
     func testStorageChangesDeliverExternalUpdatesAndSuppressOwnWrites() throws {
         try withFolder { folder in
             let storage = MiniAppStorage(appFolder: folder)
