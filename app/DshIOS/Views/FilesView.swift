@@ -508,6 +508,7 @@ struct FileContentView: View {
     @State private var absent = false
     @State private var wrap = true
     @State private var preview: URL?
+    @State private var pageExport: URL?
     /// Bumped by 重新读取: renderers that hold decoded bytes start over.
     @State private var revision = 0
     private let limit = 5000
@@ -554,6 +555,9 @@ struct FileContentView: View {
             ToolbarItem(placement: .topBarTrailing) { actions }
         }
         .quickLookPreview($preview)
+        .sheet(isPresented: Binding(get: { pageExport != nil }, set: { if !$0 { pageExport = nil } })) {
+            if let pageExport { PDFPageExportView(url: pageExport) }
+        }
         .task(id: LoadKey(renderer: renderer, revision: revision)) { await load() }
         .task(id: app.generation) { await watch() }
     }
@@ -590,6 +594,9 @@ struct FileContentView: View {
             }
             Button { reload() } label: { Label("重新读取文件", systemImage: "arrow.clockwise") }
             if let localURL {
+                if renderer == .pdf, !absent, observed == nil || observed == version {
+                    Button { pageExport = localURL } label: { Label("导出 PDF 页面", systemImage: "doc.on.doc") }
+                }
                 Button { copyToPasteboard(localURL.path) } label: { Label("复制路径", systemImage: "doc.on.doc") }
                 Button { preview = localURL } label: { Label("快速查看", systemImage: "eye") }
                 Button { presentShareSheet([localURL]) } label: { Label("分享", systemImage: "square.and.arrow.up") }

@@ -59250,6 +59250,60 @@
         }
       }
     },
+    "导出 PDF 页面" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Export PDF pages" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Exportar páginas del PDF" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "PDF のページを書き出す" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "PDF 페이지 내보내기" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "匯出 PDF 頁面" } }
+      }
+    },
+    "起始页" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "First page" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Página inicial" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "開始ページ" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "시작 페이지" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "起始頁" } }
+      }
+    },
+    "结束页" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Last page" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Página final" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "終了ページ" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "끝 페이지" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "結束頁" } }
+      }
+    },
+    "原文件共有 %lld 页。导出会生成一份新的 PDF。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The original has %lld pages. Export creates a new PDF." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Páginas del original: %lld. Al exportar se crea un nuevo PDF." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "元のファイルは全 %lld ページです。書き出すと新しい PDF が作成されます。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "원본은 총 %lld페이지입니다. 내보내면 새 PDF가 생성됩니다." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "原始檔案共有 %lld 頁。匯出時會建立新的 PDF。" } }
+      }
+    },
+    "无法从此 PDF 导出页面" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Pages cannot be exported from this PDF." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No se pueden exportar páginas de este PDF." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "この PDF からページを書き出せません。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "이 PDF에서 페이지를 내보낼 수 없습니다." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "無法從此 PDF 匯出頁面" } }
+      }
+    },
+    "请输入有效的页码范围" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Enter a valid page range." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Introduce un intervalo de páginas válido." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "有効なページ範囲を入力してください。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "올바른 페이지 범위를 입력하세요." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "請輸入有效的頁碼範圍" } }
+      }
+    },
     "导出失败" : {
       "localizations" : {
         "en" : {
