@@ -10,7 +10,7 @@ py -3.13 scripts/check-firefly-v3-delivery.py --candidate HEAD
 
 待验收时输出 JSON，`ready: false` 并以 1 退出。`next` 是首个尚未通过、也未标记为阻塞的验收项；已阻塞的项仍列在 `pendingGates` 并阻止交付。未测试的项目保留 `open` 或 `blocked`。通过时记录基于该候选 SHA 的真实证据，填写 `passed`、`commit` 和证据路径或链接。随最终报告保存一份填好的清单副本，用 `--checklist` 传入；无需为更新验收元数据而修改已冻结的候选提交。
 
-最终打包后，把 GitHub 上对应 iOS CI run 的 metadata 和同一次 attempt 的 jobs JSON、打包工作流的 IPA 与 `Firefly-ipa-verification.json` 下载到本地。无需轮询 CI。然后运行：
+最终打包后，把 GitHub 上对应 iOS CI run 的 metadata 和同一次 attempt 的 jobs JSON、打包工作流的 IPA 与 `Firefly-ipa-verification.json` 下载到本地。用收据的 `acceptanceRunId` 和 `acceptanceRunAttempt` 定位证据；同一个 run 的另一次重跑不能代替打包时使用的 attempt。无需轮询 CI。然后运行：
 
 ```powershell
 py -3.13 scripts/check-firefly-v3-delivery.py --candidate <已验收完整SHA> --checklist <验收清单.json> --run <ci-run.json> --jobs <ci-attempt-jobs.json> --receipt <Firefly-ipa-verification.json> --ipa <Firefly.ipa> --download <HTTPS下载链接> --report <验收报告.md>

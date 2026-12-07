@@ -53,7 +53,8 @@ jobs:
           attempt="$(jq -er '.run_attempt | select(type == "number" and . > 0)' <<< "$ACCEPTANCE_METADATA")"
           gh api "$run_path/attempts/$attempt/jobs?per_page=100" \
             | python3 scripts/check-ipa-acceptance.py
-          echo "Acceptance: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$ACCEPTANCE_RUN for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "VERIFIED_ACCEPTANCE_ATTEMPT=$attempt" >> "$GITHUB_ENV"
+          echo "Acceptance: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$ACCEPTANCE_RUN/attempts/$attempt for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/setup-node@v5
         with:
@@ -250,9 +251,13 @@ jobs:
           if [ -n "$IPA_FREE_APP_GROUP" ]; then
             group_args=(--app-group "$IPA_FREE_APP_GROUP")
           fi
+          acceptance_args=()
+          if [ -n "$ACCEPTANCE_RUN" ]; then
+            acceptance_args=(--acceptance-run "$ACCEPTANCE_RUN" --acceptance-attempt "${VERIFIED_ACCEPTANCE_ATTEMPT:?}")
+          fi
           python3 scripts/verify-freehand-ipa.py app/Firefly-*-free-apple-id.ipa \
             --bundle-id "$IPA_FREE_BUNDLE_ID" --source-ref "$GITHUB_SHA" "${group_args[@]}" \
-            --acceptance-run "$ACCEPTANCE_RUN" \
+            "${acceptance_args[@]}" \
             | tee app/Firefly-ipa-verification.json
 
       - name: Upload IPA

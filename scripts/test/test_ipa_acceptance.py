@@ -161,7 +161,7 @@ class IPAArchiveTests(unittest.TestCase):
         run = {**ci.run, "head_sha": commit, "head_repository": {"full_name": repo}}
         for job in ci.jobs["jobs"]:
             job["head_sha"] = commit
-        receipt = {**verified, "acceptanceRunId": "123"}
+        receipt = {**verified, "acceptanceRunId": "123", "acceptanceRunAttempt": 2}
         report = ipa.with_suffix(".md")
         report.write_text(f"{commit}\n{receipt['sha256']}\n", encoding="utf-8")
 
@@ -171,6 +171,11 @@ class IPAArchiveTests(unittest.TestCase):
                                  verify_ci=verify, verify_ipa=ipa_verifier["verify"]), **overrides})
 
         self.assertTrue(result()["ready"])
+        for attempt in (None, 1, True, "2"):
+            with self.subTest(receipt_attempt=attempt):
+                wrong = result(receipt={**receipt, "acceptanceRunAttempt": attempt})
+                self.assertFalse(wrong["ready"])
+                self.assertTrue(any("attempt" in error for error in wrong["missingOrInvalidEvidence"]))
         self.assertFalse(result(receipt={**receipt, "sha256": "b" * 64})["ready"])
         self.assertFalse(result(run={**run, "head_sha": "b" * 40})["ready"])
         self.assertFalse(result(download=None, report=None)["ready"])

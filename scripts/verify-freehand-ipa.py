@@ -181,9 +181,13 @@ if __name__ == "__main__":
     cli.add_argument("--source-ref", help="Verify the bundled FreeHand sources against this local git commit or ref")
     cli.add_argument("--app-group", help="Check the declared App Group in every bundle. Does not verify entitlements.")
     cli.add_argument("--acceptance-run", help="Record the CI run ID checked by the packaging workflow")
+    cli.add_argument("--acceptance-attempt", type=int, help="Record the CI run attempt checked by the packaging workflow")
     cli.add_argument("--v3", action="store_true", help="Also match V3 Learning and companion engine modules")
     args = cli.parse_args()
+    if bool(args.acceptance_run) != (args.acceptance_attempt is not None) or (args.acceptance_attempt is not None and args.acceptance_attempt < 1):
+        cli.error("--acceptance-run and a positive --acceptance-attempt are required together")
     evidence = verify(args.ipa, args.bundle_id, args.source_ref, args.app_group, v3=args.v3 or bool(args.acceptance_run))
     if args.acceptance_run:
         evidence["acceptanceRunId"] = args.acceptance_run
+        evidence["acceptanceRunAttempt"] = args.acceptance_attempt
     print(json.dumps(evidence, indent=2))

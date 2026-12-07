@@ -53,8 +53,11 @@ def check(checklist, commit, receipt=None, run=None, jobs=None, ipa=None,
             pending.append({"gate": key, "state": item["state"], "next": item["next"]})
 
     acceptance_id = str((receipt or {}).get("acceptanceRunId", ""))
+    acceptance_attempt = (receipt or {}).get("acceptanceRunAttempt")
     if run is None or jobs is None or not re.fullmatch(r"[1-9][0-9]*", acceptance_id):
         errors.append("Supply the iOS acceptance run and jobs snapshots, and the IPA workflow receipt that names that run.")
+    elif type(acceptance_attempt) is not int or acceptance_attempt < 1 or acceptance_attempt != run.get("run_attempt"):
+        errors.append("The IPA receipt must name the same acceptance attempt as the run snapshot.")
     else:
         try:
             verify_ci(run, jobs, REPOSITORY, commit, acceptance_id)
