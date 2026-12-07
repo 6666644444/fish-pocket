@@ -304,7 +304,8 @@ jobs:
 
       - name: Engine and UI route smoke test
         if: startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
-        timeout-minutes: 15
+        # This runs 17 separate simulator launches. Keep each launch check intact.
+        timeout-minutes: 24
         env:
           SIM_DEVICE: ${{ steps.sim.outputs.udid }}
           SMOKE_SCREENS: key

@@ -78,6 +78,8 @@ web_url=""
 jar="$(mktemp -t dsh-smoke)"
 trap 'rm -f "$jar"' EXIT
 for name in "${screens[@]}"; do
+  started=$SECONDS
+  printf 'launching screen %s\n' "$name"
   previous_url="$(engine_url || true)"
   xcrun simctl terminate "$device" "$bundle" >/dev/null 2>&1 || true
   args=()
@@ -117,6 +119,7 @@ for name in "${screens[@]}"; do
   [ -n "$web_url" ] || { startup_diagnostic "$name" ok "$endpoint" "$code"; exit 1; }
   sleep 10
   shot "$out/$name.png" || { echo "no screenshot of $name" >&2; missed=$((missed + 1)); }
+  printf 'checked screen %s in %s s\n' "$name" "$((SECONDS - started))"
 done
 echo "screens: $out"
 
@@ -131,7 +134,7 @@ fi
 host="$(printf '%s' "$web_url" | sed -E 's#^[a-z]+://([^/]+)/.*#\1#')"
 printf 'engine at %s\n' "$host"
 call() { # call <endpoint> <args json>
-  curl -s -b "$jar" -H 'Content-Type: application/json' \
+  curl -sS -m 15 -b "$jar" -H 'Content-Type: application/json' \
     -d "{\"type\":\"client-request\",\"rpcId\":\"smoke\",\"method\":\"$1\",\"payload\":{\"args\":$2}}" \
     "http://$host/api/$1"
 }
@@ -168,7 +171,7 @@ check "no plugin row reports an error" "r.result.value.every(x => !x.error)" "$r
 check "learning and local jobs mounted" \
   "['learning', 'ios-jobs'].every(id => r.result.value.some(x => (x.entryId === id || x.entryId?.endsWith(':' + id)) && x.enabled === true && !x.error))" "$rows"
 check "Firefly companion route responds" "r.ok === true && Array.isArray(r.result.heartbeatEngineIds)" \
-  "$(curl -fsS -b "$jar" -H 'Content-Type: application/json' -d '{}' "http://$host/api/learning/companion.meta")"
+  "$(curl -fsS -m 15 -b "$jar" -H 'Content-Type: application/json' -d '{}' "http://$host/api/learning/companion.meta")"
 
 # Both the immutable bundle and the writable profile must contain the six plugins on a fresh install.
 chat_profile="$(data_dir)/Library/Application Support/dsh-ios/root/home/dsh/.dsh/profiles/web"
@@ -181,13 +184,13 @@ for plugin in dsh-feiyu-mood dsh-fish-tone dsh-fish-tone-flavor dsh-memewiki @ss
   fi
 done
 
-state="$(curl -s -b "$jar" -H 'Content-Type: application/json' -d '{"endpoint":"state","payload":{}}' \
+state="$(curl -sS -m 15 -b "$jar" -H 'Content-Type: application/json' -d '{"endpoint":"state","payload":{}}' \
   "http://$host/api/bot")"
 check "ds-bot backend answers /api/bot" "r.ok === true && Array.isArray(r.value.bots)" "$state"
 
 check "image-gen settings are served" "r.result.ok === true && r.result.value.namespaces.some(n => n.ns === 'image-gen')" \
   "$(call settings/describe '{}')"
-health="$(curl -s -b "$jar" "http://$host/plugins/dsh-image-gen/settings-health")"
+health="$(curl -sS -m 15 -b "$jar" "http://$host/plugins/dsh-image-gen/settings-health")"
 check "dsh-image-gen answers its settings-health route" "typeof r === 'object' && r !== null" "$health"
 
 check "session list reads" "r.result.ok === true && Array.isArray(r.result.value.items)" \
