@@ -120,6 +120,7 @@ function selectedPreset(event) {
 export function createCompanionBridge(ctx, { team, logger } = {}) {
   const heartbeatEngineIds = new Set();
   const activeProactive = new Map();
+  const proactiveHighWater = new WeakMap();
   // Process-local aggregates. Native enqueue is not evidence of presentation or reading.
   const notificationCounts = { requested: 0, scheduled: 0, failed: 0 };
   const notificationStatus = () => ({ ...notificationCounts, delivered: null, read: null });
@@ -369,9 +370,19 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     }
   }
 
-  function notificationTitle(sessionId, kind) {
+  function notificationOwner(sessionId) {
     try {
-      const owner = team?.ownerOf?.(sessionId);
+      const resolved = team?.resolveOwner?.(sessionId);
+      if (resolved && !resolved.known) return null;
+      const owner = resolved ? resolved.owner : team?.ownerOf?.(sessionId);
+      return { owner, key: JSON.stringify([owner?.kind, owner?.botId ?? owner?.id, owner?.roomId]) };
+    } catch {
+      return null;
+    }
+  }
+
+  function notificationTitle(owner, kind) {
+    try {
       if (owner?.kind === 'bot') {
         const bot = team?.bot?.(owner.botId ?? owner.id);
         if (bot?.name) return bot.name;
@@ -385,19 +396,15 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     return kind === 'fish' ? '大肥鱼' : 'Firefly';
   }
 
-  function notifyProactive(sessionId, kind, text) {
+  function notifyProactive(sessionId, owner, kind, text) {
     if (appState !== 'background') return;
     if (heartbeatEngineIds.has(sessionId)) return;
     const cleaned = String(text ?? '').replace(/\s+/g, ' ').trim();
     if (!isSubstantiveReply(cleaned)) return;
     const iosNative = (() => { try { return ctx.get?.('iosNative'); } catch { return undefined; } })();
     if (!iosNative?.invoke) return;
-    let botId;
-    try {
-      const owner = team?.ownerOf?.(sessionId);
-      if (owner?.kind === 'bot') botId = owner.botId ?? owner.id;
-    } catch { /* ignore */ }
-    const title = notificationTitle(sessionId, kind);
+    const botId = owner?.kind === 'bot' ? owner.botId ?? owner.id : undefined;
+    const title = notificationTitle(owner, kind);
     const body = cleaned.length > 140 ? `${cleaned.slice(0, 139)}…` : cleaned;
     notificationCounts.requested++;
     void (async () => {
@@ -439,8 +446,12 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
         if (!Number.isSafeInteger(data?.turn) || data.turn <= 0) return;
         pruneStaleProactive();
         const current = activeProactive.get(sessionId);
+        if (data.turn <= (proactiveHighWater.get(session) ?? 0)) return;
+        proactiveHighWater.set(session, data.turn);
         if (!current || data.turn > current.turn) {
-          activeProactive.set(sessionId, { turn: data.turn, kind: null, suppressed: false, text: '', step: 0, startedAt: Date.now() });
+          const owner = notificationOwner(sessionId);
+          activeProactive.set(sessionId, { turn: data.turn, ownerKey: owner?.key, kind: null,
+            suppressed: false, text: '', step: 0, startedAt: Date.now() });
         }
         return;
       }
@@ -449,6 +460,13 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
       // A suspended app may receive the rest of a turn without another busy
       // check. An expired wake must not post a stale lock-screen notification.
       if (Date.now() - active.startedAt > PROACTIVE_TTL_MS) {
+        activeProactive.delete(sessionId);
+        return;
+      }
+      const startsWake = type === 'user/message' && ['heartbeat', 'fish-wake'].includes(data?.source?.kind);
+      const checkOwner = active.kind || startsWake;
+      const owner = checkOwner ? notificationOwner(sessionId) : undefined;
+      if (checkOwner && (!owner || owner.key !== active.ownerKey)) {
         activeProactive.delete(sessionId);
         return;
       }
@@ -479,7 +497,7 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
       if (type === 'turn/end' && data?.turn === active.turn) {
         activeProactive.delete(sessionId);
         if (data.reason?.kind !== 'completed' || !active.kind || active.suppressed) return;
-        notifyProactive(sessionId, active.kind, active.text);
+        notifyProactive(sessionId, owner?.owner, active.kind, active.text);
       }
     });
     if (typeof offEvent === 'function') disposers.push(offEvent);

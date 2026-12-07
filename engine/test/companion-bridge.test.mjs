@@ -211,6 +211,36 @@ test('companion bridge isolates heartbeat engine rooms, protects fish voice, arb
   assert.deepEqual(bridge.meta().proactiveNotifications, {
     requested: 3, scheduled: 2, failed: 1, delivered: null, read: null,
   });
+  const session = { id: 'session-bot-main' };
+  const wake = (type, data) => ctx.emit('session/event', session, { type, data });
+  const original = indexed.sessions.get(session.id);
+  const start = () => wake('turn/start', { turn: 9 });
+  start();
+  wake('user/message', { source: { kind: 'fish-wake' } });
+  wake('assistant/message', { turn: 9, step: 1, text: '给原来 Bot 的问候' });
+  indexed.sessions.set(session.id, { kind: 'bot', botId: 'moved' });
+  try {
+    wake('step/end', { turn: 9, step: 1 });
+  } finally {
+    indexed.sessions.set(session.id, original);
+  }
+  wake('turn/end', { turn: 9, reason: { kind: 'completed' } });
+  assert.equal(notifications.length, 3, 'a wake that moved across owners cannot be notified');
+  start();
+  wake('user/message', { source: { kind: 'fish-wake' } });
+  wake('assistant/message', { turn: 9, step: 1, text: '重复事件' });
+  wake('turn/end', { turn: 9, reason: { kind: 'completed' } });
+  assert.equal(notifications.length, 3, 'a replay cannot reopen the invalidated wake');
+  wake('turn/start', { turn: 10 });
+  indexed.sessions.set(session.id, { kind: 'bot', botId: 'moved' });
+  try {
+    wake('user/message', { source: { kind: 'fish-wake' } });
+  } finally {
+    indexed.sessions.set(session.id, original);
+  }
+  wake('assistant/message', { turn: 10, step: 1, text: '换归属时碰到的问候' });
+  wake('turn/end', { turn: 10, reason: { kind: 'completed' } });
+  assert.equal(notifications.length, 3, 'the wake source is subject to the same owner check');
   bridge.setLifecycle({ state: 'foreground' });
   emitTurn('session-fish-home', 1,
     ['user/message', { source: { kind: 'fish-wake' } }],
