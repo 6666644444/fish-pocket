@@ -38,6 +38,7 @@ struct KnowledgeDocument: Codable, Identifiable, Hashable, Sendable {
     let updatedAt: Double
     var parser: String? = nil
     var hasPDF: Bool? = nil
+    var sourceRevision: String? = nil
 }
 
 struct KnowledgePDFSection: Sendable {
@@ -62,6 +63,7 @@ struct KnowledgeHit: Codable, Identifiable, Hashable, Sendable {
     let score: Double
     var pageStart: Int? = nil
     var pageEnd: Int? = nil
+    var sourceRevision: String? = nil
 
     var id: Int { chunkId }
 }
@@ -120,12 +122,14 @@ extension LearningClient {
         return try await call("kb.documents.import", params, timeout: 110)
     }
 
-    func documentPDF(_ id: Int) async throws -> Data {
+    func documentPDF(_ id: Int, sourceRevision: String?) async throws -> Data {
         let route = engine.origin.appendingPathComponent(LearningAPI.path("kb.documents.source"))
         var request = engine.request(route)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")
-        request.httpBody = try LearningAPI.body(["id": .number(Double(id))])
+        var params: [String: JSON] = ["id": .number(Double(id))]
+        if let sourceRevision { params["sourceRevision"] = .string(sourceRevision) }
+        request.httpBody = try LearningAPI.body(params)
         request.timeoutInterval = 110
         let (data, response) = try await engine.session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0

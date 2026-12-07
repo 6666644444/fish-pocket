@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +13,56 @@ import { APPLICATION_ID, LearningStore, MIGRATIONS, SCHEMA_VERSION } from '../pl
 
 const len = (text) => [...text].length;
 const library = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-learning-kb-')), 'learning', 'learning.db');
+
+test('a saved citation cannot load replacement PDF bytes or text after row IDs are reused', (t) => {
+  const file = library();
+  const store = new LearningStore(file);
+  t.after(() => { store.close(); fs.rmSync(path.dirname(path.dirname(file)), { recursive: true, force: true }); });
+  const sources = path.join(path.dirname(file), 'pdf-imports');
+  fs.mkdirSync(sources);
+  const token = randomUUID();
+  const stage = (body) => fs.writeFileSync(path.join(sources, `${token}.pdf`), `%PDF-1.7\n${body}`);
+  stage('original-pdf');
+  const first = store.importDocument({ title: 'Same title', kind: 'pdf', text: 'original reference', sourceToken: token });
+  const [citation] = store.searchKnowledge({ query: 'original' }).results;
+  const request = { id: citation.chunkId, documentId: citation.documentId, sourceRevision: citation.sourceRevision ?? '00000000000000000000000000000000' };
+  const source = { id: first.id, sourceRevision: request.sourceRevision };
+  store.deleteDocument({ id: first.id });
+  stage('replacement-pdf');
+  const second = store.importDocument({ title: 'Same title', kind: 'pdf', text: 'replacement text', sourceToken: token });
+  assert.equal(first.id, second.id);
+  const [replacement] = store.searchKnowledge({ query: 'replacement' }).results;
+  assert.equal(replacement.chunkId, citation.chunkId);
+  assert.throws(() => store.getChunk(request), { kind: 'conflict' });
+  assert.throws(() => store.getDocument(source), { kind: 'conflict' });
+  assert.throws(() => store.documentPDF(source), { kind: 'conflict' });
+  assert.equal(store.getChunk({ ...request, sourceRevision: replacement.sourceRevision }).text, 'replacement text');
+  assert.equal(Buffer.from(store.documentPDF({ ...source, sourceRevision: replacement.sourceRevision })).toString('utf8'), '%PDF-1.7\nreplacement-pdf');
+});
+
+test('upgrading a PDF library assigns stable revisions without changing chunk IDs or original bytes', (t) => {
+  const file = library();
+  t.after(() => fs.rmSync(path.dirname(path.dirname(file)), { recursive: true, force: true }));
+  const store = new LearningStore(file);
+  const doc = store.importDocument({ title: 'Legacy PDF', kind: 'pdf', text: 'legacy fixture text' });
+  const [old] = store.searchKnowledge({ query: 'legacy' }).results;
+  store.db.prepare('INSERT INTO kb_pdf_sources(document_id, data) VALUES (?, ?)').run(doc.id, Buffer.from('%PDF-1.7\nlegacy source'));
+  store.db.exec(`ALTER TABLE kb_documents DROP COLUMN source_revision; PRAGMA user_version = ${SCHEMA_VERSION - 1}`);
+  store.close();
+
+  const upgraded = new LearningStore(file);
+  let revision;
+  try {
+    const [hit] = upgraded.searchKnowledge({ query: 'legacy' }).results;
+    assert.equal(hit.chunkId, old.chunkId);
+    assert.equal(hit.documentId, doc.id);
+    revision = hit.sourceRevision;
+    assert.match(revision, /^[0-9a-f]{32}$/);
+    assert.equal(Buffer.from(upgraded.documentPDF({ id: doc.id, sourceRevision: revision })).toString('utf8'), '%PDF-1.7\nlegacy source');
+  } finally { upgraded.close(); }
+  const reopened = new LearningStore(file);
+  try { assert.equal(reopened.getDocument({ id: doc.id }).sourceRevision, revision); } finally { reopened.close(); }
+});
 
 /** What every chunking must hold: exact slices, the size cap, forward progress, full coverage. */
 function checkChunks(text, chunks, { max = CHUNKING.max } = {}) {

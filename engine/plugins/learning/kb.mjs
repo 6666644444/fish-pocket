@@ -216,6 +216,7 @@ export function citationOf(hit, excerptSize = 160) {
     documentId: hit.documentId,
     documentTitle: hit.documentTitle,
     chunkId: hit.chunkId,
+    ...(hit.sourceRevision ? { sourceRevision: hit.sourceRevision } : {}),
     ordinal: hit.ordinal,
     chunkCount: hit.chunkCount,
     start: hit.start,

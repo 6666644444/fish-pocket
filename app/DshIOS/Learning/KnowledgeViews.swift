@@ -192,7 +192,7 @@ struct KnowledgeBasePage: View {
                         HStack(spacing: 6) {
                             if document.hasPDF == true {
                                 NavigationLink {
-                                    KnowledgePDFPage(documentId: document.id, title: document.title)
+                                    KnowledgePDFPage(documentId: document.id, title: document.title, sourceRevision: document.sourceRevision)
                                 } label: { Label(document.title, systemImage: icon(document.kind)) }
                             } else {
                                 Label(document.title, systemImage: icon(document.kind))
@@ -487,7 +487,7 @@ struct KnowledgeChunkPage: View {
                 LabeledContent("出处") { Text(hit.label) }
                 if document?.hasPDF == true {
                     NavigationLink {
-                        KnowledgePDFPage(documentId: hit.documentId, title: hit.documentTitle, startPage: hit.pageStart ?? 1)
+                        KnowledgePDFPage(documentId: hit.documentId, title: hit.documentTitle, sourceRevision: hit.sourceRevision, startPage: hit.pageStart ?? 1)
                     } label: { Label("查看 PDF 原页", systemImage: "doc.richtext") }
                 }
             }
@@ -501,9 +501,16 @@ struct KnowledgeChunkPage: View {
         .navigationTitle(hit.documentTitle)
         .navigationBarTitleDisplayMode(.inline)
         .task {
+            // A legacy hit can still show the saved quote, but cannot prove which
+            // document the current numeric IDs refer to.
+            guard let revision = hit.sourceRevision else { return }
             let client = LearningClient(engine: app.client)
-            async let source: KnowledgeDocument? = try? client.call("kb.documents.get", ["id": .number(Double(hit.documentId))], as: KnowledgeDocument.self)
-            async let detail: KnowledgeChunk? = try? client.call("kb.chunks.get", ["id": .number(Double(hit.chunkId))], as: KnowledgeChunk.self)
+            async let source: KnowledgeDocument? = try? client.call("kb.documents.get", [
+                "id": .number(Double(hit.documentId)), "sourceRevision": .string(revision),
+            ], as: KnowledgeDocument.self)
+            async let detail: KnowledgeChunk? = try? client.call("kb.chunks.get", [
+                "id": .number(Double(hit.chunkId)), "documentId": .number(Double(hit.documentId)), "sourceRevision": .string(revision),
+            ], as: KnowledgeChunk.self)
             (document, chunk) = await (source, detail)
         }
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
@@ -516,6 +523,7 @@ private struct KnowledgePDFPage: View {
     @Environment(AppModel.self) private var app
     let documentId: Int
     let title: String
+    let sourceRevision: String?
     var startPage = 1
     @State private var pdf: PDFDocument?
     @State private var error: String?
@@ -534,7 +542,7 @@ private struct KnowledgePDFPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .task(id: documentId) {
             do {
-                let data = try await LearningClient(engine: app.client).documentPDF(documentId)
+                let data = try await LearningClient(engine: app.client).documentPDF(documentId, sourceRevision: sourceRevision)
                 guard let document = PDFDocument(data: data) else { throw KnowledgeImportError.unreadablePDF }
                 pdf = document
             } catch {

@@ -12,6 +12,7 @@
 //
 // All SQL lives in this file. Callers get plain objects with camelCase fields.
 import fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { blobToVector, chunkText, citationOf, cosine, fuseRanks, vectorToBlob } from './kb.mjs';
@@ -604,6 +605,12 @@ export const MIGRATIONS = [
         document_id INTEGER PRIMARY KEY REFERENCES kb_documents(id) ON DELETE CASCADE,
         data BLOB NOT NULL
       ) STRICT;
+    `);
+  },
+  (db) => {
+    db.exec(`
+      ALTER TABLE kb_documents ADD COLUMN source_revision TEXT NOT NULL DEFAULT '';
+      UPDATE kb_documents SET source_revision = lower(hex(randomblob(16)));
     `);
   },
 ];
@@ -1207,9 +1214,10 @@ export class LearningStore {
     return this.db.prepare('SELECT d.*, EXISTS(SELECT 1 FROM kb_pdf_sources p WHERE p.document_id = d.id) AS has_pdf FROM kb_documents d ORDER BY updated_at DESC, id DESC').all().map(documentRow);
   }
 
-  getDocument({ id: documentId }) {
+  getDocument({ id: documentId, sourceRevision }) {
     const row = this.db.prepare('SELECT d.*, EXISTS(SELECT 1 FROM kb_pdf_sources p WHERE p.document_id = d.id) AS has_pdf FROM kb_documents d WHERE id = ?').get(id(documentId));
     if (!row) throw new LearningError('not-found', `no document ${documentId}`);
+    checkSourceRevision(row, sourceRevision);
     return documentRow(row);
   }
 
@@ -1235,10 +1243,10 @@ export class LearningStore {
     return this.transaction(() => {
       const now = this.now();
       const { lastInsertRowid } = this.db.prepare(`
-        INSERT INTO kb_documents(title, kind, source_name, chars, chunk_count, collection_id, created_at, updated_at, parser)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO kb_documents(title, kind, source_name, chars, chunk_count, collection_id, created_at, updated_at, parser, source_revision)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(name, kind, sourceName, sections === undefined ? codepoints(content) : (chunks.at(-1)?.end ?? 0),
-        chunks.length, colId, now, now, parserName);
+        chunks.length, colId, now, now, parserName, randomBytes(16).toString('hex'));
       const documentId = Number(lastInsertRowid);
       const insert = this.db.prepare(
         'INSERT INTO kb_chunks(document_id, ordinal, start, end, heading, text, page_start, page_end) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -1268,9 +1276,12 @@ export class LearningStore {
     return data;
   }
 
-  documentPDF({ id: documentId }) {
-    const row = this.db.prepare('SELECT data FROM kb_pdf_sources WHERE document_id = ?').get(id(documentId));
+  documentPDF({ id: documentId, sourceRevision }) {
+    const row = this.db.prepare(`
+      SELECT p.data, d.source_revision FROM kb_pdf_sources p JOIN kb_documents d ON d.id = p.document_id WHERE d.id = ?
+    `).get(id(documentId));
     if (!row) throw new LearningError('not-found', '这份资料没有保存原始 PDF。');
+    checkSourceRevision(row, sourceRevision);
     return row.data;
   }
 
@@ -1281,12 +1292,16 @@ export class LearningStore {
     return { deleted: true };
   }
 
-  getChunk({ id: chunkId }) {
+  getChunk({ id: chunkId, documentId, sourceRevision }) {
     const row = this.db.prepare(`
-      SELECT c.*, d.title AS document_title, d.chunk_count FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
+      SELECT c.*, d.title AS document_title, d.chunk_count, d.source_revision FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
       WHERE c.id = ?
     `).get(id(chunkId));
     if (!row) throw new LearningError('not-found', `no chunk ${chunkId}`);
+    if (documentId !== undefined && id(documentId, 'documentId') !== row.document_id) {
+      throw new LearningError('conflict', 'the cited knowledge source has changed');
+    }
+    checkSourceRevision(row, sourceRevision);
     return chunkHit(row);
   }
 
@@ -1463,7 +1478,7 @@ export class LearningStore {
     const fused = !queries.length ? keyword.map((chunkId, i) => ({ id: chunkId, score: 1 / (60 + i + 1) }))
       : fuseRanks([keyword, ...rankings]);
     const get = this.db.prepare(`
-      SELECT c.*, d.title AS document_title, d.chunk_count FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
+      SELECT c.*, d.title AS document_title, d.chunk_count, d.source_revision FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
       WHERE c.id = ?
     `);
     const results = fused.slice(0, page).map(({ id: chunkId, score }) => {
@@ -2264,11 +2279,19 @@ const documentRow = (row) => row && ({
   ...(row.parser ? { parser: row.parser } : {}), ...(row.has_pdf ? { hasPDF: true } : {}),
   ...(row.collection_id != null ? { collectionId: row.collection_id } : {}),
   createdAt: row.created_at, updatedAt: row.updated_at,
+  sourceRevision: row.source_revision,
 });
+
+function checkSourceRevision(row, expected) {
+  if (expected === undefined) return; // Existing engine callers can still use a current numeric ID.
+  if (typeof expected !== 'string' || !/^[a-f0-9]{32}$/.test(expected)) throw new LearningError('invalid', 'invalid knowledge source revision');
+  if (expected !== row.source_revision) throw new LearningError('conflict', 'the cited knowledge source has changed');
+}
 
 const chunkHit = (row) => row && ({
   chunkId: row.id, documentId: row.document_id, documentTitle: row.document_title, chunkCount: row.chunk_count,
   ordinal: row.ordinal, start: row.start, end: row.end, heading: row.heading, text: row.text,
+  sourceRevision: row.source_revision,
   ...(row.page_start == null ? {} : { pageStart: row.page_start, pageEnd: row.page_end }),
 });
 
