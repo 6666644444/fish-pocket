@@ -325,7 +325,7 @@ struct KnowledgeBasePage: View {
         importing = true
         defer { importing = false }
         let embeddingProvider = EmbeddingProvider.current
-        var added: Set<Int> = []
+        var added: [Int: KnowledgeDocument] = [:]
         var missingPages: [String] = []
         var localFallbacks: [String] = []
         for url in urls {
@@ -342,7 +342,7 @@ struct KnowledgeBasePage: View {
                     let pdf = try await withTaskCancellationHandler { try await parse.value } onCancel: { parse.cancel() }
                     let document = try await client.importPDF(title: title, kind: pdf.usedOCR ? "ocr" : "pdf", sections: pdf.sections,
                                                    sourceName: sourceName, collectionId: targetCol, parser: parser.rawValue, sourceToken: staged.token)
-                    added.insert(document.id)
+                    added[document.id] = document
                     if staged.token == nil {
                         app.showToast(String(localized: "已导入识别内容。超过 64 MB 的 PDF 不随知识库保存原件。"), tone: .warning)
                     }
@@ -351,12 +351,12 @@ struct KnowledgeBasePage: View {
                 } else if parser == .docling, let docling {
                     let text = try await DoclingPDF.office(url, endpoint: docling)
                     let document = try await client.importDocument(title: title, kind: "md", text: text, sourceName: sourceName, collectionId: targetCol)
-                    added.insert(document.id)
+                    added[document.id] = document
                 } else {
                     let task = Task.detached(priority: .userInitiated) { try KnowledgeFiles.read(url) }
                     let file = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
                     let document = try await client.importDocument(title: file.title, kind: file.kind, text: file.text, sourceName: sourceName, collectionId: targetCol)
-                    added.insert(document.id)
+                    added[document.id] = document
                 }
             } catch is CancellationError {
                 break
@@ -381,7 +381,9 @@ struct KnowledgeBasePage: View {
             // Apple's vectors are made by the engine on its own; a provider set up here runs now.
             if let provider = embeddingProvider, EmbeddingProvider.current == provider, !Task.isCancelled {
                 do {
-                    for id in added.sorted() { try await provider.indexPending(client, documentId: id) }
+                    for document in added.values.sorted(by: { $0.id < $1.id }) {
+                        try await provider.indexPending(client, document: document)
+                    }
                 } catch is CancellationError {} catch { app.showToast(error.localizedDescription, tone: .warning) }
                 status = try? await client.knowledgeStatus()
             }

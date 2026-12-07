@@ -116,6 +116,47 @@ test('appleQueryVectors embeds the query once per Apple model present', async ()
   store.close();
 });
 
+test('an in-flight Apple vector cannot mark or index a same-ID replacement', async (t) => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const original = store.importDocument({ title: 'Shared title', kind: 'txt', text: 'An apple is a fruit.' });
+  const model = 'apple-nl-sentence/en/r1';
+  let replacement;
+  const embedder = {
+    detect: async () => 'en',
+    embed: async (texts) => {
+      assert.deepEqual(texts, ['An apple is a fruit.']);
+      store.deleteDocument({ id: original.id });
+      replacement = store.importDocument({ title: 'Shared title', kind: 'txt', text: 'A car uses fuel.' });
+      return { available: true, model, vectors: [[1, 0]] };
+    },
+  };
+  assert.equal((await embedPending(store, embedder)).stored, 0);
+  assert.equal(replacement.id, original.id);
+  assert.equal(store.getDocument({ id: replacement.id }).embeddingStatus, '');
+  assert.equal(store.pendingVectors({ model }).length, 1);
+  assert.equal((await embedPending(store, fakeAddon().embedder)).stored, 1);
+});
+
+test('cloud vector writeback skips expired sources and preserves current work in the batch', (t) => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const model = 'cloud/test';
+  const old = store.importDocument({ title: 'Shared title', kind: 'txt', text: 'Old cloud input.' });
+  const [pending] = store.pendingVectors({ model });
+  store.deleteDocument({ id: old.id });
+  const replacement = store.importDocument({ title: 'Shared title', kind: 'txt', text: 'Replacement input.' });
+  const current = store.importDocument({ title: 'Still current', kind: 'txt', text: 'Another document.' });
+  const [restored, fresh] = store.pendingVectors({ model });
+  assert.equal(restored.chunkId, pending.chunkId);
+  assert.deepEqual(store.putVectors({ model, items: [
+    { chunkId: pending.chunkId, sourceRevision: pending.sourceRevision ?? old.sourceRevision, vector: [1, 0, 0] },
+    { chunkId: fresh.chunkId, sourceRevision: fresh.sourceRevision ?? current.sourceRevision, vector: [0, 1] },
+  ] }), { stored: 1, dims: 2 });
+  assert.deepEqual(store.pendingVectors({ model, documentId: replacement.id, sourceRevision: old.sourceRevision }), []);
+  assert.deepEqual(store.pendingVectors({ model }), [restored]);
+});
+
 test('plugin: import starts indexing; search embeds the query and ranks by meaning too', async () => {
   const { embedder } = fakeAddon();
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-learning-embed-')), 'learning', 'learning.db');

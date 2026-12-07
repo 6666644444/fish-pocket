@@ -52,6 +52,15 @@ export async function embedPending(store, embedder, { signal, batch = BATCH } = 
   let documents = 0;
   for (const document of store.documentsToEmbed(APPLE_PREFIX)) {
     if (signal?.aborted) break;
+    const current = () => {
+      if (signal?.aborted) return false;
+      try { store.getDocument({ id: document.id, sourceRevision: document.sourceRevision }); return true; }
+      catch (error) {
+        if (error?.kind === 'not-found' || error?.kind === 'conflict') return false;
+        throw error;
+      }
+    };
+    if (!current()) continue;
     documents += 1;
     let { language } = document;
     try {
@@ -59,6 +68,7 @@ export async function embedPending(store, embedder, { signal, batch = BATCH } = 
         const sample = store.pendingVectors({ modelPrefix: APPLE_PREFIX, documentId: document.id, limit: 4 })
           .map((chunk) => chunk.text).join('\n');
         language = (await embedder.detect(sample)) ?? '';
+        if (!current()) continue;
         if (!language) { store.setDocumentEmbedding({ id: document.id, status: 'unavailable' }); continue; }
         store.setDocumentEmbedding({ id: document.id, language });
       }
@@ -72,16 +82,18 @@ export async function embedPending(store, embedder, { signal, batch = BATCH } = 
           .filter((chunk) => !skipped.has(chunk.chunkId)).slice(0, batch);
         if (!chunks.length) { store.setDocumentEmbedding({ id: document.id, status: 'ok' }); break; }
         const made = await embedder.embed(chunks.map((chunk) => chunk.text), language);
+        if (!current()) break;
         if (!made.available) { store.setDocumentEmbedding({ id: document.id, status: 'unavailable' }); break; }
         const items = [];
         chunks.forEach((chunk, i) => {
           const vector = made.vectors?.[i];
-          if (Array.isArray(vector) && vector.length) items.push({ chunkId: chunk.chunkId, vector });
+          if (Array.isArray(vector) && vector.length) items.push({ chunkId: chunk.chunkId, sourceRevision: chunk.sourceRevision, vector });
           else skipped.add(chunk.chunkId);
         });
         if (items.length) stored += store.putVectors({ model: made.model, items }).stored;
       }
     } catch (error) {
+      if (!current()) continue;
       store.setDocumentEmbedding({ id: document.id, status: 'failed' });
       throw error;
     }

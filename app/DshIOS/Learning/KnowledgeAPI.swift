@@ -88,7 +88,7 @@ struct KnowledgeStatus: Codable, Sendable {
     let appleEmbedding: Apple
 }
 
-struct KnowledgePending: Codable, Sendable { let chunkId: Int; let text: String }
+struct KnowledgePending: Codable, Sendable { let chunkId: Int; let text: String; let sourceRevision: String }
 struct KnowledgeStored: Codable, Sendable { let stored: Int; let dims: Int? }
 
 extension LearningClient {
@@ -154,16 +154,24 @@ extension LearningClient {
         }
         return try await call("kb.search", params)
     }
-    func pendingVectors(model: String, limit: Int = 32, documentId: Int? = nil) async throws -> [KnowledgePending] {
+    func pendingVectors(model: String, limit: Int = 32, document: KnowledgeDocument? = nil) async throws -> [KnowledgePending] {
         var params: [String: JSON] = ["model": .string(model), "limit": .number(Double(limit))]
-        if let documentId { params["documentId"] = .number(Double(documentId)) }
+        if let document {
+            guard let revision = document.sourceRevision else { return [] }
+            params["documentId"] = .number(Double(document.id))
+            params["sourceRevision"] = .string(revision)
+        }
         return try await call("kb.vectors.pending", params)
     }
-    func putVectors(model: String, items: [(chunkId: Int, vector: [Float])]) async throws -> KnowledgeStored {
+    func putVectors(model: String, items: [(source: KnowledgePending, vector: [Float])]) async throws -> KnowledgeStored {
         try await call("kb.vectors.put", [
             "model": .string(model),
             "items": .array(items.map { item in
-                .object(["chunkId": .number(Double(item.chunkId)), "vector": .array(item.vector.map { .number(Double($0)) })])
+                .object([
+                    "chunkId": .number(Double(item.source.chunkId)),
+                    "sourceRevision": .string(item.source.sourceRevision),
+                    "vector": .array(item.vector.map { .number(Double($0)) }),
+                ])
             }),
         ])
     }
@@ -578,14 +586,15 @@ struct EmbeddingProvider: Equatable, Sendable {
 
     /// Embed every chunk that lacks this provider's vector, in batches.
     @discardableResult
-    func indexPending(_ client: LearningClient, batch: Int = 32, documentId: Int? = nil) async throws -> Int {
+    func indexPending(_ client: LearningClient, batch: Int = 32, document: KnowledgeDocument? = nil) async throws -> Int {
         let vectorModel = engineModel
         var stored = 0
         while !Task.isCancelled {
-            let pending = try await client.pendingVectors(model: vectorModel, limit: batch, documentId: documentId)
+            let pending = try await client.pendingVectors(model: vectorModel, limit: batch, document: document)
             if pending.isEmpty { break }
             let vectors = try await embed(pending.map(\.text))
-            stored += try await client.putVectors(model: vectorModel, items: zip(pending, vectors).map { (chunkId: $0.chunkId, vector: $1) }).stored
+            try Task.checkCancellation()
+            stored += try await client.putVectors(model: vectorModel, items: zip(pending, vectors).map { (source: $0, vector: $1) }).stored
         }
         return stored
     }

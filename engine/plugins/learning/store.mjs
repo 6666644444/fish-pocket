@@ -1309,7 +1309,7 @@ export class LearningStore {
    * Chunks that have no vector for `model` yet (or, with `modelPrefix`, for any model
    * starting with it), oldest first, for whoever makes vectors. `documentId` narrows it.
    */
-  pendingVectors({ model, modelPrefix, documentId, limit = 64 }) {
+  pendingVectors({ model, modelPrefix, documentId, sourceRevision, limit = 64 }) {
     const page = Math.min(Math.max(1, Number(limit) || 64), LIMITS.vectorBatch);
     let match;
     let key;
@@ -1322,11 +1322,15 @@ export class LearningStore {
     }
     const inDoc = documentId === undefined ? '' : ' AND c.document_id = ?';
     const extra = documentId === undefined ? [] : [id(documentId, 'documentId')];
+    if (sourceRevision !== undefined) {
+      validateSourceRevision(sourceRevision);
+      extra.push(sourceRevision);
+    }
     return this.db.prepare(`
-      SELECT c.id, c.text FROM kb_chunks c
-      WHERE NOT EXISTS (SELECT 1 FROM kb_vectors v WHERE v.chunk_id = c.id AND ${match})${inDoc}
+      SELECT c.id, c.text, d.source_revision FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
+      WHERE NOT EXISTS (SELECT 1 FROM kb_vectors v WHERE v.chunk_id = c.id AND ${match})${inDoc}${sourceRevision === undefined ? '' : ' AND d.source_revision = ?'}
       ORDER BY c.id LIMIT ?
-    `).all(key, ...extra, page).map((row) => ({ chunkId: row.id, text: row.text }));
+    `).all(key, ...extra, page).map((row) => ({ chunkId: row.id, text: row.text, sourceRevision: row.source_revision }));
   }
 
   /** Record what the engine found out about a document for Apple's embedding. */
@@ -1363,7 +1367,7 @@ export class LearningStore {
 
   /**
    * Store vectors made by `model`. Every vector of one model has the same length; the
-   * first stored fixes it. A chunk deleted meanwhile is skipped, not an error.
+   * first stored fixes it. Skip deleted chunks and mismatched document revisions.
    */
   putVectors({ model, items }) {
     const key = modelName(model);
@@ -1372,11 +1376,16 @@ export class LearningStore {
     }
     return this.transaction(() => {
       let dims = this.db.prepare('SELECT dims FROM kb_vectors WHERE model = ? LIMIT 1').get(key)?.dims;
-      const exists = this.db.prepare('SELECT 1 FROM kb_chunks WHERE id = ?');
+      const current = this.db.prepare('SELECT d.source_revision FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE c.id = ?');
       const put = this.db.prepare('INSERT OR REPLACE INTO kb_vectors(chunk_id, model, dims, vector) VALUES (?, ?, ?, ?)');
       let stored = 0;
       for (const item of items) {
         const chunkId = id(item?.chunkId, 'chunkId');
+        const row = current.get(chunkId);
+        if (item.sourceRevision !== undefined) {
+          validateSourceRevision(item.sourceRevision);
+          if (item.sourceRevision !== row?.source_revision) continue;
+        }
         const vector = item?.vector;
         if (!Array.isArray(vector) || !vector.length || vector.length > LIMITS.dims) {
           throw new LearningError('invalid', `vector must be an array of 1 to ${LIMITS.dims} numbers`);
@@ -1385,7 +1394,7 @@ export class LearningStore {
         if (vector.length !== dims) throw new LearningError('invalid', `${key} vectors have ${dims} dimensions, not ${vector.length}`);
         let blob;
         try { blob = vectorToBlob(vector); } catch (error) { throw new LearningError('invalid', error.message); }
-        if (!exists.get(chunkId)) continue;
+        if (!row) continue;
         put.run(chunkId, key, dims, blob);
         stored += 1;
       }
@@ -2282,9 +2291,13 @@ const documentRow = (row) => row && ({
   sourceRevision: row.source_revision,
 });
 
+function validateSourceRevision(value) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{32}$/.test(value)) throw new LearningError('invalid', 'invalid knowledge source revision');
+}
+
 function checkSourceRevision(row, expected) {
   if (expected === undefined) return; // Existing engine callers can still use a current numeric ID.
-  if (typeof expected !== 'string' || !/^[a-f0-9]{32}$/.test(expected)) throw new LearningError('invalid', 'invalid knowledge source revision');
+  validateSourceRevision(expected);
   if (expected !== row.source_revision) throw new LearningError('conflict', 'the cited knowledge source has changed');
 }
 
