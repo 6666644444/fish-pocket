@@ -11,7 +11,7 @@
 // listed, which keeps the list fixed all the same.
 import { randomUUID } from 'node:crypto';
 import { appendPluginRecord } from '@deepseek-ai/dsh-session';
-import { currentActionCaller, withActionCaller } from '../../runtime/action-command.mjs';
+import { actionCaller, currentActionCaller, withActionCaller } from '../../runtime/action-command.mjs';
 import { refusalKind } from './binding.mjs';
 import { cardFor, CARD_TOOLS } from './cards.mjs';
 import { refusalBesideCard } from './refusals.mjs';
@@ -37,6 +37,11 @@ export function registerDeviceTools(ctx, definitions, capabilityOf = new Map()) 
   const { tools } = ctx;
   const native = new Set(definitions.filter(definition => definition.name !== 'browser').map(definition => definition.name));
   ctx.on('tools/execute', async (exec, next) => {
+    // The caller can disappear while DSH awaits tool approval. Recheck the
+    // shell's owner at dispatch, including browser commands, without affecting
+    // ordinary model tools or inheriting authority for a different call.
+    const caller = currentActionCaller();
+    if (caller?.nativeCallId !== undefined && caller.nativeCallId === exec.callId && caller.agent === exec.agent) actionCaller();
     if (!exec.agent || !native.has(exec.name)) return next();
     const result = await next();
     return answered(exec, result, capabilityOf.get(exec.name) ?? exec.name);
@@ -141,9 +146,14 @@ export async function invokeDeviceTool(tools, agent, name, args, signal) {
   try {
     toolSet = await tools.resolve(step);
     if (toolSet.view(agent).get(name) !== definition) throw new Error(name + ' is unavailable in this conversation.');
-    const batch = await tools.execute({ agent, signal, toolSet, calls: [
-      { type: 'tool-call', id: randomUUID(), name, arguments: JSON.stringify(args) },
+    const callId = randomUUID();
+    const execute = () => tools.execute({ agent, signal, toolSet, calls: [
+      { type: 'tool-call', id: callId, name, arguments: JSON.stringify(args) },
     ] });
+    const caller = currentActionCaller();
+    const batch = caller?.agent === agent
+      ? await withActionCaller({ ...caller, nativeCallId: callId }, execute)
+      : await execute();
     return batch.results[0].result;
   } finally {
     toolSet?.dispose();

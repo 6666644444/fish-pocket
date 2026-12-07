@@ -146,6 +146,38 @@ test('a foreground bash screenshot returns the approved image on the outer tool 
   } finally { toolSet.dispose(); }
 });
 
+for (const name of ['calendar', 'browser']) test(`${name} loses shell dispatch authority if its conversation is replaced during approval`, async t => {
+  const { ctx, makeAgent, run } = await setup(t);
+  const agent = makeAgent('replace-during-approval');
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let writes = 0;
+  const execute = () => { writes += 1; return 'changed'; };
+  const tool = name === 'browser' ? defineTool({
+    name, description: 'Browser fixture', parameters: { action: { type: 'string', required: true } },
+    output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] }, execute,
+  }) : fixture(name, execute);
+  registerDeviceTools(ctx, [tool]);
+  const browser = browserCommand((_name, callback) => callback, { catalog: () => ({ actions: [{ name: 'status' }], params: [] }) });
+  const call = caller => name === 'browser' ? withActionCaller({
+    agent: caller, agents: ctx.get('agents'), tools: ctx.get('tools'), signal,
+  }, () => browser(['status'], { signal, cwd: '/' })) : run(caller, [name]);
+  agent.ctx.on('tools/pre-execute', async (exec, next) => {
+    if (exec.name === name) { entered.resolve(); await release.promise; }
+    return next();
+  });
+  const pending = call(agent);
+  await Promise.race([entered.promise, pending.then(result => assert.fail(`No approval wait: ${result.stderr}`))]);
+  const current = makeAgent(agent.id);
+  release.resolve();
+  const stale = await pending;
+  assert.equal(stale.exitCode, 1);
+  assert.match(stale.stderr, /active Fish Pocket conversation/);
+  assert.equal(writes, 0);
+  assert.equal((await call(current)).stdout, 'changed\n');
+  assert.equal(writes, 1);
+});
+
 test('one command line prints a capability help once, however many of its actions it asks about', async t => {
   const { ctx, tools, makeAgent } = await setup(t);
   registerDeviceTools(ctx, [TOOLS.calendar]);
