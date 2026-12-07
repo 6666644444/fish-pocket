@@ -8,7 +8,7 @@ final class MiniAppFilesTests: XCTestCase {
         try withFolder { folder in
             try Data("<html></html>".utf8).write(to: folder.appending(path: "index.html"))
             let app = try XCTUnwrap(MiniApp.load(folder))
-            let server = MiniAppServer(app: app)
+            let server = MiniAppServer(anyApp: ())
             let url = try XCTUnwrap(URL(string: "fishapp://\(app.id)/data.json?module"))
             let context = try XCTUnwrap(JSContext())
             func load(_ json: String) throws -> JSValue? {
@@ -167,6 +167,20 @@ final class MiniAppFilesTests: XCTestCase {
             XCTAssertTrue(response().contains("last published snapshot"), "a folder without a manifest is not published")
             try Data("{}".utf8).write(to: current.appending(path: "build.json"))
             XCTAssertTrue(response().contains("next published snapshot"))
+        }
+    }
+
+    func testUnpublishedWorkingFilesAreOnlyAvailableInPreview() throws {
+        try withFolder { folder in
+            try Data("<html>unpublished draft</html>".utf8).write(to: folder.appending(path: "index.html"))
+            let app = try XCTUnwrap(MiniApp.load(folder))
+            let url = try XCTUnwrap(URL(string: "fishapp://\(app.id)/"))
+            let user = MiniAppServer(app: app).respond(to: url, sourceFolder: { _ in folder })
+            XCTAssertEqual(user.status, 404)
+            XCTAssertFalse(String(decoding: user.body, as: UTF8.self).contains("unpublished draft"))
+            let preview = MiniAppServer(anyApp: ()).respond(to: url, sourceFolder: { _ in folder })
+            XCTAssertEqual(preview.status, 200)
+            XCTAssertTrue(String(decoding: preview.body, as: UTF8.self).contains("unpublished draft"))
         }
     }
 }

@@ -27,7 +27,7 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
         appId = app.id
     }
 
-    private init(anyApp: Void) {
+    init(anyApp: Void) {
         appId = nil
     }
 
@@ -71,8 +71,10 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
     func respond(to url: URL, sourceFolder: (String) -> URL? = MiniAppStore.folder) -> Response {
         guard let host = url.host(), MiniApp.validId(host), appId == nil || host == appId,
               let source = sourceFolder(host) else { return .notFound }
-        // The user's: the published copy. Without one (it is made before opening), the working copy.
+        // The normal opening tries to publish first. If that failed, never load the draft
+        // into the user's WebView and persistent storage. Drafts belong to the preview.
         let published = appId == nil ? nil : MiniAppPublisher.served(source)
+        guard appId == nil || published != nil else { return .notFound }
         let folder = published ?? source
         let path = url.path(percentEncoded: false)
         let asModule = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "module" } == true
