@@ -22,6 +22,7 @@ final class ShareModel {
     /// File names in the delivery folder.
     private(set) var files: [String] = []
     private(set) var imageCount = 0
+    private(set) var failedCount = 0
     /// The first image, small.
     private(set) var thumbnail: UIImage?
     let targets = ShareTargets.read()
@@ -32,16 +33,22 @@ final class ShareModel {
     @ObservationIgnored var cancel: () -> Void = {}
     @ObservationIgnored var openApp: (URL) -> Bool = { _ in false }
     @ObservationIgnored private var delivery: (id: String, folder: URL)?
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
 
     func load(_ providers: [NSItemProvider]) {
-        Task {
+        guard loadTask == nil, delivery == nil else { return }
+        loadTask = Task {
+            defer { loadTask = nil }
+            guard !Task.isCancelled else { return }
             guard let delivery = try? ShareInbox.newFolder() else {
                 phase = .empty
                 return
             }
             self.delivery = delivery
             for provider in providers {
-                switch await Self.read(provider, into: delivery.folder) {
+                let piece = await Self.read(provider, into: delivery.folder)
+                guard !Task.isCancelled else { return }
+                switch piece {
                 case .text(let text)?:
                     if !texts.contains(text) { texts.append(text) }
                 case .file(let name)?:
@@ -52,11 +59,14 @@ final class ShareModel {
                         if thumbnail == nil { thumbnail = Self.thumbnail(of: url) }
                     }
                 case nil:
-                    break
+                    failedCount += 1
                 }
             }
             phase = texts.isEmpty && files.isEmpty ? .empty : .ready
-            if phase == .ready, let preset { send(to: preset.target) }
+            if phase == .ready, let preset {
+                if failedCount == 0 { send(to: preset.target) }
+                else { self.preset = nil }
+            }
         }
     }
 
@@ -77,6 +87,7 @@ final class ShareModel {
     }
 
     func dismiss() {
+        loadTask?.cancel()
         if phase != .waitingForApp, let delivery { ShareInbox.discard(delivery.id) }
         if phase == .waitingForApp { finish() } else { cancel() }
     }
@@ -136,8 +147,19 @@ final class ShareModel {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let target = unique(name, in: folder)
-        guard (try? FileManager.default.copyItem(at: url, to: target)) != nil else { return nil }
-        return target.lastPathComponent
+        do {
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard values.isSymbolicLink == false else { return nil }
+            if values.isRegularFile == true, let size = values.fileSize {
+                try ShareInbox.streamAttachment(from: url, to: target, expectedBytes: size)
+            } else if values.isDirectory == true {
+                // Preserve the existing package handoff, including directory contents.
+                try FileManager.default.copyItem(at: url, to: target)
+            } else {
+                return nil
+            }
+            return target.lastPathComponent
+        } catch { return nil }
     }
 
     private nonisolated static func write(_ data: Data, named name: String, into folder: URL) -> String? {
@@ -148,12 +170,12 @@ final class ShareModel {
 
     /// `name`, or `name 2`, `name 3`… when two shared files share a name.
     private nonisolated static func unique(_ name: String, in folder: URL) -> URL {
-        let clean = name.replacingOccurrences(of: "/", with: "-")
+        let clean = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: "\0", with: "-")
         let safe = clean.isEmpty || clean.hasPrefix(".") ? "file" + clean : clean
         var candidate = folder.appending(path: safe)
         let base = (safe as NSString).deletingPathExtension, ext = (safe as NSString).pathExtension
         var n = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
+        while !ShareInbox.canUseAttachmentName(candidate.lastPathComponent) || FileManager.default.fileExists(atPath: candidate.path) {
             candidate = folder.appending(path: ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
             n += 1
         }

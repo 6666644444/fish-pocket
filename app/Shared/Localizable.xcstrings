@@ -92523,6 +92523,15 @@
         }
       }
     },
+    "部分分享内容未能读取。请检查预览后再继续。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Some shared items could not be read. Check the preview before continuing." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No se pudieron leer algunos elementos compartidos. Revisa la vista previa antes de continuar." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "共有された項目の一部を読み込めませんでした。続ける前にプレビューを確認してください。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "일부 공유 항목을 읽을 수 없습니다. 계속하기 전에 미리보기를 확인하세요." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "部分分享內容無法讀取。請確認預覽後再繼續。" } }
+      }
+    },
     "没能读取分享的内容" : {
       "localizations" : {
         "en" : {

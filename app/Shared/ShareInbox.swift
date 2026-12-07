@@ -62,6 +62,34 @@ enum ShareInbox {
     static let freshFor: TimeInterval = 30 * 60
 
     private static let manifest = "delivery.json"
+    private static let claimLock = NSLock()
+
+    static func canUseAttachmentName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0") &&
+            name.caseInsensitiveCompare(manifest) != .orderedSame
+    }
+
+    /// Keep a regular attachment's memory use independent of its size and
+    /// refuse a provider file that shrinks or grows during the transfer.
+    static func streamAttachment(from source: URL, to target: URL, expectedBytes: Int) throws {
+        guard expectedBytes >= 0 else { throw CocoaError(.fileReadCorruptFile) }
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        try Data().write(to: target, options: .withoutOverwriting)
+        var complete = false
+        defer { if !complete { try? FileManager.default.removeItem(at: target) } }
+        let output = try FileHandle(forWritingTo: target)
+        defer { if !complete { try? output.close() } }
+        var remaining = expectedBytes
+        while let chunk = try input.read(upToCount: 256 * 1024), !chunk.isEmpty {
+            guard chunk.count <= remaining else { throw CocoaError(.fileReadCorruptFile) }
+            try output.write(contentsOf: chunk)
+            remaining -= chunk.count
+        }
+        guard remaining == 0 else { throw CocoaError(.fileReadCorruptFile) }
+        try output.close()
+        complete = true
+    }
 
     /// The App Group in use (Shared/AppGroup.swift: Info.plist's `DshAppGroup`, or the one the signature allows).
     static var groupId: String? { AppGroup.id }
@@ -103,19 +131,36 @@ enum ShareInbox {
     /// Take a delivery out of the shared container into the app's own temporary folder.
     /// nil when it is gone (already taken) or not sealed.
     static func take(_ id: String) -> Taken? {
-        guard let inbox, !id.contains("/") else { return nil }
+        guard let inbox else { return nil }
+        return take(id, from: inbox, into: FileManager.default.temporaryDirectory.appending(path: "shared", directoryHint: .isDirectory))
+    }
+
+    static func take(_ id: String, from inbox: URL, into staging: URL) -> Taken? {
+        guard UUID(uuidString: id) != nil else { return nil }
+        return claimLock.withLock { claim(id, from: inbox, into: staging) }
+    }
+
+    private static func claim(_ id: String, from inbox: URL, into staging: URL) -> Taken? {
         let source = inbox.appending(path: id, directoryHint: .isDirectory)
-        guard let data = try? Data(contentsOf: source.appending(path: manifest)),
+        let record = source.appending(path: manifest)
+        guard let folderValues = try? source.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+              folderValues.isDirectory == true, folderValues.isSymbolicLink == false,
+              let recordValues = try? record.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              recordValues.isRegularFile == true, recordValues.isSymbolicLink == false,
+              let data = try? Data(contentsOf: record),
               let delivery = try? JSONDecoder().decode(Delivery.self, from: data) else { return nil }
-        let folder = FileManager.default.temporaryDirectory.appending(path: "shared/\(id)", directoryHint: .isDirectory)
+        // A second claimant must never clear files already handed to a composer.
+        let folder = staging.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         do {
-            try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? FileManager.default.removeItem(at: folder)
+            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
             try FileManager.default.moveItem(at: source, to: folder)
         } catch {
             return nil
         }
-        let files = delivery.files.map { folder.appending(path: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+        let files = delivery.files.filter(canUseAttachmentName).map { folder.appending(path: $0) }.filter {
+            guard let values = try? $0.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey]) else { return false }
+            return values.isSymbolicLink == false && (values.isRegularFile == true || values.isDirectory == true)
+        }
         return Taken(target: delivery.target, text: delivery.text, files: files, folder: folder)
     }
 
@@ -124,6 +169,7 @@ enum ShareInbox {
         guard let inbox, let ids = try? FileManager.default.contentsOfDirectory(atPath: inbox.path) else { return [] }
         var fresh: [(String, Date)] = []
         for id in ids {
+            guard UUID(uuidString: id) != nil else { continue }
             let folder = inbox.appending(path: id, directoryHint: .isDirectory)
             if let data = try? Data(contentsOf: folder.appending(path: manifest)),
                let delivery = try? JSONDecoder().decode(Delivery.self, from: data) {

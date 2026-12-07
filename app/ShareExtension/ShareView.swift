@@ -52,6 +52,11 @@ struct ShareView: View {
             List {
                 Section {
                     SharedPreview(model: model)
+                    if model.phase == .ready, model.failedCount > 0 {
+                        Text("部分分享内容未能读取。请检查预览后再继续。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 } footer: {
                     Text("内容会放进输入框，不会自动发送。")
                 }
