@@ -1,0 +1,19 @@
+# Firefly V3 接续与交付
+
+从 [交付清单](firefly-v3-delivery.json) 的第一项未通过工作接着做。每项完成后更新证据和下一项，继续执行；提交、推送和阶段汇报不是交付。遇到外部验证依赖时继续处理其余可做的项。独立复查可以并行，结果回到同一候选版本统一验证。审查证据记录在 [V3 台账](firefly-v3-review-ledger.md)。
+
+Windows PowerShell 查当前缺项（macOS 用 `python3` 代替 `py -3.13`）：
+
+```powershell
+py -3.13 scripts/check-firefly-v3-delivery.py --candidate HEAD
+```
+
+待验收时输出 JSON，`ready: false` 并以 1 退出。`next` 是首个尚未关闭的验收项；若阻塞，选下一项能做的。未测试的项目保留 `open` 或 `blocked`。通过时记录基于该候选 SHA 的真实证据，填写 `passed`、`commit` 和证据路径或链接。随最终报告保存一份填好的清单副本，用 `--checklist` 传入；无需为更新验收元数据而修改已冻结的候选提交。
+
+最终打包后，把 GitHub 上对应 iOS CI run 的 metadata 和同一次 attempt 的 jobs JSON、打包工作流的 IPA 与 `Firefly-ipa-verification.json` 下载到本地。无需轮询 CI。然后运行：
+
+```powershell
+py -3.13 scripts/check-firefly-v3-delivery.py --candidate <已验收完整SHA> --checklist <验收清单.json> --run <ci-run.json> --jobs <ci-attempt-jobs.json> --receipt <Firefly-ipa-verification.json> --ipa <Firefly.ipa> --download <HTTPS下载链接> --report <验收报告.md>
+```
+
+检查复用仓库的 CI 与 IPA 验证器，重算下载文件的 SHA-256，并检查报告引用相同提交和哈希。离线脚本不认证本地 JSON 的来源、不请求下载地址，也不代替独立审查、模型对照或已签名安装后的验证。交付时人工确认输入来自对应的工作流、下载链接可访问，且报告明确记录已通过、未验证和任何签名限制。

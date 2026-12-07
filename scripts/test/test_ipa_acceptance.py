@@ -11,6 +11,7 @@ from pathlib import Path
 
 verify = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-ipa-acceptance.py"))["verify"]
 ipa_verifier = runpy.run_path(str(Path(__file__).resolve().parents[1] / "verify-freehand-ipa.py"))
+delivery = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-firefly-v3-delivery.py"))
 
 
 class IPAAcceptanceTests(unittest.TestCase):
@@ -119,6 +120,7 @@ class IPAArchiveTests(unittest.TestCase):
                         self.assertEqual(result["sha256"], hashlib.sha256(ipa.read_bytes()).hexdigest())
                         self.assertEqual(result["verifiedPythonModules"], ["PIL._imaging", "lxml.etree", "lxml.objectify"])
                         self.assertEqual(result["verifiedOfficeFiles"], list(office_files))
+                        self.check_delivery(ipa, commit, result)
                     elif version in ("missing", "stale"):
                         with self.assertRaisesRegex(ValueError, "plugins/learning/skills.mjs"):
                             check(ipa, bundle, commit, v3=True)
@@ -128,6 +130,33 @@ class IPAArchiveTests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError, "PIL._imaging"):
                             check(ipa, bundle, commit, v3=True)
+
+    def check_delivery(self, ipa, commit, verified):
+        gate = delivery["check"]
+        checklist = {"gates": {name: {"state": "passed", "commit": commit, "evidence": "fixture", "next": "fixture"}
+                               for name in delivery["GATES"]}}
+        ci = IPAAcceptanceTests()
+        ci.setUp()
+        repo = delivery["REPOSITORY"]
+        run = {**ci.run, "head_sha": commit, "head_repository": {"full_name": repo}}
+        for job in ci.jobs["jobs"]:
+            job["head_sha"] = commit
+        receipt = {**verified, "acceptanceRunId": "123"}
+        report = ipa.with_suffix(".md")
+        report.write_text(f"{commit}\n{receipt['sha256']}\n", encoding="utf-8")
+
+        def result(**overrides):
+            return gate(**{**dict(checklist=checklist, commit=commit, receipt=receipt, run=run, jobs=ci.jobs, ipa=ipa,
+                                 download="https://example.com/candidate", report=report,
+                                 verify_ci=verify, verify_ipa=ipa_verifier["verify"]), **overrides})
+
+        self.assertTrue(result()["ready"])
+        self.assertFalse(result(receipt={**receipt, "sha256": "b" * 64})["ready"])
+        self.assertFalse(result(run={**run, "head_sha": "b" * 40})["ready"])
+        self.assertFalse(result(download=None, report=None)["ready"])
+        checklist["gates"]["real-models"]["commit"] = "b" * 40
+        self.assertEqual(result()["next"]["gate"], "real-models")
+        self.assertFalse(result()["ready"])
 
 
 if __name__ == "__main__":
