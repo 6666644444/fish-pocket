@@ -43,7 +43,7 @@ test('node finds a script the way the CLI does: extension, directory index', asy
   await assert.rejects(execFile('node', ['scripts/missing'], { cwd: dir }), /Cannot find module/);
 });
 
-test('node children resolve bare relative fs paths against their cwd', async () => {
+test('node children resolve bare relative fs paths against their cwd', async (t) => {
   const dir = tmp();
   fs.mkdirSync(path.join(dir, 'sub'));
   fs.writeFileSync(path.join(dir, 'f.txt'), 'in-cwd');
@@ -63,9 +63,6 @@ test('node children resolve bare relative fs paths against their cwd', async () 
     r.stream = await new Promise((ok) => { let s = ''; fs.createReadStream('f.txt').on('data', (d) => { s += d; }).on('end', () => ok(s)); });
     fs.writeFileSync('out.txt', 'written');
     fs.renameSync('a', 'b');
-    fs.symlinkSync('f.txt', 'link');
-    r.readlink = fs.readlinkSync('link');
-    r.viaLink = fs.readFileSync('link', 'utf8');
     r.realpathNative = fs.realpathSync.native('sub/../f.txt');
     r.exists = [fs.existsSync('f.txt'), fs.existsSync('missing')];
     r.glob = fs.globSync('*.txt').sort().join(',');
@@ -79,12 +76,27 @@ test('node children resolve bare relative fs paths against their cwd', async () 
   const { stdout } = await execFile('node', [script], { cwd: dir });
   assert.deepEqual(JSON.parse(stdout), {
     readFileSync: 'in-cwd', namedImport: 'in-cwd', readdir: '.env,a,f.txt,sub', promises: 'in-cwd', stream: 'in-cwd',
-    readlink: 'f.txt', viaLink: 'in-cwd', realpathNative: path.join(dir, 'f.txt'), exists: [true, false],
+    realpathNative: fs.realpathSync.native(path.join(dir, 'f.txt')), exists: [true, false],
     glob: 'f.txt,out.txt', afterChdir: 'in-cwd', envFile: 'yes', pwd: dir,
   });
   assert.equal(fs.readFileSync(path.join(dir, 'out.txt'), 'utf8'), 'written');
   assert.equal(fs.readFileSync(path.join(dir, 'b'), 'utf8'), 'renamed');
-  assert.equal(fs.readlinkSync(path.join(dir, 'link')), 'f.txt');
+  await t.test('a relative symlink belongs to the child cwd and retains its relative target', async sub => {
+    const link = path.join(dir, 'capability-probe');
+    try { fs.symlinkSync('f.txt', link, 'file'); }
+    catch (error) {
+      if (process.platform === 'win32' && error.code === 'EPERM') return sub.skip('Windows does not grant file symlink privileges');
+      throw error;
+    }
+    fs.unlinkSync(link);
+    const { stdout } = await execFile('node', ['-e', `
+      const fs = require('node:fs');
+      fs.symlinkSync('f.txt', 'link', 'file');
+      console.log(JSON.stringify([fs.readlinkSync('link'), fs.readFileSync('link', 'utf8')]));
+    `], { cwd: dir });
+    assert.deepEqual(JSON.parse(stdout), ['f.txt', 'in-cwd']);
+    assert.equal(fs.readlinkSync(path.join(dir, 'link')), 'f.txt');
+  });
 });
 
 test('missing executables fail with ENOENT like Node', async () => {
