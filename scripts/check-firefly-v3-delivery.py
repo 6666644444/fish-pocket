@@ -6,6 +6,7 @@ import runpy
 import subprocess
 import sys
 import zipfile
+from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -47,6 +48,7 @@ def verify_reviews(manifest, candidate, evidence_root, verify_revisions):
     if not isinstance(rounds, list) or len(rounds) < REVIEW_MINIMUM:
         raise ValueError(f"Review manifest needs at least {REVIEW_MINIMUM} recorded rounds")
     seen_ids, seen_trials, seen_locations, revisions = set(), set(), set(), set()
+    evidence_lines = {}
     areas = set()
     root = evidence_root.resolve()
     for record in rounds:
@@ -74,7 +76,9 @@ def verify_reviews(manifest, candidate, evidence_root, verify_revisions):
         if not file.is_relative_to(root) or not file.is_file() or file.stat().st_size > 8 * 1024 * 1024:
             raise ValueError(f"Review round {number} evidence is missing, outside the packet or oversized")
         location_key = (file, anchor.strip().casefold())
-        if location_key in seen_locations or anchor.strip() not in file.read_text(encoding="utf-8"):
+        if file not in evidence_lines:
+            evidence_lines[file] = Counter(line.strip().casefold() for line in file.read_text(encoding="utf-8").splitlines())
+        if location_key in seen_locations or evidence_lines[file][location_key[1]] != 1:
             raise ValueError(f"Review round {number} must have a distinct, existing evidence anchor")
         seen_locations.add(location_key)
     if areas != set(range(1, 31)):

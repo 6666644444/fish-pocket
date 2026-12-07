@@ -1,0 +1,70 @@
+{
+  "candidate": "7c7aa225cde2cc228267bd416fa58f8f3c358912",
+  "rounds": [
+    {
+      "round": 1, "area": 3,
+      "baseline": "cad84eff4394265b608f5aedadc4a219e1b47c01",
+      "target": "7c7aa225cde2cc228267bd416fa58f8f3c358912",
+      "scope": "DSH recovery after process death during tool execution",
+      "sourceTrace": "Pinned dsh-session interruptedTurnClosers and JSONL persistence, exercised by freehand-interrupted-tools.test.mjs.",
+      "challengedAssumption": "An interrupted batch can be recovered by treating every tool call as having failed before making a change.",
+      "counterexample": "A subprocess exits with its writer open after flushing events for a batch containing a finished tool, an unresolved tool and a tool that did not start.",
+      "testResult": "The successor took the write lease, distinguished TOOL_OUTCOME_UNKNOWN from TOOL_NOT_STARTED, retained the completed result and found no additional closers after reopening.",
+      "disposition": "Local recovery case passed; retain existing recovery behavior.",
+      "remainingRisk": "Mobile process suspension, OS kills during flush and external side effects remain unverified.",
+      "evidenceFile": "review-engine-recheck.md", "evidenceAnchor": "## Interrupted tool batch"
+    },
+    {
+      "round": 2, "area": 5,
+      "baseline": "d265e0e795f3cd26d0c7c78bf3e092f73810607d",
+      "target": "7c7aa225cde2cc228267bd416fa58f8f3c358912",
+      "scope": "Same-name provider route changes and unbound prepared calls",
+      "sourceTrace": "runtime/freehand-context.mjs route binding and dispatchContextRequest; freehand-context and freehand-provider-wire fixtures.",
+      "challengedAssumption": "Equal model and provider names are enough to carry an accepted edit across prepared calls.",
+      "counterexample": "Reconfigure the adapter with a new snapshot while preserving the provider label, model label and URL; then dispatch a call with no verified binding.",
+      "testResult": "The new snapshot sent the original request and cleared accepted projections; an unbound call sent the original request and discarded its pending edit. Three pinned adapter wire fixtures preserved matched tool pairs.",
+      "disposition": "Local routing and serialization checks passed.",
+      "remainingRisk": "Production intermediaries, provider responses, billing and transport latencies were not measured.",
+      "evidenceFile": "review-engine-recheck.md", "evidenceAnchor": "## Prepared route rebinding"
+    },
+    {
+      "round": 3, "area": 4,
+      "baseline": "457cfe61512b2381fda55232f611a0e3898a1e9e",
+      "target": "7c7aa225cde2cc228267bd416fa58f8f3c358912",
+      "scope": "Stale FreeHand context revision and alternate model projection",
+      "sourceTrace": "runtime/freehand-context.mjs contextCandidates, stageContextEdit and dispatchContextRequest; freehand-context.test.mjs.",
+      "challengedAssumption": "A previously enumerated tool-result ID can be shortened after DSH advances content generation.",
+      "counterexample": "Capture a context revision, increment the DSH surface generation, attempt an edit using the stale revision, then apply a current edit and dispatch to a different model.",
+      "testResult": "The old revision could not stage an edit. The current revision staged successfully, and alternate-model dispatch received the original request object.",
+      "disposition": "Keep the revision and alternate model boundaries.",
+      "remainingRisk": "Actual cache reuse and model quality across long real dialogues remain open.",
+      "evidenceFile": "review-engine-recheck.md", "evidenceAnchor": "## Stale context after content generation changes"
+    },
+    {
+      "round": 4, "area": 8,
+      "baseline": "23054f065e93dd68511e7d6650c5f19d99287e71",
+      "target": "7c7aa225cde2cc228267bd416fa58f8f3c358912",
+      "scope": "Correction and deletion communicated to already-open and reopened DS Bot sessions",
+      "sourceTrace": "Pinned ds-bot src/host/memory.js, memory panel edit/forget, bot_recall and agent/pre-step; companion-memory-contract.test.mjs.",
+      "challengedAssumption": "Deleting or editing stored memory necessarily updates the context used by a session that already received it.",
+      "counterexample": "Inject a private meeting fact into a live session, correct its day and landmark from a separately mounted panel and then forget the corrected fact.",
+      "testResult": "Recall returned only the revised fact after the edit and none after deletion; the original open session received separate correction and removal notices, and a fresh prefix contained neither version.",
+      "disposition": "Pinned memory behavior passed; no assertion that historical messages were erased.",
+      "remainingRisk": "Live model adherence to removal notices, especially with older turns still available, remains unverified.",
+      "evidenceFile": "review-engine-recheck.md", "evidenceAnchor": "## Memory correction and removal"
+    },
+    {
+      "round": 5, "area": 12,
+      "baseline": "bce53c1a16ec941e6cb0e10eeaed6214e13bd51b",
+      "target": "7c7aa225cde2cc228267bd416fa58f8f3c358912",
+      "scope": "Learning retrieval when native embedding support is absent",
+      "sourceTrace": "plugins/learning/embed.mjs and plugins/learning/index.mjs embedding selection and HTTP search; learning-embed and learning-kb fixtures.",
+      "challengedAssumption": "A missing native embedding addon either breaks search or can silently be treated as semantic availability.",
+      "counterexample": "Mount real Learning routes with no embedder, import Chinese text and query a short Han term that does not use the trigram path.",
+      "testResult": "The status route reported Apple embeddings unavailable and the search route reported LIKE. Separate KB checks found matching short terms and retained citations.",
+      "disposition": "Retain explicit fallback; do not count it as semantic retrieval.",
+      "remainingRisk": "No installed Apple embeddings, longer multilingual corpus or retrieval quality comparison was exercised.",
+      "evidenceFile": "review-engine-recheck.md", "evidenceAnchor": "## Retrieval without the native addon"
+    }
+  ]
+}

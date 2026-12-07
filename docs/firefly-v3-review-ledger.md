@@ -2,6 +2,8 @@
 
 This is a map of available evidence to V3 §17. An entry records the part actually checked and the part still open. The 30 entries are requirements, not a claim that 30 complete reviews passed. See the [Windows follow-up evidence](firefly-v3-evidence/local-validation.md) for checked cases, negative model results and the limits of the test environment.
 
+The [partial packet](firefly-v3-evidence/reviews-partial.json) records five distinct local rechecks of §17 areas 3, 4, 5, 8 and 12. Its `candidate` identifies the revision actually tested. The packet is historical input for a final manifest and does not meet the review gate.
+
 The [baseline, turn and ownership recheck](firefly-v3-evidence/review-request-boundary.md) records two reproducible regressions, their failed assertions and the surrounding regression run for areas 1, 2, 11, 14 and 23. It supersedes the earlier assumption that checking only the cancellation signal or root JSON type is sufficient.
 
 The [native admission and Office rechecks](firefly-v3-evidence/review-native-admission-and-office.md) cover areas 2, 5, 16, 17 and 20–23 at `edceffc`, including staged proposals, binding Mini App drafts to a publication and editable Office fixtures. The full Windows rerun at that target was 635 passed, 30 failed and 7 skipped; read the recheck for the distinct failures, platform limits and remaining evidence.

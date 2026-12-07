@@ -18,4 +18,4 @@ py -3.13 scripts/check-firefly-v3-delivery.py --candidate <已验收完整SHA> -
 
 检查复用仓库的 CI 与 IPA 验证器，重算下载文件的 SHA-256，并检查报告引用相同提交和哈希。离线脚本不认证本地 JSON 的来源、不请求下载地址，也不代替独立审查、模型对照或已签名安装后的验证。交付时人工确认输入来自对应的工作流、下载链接可访问，且报告明确记录已通过、未验证和任何签名限制。
 
-独立审查清单是 `{ "candidate": "完整 SHA", "rounds": [...] }`。每轮提供 `round`（唯一正整数）、`area`（V3 §17 编号）、`baseline`、`target`（测试所用的完整 SHA）、`scope`、`sourceTrace`、`challengedAssumption`、`counterexample`、`testResult`、`disposition`、`remainingRisk`、`evidenceFile`（清单目录内的相对位置）和 `evidenceAnchor`（该文件中的唯一标题或标记）。至少有 30 条，覆盖所有 30 个审查范围，且测试版本属于验收提交的历史。离线检查会拒绝缺项、重复反例及结果、证据标记重复、路径逃逸和无关提交；它无法代替逐轮验证证据内容、独立性和候选版上的回归。
+独立审查清单是 `{ "candidate": "完整 SHA", "rounds": [...] }`。每轮提供 `round`（唯一正整数）、`area`（V3 §17 编号）、`baseline`、`target`（测试所用的完整 SHA）、`scope`、`sourceTrace`、`challengedAssumption`、`counterexample`、`testResult`、`disposition`、`remainingRisk`、`evidenceFile`（清单目录内的相对位置）和 `evidenceAnchor`（占据文件中独立一行的唯一标题或标记）。标记匹配忽略行首行尾空白和大小写。至少有 30 条，覆盖所有 30 个审查范围，且测试版本属于验收提交的历史。离线检查会拒绝缺项、重复反例及结果、证据标记重复、路径逃逸和无关提交；它无法代替逐轮验证证据内容、独立性和候选版上的回归。

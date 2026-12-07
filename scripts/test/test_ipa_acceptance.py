@@ -171,7 +171,9 @@ class IPAArchiveTests(unittest.TestCase):
                        counterexample=f"Case {i}", testResult=f"Result {i}", disposition="Fixture only",
                        remainingRisk="Fixture only", evidenceFile="evidence.md", evidenceAnchor=f"## Case {i:02d}")
                   for i in range(1, 31)]
-        (ipa.parent / "evidence.md").write_text("\n".join(item["evidenceAnchor"] for item in rounds), encoding="utf-8")
+        evidence = ipa.parent / "evidence.md"
+        headings = "\n".join(item["evidenceAnchor"] for item in rounds)
+        evidence.write_text(headings, encoding="utf-8")
         def write_reviews(records):
             reviews.write_text(json.dumps(dict(candidate=commit, rounds=records)), encoding="utf-8")
         write_reviews(rounds)
@@ -194,6 +196,11 @@ class IPAArchiveTests(unittest.TestCase):
             write_reviews(missing_or_duplicate)
             self.assertTrue(any(error.startswith("Independent reviews:") for error in result()["missingOrInvalidEvidence"]))
         write_reviews(rounds)
+        for ambiguous_text in (headings + "\n" + rounds[-1]["evidenceAnchor"].upper(), headings + " suffix"):
+            evidence.write_text(ambiguous_text, encoding="utf-8")
+            self.assertTrue(any(error.startswith("Independent reviews:") for error in result()["missingOrInvalidEvidence"]))
+        evidence.write_text(headings, encoding="utf-8")
+        self.assertTrue(result()["ready"])
         for attempt in (None, 1, True, "2"):
             with self.subTest(receipt_attempt=attempt):
                 wrong = result(receipt={**receipt, "acceptanceRunAttempt": attempt})
