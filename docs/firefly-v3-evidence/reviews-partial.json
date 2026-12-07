@@ -1,5 +1,5 @@
 {
-  "candidate": "28520998389615f23c91d875aec3ef0bb842f67f",
+  "candidate": "9dc8cd7cfb41c892e801f013e8ddb388df02d977",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -113,6 +113,18 @@
       "disposition": "Collect preview mounts and screenshots from the exact same Python run and require that simulator step for IPA packaging.",
       "remainingRisk": "Swift/UIKit compilation and simulator behavior, visual layout fidelity, system share, and reopened exported documents still require macOS or native evidence.",
       "evidenceFile": "review-native-admission-and-office.md", "evidenceAnchor": "## Bind native preview evidence to the editable files"
+    },
+    {
+      "round": 10, "area": 16,
+      "baseline": "146e999ee3b39b53b97e1b54f9eda6f28c4f1828", "target": "9dc8cd7cfb41c892e801f013e8ddb388df02d977",
+      "scope": "Independent scoring of model task answer and staged-skill claims",
+      "sourceTrace": "Local llama.cpp model through the pinned DSH loop, native executor, Learning proposal route, turn end events and authenticated inbox.",
+      "challengedAssumption": "A completed turn that produced a signed draft also answered the learner's question and accurately described what it saved.",
+      "counterexample": "Change the two-point prompt from ordinary task wording to a directive with the exact proposal arguments, and repeat the latter with both tool menus. Compare final user-visible text separately from inbox state.",
+      "testResult": "Five real trials completed. Ordinary and mildly directive trials answered 25 without drafting. The two exact-argument controls each staged one completion-gated draft but omitted the arithmetic answer; one asked for a retry and the other incorrectly described the skill as implemented.",
+      "disposition": "Keep automatic proposal opt-in and score correct answer, durable staging and truthful status separately in future model trials.",
+      "remainingRisk": "Small synthetic task, only one local 0.6B model, no production tool menu or stronger model and no native approval execution.",
+      "evidenceFile": "review-skill-turn-and-withdrawal.md", "evidenceAnchor": "## Ordinary prompts against the full probe tool menu"
     }
   ]
 }
