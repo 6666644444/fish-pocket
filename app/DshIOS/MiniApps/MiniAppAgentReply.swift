@@ -74,6 +74,10 @@ struct MiniAppAgentReply {
             guard turn != nil, event["surfaceOp"].string == "append" else { return }
             let source = data["source"]
             if source["kind"].string == "user", source["rpcId"].string == requestID {
+                if owned {
+                    outcome = .unavailable
+                    return
+                }
                 owned = true
             } else if source["kind"].string != "runtime-context" {
                 // Queued inputs can be batched into the same turn, and a
@@ -81,6 +85,10 @@ struct MiniAppAgentReply {
                 sharedInput = true
             }
             if owned && sharedInput { outcome = .unavailable }
+        case "step/start":
+            // A later step may settle without an assistant message. Its reply
+            // cannot be inherited from an earlier step in the same turn.
+            if let turn, owned, data["turn"].int == turn { text = "" }
         case "assistant/message":
             guard let turn, owned, data["turn"].int == turn, event["surfaceOp"].string == "append" else { return }
             // Do not return partial text from an interrupted attempt or tool

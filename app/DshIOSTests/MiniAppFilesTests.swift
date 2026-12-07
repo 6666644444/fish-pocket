@@ -173,7 +173,10 @@ final class MiniAppFilesTests: XCTestCase {
 
     func testAgentReplyRefusesBatchedInputsFailureAndTextBeforeTools() {
         let first = miniAppTurn(1, request: "mine", answer: "expected")
+        let laterStep: JSON = ["type": "step/start", "data": ["turn": 1, "step": 2]]
         let scenarios: [[JSON]] = [
+            [first[0], first[1], first[1], first[2], first[3]],
+            [first[0], first[1], first[2], laterStep, first[3]],
             [first[0], first[1], miniAppTurn(1, request: "other", answer: "private")[1], first[2], first[3]],
             [first[0], first[1], first[2], miniAppTurn(1, request: "other", answer: "private")[1], first[3]],
             [first[0], first[1], first[2], ["type": "turn/end", "data": ["turn": 1, "reason": ["kind": "aborted"]]]],
@@ -189,7 +192,7 @@ final class MiniAppFilesTests: XCTestCase {
         }
         var recovered = MiniAppAgentReply(requestID: "mine")
         let failedAttempt: JSON = ["type": "assistant/attempt", "data": ["turn": 1]]
-        ([first[0], first[1], failedAttempt, first[2], first[3]]).forEach { recovered.observe($0) }
+        ([first[0], first[1], failedAttempt, laterStep, first[2], first[3]]).forEach { recovered.observe($0) }
         XCTAssertEqual(recovered.outcome, .reply("expected"))
     }
 
