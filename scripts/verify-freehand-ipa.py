@@ -21,6 +21,7 @@ SOURCE_MEMBERS = (
     "runtime/package-compatibility.mjs",
 )
 V3_SOURCE_MEMBERS = (
+    "runtime/freehand-observation.mjs",
     "plugins/learning/index.mjs",
     "plugins/learning/skills.mjs",
     "plugins/learning/companion-bridge.mjs",
