@@ -1,5 +1,5 @@
 {
-  "candidate": "285c81a7c3d4cefcc1c5ab663d53b01fd9bfcca8",
+  "candidate": "78b3df250f9f8d35361409ffffc511d418dee8d8",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -272,6 +272,21 @@
       "remainingRisk": "Installed iOS provider behavior, indexing scheduler retry latency and legacy numeric clients remain outside the verified scope.",
       "evidenceFile": "review-knowledge-vector-writeback.md",
       "evidenceAnchor": "## Old embedding work cannot attach to a replacement chunk"
+    },
+    {
+      "round": 23,
+      "area": 24,
+      "baseline": "05fe3e297fec35a51f3fa295b44e499dfd6fe1f9",
+      "target": "78b3df250f9f8d35361409ffffc511d418dee8d8",
+      "scope": "Provider work scheduling during an active index pass",
+      "sourceTrace": "Knowledge import route, shared indexing promise, Apple candidate snapshot and restore drain.",
+      "challengedAssumption": "Returning the existing indexing promise also schedules a newly imported source.",
+      "counterexample": "Block the provider on a symbol-only chunk and import a second document before releasing the result.",
+      "testResult": "Only the original document reached the baseline provider. With the fix each document is sent exactly once; the new document gets one vector. Windows full engine 711 pass, 0 fail, 38 skip.",
+      "disposition": "Coalesce active indexing requests into a follow-up pass and retain attempted source identities for that worker only.",
+      "remainingRisk": "Device latency, energy consumption, sustained load and large-library throughput remain unmeasured.",
+      "evidenceFile": "review-knowledge-index-queue.md",
+      "evidenceAnchor": "## An import during indexing earns a follow-up without repeated provider work"
     }
   ]
 }
