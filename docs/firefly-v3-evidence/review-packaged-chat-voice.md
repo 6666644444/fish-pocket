@@ -1,0 +1,9 @@
+# V3 packaged chat voice review
+
+## Original voice through real plugin admission
+
+Baseline `8d29e1a`. The preceding tests used substitute Fish Tone and Flavor strings in the prompt service. They could pass if the actual archives had changed their section names, the load hook declined the patch, or real tool registration differed from the mock. Staged the six locked plugins with `scripts/bundle-chat-plugins.py`; the two tone packages are from `b22b071644379ae8abb2640c412eef9ea2de49ee` and the shared archive matched SHA-256 `954e44fb5d5536519a0ccc20b5a9024c09f98ee11d651998366915758789e353`.
+
+The new test captures the stock prompt by executing the unmodified Fish Tone entry, then loads the same staged Tone and Flavor code from temporary `node_modules` directories through Firefly's real module hook and registers it in pinned Cordis/DSH. For private chat, it checks exact equality with the stock voice, the Firefly-specific high-density Flavor description, and real admission of all five tools. An unselected group and a learning turn see none of these sections or tools. After clearing learning mode, a prior private session part has the exact same voice, flavor and tools as before. Selecting the lighter voice changes only the voice section; toggling back restores its exact bytes. Disabling the private selection removes both registered sections and all five tools from that scope.
+
+On Windows, Node 24.20.0, `FIREFLY_CHAT_PLUGIN_TEST_ROOT` pointed to the staged output for `node --test --test-reporter=spec`. The packaged test passed; full engine: 706 passed, 0 failed, 38 skipped. Production code did not require a change for this case. The test demonstrates assembly and tool admission, not response quality, professional task accuracy, native settings behavior or model blind evaluation.

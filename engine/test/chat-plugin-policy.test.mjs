@@ -12,6 +12,8 @@ import { currentTurnUserText } from '../runtime/chat-plugin-support.mjs';
 import { patchInstalledModule } from '../runtime/package-compatibility.mjs';
 import { installModuleRedirects } from '../runtime/module-redirects.mjs';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 async function setup(t, promptConfig) {
@@ -340,6 +342,87 @@ test('the pinned DS Bot assembly softens stock office tone without rewriting the
   assert.match(relay['deployment:persona-prefix'], /^You are a coding agent/);
   const ordinary = await assemble('ordinary');
   assert.match(ordinary['deployment:persona-prefix'], /^You are a coding agent/);
+});
+
+test('the packaged Fish Tone and Flavor modules preserve stock voice through pause and resume', async (t) => {
+  const configured = process.env.FIREFLY_CHAT_PLUGIN_TEST_ROOT;
+  const root = configured ? pathToFileURL(path.resolve(configured) + path.sep)
+    : new URL('../../app/build/nodejs-project/chat-plugins/', import.meta.url);
+  const toneUrl = new URL('dsh-fish-tone/lib/index.js', root);
+  const flavorUrl = new URL('dsh-fish-tone-flavor/lib/index.js', root);
+  if (!configured && !fs.existsSync(toneUrl) && !fs.existsSync(flavorUrl)) return t.skip('stage the pinned chat bundle first');
+
+  // Capture the original prompt from the unmodified plugin rather than using a
+  // substitute string. Import the packaged copies through the normal load hook.
+  const scope = fs.mkdtempSync(path.join(os.tmpdir(), 'firefly-tone-test-'));
+  t.after(() => fs.rmSync(scope, { recursive: true, force: true }));
+  const stockRoot = path.join(scope, 'stock-tone');
+  fs.cpSync(new URL('../', toneUrl), stockRoot, { recursive: true });
+  fs.writeFileSync(path.join(stockRoot, 'config.json'), '{"enabled":true}');
+  const configKeys = ['DSH_FISH_TONE_CONFIG', 'DSH_FISH_TONE_FLAVOR_CONFIG'];
+  const previous = configKeys.map(key => process.env[key]);
+  for (const key of configKeys) delete process.env[key];
+  t.after(() => configKeys.forEach((key, i) => {
+    if (previous[i] === undefined) delete process.env[key];
+    else process.env[key] = previous[i];
+  }));
+  const stock = await import(pathToFileURL(path.join(stockRoot, 'lib', 'index.js')));
+  const stockSections = new Map();
+  stock.apply({ inject: (services, apply) => {
+    if (!services.includes('systemPrompt')) return;
+    apply({ systemPrompt: { section: ({ name, text }) => { stockSections.set(name, text); } }, effect: () => {} });
+  } }, { enabled: true });
+  const stockVoice = stockSections.get('fish-tone:voice');
+  assert.match(stockVoice, /说话的松紧/);
+
+  const { ctx, store, agent, admit } = await setup(t);
+  installModuleRedirects();
+  // The runtime compatibility hook matches node_modules paths, like the profile links.
+  const modules = path.join(scope, 'node_modules');
+  for (const [name, url] of [['dsh-fish-tone', toneUrl], ['dsh-fish-tone-flavor', flavorUrl]]) {
+    fs.cpSync(new URL('../', url), path.join(modules, name), { recursive: true });
+    // Use only fixture settings; the upstream package reads its own config at import.
+    fs.writeFileSync(path.join(modules, name, 'config.json'), JSON.stringify({ enabled: true, rate: 'high' }));
+  }
+  for (const name of ['dsh-fish-tone', 'dsh-fish-tone-flavor']) {
+    const plugin = await import(pathToFileURL(path.join(modules, name, 'lib', 'index.js')));
+    const fiber = ctx.plugin(plugin);
+    t.after(() => fiber.dispose());
+  }
+  await new Promise(setImmediate);
+
+  const owner = { kind: 'bot', id: 'bird' };
+  setTonePreference(store, { ...owner, enabled: true });
+  const inspect = async (id) => {
+    const active = agent(id);
+    const toolSet = await admit(active);
+    try {
+      const { sections } = await ctx.systemPrompt.assemble({ agent: active, scope: active, toolSet });
+      return {
+        voice: sections.find(({ name }) => name === 'fish-tone:voice')?.text,
+        flavor: sections.find(({ name }) => name === 'fish-tone:flavor')?.text,
+        tools: [...toolSet.view(active).keys()].filter(name => name.startsWith('fish_')).sort(),
+      };
+    } finally { toolSet.dispose(); }
+  };
+  const active = await inspect('bird-now');
+  assert.equal(active.voice, stockVoice);
+  assert.match(active.flavor, /明显使用（高）/);
+  assert.deepEqual(active.tools, ['fish_flavor', 'fish_grammar', 'fish_judge', 'fish_meme', 'fish_tone']);
+  const off = { voice: undefined, flavor: undefined, tools: [] };
+  assert.deepEqual(await inspect('bird-group'), off);
+  store.setOwnerMode({ ...owner, mode: 'qa' });
+  assert.deepEqual(await inspect('bird-now'), off);
+  store.setOwnerMode({ ...owner, mode: null });
+  assert.deepEqual(await inspect('bird-old'), active);
+  setChatPluginPreference(store, { key: 'toneOriginal', enabled: false });
+  const simplified = await inspect('bird-now');
+  assert.match(simplified.voice, /natural and conversational/);
+  assert.deepEqual(simplified, { ...active, voice: simplified.voice });
+  setChatPluginPreference(store, { key: 'toneOriginal', enabled: true });
+  assert.deepEqual(await inspect('bird-now'), active);
+  setTonePreference(store, { ...owner, enabled: false });
+  assert.deepEqual(await inspect('bird-now'), off);
 });
 
 test('bundled chat plugin compatibility patches apply cleanly to feiyu-mood and memewiki', () => {
