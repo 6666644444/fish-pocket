@@ -1,5 +1,5 @@
 {
-  "candidate": "8fe7d32c9a385ff92beefb65ecfb81d0d7ea1665",
+  "candidate": "bd4598651046bb8ed40be9403e8047fcf6e97189",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -173,6 +173,18 @@
       "disposition": "Reject competing storage operations during in-process replacement and take the recovery snapshot after draining the indexer.",
       "remainingRisk": "No native timing or external writer test; work already holding a store reference needs separate coverage.",
       "evidenceFile": "review-learning-restore-schema.md", "evidenceAnchor": "## Concurrent mutation during indexer shutdown"
+    },
+    {
+      "round": 15, "area": 23,
+      "baseline": "0a04de3f6d66f84ead5e0549805f3ffd52d1d3c8", "target": "bd4598651046bb8ed40be9403e8047fcf6e97189",
+      "scope": "In-flight asynchronous operations resuming against a retired database",
+      "sourceTrace": "Learning HTTP routes and registered learning_kb tool retain the store across embedding, then pass through SQLite search after library replacement.",
+      "challengedAssumption": "Refusing new operations during replacement also protects requests already holding the current store.",
+      "counterexample": "Pause semantic queries after obtaining the live store, restore a different archive, then resume embedding and try to read the closed store.",
+      "testResult": "The baseline HTTP fixture produced 500. Both routed searches now return 409, the registered tool reports a conflict, and fresh route and tool searches retrieve the restored document. Windows full engine: 705 pass, 0 fail, 38 skip.",
+      "disposition": "Check the store identity after asynchronous work before searching or importing; never retry against a different library implicitly.",
+      "remainingRisk": "Native OCR timing, the iOS retry experience and external writers were not tested.",
+      "evidenceFile": "review-learning-restore-schema.md", "evidenceAnchor": "## Queries resuming against a retired library"
     }
   ]
 }
