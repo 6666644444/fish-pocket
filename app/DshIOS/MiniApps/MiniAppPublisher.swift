@@ -95,7 +95,7 @@ actor MiniAppPublisher {
     }
 
     /// Writes a new published copy beside the old one and swaps them; the old becomes the previous.
-    private nonisolated static func build(_ folder: URL) -> Bool {
+    nonisolated static func build(_ folder: URL) -> Bool {
         let fingerprint = fingerprint(folder)
         if published(folder) == fingerprint { return true }
         let files = FileManager.default
@@ -108,9 +108,10 @@ actor MiniAppPublisher {
                 let target = staging.appending(path: path)
                 try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                 let ext = file.pathExtension.lowercased()
-                if ["jsx", "tsx", "ts", "js"].contains(ext), !file.lastPathComponent.hasSuffix(".min.js"),
-                   let source = try? String(contentsOf: file, encoding: .utf8) {
-                    try Data(MiniAppCompiler.shared.module(source, file: file.lastPathComponent).utf8).write(to: target)
+                if ["jsx", "tsx", "ts", "js"].contains(ext), !file.lastPathComponent.hasSuffix(".min.js") {
+                    let source = try String(contentsOf: file, encoding: .utf8)
+                    let code = try MiniAppCompiler.shared.compile(source, file: file.lastPathComponent).get()
+                    try Data(code.utf8).write(to: target)
                 } else {
                     try files.copyItem(at: file, to: target)
                 }

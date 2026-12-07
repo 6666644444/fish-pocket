@@ -183,4 +183,20 @@ final class MiniAppFilesTests: XCTestCase {
             XCTAssertTrue(String(decoding: preview.body, as: UTF8.self).contains("unpublished draft"))
         }
     }
+
+    func testInvalidUpdateKeepsTheLastPublishedMiniApp() throws {
+        try withFolder { folder in
+            let entry = folder.appending(path: "index.html")
+            try Data("<html>stable release</html>".utf8).write(to: entry)
+            XCTAssertTrue(MiniAppPublisher.build(folder))
+            let stable = try XCTUnwrap(MiniAppPublisher.served(folder))
+            try Data("<html>broken draft</html>".utf8).write(to: entry)
+            let source = folder.appending(path: "broken.jsx")
+            try Data("export default function Broken( {".utf8).write(to: source)
+            XCTAssertTrue(MiniAppPublisher.build(folder), "the last valid release remains available")
+            XCTAssertEqual(MiniAppPublisher.served(folder)?.path, stable.path)
+            XCTAssertEqual(try String(contentsOf: stable.appending(path: "index.html"), encoding: .utf8), "<html>stable release</html>")
+            XCTAssertNil(MiniAppFiles.regularFile("broken.jsx", in: stable))
+        }
+    }
 }
