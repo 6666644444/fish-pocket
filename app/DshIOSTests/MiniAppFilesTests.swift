@@ -6,6 +6,32 @@ import XCTest
 
 final class MiniAppFilesTests: XCTestCase {
     @MainActor
+    func testMediaGrantRequiresEachCapabilityAndExpiresOnRevocationOrRepublish() throws {
+        try withFolder { folder in
+            try Data("<html></html>".utf8).write(to: folder.appending(path: "index.html"))
+            let manifest = folder.appending(path: "app.json")
+            try Data(#"{"permissions":{"camera":"Show a preview","microphone":"Record a note"}}"#.utf8).write(to: manifest)
+            XCTAssertTrue(MiniAppPublisher.build(folder))
+            let grants = MiniAppMediaGrants(app: try XCTUnwrap(MiniApp.load(folder)))
+            let camera = try XCTUnwrap(grants.declaration(.camera))
+            let microphone = try XCTUnwrap(grants.declaration(.microphone))
+            XCTAssertFalse(grants.allow(.microphone, reviewed: camera))
+            XCTAssertTrue(grants.allow(.camera, reviewed: camera))
+            XCTAssertTrue(grants.permits([.camera]))
+            XCTAssertFalse(grants.permits([.camera, .microphone]))
+            XCTAssertTrue(grants.allow(.microphone, reviewed: microphone))
+            XCTAssertTrue(grants.permits([.camera, .microphone]))
+            grants.revokeAll()
+            XCTAssertFalse(grants.permits([.camera]))
+            try Data(#"{"permissions":{"camera":"A different purpose"}}"#.utf8).write(to: manifest)
+            XCTAssertTrue(MiniAppPublisher.build(folder))
+            XCTAssertFalse(grants.allow(.camera, reviewed: camera))
+            XCTAssertFalse(grants.allow(.microphone, reviewed: microphone))
+            XCTAssertFalse(grants.permits([]))
+        }
+    }
+
+    @MainActor
     func testPublishedWebViewStorageRejectsStaleAndDetachedPages() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString.lowercased())
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

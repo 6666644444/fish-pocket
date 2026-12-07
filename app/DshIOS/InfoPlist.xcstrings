@@ -92,37 +92,37 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Photos you take are sent to the agent as attachments, and the camera scans the sign-in QR code on your computer."
+            "value" : "Photos you take are sent to the agent as attachments, and the camera scans the sign-in QR code on your computer. Mini Apps you authorize can also use the camera."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "拍照后作为附件发给智能体，或扫描电脑上的登录二维码。"
+            "value" : "拍照后作为附件发给智能体，或扫描电脑上的登录二维码。你授权的 Mini App 也可以使用相机。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "拍照後作為附件傳給 AI 代理，或掃描電腦上的登入 QR Code。"
+            "value" : "拍照後作為附件傳給 AI 代理，或掃描電腦上的登入 QR Code。你授權的 Mini App 也可以使用相機。"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las fotos que tomes se envían al agente como archivos adjuntos, y la cámara escanea el código QR de inicio de sesión de tu ordenador."
+            "value" : "Las fotos que tomes se envían al agente como archivos adjuntos, y la cámara escanea el código QR de inicio de sesión de tu ordenador. Las miniaplicaciones que autorices también pueden usar la cámara."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "撮影した写真を添付ファイルとしてエージェントに送ったり、パソコンに表示されたサインイン用QRコードを読み取ったりします。"
+            "value" : "撮影した写真を添付ファイルとしてエージェントに送ったり、パソコンに表示されたサインイン用QRコードを読み取ったりします。許可した Mini App もカメラを使用できます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "촬영한 사진을 첨부 파일로 에이전트에게 보내거나, 컴퓨터에 표시된 로그인 QR 코드를 스캔해요."
+            "value" : "촬영한 사진을 첨부 파일로 에이전트에게 보내거나, 컴퓨터에 표시된 로그인 QR 코드를 스캔해요. 허용한 미니 앱에서도 카메라를 사용할 수 있어요."
           }
         }
       }
@@ -260,37 +260,37 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Records while you hold the input bar to speak, to turn your speech into text. The recording goes straight to the Volcengine recognition service you set up under Voice input, and the app does not keep it; once you let go, the recognized text is sent with the conversation to the model provider you chose."
+            "value" : "Records while you hold the input bar to speak, to turn your speech into text. The recording goes straight to the Volcengine recognition service you set up under Voice input, and the app does not keep it; once you let go, the recognized text is sent with the conversation to the model provider you chose. Mini Apps you authorize can also use the microphone."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按住输入栏说话时录音，把语音转成文字。录音直接发送给你在「语音输入」里设置的火山引擎识别服务，App 不保存录音；松手后识别出的文字会随对话发送给你选择的模型服务商。"
+            "value" : "按住输入栏说话时录音，把语音转成文字。录音直接发送给你在「语音输入」里设置的火山引擎识别服务，App 不保存录音；松手后识别出的文字会随对话发送给你选择的模型服务商。你授权的 Mini App 也可以使用麦克风。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按住輸入列說話時錄音，把語音轉成文字。錄音直接傳送給你在「語音輸入」裡設定的火山引擎辨識服務，App 不保存錄音；放開後辨識出的文字會隨對話傳送給你選擇的模型服務供應商。"
+            "value" : "按住輸入列說話時錄音，把語音轉成文字。錄音直接傳送給你在「語音輸入」裡設定的火山引擎辨識服務，App 不保存錄音；放開後辨識出的文字會隨對話傳送給你選擇的模型服務供應商。你授權的 Mini App 也可以使用麥克風。"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Graba mientras mantienes pulsada la barra de entrada para hablar, para convertir tu voz en texto. La grabación se envía directamente al servicio de reconocimiento de Volcengine que configuraste en Entrada de voz y la app no la guarda; al soltar, el texto reconocido se envía con la conversación al proveedor de modelos que hayas elegido."
+            "value" : "Graba mientras mantienes pulsada la barra de entrada para hablar, para convertir tu voz en texto. La grabación se envía directamente al servicio de reconocimiento de Volcengine que configuraste en Entrada de voz y la app no la guarda; al soltar, el texto reconocido se envía con la conversación al proveedor de modelos que hayas elegido. Las miniaplicaciones que autorices también pueden usar el micrófono."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "入力欄を押したまま話している間だけ録音し、音声をテキストに変換します。録音は「音声入力」で設定した Volcengine の音声認識サービスへ直接送信され、App には保存されません。指を離すと、認識されたテキストが会話と一緒に、選択したモデルプロバイダへ送信されます。"
+            "value" : "入力欄を押したまま話している間だけ録音し、音声をテキストに変換します。録音は「音声入力」で設定した Volcengine の音声認識サービスへ直接送信され、App には保存されません。指を離すと、認識されたテキストが会話と一緒に、選択したモデルプロバイダへ送信されます。許可した Mini App もマイクを使用できます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "입력란을 누른 채 말하는 동안 녹음해 음성을 텍스트로 바꿔요. 녹음은 ‘음성 입력’에서 설정한 Volcengine 인식 서비스로 바로 전송되며, 앱은 녹음을 저장하지 않아요. 손을 떼면 인식된 텍스트가 대화와 함께 선택한 모델 제공업체로 전송돼요."
+            "value" : "입력란을 누른 채 말하는 동안 녹음해 음성을 텍스트로 바꿔요. 녹음은 ‘음성 입력’에서 설정한 Volcengine 인식 서비스로 바로 전송되며, 앱은 녹음을 저장하지 않아요. 손을 떼면 인식된 텍스트가 대화와 함께 선택한 모델 제공업체로 전송돼요. 허용한 미니 앱에서도 마이크를 사용할 수 있어요."
           }
         }
       }

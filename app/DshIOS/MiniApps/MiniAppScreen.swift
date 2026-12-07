@@ -64,11 +64,13 @@ enum MiniAppPresenter {
 struct MiniAppScreen: View {
     let app: MiniApp
     let close: () -> Void
+    @Environment(\.scenePhase) private var scenePhase
     @State private var page = MiniAppPage()
     /// The published copy is in place (made now the first time, or after the agent changed it).
     @State private var ready = false
     @State private var addingToHome = false
     @State private var agentDraft: MiniAppAgentDraft?
+    @State private var mediaReview: MiniAppServer.PermissionDeclaration?
     @State private var reloadID = 0
 
     var body: some View {
@@ -109,10 +111,19 @@ struct MiniAppScreen: View {
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         Menu {
-                            Button("重新载入", systemImage: "arrow.clockwise") {
-                                agentDraft = nil
-                                page.reset()
-                                reloadID += 1
+                            Button("重新载入", systemImage: "arrow.clockwise", action: reload)
+                            ForEach(MiniAppMediaGrants.Capability.allCases) { capability in
+                                if let grants = page.mediaGrants, !grants.isAllowed(capability),
+                                   let declaration = grants.declaration(capability) {
+                                    Button {
+                                        mediaReview = declaration
+                                    } label: {
+                                        Label(mediaTitle(capability), systemImage: "shield")
+                                    }
+                                }
+                            }
+                            if page.mediaGrants?.hasGrantedAccess == true {
+                                Button("miniapp.media.revoke", systemImage: "xmark.shield", action: page.stopMedia)
                             }
                             Button("让 Agent 修改", systemImage: "wand.and.stars") { MiniAppPresenter.askAgent(MiniAppPresenter.editDraft(app)) }
                             Button("添加到主屏幕", systemImage: "plus.square.on.square") { addingToHome = true }
@@ -137,6 +148,38 @@ struct MiniAppScreen: View {
         } message: { draft in
             Text(verbatim: draft.text)
         }
+        .alert("权限", isPresented: Binding(get: { mediaReview != nil }, set: { if !$0 { mediaReview = nil } }), presenting: mediaReview) { declaration in
+            Button("允许") {
+                guard scenePhase == .active,
+                      let capability = MiniAppMediaGrants.Capability(rawValue: declaration.capability) else { return }
+                page.mediaGrants?.allow(capability, reviewed: declaration)
+            }
+            Button("取消", role: .cancel) {}
+        } message: { declaration in
+            if let capability = MiniAppMediaGrants.Capability(rawValue: declaration.capability) {
+                Text(verbatim: "\(app.name) · \(mediaTitle(capability))\n\n\(declaration.reason)")
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                mediaReview = nil
+                page.stopMedia()
+            }
+        }
+    }
+
+    private func mediaTitle(_ capability: MiniAppMediaGrants.Capability) -> String {
+        switch capability {
+        case .camera: String(localized: "相机")
+        case .microphone: String(localized: "miniapp.media.microphone")
+        }
+    }
+
+    private func reload() {
+        agentDraft = nil
+        mediaReview = nil
+        page.reset()
+        reloadID += 1
     }
 
     private static var underBar: Bool {
@@ -186,6 +229,7 @@ final class MiniAppPage {
     /// Every error since the page loaded, for the agent.
     private(set) var errors: [String] = []
     @ObservationIgnored weak var webView: WKWebView?
+    var mediaGrants: MiniAppMediaGrants?
 
     func report(_ message: String) {
         guard !errors.contains(message) else { return }
@@ -194,11 +238,19 @@ final class MiniAppPage {
     }
 
     func reset() {
+        stopMedia()
+        mediaGrants = nil
         errors = []
         error = nil
         loaded = false
         backdrop = nil
         webView = nil
+    }
+
+    func stopMedia() {
+        mediaGrants?.revokeAll()
+        webView?.setCameraCaptureState(.none) {}
+        webView?.setMicrophoneCaptureState(.none) {}
     }
 }
 
@@ -225,6 +277,7 @@ struct MiniAppWebView: UIViewRepresentable {
         view.isInspectable = true
         #endif
         page.webView = view
+        page.mediaGrants = context.coordinator.mediaGrants
         context.coordinator.backdrop = view.observe(\.underPageBackgroundColor, options: [.initial, .new]) { [weak page] view, _ in
             MainActor.assumeIsolated { page?.backdrop = Color(uiColor: view.underPageBackgroundColor) }
         }
@@ -263,7 +316,13 @@ struct MiniAppWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         // Invalidate this exact view before any delayed load or bridge callback can use it.
-        if let page = coordinator.messages.page, page.webView === view { page.webView = nil }
+        if let page = coordinator.messages.page, page.webView === view {
+            page.webView = nil
+            page.mediaGrants = nil
+        }
+        coordinator.mediaGrants.revokeAll()
+        view.setCameraCaptureState(.none) {}
+        view.setMicrophoneCaptureState(.none) {}
         view.navigationDelegate = nil
         view.uiDelegate = nil
         view.stopLoading()
@@ -280,15 +339,17 @@ struct MiniAppWebView: UIViewRepresentable {
         let storageMessages: StorageMessages
         let appId: String
         let draftAllowed: Bool
+        let mediaGrants: MiniAppMediaGrants
         /// Follows the page's background for `MiniAppPage.backdrop`, while the web view lives.
         var backdrop: NSKeyValueObservation?
 
-        init(page: MiniAppPage, app: MiniApp, requestDraft: @escaping (MiniAppAgentDraft) -> Void) {
+        @MainActor init(page: MiniAppPage, app: MiniApp, requestDraft: @escaping (MiniAppAgentDraft) -> Void) {
             let permission = MiniAppServer.permissionDeclaration("agentDraft", in: app.folder)
             draftAllowed = permission != nil
             messages = Messages(page: page, app: app, permission: permission, requestDraft: requestDraft)
             storageMessages = StorageMessages(page: page, app: app)
             appId = app.id
+            mediaGrants = MiniAppMediaGrants(app: app)
         }
 
         final class StorageMessages: NSObject, WKScriptMessageHandlerWithReply {
@@ -394,9 +455,24 @@ struct MiniAppWebView: UIViewRepresentable {
             }
         }
 
-        // No camera or microphone in this version.
         func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
-            decisionHandler(.deny)
+            MainActor.assumeIsolated {
+                let requested: Set<MiniAppMediaGrants.Capability>
+                switch type {
+                case .camera: requested = [.camera]
+                case .microphone: requested = [.microphone]
+                case .cameraAndMicrophone: requested = [.camera, .microphone]
+                @unknown default: requested = []
+                }
+                let source = frame.securityOrigin
+                guard messages.page?.webView === webView,
+                      webView.window?.windowScene?.activationState == .foregroundActive,
+                      origin.protocol == source.protocol, origin.host == source.host,
+                      MiniAppServer.acceptsPageMessage(appId: appId, isMainFrame: frame.isMainFrame,
+                                                       scheme: source.protocol, host: source.host),
+                      mediaGrants.permits(requested) else { return decisionHandler(.deny) }
+                decisionHandler(.prompt)
+            }
         }
 
         func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) {

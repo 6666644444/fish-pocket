@@ -224,7 +224,7 @@ targetTemplates:
         # ProMotion: without this an iPhone app stays at 60 Hz.
         CADisableMinimumFrameDurationOnPhone: true
         # 输入框的「拍照」(C-104)，和远程控制的扫码登录。
-        NSCameraUsageDescription: 拍照后作为附件发给智能体，或扫描电脑上的登录二维码。
+        NSCameraUsageDescription: 拍照后作为附件发给智能体，或扫描电脑上的登录二维码。你授权的 Mini App 也可以使用相机。
         # 本机能力「日历」。这条弹窗是用户在点「允许」前唯一一次被告知的机会，
         # 所以第二句写明数据会随对话发出去（docs/native-services.md §6.2.1）。
         # iOS 17 起读日历必须要 full access，没有只读档。
@@ -243,7 +243,7 @@ targetTemplates:
         # 所以这句只说一件事：不写。
         NSHealthUpdateUsageDescription: 这个版本不会向「健康」写入或修改任何数据。
         # 按住说话（语音输入）。录音只在按住时进行，直接发给用户自己配置的火山引擎。
-        NSMicrophoneUsageDescription: 按住输入栏说话时录音，把语音转成文字。录音直接发送给你在「语音输入」里设置的火山引擎识别服务，App 不保存录音；松手后识别出的文字会随对话发送给你选择的模型服务商。
+        NSMicrophoneUsageDescription: 按住输入栏说话时录音，把语音转成文字。录音直接发送给你在「语音输入」里设置的火山引擎识别服务，App 不保存录音；松手后识别出的文字会随对话发送给你选择的模型服务商。你授权的 Mini App 也可以使用麦克风。
         # 本机能力「语音转写」。只转写已有的录音文件，不录音、不要麦克风权限。
         # 第二句是重点：默认只在本机识别，走云端必须调用方显式指定。
         NSSpeechRecognitionUsageDescription: 让智能体在你要求时读出录音文件里说了什么。默认只在本机识别，录音不离开手机；只有在明确指定云端识别时，录音才会发送给 Apple 的服务器。为回答你的问题，转写出的文字会随对话发送给你选择的模型服务商。这项能力不录音，也不使用麦克风。

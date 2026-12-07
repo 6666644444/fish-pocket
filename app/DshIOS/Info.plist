@@ -94,7 +94,7 @@
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>让智能体按你的要求查看和安排日程。为回答你的问题，相关日程内容会随对话发送给你选择的模型服务商。</string>
 	<key>NSCameraUsageDescription</key>
-	<string>拍照后作为附件发给智能体，或扫描电脑上的登录二维码。</string>
+	<string>拍照后作为附件发给智能体，或扫描电脑上的登录二维码。你授权的 Mini App 也可以使用相机。</string>
 	<key>NSContactsUsageDescription</key>
 	<string>让智能体在你要求时按名字、电话或邮箱查找联系人，比如替你写邮件前查对方的地址。为回答你的问题，查到的联系人信息会随对话发送给你选择的模型服务商。App 不会添加、修改或删除任何联系人。</string>
 	<key>NSHealthShareUsageDescription</key>
@@ -106,7 +106,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>让智能体在你问「我在哪」「附近有什么」时读取一次当前位置。只在用到时读，不会持续记录。为回答你的问题，位置会随对话发送给你选择的模型服务商。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>按住输入栏说话时录音，把语音转成文字。录音直接发送给你在「语音输入」里设置的火山引擎识别服务，App 不保存录音；松手后识别出的文字会随对话发送给你选择的模型服务商。</string>
+	<string>按住输入栏说话时录音，把语音转成文字。录音直接发送给你在「语音输入」里设置的火山引擎识别服务，App 不保存录音；松手后识别出的文字会随对话发送给你选择的模型服务商。你授权的 Mini App 也可以使用麦克风。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>把分享海报和交流群二维码保存到相册。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
