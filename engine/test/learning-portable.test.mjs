@@ -75,6 +75,42 @@ test('restore upgrades a genuine v1 backup without changing the original or losi
   } finally { restored.close(); }
 });
 
+test('restoring a different backup rejects old citations and restoring their original snapshot reopens them', (t) => {
+  const dir = temp('learning-restore-citation-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'learning.db');
+  const other = path.join(dir, 'other.db');
+  function setup(pathname, label) {
+    const store = new LearningStore(pathname);
+    try {
+      const doc = store.importDocument({ title: 'Shared title', kind: 'pdf', text: `${label} content` });
+      store.db.prepare('INSERT INTO kb_pdf_sources(document_id, data) VALUES (?, ?)').run(doc.id, Buffer.from(`%PDF-1.7\n${label}`));
+      return store.searchKnowledge({ query: label }).results[0];
+    } finally { store.close(); }
+  }
+  const original = setup(file, 'original');
+  const replacement = setup(other, 'replacement');
+  assert.equal(original.documentId, replacement.documentId);
+  assert.equal(original.chunkId, replacement.chunkId);
+  const saved = path.join(dir, 'original.db');
+  fs.copyFileSync(file, saved);
+  const source = { id: original.documentId, sourceRevision: original.sourceRevision };
+  const chunk = { id: original.chunkId, documentId: original.documentId, sourceRevision: original.sourceRevision };
+  restoreLibrary(file, other, () => null);
+  const swapped = new LearningStore(file);
+  try {
+    assert.throws(() => swapped.getChunk(chunk), { kind: 'conflict' });
+    assert.throws(() => swapped.documentPDF(source), { kind: 'conflict' });
+    assert.equal(Buffer.from(swapped.documentPDF({ ...source, sourceRevision: replacement.sourceRevision })).toString(), '%PDF-1.7\nreplacement');
+  } finally { swapped.close(); }
+  restoreLibrary(file, saved, () => null);
+  const restored = new LearningStore(file);
+  try {
+    assert.equal(restored.getChunk(chunk).text, 'original content');
+    assert.equal(Buffer.from(restored.documentPDF(source)).toString(), '%PDF-1.7\noriginal');
+  } finally { restored.close(); }
+});
+
 /** A library with something in every part. */
 function filled(store) {
   let now = 1_000;

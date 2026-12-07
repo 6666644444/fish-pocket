@@ -8,4 +8,8 @@ New imports receive an immutable random revision. A schema migration backfills e
 
 On Windows, Node 24.20.0 passed all 41 Learning KB and portable tests. The full engine run with staged chat plugins passed 708, failed 0, and skipped 38. Both Swift files passed Tree-sitter grammar checks. The replacement fixture verifies byte identity, and the migration fixture verifies that the revision survives reopening.
 
-Pending: an installed iOS check of navigation, conflict presentation and PDFKit; a dedicated old-citation test across restore of a different database; numeric-only Bot reads, external embedding writes and persisted research citations. These paths are not covered by the native citation fix.
+Pending: an installed iOS check of navigation, conflict presentation and PDFKit; numeric-only Bot reads and persisted research citations. External embedding writes were checked separately in [the vector writeback review](review-knowledge-vector-writeback.md).
+
+## A citation follows its database snapshot across restore
+
+V3 §17 area 11, follow-up from `a048e16`. Two independently created SQLite libraries deliberately have the same PDF title, document ID and chunk ID, and different retained text and PDF bytes. Restoring the other library must invalidate the saved source revision. Restoring the original copy must recover the original citation, including its PDF bytes. Both directions passed in the new fixture; the full Windows portable suite passed 20 tests. This is a real SQLite swap and synthetic PDF byte check, with no iOS rendering or legacy installed app upgrade tested.
