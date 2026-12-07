@@ -20,7 +20,7 @@ const example = `{
 }\n`;
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
-async function fixture(t) {
+async function fixture(t, readWorkbook) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'firefly-notebook-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const cwd = path.join(dir, 'workspace');
@@ -33,7 +33,7 @@ async function fixture(t) {
   services.reflect.provide('sandboxPolicy', sandboxPolicy);
   const fs = new SandboxedFileSystem(services, { cwd, diffBasisMaxBytes: 4096 });
   const ctx = { fs, get: () => sandboxPolicy, emit: (...args) => state.observations.push(args) };
-  const tool = documentTool(ctx, () => state.allowed);
+  const tool = documentTool(ctx, () => state.allowed, readWorkbook);
   const session = { id: 'workspace-test', header: { cwd } };
   const inspect = (args, signal) => tool.execute({ action: 'inspect', path: 'demo.ipynb', ...args }, { agent: { session }, signal });
   const edit = (args, signal) => tool.execute({ action: 'edit_copy', path: 'demo.ipynb', output: 'copy.ipynb',
@@ -163,4 +163,37 @@ test('DSH registers and executes the deferred tool for a workspace chat, excludi
       scope.rawDispose();
     }
   }
+});
+
+
+test('XLSX dispatch uses bounded workspace bytes and rejects writes, invalid scope and stale results', async (t) => {
+  let action = async () => {};
+  const workbook = Buffer.from('opaque test bytes');
+  const { cwd, fs, inspect, edit, state } = await fixture(t, async (bytes, args) => {
+    assert.deepEqual(Buffer.from(bytes), workbook);
+    assert.equal(args.sheet, 'Budget');
+    await action();
+    return { version: sha(bytes), cells: [] };
+  });
+  const pathName = 'budget.XLSX';
+  const file = path.join(cwd, pathName);
+  await writeFile(file, workbook);
+  const args = { path: pathName, sheet: 'Budget', address: 'A1' };
+  const read = fs.readBytes.bind(fs);
+  fs.readBytes = async (...params) => {
+    assert.equal(params[2], 8 * 1024 * 1024);
+    return read(...params);
+  };
+  assert.deepEqual(await inspect(args), { version: sha(workbook), cells: [] });
+  await assert.rejects(edit({ path: pathName }), /inspection only/);
+  await assert.rejects(inspect({ ...args, path: `../${pathName}` }), /workspace-relative/);
+  action = async () => { state.allowed = false; };
+  await assert.rejects(inspect(args), /ordinary workspace conversation/);
+  state.allowed = true;
+  const controller = new AbortController();
+  action = async () => { controller.abort(new Error('cancelled during XLSX inspection')); };
+  await assert.rejects(inspect(args, controller.signal), /cancelled during XLSX inspection/);
+  assert.deepEqual(await readFile(file), workbook);
+  action = () => writeFile(file, 'modified while inspecting');
+  await assert.rejects(inspect(args), /source changed/);
 });

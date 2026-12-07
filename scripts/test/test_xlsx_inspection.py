@@ -1,0 +1,122 @@
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import os
+import shutil
+import unittest
+from datetime import date
+from zipfile import ZIP_DEFLATED, ZipFile
+
+try:
+    import openpyxl
+    import et_xmlfile
+    from openpyxl import Workbook, __version__ as OPENPYXL_VERSION
+    from openpyxl.chart import BarChart
+except ImportError:
+    OPENPYXL_VERSION = None
+
+SCRIPT = Path(__file__).resolve().parents[2] / 'engine/plugins/ios-documents/xlsx_inspect.py'
+
+
+@unittest.skipUnless(OPENPYXL_VERSION == '3.1.5', 'requires the bundled openpyxl==3.1.5 contract')
+class WorkbookInspection(unittest.TestCase):
+    def setUp(self):
+        book = Workbook()
+        sheet = book.active
+        sheet.title = '\u9884\u7b97'
+        sheet.append(['\u4e2d\u6587', True, 1.25, date(2026, 12, 7), '=SUM(C1:C2)', 'a' * 520])
+        sheet['C1'].number_format = '0.00'
+        sheet.merge_cells('A3:B3')
+        sheet['A3'] = 'merged anchor'
+        book.create_sheet('hidden').sheet_state = 'hidden'
+        out = io.BytesIO()
+        book.save(out)
+        self.book = out.getvalue()
+        self.title = sheet.title
+
+    def run_reader(self, book, **kwargs):
+        result = subprocess.run([sys.executable, '-B', str(SCRIPT)],
+                                input=json.dumps(kwargs).encode() + b'\n' + book,
+                                capture_output=True, check=True, timeout=8)
+        return json.loads(result.stdout)
+
+    def patch_book(self, modify=None, extra=()):
+        out = io.BytesIO()
+        with ZipFile(io.BytesIO(self.book)) as before, ZipFile(out, 'w', ZIP_DEFLATED) as after:
+            for part in before.namelist():
+                original = before.read(part)
+                after.writestr(part, modify(part, original) if modify else original)
+            for part, payload in extra:
+                after.writestr(part, payload)
+        return out.getvalue()
+
+    def test_unicode_formats_formula_and_blank_cells(self):
+        sheets = self.run_reader(self.book)['result']['sheets']
+        self.assertEqual([(s['name'], s['state']) for s in sheets], [(self.title, 'visible'), ('hidden', 'hidden')])
+        result = self.run_reader(self.book, sheet=self.title, address='A1:F1')['result']
+        self.assertFalse(result['recalculated'])
+        cells = result['cells']
+        self.assertEqual([c['type'] for c in cells], ['s', 'b', 'n', 'd', 'f', 's'])
+        self.assertEqual([c['value'] for c in cells[:5]], ['\u4e2d\u6587', True, 1.25, '2026-12-07T00:00:00', '=SUM(C1:C2)'])
+        self.assertEqual(cells[2]['numberFormat'], '0.00')
+        self.assertTrue(cells[-1]['truncated'])
+        self.assertEqual(len(cells[-1]['value']), 512)
+        result = self.run_reader(self.book, sheet=self.title, address='A3:B4')['result']
+        self.assertEqual([(c['address'], c['type'], c['value']) for c in result['cells']],
+                         [('A3', 's', 'merged anchor'), ('B3', 'merged', None), ('A4', 'blank', None), ('B4', 'blank', None)])
+
+    def test_range_and_exact_sheet_contract(self):
+        for sheet, address in ((self.title, 'A1:A33'), (self.title, 'XFE1'), (self.title, 'B1:A1'),
+                               (self.title, 'A1048577'), ('Hidden', 'A1'), (None, 'A1'), (self.title, None)):
+            with self.subTest(sheet=sheet, address=address):
+                self.assertFalse(self.run_reader(self.book, sheet=sheet, address=address)['ok'])
+        self.assertTrue(self.run_reader(self.book, sheet=self.title, address='XFD1048576')['ok'])
+
+    def test_rejects_unsafe_or_oversized_packages(self):
+        cases = [
+            (b'not a zip', 'could not be opened'),
+            (self.patch_book(extra=[('xl/../evil.xml', b'<x />')]), 'unsafe'),
+            (self.patch_book(extra=[('xl/WORKBOOK.xml', b'<x />')]), 'unsafe'),
+            (self.patch_book(extra=[('xl/vbaProject.bin', b'placeholder')]), 'unsafe'),
+            (self.patch_book(extra=[('xl/extra.xml', b'<x>' + b'a' * 1024 * 1024 + b'</x>')]), 'unsafe'),
+            (self.patch_book(lambda part, data: data.replace(b'SUM(C1:C2)', b'1+' * 4097 + b'0') if 'sheet1.xml' in part else data), 'formula exceeds'),
+            (self.patch_book(extra=[('xl/extra.xml', b'<x>' * 65 + b'</x>' * 65)]), 'structure limit'),
+            (self.patch_book(extra=[('xl/extra.xml', b'<!DOCTYPE x [<!ENTITY x "value">]><x>&x;</x>')]), 'document type'),
+            (self.patch_book(lambda part, data: data.replace(b'A3:B3', b'A3:XFD1048576') if 'sheet1.xml' in part else data), 'merged range limit'),
+            (self.patch_book(lambda part, data: data.replace(b'Target="xl/workbook.xml"', b'TargetMode="External" Target="xl/workbook.xml"') if part == '_rels/.rels' else data), 'External'),
+        ]
+        for book, error in cases:
+            with self.subTest(error=error):
+                result = self.run_reader(book)
+                self.assertFalse(result['ok'])
+                self.assertIn(error, result['error'])
+
+    def test_rejects_chart_only_sheet_without_loading_drawing(self):
+        book = Workbook()
+        book.create_chartsheet().add_chart(BarChart())
+        out = io.BytesIO()
+        book.save(out)
+        result = self.run_reader(out.getvalue())
+        self.assertFalse(result['ok'])
+        self.assertIn('chart-only', result['error'].lower())
+
+    def test_fixed_bundled_imports_work_with_site_and_environment_disabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            packages = root / 'python/native-packages'
+            packages.mkdir(parents=True)
+            for module in (openpyxl, et_xmlfile):
+                shutil.copytree(Path(module.__file__).parent, packages / module.__name__)
+            code = """
+import runpy, sys
+sys.builtin_module_names += ('_dsh',)
+sys._stdlib_dir = sys.argv[2]
+runpy.run_path(sys.argv[1], run_name='__main__')
+"""
+            command = [sys.executable, '-BIS', '-c', code, str(SCRIPT), str(root / 'python/lib/python3.15')]
+            process = subprocess.run(command, input=b'{}\n' + self.book, cwd=root, capture_output=True,
+                                     env={**os.environ, 'PYTHONPATH': str(root)}, check=True, timeout=8)
+            self.assertEqual(json.loads(process.stdout)['result']['sheets'][0]['name'], self.title)

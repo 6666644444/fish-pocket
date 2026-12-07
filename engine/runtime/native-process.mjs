@@ -20,11 +20,15 @@ const KILL_GRACE_MS = 3000;
 export function startNativeProcess(binding, spec) {
   let settle;
   const exited = new Promise((resolve) => { settle = resolve; });
+  let reap;
+  const terminated = new Promise((resolve) => { reap = resolve; });
   let finished = false;
   const ends = binding.spawn(spec, (code, signal) => {
+    const result = { code, signal: signal == null ? null : (SIGNAL_NAMES[signal] ?? `SIG${signal}`) };
+    reap(result);
     if (finished) return;
     finished = true;
-    settle({ code, signal: signal == null ? null : (SIGNAL_NAMES[signal] ?? `SIG${signal}`) });
+    settle(result);
   });
   const stdin = new net.Socket({ fd: ends.stdin, readable: false, writable: true });
   const stdout = new net.Socket({ fd: ends.stdout, readable: true, writable: false });
@@ -38,6 +42,7 @@ export function startNativeProcess(binding, spec) {
     stdout,
     stderr,
     exited,
+    terminated, // Actual native exit, even if the cancellation grace period expired.
     kill(signal = 'SIGTERM') {
       if (finished) return false;
       const number = typeof signal === 'number' ? signal : (SIGNALS[signal] ?? SIGNALS.SIGTERM);

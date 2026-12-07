@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { inspectXlsx } from './plugins/ios-documents/xlsx.mjs';
 import { planPython, startPython } from './runtime/python/index.mjs';
 import { collect } from './runtime/native-process.mjs';
 
@@ -54,3 +56,12 @@ print('office-round-trip')
 `]);
 assert.equal(office.split('\n').at(-1), 'office-round-trip');
 console.log('Word, Excel and PowerPoint editable files round-trip in the simulator app bundle');
+
+const workbook = await readFile('/home/dsh/office-smoke/edited.xlsx');
+const sheets = await inspectXlsx(workbook, {});
+assert.equal(sheets.sheets[0].name, '\u9884\u7b97');
+const range = await inspectXlsx(workbook, { sheet: '\u9884\u7b97', address: 'A2:A4' });
+assert.deepEqual(range.cells.map(({ value }) => value), [5, 8, '=SUM(A2:A3)']);
+assert.equal(range.recalculated, false);
+assert.equal(range.version, sheets.version);
+console.log('The workspace XLSX reader uses bundled Python and reads the edited workbook');
