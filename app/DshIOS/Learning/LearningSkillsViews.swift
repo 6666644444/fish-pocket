@@ -26,6 +26,9 @@ struct LearningSkillsPage: View {
     @State private var deleting: LearningSkill?
     @State private var candidates: [LearningSkillCandidate] = []
     @State private var reviewing: LearningSkillCandidate?
+    @State private var withdrawable: [String: LearningSkillCandidate] = [:]
+    @State private var withdrawing: LearningSkillCandidate?
+    @State private var changingPublication = false
     @AppStorage("firefly.reviewedSkillDismissals.v1") private var dismissedCandidateIDs = ""
 
     private var dismissedCandidates: Set<String> { Set(dismissedCandidateIDs.split(separator: "\n").map(String.init)) }
@@ -80,6 +83,9 @@ struct LearningSkillsPage: View {
                         .swipeActions {
                             if skill.managed {
                                 Button("删除", role: .destructive) { deleting = skill }
+                            } else if let candidate = withdrawable[skill.name] {
+                                Button("撤回启用") { withdrawing = candidate }
+                                    .disabled(changingPublication)
                             }
                         }
                     }
@@ -119,6 +125,7 @@ struct LearningSkillsPage: View {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { reviewing = nil } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("批准并启用") { Task { await publish(candidate) } }
+                            .disabled(changingPublication)
                     }
                 }
             }
@@ -133,6 +140,15 @@ struct LearningSkillsPage: View {
         } message: { _ in
             Text("会删除它的 SKILL.md 和所在的文件夹，删除后无法恢复。")
         }
+        .confirmationDialog(
+            "撤回这个 Skill？",
+            isPresented: Binding(get: { withdrawing != nil }, set: { if !$0 { withdrawing = nil } }),
+            presenting: withdrawing
+        ) { candidate in
+            Button("撤回启用", role: .destructive) { Task { await withdraw(candidate) } }
+        } message: { _ in
+            Text("撤回会从技能列表移除这个版本，保留原始候选和同一文件夹里的其他文件。")
+        }
         .task { await load() }
         .refreshable { await load() }
     }
@@ -146,15 +162,30 @@ struct LearningSkillsPage: View {
         }
         loaded = true
         let directory = candidateDirectory
+        let catalog = EnginePaths.dshHome.appendingPathComponent("skills", isDirectory: true)
         let existing = Set(skills.map(\.name))
-        candidates = await Task.detached(priority: .utility) {
-            guard let files = try? LearningSkillCandidate.files(in: directory) else { return [] }
-            return files.prefix(128).compactMap { try? LearningSkillCandidate.read($0) }
-                .filter { !existing.contains($0.name) }
+        let state = await Task.detached(priority: .utility) {
+            var pending: [LearningSkillCandidate] = []
+            var installed: [String: LearningSkillCandidate] = [:]
+            let files = (try? LearningSkillCandidate.files(in: directory)) ?? []
+            for source in files.prefix(128) {
+                guard let candidate = try? LearningSkillCandidate.read(source) else { continue }
+                if !existing.contains(candidate.name) {
+                    pending.append(candidate)
+                } else if candidate.canWithdraw(from: catalog, source: source) {
+                    installed[candidate.name] = candidate
+                }
+            }
+            return (pending, installed)
         }.value
+        candidates = state.0
+        withdrawable = state.1
     }
 
     private func publish(_ candidate: LearningSkillCandidate) async {
+        guard !changingPublication else { return }
+        changingPublication = true
+        defer { changingPublication = false }
         do {
             let catalog = EnginePaths.dshHome.appendingPathComponent("skills", isDirectory: true)
             let source = candidateDirectory.appendingPathComponent(candidate.id + ".json")
@@ -163,6 +194,21 @@ struct LearningSkillsPage: View {
             await load()
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
+        }
+    }
+
+    private func withdraw(_ candidate: LearningSkillCandidate) async {
+        guard !changingPublication else { return }
+        changingPublication = true
+        defer { changingPublication = false }
+        let catalog = EnginePaths.dshHome.appendingPathComponent("skills", isDirectory: true)
+        let source = candidateDirectory.appendingPathComponent(candidate.id + ".json")
+        do {
+            try await Task.detached(priority: .userInitiated) { try candidate.withdraw(from: catalog, source: source) }.value
+            await load()
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
+            await load()
         }
     }
 

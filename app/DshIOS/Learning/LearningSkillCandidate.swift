@@ -23,6 +23,91 @@ struct LearningSkillCandidate: Identifiable, Sendable {
 
     private static let maxRecordBytes = 1_048_576
 
+    private struct Publication: Codable, Equatable {
+        let device: Int64
+        let inode: UInt64
+        let birthSeconds: Int64
+        let birthNanos: Int64
+        let digest: String
+
+        init(_ info: stat, bytes: Data) {
+            device = Int64(info.st_dev)
+            inode = UInt64(info.st_ino)
+            birthSeconds = Int64(info.st_birthtimespec.tv_sec)
+            birthNanos = Int64(info.st_birthtimespec.tv_nsec)
+            digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        }
+    }
+
+    // Native receipts have a separate suffix; the engine's internal receipt format differs.
+    private func receipt(for source: URL) -> URL { source.appendingPathExtension("native-publication") }
+
+    private func publication(at url: URL) throws -> Publication {
+        let fd = url.path.withCString { Darwin.open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) }
+        guard fd >= 0 else { throw CocoaError(.fileReadNoSuchFile) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var file = stat()
+        let expected = Data(preview.utf8)
+        guard fstat(fd, &file) == 0, (file.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG), file.st_size == Int64(expected.count),
+              let bytes = try handle.read(upToCount: expected.count + 1), bytes == expected else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return Publication(file, bytes: bytes)
+    }
+
+    private func approvedPublication(from source: URL) throws -> Publication {
+        let path = receipt(for: source)
+        let fd = path.path.withCString { Darwin.open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) }
+        guard fd >= 0 else { throw CocoaError(.fileReadNoSuchFile) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var file = stat()
+        guard fstat(fd, &file) == 0, (file.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG), file.st_size <= 1_024,
+              let bytes = try handle.read(upToCount: 1_025), bytes.count <= 1_024 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return try JSONDecoder().decode(Publication.self, from: bytes)
+    }
+
+    private func installedFile(in catalog: URL) throws -> URL {
+        let folder = catalog.appendingPathComponent(name, isDirectory: true)
+        for dir in [catalog, folder] {
+            let values = try dir.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard values.isDirectory == true, values.isSymbolicLink == false else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        return folder.appendingPathComponent("SKILL.md")
+    }
+
+    func canWithdraw(from catalog: URL, source: URL) -> Bool {
+        guard let expected = try? approvedPublication(from: source), let file = try? installedFile(in: catalog) else { return false }
+        return (try? publication(at: file)) == expected
+    }
+
+    /// Remove discovery without deleting bytes. If the path changed during the
+    /// move, restore it without replacing any file that appeared in the meantime.
+    func withdraw(from catalog: URL, source: URL) throws {
+        let current = try Self.read(source)
+        guard current.id == id, current.preview.utf8.elementsEqual(preview.utf8) else { throw CocoaError(.fileReadCorruptFile) }
+        let expected = try approvedPublication(from: source)
+        let file = try installedFile(in: catalog)
+        guard try publication(at: file) == expected else { throw CocoaError(.fileReadCorruptFile) }
+        let folder = file.deletingLastPathComponent()
+        let archived = source.deletingLastPathComponent().appendingPathComponent(".withdrawn-\(id)-\(UUID().uuidString)")
+        func moveExclusive(_ from: URL, _ to: URL) throws {
+            let result = from.path.withCString { src in
+                to.path.withCString { dst in renameatx_np(AT_FDCWD, src, AT_FDCWD, dst, UInt32(RENAME_EXCL)) }
+            }
+            guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        }
+        try moveExclusive(file, archived)
+        guard (try? publication(at: archived)) == expected else {
+            try moveExclusive(archived, file)
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        // The old receipt cannot match a replacement inode. Leave it in place
+        // so a late withdrawal cannot unlink a newer approval's receipt.
+        _ = folder.path.withCString { rmdir($0) }
+    }
+
     static func read(_ url: URL) throws -> Self {
         let id = url.deletingPathExtension().lastPathComponent
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
@@ -80,11 +165,19 @@ struct LearningSkillCandidate: Identifiable, Sendable {
         try manager.createDirectory(at: folder, withIntermediateDirectories: false)
         let temporary = folder.appendingPathComponent(".approval-\(UUID().uuidString)")
         defer { try? manager.removeItem(at: temporary) }
+        let receiptFile = receipt(for: source)
+        var receiptWritten = false
         do {
             try Data(preview.utf8).write(to: temporary, options: .withoutOverwriting)
+            let publication = try publication(at: temporary)
+            // The catalog folder reservation serializes publication for this name.
+            // Replace a stale receipt left behind by an earlier unsuccessful publish.
+            try JSONEncoder().encode(publication).write(to: receiptFile, options: .atomic)
+            receiptWritten = true
             // A hard link publishes the complete file with no overwrite on a race.
             try manager.linkItem(at: temporary, to: folder.appendingPathComponent("SKILL.md"))
         } catch {
+            if receiptWritten { try? manager.removeItem(at: receiptFile) }
             try? manager.removeItem(at: temporary)
             // Never recursively remove a directory another writer may now use.
             _ = folder.path.withCString { rmdir($0) }
