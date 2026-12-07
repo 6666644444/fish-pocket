@@ -1,5 +1,5 @@
 {
-  "candidate": "5e7b0ff94871195242885a20893d81350658518c",
+  "candidate": "dfafdbcd6331acae742e5aa3a376dbcf785c3f04",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -542,6 +542,21 @@
         "baseline": "5e7b0ff94871195242885a20893d81350658518c",
         "target": "5e7b0ff94871195242885a20893d81350658518c",
         "evidenceFile": "review-engine-recheck.md"
+      },
+      {
+        "round": 41,
+        "area": 20,
+        "scope": "Task-end skill review after model output reaches its limit",
+        "sourceTrace": "Pinned DSH terminal reason and Learning proposal finish hook",
+        "challengedAssumption": "A real proposal tool call or an early correct answer implies a durable review draft.",
+        "counterexample": "Run Qwen3-8B through the scoped loop with a wall-clock budget that permits its proposal call but reaches the configured output limit.",
+        "testResult": "The tool accepted a pending draft, but the inbox remained empty after turn/end max-tokens; the engine regression also verified a later completed turn can stage normally.",
+        "disposition": "Keep completed-turn-only persistence; record actual tool behavior separately from delivery of the final answer.",
+        "remainingRisk": "Natural strong-provider proposal behavior and native review remain open.",
+        "evidenceAnchor": "## A real queued draft is discarded when output reaches the limit",
+        "baseline": "5e7b0ff94871195242885a20893d81350658518c",
+        "target": "dfafdbcd6331acae742e5aa3a376dbcf785c3f04",
+        "evidenceFile": "review-skill-turn-and-withdrawal.md"
       }
   ]
 }
