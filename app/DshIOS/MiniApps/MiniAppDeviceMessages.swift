@@ -1,5 +1,6 @@
 import AudioToolbox
 import CoreFoundation
+import EventKit
 import Foundation
 import UIKit
 import WebKit
@@ -8,6 +9,7 @@ import WebKit
 final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
     enum Request: Equatable {
         case short(String), long, screen(Bool), scanCode, location(MiniAppLocation.Accuracy)
+        case calendarRead(Date, Date), calendarAdd(MiniAppCalendar.Draft)
 
         init?(_ body: Any) {
             guard let fields = body as? [String: Any], let method = fields["method"] as? String else { return nil }
@@ -30,6 +32,14 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
                 guard fields.count == 2, let raw = fields["accuracy"] as? String,
                       let accuracy = MiniAppLocation.Accuracy(rawValue: raw) else { return nil }
                 self = .location(accuracy)
+            case "calendar.getEvents":
+                guard fields.count == 3, let from = MiniAppCalendar.date(fields["from"]),
+                      let to = MiniAppCalendar.date(fields["to"]), to > from,
+                      to.timeIntervalSince(from) <= MiniAppCalendar.maxRange else { return nil }
+                self = .calendarRead(from, to)
+            case "calendar.addEvent":
+                guard let draft = MiniAppCalendar.Draft(fields) else { return nil }
+                self = .calendarAdd(draft)
             default: return nil
             }
         }
@@ -42,6 +52,10 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
     private let camera: MiniAppServer.PermissionDeclaration?
     private let location: MiniAppServer.PermissionDeclaration?
     private let preciseLocation: MiniAppServer.PermissionDeclaration?
+    private let calendar: MiniAppServer.PermissionDeclaration?
+    private var calendarTask: Task<Void, Never>?
+    private var editorOwner: UUID?
+    private var lastCalendarRead: ContinuousClock.Instant?
     private var locationRead: MiniAppLocation?
     private var scanID: UUID?
     private var scanner: MiniAppCodeScanner?
@@ -59,11 +73,12 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
         camera = MiniAppServer.permissionDeclaration("camera", in: app.folder)
         location = MiniAppServer.permissionDeclaration("location", in: app.folder)
         preciseLocation = MiniAppServer.permissionDeclaration("locationPrecise", in: app.folder)
+        calendar = MiniAppServer.permissionDeclaration("calendar", in: app.folder)
     }
 
     var registered: Bool { !capabilities.isEmpty }
     var capabilities: [String] {
-        [vibration, screen, MiniAppCodeScanner.supported ? camera : nil, location, preciseLocation].compactMap { $0?.capability }
+        [vibration, screen, MiniAppCodeScanner.supported ? camera : nil, location, preciseLocation, calendar].compactMap { $0?.capability }
     }
 
     func navigationChanged(committed: Bool) {
@@ -71,6 +86,77 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
         releaseScreen()
         cancelScan()
         cancelLocation()
+        cancelCalendar()
+    }
+
+    func cancelCalendar() {
+        calendarTask?.cancel()
+        if let owner = editorOwner {
+            editorOwner = nil
+            NativeBridge.shared.cancelEventEditor(owner: owner)
+        }
+    }
+
+    private func handleCalendar(_ request: Request, view: WKWebView,
+                                reply: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        guard calendarTask == nil, editorOwner == nil, allows(view, calendar) else {
+            reply(nil, "Calendar access unavailable")
+            return
+        }
+        let readAllowed: @MainActor () -> Bool = { [weak self, weak view] in
+            guard let self, let view, !Task.isCancelled else { return false }
+            return self.allows(view, self.calendar) && self.page?.mediaGrants?.isAllowed(.calendar) == true
+        }
+        let addAllowed: @MainActor () -> Bool = { [weak self, weak view] in
+            guard let self, let view, !Task.isCancelled else { return false }
+            return self.allows(view, self.calendar) && DshNativeWritePolicyFor("calendar") != .blocked
+        }
+        calendarTask = Task { [weak self, weak view, appID] in
+            defer { self?.calendarTask = nil }
+            let error = "Calendar access unavailable"
+            switch request {
+            case .calendarRead(let from, let to):
+                guard readAllowed(), let self else { reply(nil, error); return }
+                let now = ContinuousClock.now
+                guard self.lastCalendarRead.map({ now - $0 >= .seconds(1) }) ?? true else {
+                    reply(nil, "Wait before requesting another calendar range"); return
+                }
+                self.lastCalendarRead = now
+                let status = EKEventStore.authorizationStatus(for: .event)
+                if status == .notDetermined || status == .writeOnly {
+                    let store = EKEventStore()
+                    guard (try? await store.requestFullAccessToEvents()) == true else { reply(nil, error); return }
+                }
+                guard readAllowed(), let events = await MiniAppCalendar.Reader.shared.events(from: from, to: to),
+                      readAllowed(), EKEventStore.authorizationStatus(for: .event) == .fullAccess else {
+                    reply(nil, error); return
+                }
+                DshNativeAuditRecord("calendar", "list", "miniapp:\(appID)", "\(events.count)")
+                reply(events.map(\.wire), nil)
+            case .calendarAdd(let draft):
+                // The editor is the authorization for an individual write; a read grant is never required.
+                guard addAllowed() else { reply(nil, error); return }
+                let store = EKEventStore()
+                if EKEventStore.authorizationStatus(for: .event) == .notDetermined {
+                    guard (try? await store.requestWriteOnlyAccessToEvents()) == true else { reply(nil, error); return }
+                }
+                let status = EKEventStore.authorizationStatus(for: .event)
+                guard status == .writeOnly || status == .fullAccess, addAllowed(), let self, let view,
+                      let presenter = self.presenter(for: view) else { reply(nil, error); return }
+                let owner = UUID()
+                self.editorOwner = owner
+                NativeBridge.shared.showEventEditor(for: draft.event(in: store), in: store, from: presenter, owner: owner) {
+                    [weak self, weak view] action, identifier, failure in
+                    if action == DshNativeActionSaved { DshNativeAuditRecord("calendar", "create", "miniapp:\(appID)", "") }
+                    guard let self, self.editorOwner == owner else { reply(nil, error); return }
+                    self.editorOwner = nil
+                    guard let view, self.allows(view, self.calendar), failure == nil else { reply(nil, error); return }
+                    if action == DshNativeActionSaved { reply(["id": identifier ?? ""], nil) }
+                    else { reply(NSNull(), nil) }
+                }
+            default: reply(nil, error)
+            }
+        }
     }
 
     func cancelLocation() {
@@ -200,6 +286,9 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
                                                    scheme: origin.protocol, host: origin.host),
                   let request = Request(message.body) else { replyHandler(nil, "Invalid device request"); return }
             switch request {
+            case .calendarRead, .calendarAdd:
+                handleCalendar(request, view: view, reply: replyHandler)
+                return
             case .location(let accuracy):
                 readLocation(view, accuracy: accuracy, reply: replyHandler)
                 return
@@ -219,7 +308,7 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
                         let feedback: UIImpactFeedbackGenerator.FeedbackStyle = style == "light" ? .light : style == "heavy" ? .heavy : .medium
                         UIImpactFeedbackGenerator(style: feedback).impactOccurred()
                     case .long: AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
-                    case .screen, .scanCode, .location: break
+                    case .screen, .scanCode, .location, .calendarRead, .calendarAdd: break
                     }
                 }
             }

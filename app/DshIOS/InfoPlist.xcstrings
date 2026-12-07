@@ -8,37 +8,79 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lets the agent look at and arrange your schedule when you ask it to. To answer your questions, the events involved are sent with the conversation to the model provider you chose."
+            "value" : "Lets the agent look at and arrange your schedule when you ask it to. To answer your questions, the events involved are sent with the conversation to the model provider you chose. Mini Apps you authorize can also read your calendar."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "让智能体按你的要求查看和安排日程。为回答你的问题，相关日程内容会随对话发送给你选择的模型服务商。"
+            "value" : "让智能体按你的要求查看和安排日程。为回答你的问题，相关日程内容会随对话发送给你选择的模型服务商。你授权的 Mini App 也可以读取日历。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "讓 AI 代理依你的要求查看和安排行程。為回答你的問題，相關行程內容會隨對話傳送給你選擇的模型服務供應商。"
+            "value" : "讓 AI 代理依你的要求查看和安排行程。為回答你的問題，相關行程內容會隨對話傳送給你選擇的模型服務供應商。你授權的 Mini App 也可以讀取行事曆。"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Permite que el agente consulte y organice tu agenda cuando se lo pidas. Para responder a tus preguntas, los eventos implicados se envían con la conversación al proveedor de modelos que hayas elegido."
+            "value" : "Permite que el agente consulte y organice tu agenda cuando se lo pidas. Para responder a tus preguntas, los eventos implicados se envían con la conversación al proveedor de modelos que hayas elegido. Las Mini Apps que autorices también pueden leer tu calendario."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "リクエストに応じて、エージェントがカレンダーを確認したり予定を入れたりします。質問に答えるため、関係する予定の内容は会話と一緒に、選択したモデルプロバイダへ送信されます。"
+            "value" : "リクエストに応じて、エージェントがカレンダーを確認したり予定を入れたりします。質問に答えるため、関係する予定の内容は会話と一緒に、選択したモデルプロバイダへ送信されます。許可した Mini App もカレンダーを読み取れます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "요청하면 에이전트가 일정을 확인하고 정리해요. 질문에 답하기 위해 관련 일정 내용이 대화와 함께 선택한 모델 제공업체로 전송돼요."
+            "value" : "요청하면 에이전트가 일정을 확인하고 정리해요. 질문에 답하기 위해 관련 일정 내용이 대화와 함께 선택한 모델 제공업체로 전송돼요.권한을 허용한 Mini App도 캘린더를 읽을 수 있어요."
+          }
+        }
+      }
+    },
+    "NSCalendarsWriteOnlyAccessUsageDescription" : {
+      "comment" : "Privacy - Calendars Write Only Access Usage Description",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mini Apps can open the system editor to add an event you confirm."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mini App 可以打开系统日历编辑器，由你确认添加日程。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mini App 可以開啟系統行事曆編輯器，由你確認新增行程。"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las Mini Apps pueden abrir el editor del sistema para añadir eventos que tú confirmes."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mini App はシステムのカレンダー編集画面を開き、ユーザーが確認した予定を追加できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mini App은 시스템 캘린더 편집기를 열고 사용자가 확인한 일정을 추가할 수 있어요."
           }
         }
       }

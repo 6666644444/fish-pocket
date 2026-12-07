@@ -21,7 +21,7 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
     static let agentMessageName = "fireflyAppAgent"
     static let deviceMessageName = "fireflyAppDevice"
     static func sdkSource(deviceCapabilities: [String]) -> String {
-        let names = deviceCapabilities.filter { ["vibrate", "screen", "camera", "location", "locationPrecise"].contains($0) }
+        let names = deviceCapabilities.filter { ["vibrate", "screen", "camera", "location", "locationPrecise", "calendar"].contains($0) }
         let literals = names.map { "'\($0)'" }.joined(separator: ",")
         return storageAPI.replacingOccurrences(of: "/* device-capabilities */", with: literals)
     }
@@ -132,6 +132,39 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
                 const permission = accuracy === 'precise' ? 'locationPrecise' : 'location';
                 if (!capabilities.includes(permission)) throw new Error('Location access unavailable');
                 return device.postMessage({ method: 'location.getCurrent', accuracy });
+            } });
+        }
+        if (device && capabilities.includes('calendar')) {
+            const seconds = value => {
+                const milliseconds = typeof value === 'number' ? value : typeof value === 'string' ? Date.parse(value)
+                    : value instanceof Date ? value.getTime() : NaN;
+                const time = milliseconds / 1000;
+                if (!Number.isFinite(time) || time < -62135596800 || time > 253402300799) throw new TypeError('Invalid calendar date');
+                return time;
+            };
+            sdk.calendar = Object.freeze({ getEvents: async range => {
+                const from = seconds(range?.from), to = seconds(range?.to);
+                if (to <= from || to - from > 31 * 86400) throw new RangeError('Expected a positive range of at most 31 days');
+                return device.postMessage({ method: 'calendar.getEvents', from, to });
+            }, addEvent: async event => {
+                const title = event?.title;
+                if (typeof title !== 'string' || !title.trim() || title.length > 512) throw new TypeError('Invalid calendar title');
+                const body = { method: 'calendar.addEvent', title, start: seconds(event.start) };
+                if (event.end != null) {
+                    body.end = seconds(event.end);
+                    if (body.end <= body.start) throw new RangeError('Event end must follow its start');
+                }
+                if (event.allDay != null) {
+                    if (typeof event.allDay !== 'boolean') throw new TypeError('Invalid all-day setting');
+                    body.allDay = event.allDay;
+                }
+                for (const [key, limit] of [['location', 512], ['notes', 4000]]) {
+                    const value = event[key];
+                    if (value == null) continue;
+                    if (typeof value !== 'string' || value.length > limit) throw new TypeError('Invalid calendar ' + key);
+                    body[key] = value;
+                }
+                return device.postMessage(body);
             } });
         }
         window.fishpocket = Object.freeze(sdk);

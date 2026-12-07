@@ -228,7 +228,8 @@ targetTemplates:
         # 本机能力「日历」。这条弹窗是用户在点「允许」前唯一一次被告知的机会，
         # 所以第二句写明数据会随对话发出去（docs/native-services.md §6.2.1）。
         # iOS 17 起读日历必须要 full access，没有只读档。
-        NSCalendarsFullAccessUsageDescription: 让智能体按你的要求查看和安排日程。为回答你的问题，相关日程内容会随对话发送给你选择的模型服务商。
+        NSCalendarsFullAccessUsageDescription: 让智能体按你的要求查看和安排日程。为回答你的问题，相关日程内容会随对话发送给你选择的模型服务商。你授权的 Mini App 也可以读取日历。
+        NSCalendarsWriteOnlyAccessUsageDescription: Mini App 可以打开系统日历编辑器，由你确认添加日程。
         # 本机能力「提醒」。同样的理由：第二句是产品选择，不是硬性要求。
         NSRemindersFullAccessUsageDescription: 让智能体按你的要求查看和创建提醒。为回答你的问题，相关提醒内容会随对话发送给你选择的模型服务商。
         NSPhotoLibraryAddUsageDescription: 把分享海报和交流群二维码保存到相册。

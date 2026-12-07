@@ -202,6 +202,7 @@ struct MiniAppScreen: View {
         case .microphone: String(localized: "miniapp.media.microphone")
         case .location: String(localized: "miniapp.location.approximate")
         case .locationPrecise: String(localized: "miniapp.location.precise")
+        case .calendar: String(localized: "日历")
         }
     }
 
@@ -288,6 +289,7 @@ final class MiniAppPage {
         mediaGrants?.revokeAll()
         deviceMessages?.cancelScan()
         deviceMessages?.cancelLocation()
+        deviceMessages?.cancelCalendar()
         webView?.setCameraCaptureState(.none) {}
         webView?.setMicrophoneCaptureState(.none) {}
     }

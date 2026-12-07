@@ -84,6 +84,36 @@ test('location SDK defaults to approximate and cannot silently upgrade the reque
   ]);
 });
 
+test('calendar SDK bounds reads and passes a draft without granting a silent write', async () => {
+  const calls = [];
+  const sample = [{ id: 'r', title: 'Example', start: '2026-12-07T09:00:00Z' }];
+  const window = { webkit: { messageHandlers: { fireflyAppDevice: { async postMessage(body) {
+    calls.push(JSON.parse(JSON.stringify(body)));
+    if (body.method === 'calendar.getEvents') return sample;
+    return body.title === 'Save' ? { id: 'saved' } : null;
+  } } } } };
+  vm.runInNewContext(sdkSource(['camera']), { window, Date });
+  assert.equal(window.fishpocket.calendar, undefined);
+  vm.runInNewContext(sdkSource(['calendar']), { window, Date });
+  const { calendar } = window.fishpocket;
+  const from = new Date('2026-12-07T10:00:00+01:00');
+  const to = +from + 3600000;
+  await assert.rejects(calendar.getEvents({ from, to: +from + 32 * 86400000 }), /31 days/);
+  await assert.rejects(calendar.getEvents({ from: true, to }), /Invalid calendar date/);
+  await assert.rejects(calendar.addEvent({ title: ' ', start: from }), /Invalid calendar title/);
+  await assert.rejects(calendar.addEvent({ title: 'A', start: from, end: from }), /must follow/);
+  await assert.rejects(calendar.addEvent({ title: 'A', start: from, allDay: 1 }), /all-day/);
+  await assert.rejects(calendar.addEvent({ title: 'A', start: from, notes: 'x'.repeat(4001) }), /notes/);
+  assert.deepEqual(await calendar.getEvents({ from: from.toISOString(), to }), sample);
+  assert.equal(await calendar.addEvent({ title: 'Cancel', start: from, commit: true }), null);
+  assert.deepEqual(await calendar.addEvent({ title: 'Save', start: from, end: to, allDay: false }), { id: 'saved' });
+  assert.deepEqual(calls, [
+    { method: 'calendar.getEvents', from: +from / 1000, to: to / 1000 },
+    { method: 'calendar.addEvent', title: 'Cancel', start: +from / 1000 },
+    { method: 'calendar.addEvent', title: 'Save', start: +from / 1000, end: to / 1000, allDay: false },
+  ]);
+});
+
 test('Agent SDK leaves absent bridges unavailable and sends only supported fields', async () => {
   const source = sdkSource();
   const handlers = {};
@@ -219,6 +249,7 @@ test('the checker reports draft permissions the native app would refuse', () => 
   assert.equal(verify({ agentDraft: 'Review first', location: 'Show nearby weather' }).code, 0);
   assert.match(verify({ location: { en: 'Nearby' } }).out, /"location" requires a nonblank reason/);
   assert.match(verify({ locationPrecise: ' ' }).out, /"locationPrecise" requires a nonblank reason/);
+  assert.match(verify({ calendar: ' ' }).out, /"calendar" requires a nonblank reason/);
   assert.match(verify({ agentDraft: ' \n ' }).out, /nonblank reason/);
   assert.match(verify({ agentDraft: '😀'.repeat(251) }).out, /500 UTF-16/);
   assert.match(verify({ agentDraft: 'Review' }, { description: '鱼'.repeat(22_000) }).out, /64 KiB/);

@@ -6,7 +6,7 @@ import Observation
 @MainActor @Observable
 final class MiniAppMediaGrants {
     enum Capability: String, CaseIterable, Identifiable {
-        case camera, microphone, location, locationPrecise
+        case camera, microphone, location, locationPrecise, calendar
         var id: Self { self }
     }
 

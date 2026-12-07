@@ -55,7 +55,7 @@ try {
     if (!permissions || typeof permissions !== 'object' || Array.isArray(permissions)) {
       problem(manifest, '"permissions" must be an object');
     } else {
-      for (const key of ['agentDraft', 'agent', 'camera', 'microphone', 'vibrate', 'screen', 'location', 'locationPrecise']) {
+      for (const key of ['agentDraft', 'agent', 'camera', 'microphone', 'vibrate', 'screen', 'location', 'locationPrecise', 'calendar']) {
         if (!Object.hasOwn(permissions, key)) continue;
         const reason = permissions[key];
         if (typeof reason !== 'string' || bytes.length > 64 * 1024 || !reason.trim() || reason.length > 500) {

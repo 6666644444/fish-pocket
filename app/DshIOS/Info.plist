@@ -92,7 +92,9 @@
 	<key>NSAppleMusicUsageDescription</key>
 	<string>让智能体按你的要求在音乐资料库里找歌和歌单，并控制播放。为回答你的问题，歌曲和歌单的名称会随对话发送给你选择的模型服务商。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>让智能体按你的要求查看和安排日程。为回答你的问题，相关日程内容会随对话发送给你选择的模型服务商。</string>
+	<string>让智能体按你的要求查看和安排日程。为回答你的问题，相关日程内容会随对话发送给你选择的模型服务商。你授权的 Mini App 也可以读取日历。</string>
+	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+	<string>Mini App 可以打开系统日历编辑器，由你确认添加日程。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>拍照后作为附件发给智能体，或扫描电脑上的登录二维码。你授权的 Mini App 也可以使用相机。</string>
 	<key>NSContactsUsageDescription</key>

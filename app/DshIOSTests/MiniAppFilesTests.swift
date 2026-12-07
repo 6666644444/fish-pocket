@@ -25,6 +25,24 @@ final class MiniAppFilesTests: XCTestCase {
     }
 
     @MainActor
+    func testCalendarBridgeRejectsUnboundedReadsAndUnexpectedWriteArguments() {
+        typealias Request = MiniAppDeviceMessages.Request
+        let date = Date(timeIntervalSince1970: 100)
+        XCTAssertEqual(Request(["method": "calendar.getEvents", "from": 100, "to": 200]),
+                       .calendarRead(date, date.addingTimeInterval(100)))
+        XCTAssertNil(Request(["method": "calendar.getEvents", "from": true, "to": 200]))
+        XCTAssertNil(Request(["method": "calendar.getEvents", "from": 100, "to": Double.infinity]))
+        XCTAssertNil(Request(["method": "calendar.getEvents", "from": 100, "to": 32 * 86_400]))
+        XCTAssertNil(Request(["method": "calendar.addEvent", "title": "Event", "start": 100, "commit": true]))
+        XCTAssertNil(Request(["method": "calendar.addEvent", "title": "Event", "start": 100, "allDay": 1]))
+        XCTAssertNil(Request(["method": "calendar.addEvent", "title": "Event", "start": 100, "end": 99]))
+        if case .calendarAdd(let draft)? = Request(["method": "calendar.addEvent", "title": "Event", "start": 100, "allDay": true]) {
+            XCTAssertTrue(draft.allDay)
+            XCTAssertEqual(draft.start, date)
+        } else { XCTFail("A valid event draft was rejected") }
+    }
+
+    @MainActor
     func testApproximateLocationNeverReturnsRawCoordinatesOrAltitude() {
         let now = Date(timeIntervalSince1970: 60_000)
         let point = CLLocationCoordinate2D(latitude: 35.12345, longitude: -122.12345)
@@ -215,17 +233,21 @@ final class MiniAppFilesTests: XCTestCase {
         try withFolder { folder in
             try Data("<html></html>".utf8).write(to: folder.appending(path: "index.html"))
             let manifest = folder.appending(path: "app.json")
-            try Data(#"{"permissions":{"camera":"Show a preview","microphone":"Record a note","location":"Local weather","locationPrecise":"Set a pin"}}"#.utf8).write(to: manifest)
+            try Data(#"{"permissions":{"camera":"Show a preview","microphone":"Record a note","location":"Local weather","locationPrecise":"Set a pin","calendar":"Show appointments"}}"#.utf8).write(to: manifest)
             XCTAssertTrue(MiniAppPublisher.build(folder))
             let grants = MiniAppMediaGrants(app: try XCTUnwrap(MiniApp.load(folder)))
             let camera = try XCTUnwrap(grants.declaration(.camera))
             let microphone = try XCTUnwrap(grants.declaration(.microphone))
             let location = try XCTUnwrap(grants.declaration(.location))
             let precise = try XCTUnwrap(grants.declaration(.locationPrecise))
+            let calendar = try XCTUnwrap(grants.declaration(.calendar))
             XCTAssertTrue(grants.allow(.location, reviewed: location))
             XCTAssertFalse(grants.isAllowed(.locationPrecise))
             XCTAssertFalse(grants.allow(.locationPrecise, reviewed: location))
             XCTAssertTrue(grants.allow(.locationPrecise, reviewed: precise))
+            XCTAssertFalse(grants.isAllowed(.calendar))
+            XCTAssertFalse(grants.allow(.calendar, reviewed: precise))
+            XCTAssertTrue(grants.allow(.calendar, reviewed: calendar))
             XCTAssertFalse(grants.allow(.microphone, reviewed: camera))
             XCTAssertTrue(grants.allow(.camera, reviewed: camera))
             XCTAssertTrue(grants.permits([.camera]))
@@ -235,11 +257,13 @@ final class MiniAppFilesTests: XCTestCase {
             grants.revokeAll()
             XCTAssertFalse(grants.permits([.camera]))
             XCTAssertFalse(grants.isAllowed(.locationPrecise))
+            XCTAssertFalse(grants.isAllowed(.calendar))
             try Data(#"{"permissions":{"camera":"A different purpose"}}"#.utf8).write(to: manifest)
             XCTAssertTrue(MiniAppPublisher.build(folder))
             XCTAssertFalse(grants.allow(.camera, reviewed: camera))
             XCTAssertFalse(grants.allow(.microphone, reviewed: microphone))
             XCTAssertFalse(grants.allow(.locationPrecise, reviewed: precise))
+            XCTAssertFalse(grants.allow(.calendar, reviewed: calendar))
             XCTAssertFalse(grants.permits([]))
         }
     }
@@ -254,7 +278,7 @@ final class MiniAppFilesTests: XCTestCase {
             try Data("<!doctype html><html><head><title>\(title)</title></head><body></body></html>".utf8).write(to: home)
         }
         try writeHome("initial")
-        try Data(#"{"name":"Fixture","icon":"🧪","permissions":{"agent":"Test declared access","screen":"Test screen permission","camera":"Test camera permission"}}"#.utf8)
+        try Data(#"{"name":"Fixture","icon":"🧪","permissions":{"agent":"Test declared access","screen":"Test screen permission","camera":"Test camera permission","calendar":"Test calendar permission"}}"#.utf8)
             .write(to: folder.appending(path: "app.json"))
         let app = try XCTUnwrap(MiniApp.load(folder))
         XCTAssertTrue(MiniAppPublisher.build(folder))
@@ -296,6 +320,8 @@ final class MiniAppFilesTests: XCTestCase {
         XCTAssertEqual(camera, MiniAppCodeScanner.supported ? "object" : "undefined")
         let scanDenied = try await script("try { await webkit.messageHandlers.fireflyAppDevice.postMessage({method: 'camera.scanCode'}); return 'accepted'; } catch (e) { return String(e); }", in: initial)
         XCTAssertTrue(scanDenied?.contains("Camera access unavailable") == true)
+        let calendarDenied = try await script("try { await fishpocket.calendar.getEvents({from: 0, to: 1000}); return 'accepted'; } catch (e) { return String(e); }", in: initial)
+        XCTAssertTrue(calendarDenied?.contains("Calendar access unavailable") == true)
         let wrote = try await script("await fishpocket.storage.set('item', {title: '小岛'}); return (await fishpocket.storage.get('item')).title;", in: initial)
         XCTAssertEqual(wrote, "小岛")
 

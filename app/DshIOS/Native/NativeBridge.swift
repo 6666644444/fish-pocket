@@ -25,6 +25,9 @@ import SwiftUI
     private var editorCompletion: ((String?, String?, String?) -> Void)?
     private weak var editorController: UIViewController?
     private var editorWatchdog: DispatchSourceTimer?
+    private var editorOwner: UUID?
+    private var editorTicket: UUID?
+    private var editorAnswered = false
 
     private override init() { super.init() }
 
@@ -48,6 +51,9 @@ import SwiftUI
         guard let completion = editorCompletion else { return }
         editorCompletion = nil
         editorController = nil
+        editorOwner = nil
+        editorTicket = nil
+        editorAnswered = false
         editorWatchdog?.cancel()
         editorWatchdog = nil
         completion(action, identifier, error)
@@ -155,28 +161,45 @@ extension NativeBridge: DshNativeBridging {
                 completion(nil, nil, "the app has no window to present the event editor in")
                 return
             }
-            // 已经开着一个就别再叠：两个编辑器同时在，用户分不清自己在答哪一个。
-            guard self.editorCompletion == nil else {
-                completion(nil, nil, "an event editor is already open; finish that one first")
-                return
-            }
-            let controller = EKEventEditViewController()
-            controller.eventStore = store
-            controller.event = event
-            controller.editViewDelegate = self
-            self.editorCompletion = completion
-            self.editorController = controller
-            presenter.present(controller, animated: true) { [weak self, weak controller] in
-                guard let self, let controller else { return }
-                self.editorWatchdog = self.watchForSilentDismissal(of: controller) { [weak self] in
-                    self?.finishEditor(
-                        action: nil, identifier: nil,
-                        // 说实话：不是用户取消的，是界面没了。模型会把这句读给用户。
-                        error: "the event editor closed before the user answered it; nothing was added"
-                    )
-                }
-            }
+            self.showEventEditor(for: event, in: store, from: presenter, owner: nil, completion: completion)
         }
+    }
+
+    @MainActor
+    func showEventEditor(for event: EKEvent, in store: EKEventStore, from presenter: UIViewController,
+                         owner: UUID?, completion: @escaping (String?, String?, String?) -> Void) {
+        guard editorCompletion == nil, presenter.viewIfLoaded?.window != nil,
+              presenter.presentedViewController == nil, !presenter.isBeingDismissed else {
+            completion(nil, nil, "the event editor is unavailable; try again")
+            return
+        }
+        let controller = EKEventEditViewController()
+        controller.eventStore = store
+        controller.event = event
+        controller.editViewDelegate = self
+        editorCompletion = completion
+        editorController = controller
+        editorOwner = owner
+        let ticket = UUID()
+        editorTicket = ticket
+        presenter.present(controller, animated: true)
+        // Start even if UIKit does not invoke the presentation completion.
+        editorWatchdog = watchForSilentDismissal(of: controller) { [weak self] in
+            guard let self, self.editorTicket == ticket, !self.editorAnswered else { return }
+            self.finishEditor(action: nil, identifier: nil, error: "the event editor closed without a result")
+        }
+    }
+
+    @MainActor
+    func cancelEventEditor(owner: UUID) {
+        guard editorOwner == owner, !editorAnswered else { return }
+        editorAnswered = true
+        guard let controller = editorController, controller.presentingViewController != nil else {
+            finishEditor(action: nil, identifier: nil, error: "the event editor was dismissed")
+            return
+        }
+        controller.dismiss(animated: false)
+        finishEditor(action: nil, identifier: nil, error: "the event editor was dismissed")
     }
 
     @objc(confirmChange:capability:op:destructive:completion:)
@@ -272,6 +295,8 @@ extension NativeBridge {
 
 extension NativeBridge: EKEventEditViewDelegate {
     func eventEditViewController(_ controller: EKEventEditViewController, didCompleteWith action: EKEventEditViewAction) {
+        guard editorController === controller, !editorAnswered else { return }
+        editorAnswered = true
         // 先把事件 id 取出来：dismiss 之后 controller.event 就不该再读了。
         let identifier = action == .saved ? controller.event?.eventIdentifier : nil
         let name: String
@@ -280,8 +305,7 @@ extension NativeBridge: EKEventEditViewDelegate {
         case .deleted: name = DshNativeActionDeleted
         default: name = DshNativeActionCancelled
         }
-        controller.dismiss(animated: true) { [weak self] in
-            self?.finishEditor(action: name, identifier: identifier, error: nil)
-        }
+        controller.dismiss(animated: true)
+        finishEditor(action: name, identifier: identifier, error: nil)
     }
 }
