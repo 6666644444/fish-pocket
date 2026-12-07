@@ -122,6 +122,7 @@ function skillInput({ name, description, whenToUse, body }) {
 const candidateHash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const fileIdentity = (entry) => JSON.stringify([entry.dev, entry.ino, entry.birthtimeMs]);
 const CANDIDATE_FILE = /^([a-f0-9]{64})\.json$/;
+const MAX_CANDIDATE_RECORDS = 128;
 
 // Internal host API. Do not register approval as a model tool or a general HTTP route.
 // Staging is outside the DSH skill catalog; only a reviewed exact version may enter it.
@@ -145,6 +146,19 @@ export class SkillCandidates {
     const digest = candidateHash(bytes);
     const file = this.#file(digest, true);
     if (entryAt(file)) return this.preview(digest);
+    // Count unresolved and published records as well; never silently evict
+    // a draft or discard the only receipt supporting a rollback.
+    let count = 0;
+    const dir = fs.opendirSync(this.dir);
+    try {
+      for (let entry; (entry = dir.readSync());) {
+        if (CANDIDATE_FILE.test(entry.name) && ++count >= MAX_CANDIDATE_RECORDS) {
+          throw new LearningError('conflict', 'the candidate inbox is full');
+        }
+      }
+    } finally {
+      dir.closeSync();
+    }
     writeWhole(file, bytes);
     return this.preview(digest);
   }

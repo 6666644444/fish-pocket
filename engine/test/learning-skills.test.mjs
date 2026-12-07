@@ -338,3 +338,15 @@ test('candidate review pages do not hide corrupt drafts or report edited skills 
   assert.equal(candidates.list().items.find(({ digest }) => digest === published).status, 'needs-attention');
   assert.equal(skills.get({ name: 'another-skill' }).body.trim(), 'Edited by the user.');
 });
+
+test('a full candidate inbox never evicts a review record or breaks exact deduplication', (t) => {
+  const dir = root();
+  t.after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
+  const candidates = new SkillCandidates(new SkillFiles(dir));
+  const existing = candidates.stage(sample);
+  for (let i = 1; i < 128; i++) candidates.stage({ ...sample, body: `Draft ${i}` });
+  assert.throws(() => candidates.stage({ ...sample, body: 'One too many' }), { kind: 'conflict' });
+  assert.deepEqual(candidates.stage(sample), existing);
+  candidates.reject(existing.digest);
+  assert.equal(candidates.stage({ ...sample, body: 'One too many' }).skill.body, 'One too many');
+});
