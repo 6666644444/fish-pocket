@@ -504,11 +504,16 @@ function projectContextRequest(session, request, binding) {
   };
 }
 
-async function* streamContextRequest(session, request, stream, position) {
-  const meter = metersBySession.get(session);
+function matchesContextPosition(meter, position) {
+  return !meter || (meter.ended === undefined && (meter.turn === undefined || position?.turn === undefined
+    || meter.turn === position.turn));
+}
+
+async function* streamContextRequest(session, request, stream, position, meter) {
   // Async generators start on first iteration, which can be after dispatch
-  // returned. Recheck the owning signal before touching a newer turn's state.
-  if (request.signal && (eligibleTurns.get(session) !== request.signal || request.signal.aborted)) {
+  // returned. A DSH driver reuses its signal for more than one turn.
+  if (metersBySession.get(session) !== meter || !matchesContextPosition(meter, position)
+    || (request.signal && (eligibleTurns.get(session) !== request.signal || request.signal.aborted))) {
     yield* stream(request);
     return;
   }
@@ -577,12 +582,13 @@ async function* streamContextRequest(session, request, stream, position) {
       yield chunk;
     }
     drained = true;
-    const stillOwned = meter ? ownsContextMeter(session, meter) : metersBySession.get(session) === undefined;
+    const stillOwned = matchesContextPosition(meter, position)
+      && (meter ? ownsContextMeter(session, meter) : metersBySession.get(session) === undefined);
     edit?.settle(accepted && stillOwned && !request.signal?.aborted);
   } finally {
     edit?.settle(false);
     const elapsedMs = performance.now() - started;
-    if (count) {
+    if (count && matchesContextPosition(meter, position) && ownsContextMeter(session, meter)) {
       meter.modelElapsedMs += elapsedMs;
       meter.lastObservedPromptTokens = observedPromptTokens(usage);
       meter.lastAdvertisedContextWindow = contextWindow;
@@ -607,7 +613,8 @@ async function* streamContextRequest(session, request, stream, position) {
       }
     }
     const state = editsBySession.get(session);
-    if (state?.generation === session.surface.contentGeneration && metersBySession.get(session) === meter) {
+    if (state?.generation === session.surface.contentGeneration && metersBySession.get(session) === meter
+      && matchesContextPosition(meter, position)) {
       state.lastRequest = { elapsedMs: Math.round(elapsedMs), firstOutputMs, usage };
     }
   }
@@ -615,9 +622,10 @@ async function* streamContextRequest(session, request, stream, position) {
 
 export function dispatchContextRequest(session, request, stream, position) {
   const meter = metersBySession.get(session);
+  if (!matchesContextPosition(meter, position)) return stream(request);
   if (meter?.mode === 'meter') {
     return request.signal && eligibleTurns.get(session) === request.signal
-      ? streamContextRequest(session, request, stream, position) : stream(request);
+      ? streamContextRequest(session, request, stream, position, meter) : stream(request);
   }
   const state = request.signal && eligibleTurns.get(session) === request.signal
     ? stateFor(session) : editsBySession.get(session);
@@ -631,5 +639,5 @@ export function dispatchContextRequest(session, request, stream, position) {
     }
     return stream(request);
   }
-  return streamContextRequest(session, request, stream, position);
+  return streamContextRequest(session, request, stream, position, meter);
 }

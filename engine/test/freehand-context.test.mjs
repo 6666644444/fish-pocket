@@ -483,6 +483,36 @@ test('a delayed stream from a previous turn cannot discard a newer staged edit',
   assert.match((await send(session, { ...request(), signal: second })).messages[2].content[0].text, /Middle omitted/);
 });
 
+test('a delayed dispatch cannot consume a later turn edit when DSH reuses its driver signal', async () => {
+  const { session, result, request } = fixture();
+  const signal = new AbortController().signal;
+  admitContextTurn(session, signal, 1);
+  const oldRequest = { ...request(), signal };
+  const seen = [];
+  const provider = async function* (input) {
+    seen.push(input);
+    yield { type: 'finish', reason: { kind: 'stop' } };
+  };
+  const delayed = dispatchContextRequest(session, oldRequest, provider, { turn: 1, step: 1 });
+  settleContextTurn(session, { turn: 1 });
+  admitContextTurn(session, signal, 2);
+  assert.ok(stageContextEdit(session, { action: 'shorten', revision: contextCandidates(session).revision,
+    ids: [result.id] }, signal).staged);
+  for await (const _ of delayed) { /* Drain the late request without changing its input. */ }
+  assert.equal(seen.length, 1);
+  assert.ok(seen[0] === oldRequest, 'a previous turn must dispatch its original request');
+  assert.equal(contextCandidates(session).pending, true);
+  assert.equal(contextTurnMeter(session).attempts, 0);
+  for await (const _ of dispatchContextRequest(session, oldRequest, provider, { turn: 1, step: 2 })) { /* drain */ }
+  assert.ok(seen[1] === oldRequest, 'an old turn position must also be rejected at dispatch');
+  assert.equal(contextCandidates(session).pending, true);
+  assert.equal(contextTurnMeter(session).attempts, 0);
+  const newer = { ...request(), signal };
+  for await (const _ of dispatchContextRequest(session, newer, provider, { turn: 2, step: 1 })) { /* drain */ }
+  assert.match(seen[2].messages[2].content[0].text, /Middle omitted/);
+  assert.equal(contextTurnMeter(session).attempts, 1);
+});
+
 test('ending the owning turn discards unapplied edits even when no model request follows', async () => {
   const { session, result, request } = fixture();
   const signal = new AbortController().signal;

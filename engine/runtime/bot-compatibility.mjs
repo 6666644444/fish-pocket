@@ -72,6 +72,9 @@ export function indexTeam(state) {
 }
 
 const EMPTY = Object.freeze({ sessions: new Map(), bots: new Map(), rooms: new Map() });
+const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const hasReadableOwnerTables = (state) => isRecord(state) && ['bots', 'rooms'].every((key) =>
+  !Object.hasOwn(state, key) || (isRecord(state[key]) && Object.values(state[key]).every(isRecord)));
 
 /** The team as it is now, re-read only when the file changed. */
 export class TeamIndex {
@@ -95,7 +98,9 @@ export class TeamIndex {
     if (stamp === this.stamp) return this.index;
     try {
       const state = JSON.parse(fs.readFileSync(this.file(), 'utf8'));
-      this.readable = state !== null && typeof state === 'object' && !Array.isArray(state);
+      // DS Bot's own loader may normalize damaged tables later. Until then,
+      // a syntactically readable file is not proof that a chat has no owner.
+      this.readable = hasReadableOwnerTables(state);
       this.index = this.readable ? indexTeam(state) : EMPTY;
     } catch {
       this.index = EMPTY;

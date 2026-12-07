@@ -16,6 +16,10 @@ test('strict ownership distinguishes a missing team from unreadable state and re
   assert.deepEqual(index.resolveOwner('chat'), { known: true, owner: undefined });
   await writeFile(file, '{');
   assert.deepEqual(index.resolveOwner('chat'), { known: false, owner: undefined });
+  for (const state of [{ bots: [] }, { rooms: null }, { bots: { b: 'chat' } }, { rooms: { r: [] } }]) {
+    await writeFile(file, JSON.stringify(state));
+    assert.deepEqual(index.resolveOwner('chat'), { known: false, owner: undefined }, JSON.stringify(state));
+  }
   await writeFile(file, JSON.stringify({ bots: { b: { sessionId: 'chat' } } }));
   assert.deepEqual(index.resolveOwner('chat'), { known: true, owner: { kind: 'bot', botId: 'b' } });
 });
