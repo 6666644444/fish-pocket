@@ -1,10 +1,16 @@
 import copy
+import hashlib
+import plistlib
 import runpy
+import struct
+import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 
 verify = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-ipa-acceptance.py"))["verify"]
+ipa_verifier = runpy.run_path(str(Path(__file__).resolve().parents[1] / "verify-freehand-ipa.py"))
 
 
 class IPAAcceptanceTests(unittest.TestCase):
@@ -39,6 +45,41 @@ class IPAAcceptanceTests(unittest.TestCase):
         for jobs in invalid:
             with self.subTest(jobs=jobs), self.assertRaises(ValueError):
                 self.check(jobs={"jobs": jobs})
+
+
+class IPAArchiveTests(unittest.TestCase):
+    def test_v3_rejects_missing_or_stale_learning_source(self):
+        commit, sources = ipa_verifier["source_blobs"]("HEAD", v3=True)
+        root = "Payload/Test.app/"
+        bundle = "example.test.firefly"
+        device = struct.pack("<14I", 0xFEEDFACF, 0x0100000C, 0, 2, 1, 24, 0, 0, 0x32, 24, 2, 0, 0, 0)
+        payload = {root + "nodejs-project/" + key: value for key, value in sources.items()}
+        for suffix, directory in [("", root), (".Share", root + "PlugIns/Share.appex/"),
+                                  (".LiveActivity", root + "PlugIns/Live.appex/")]:
+            payload[directory + "Info.plist"] = plistlib.dumps(dict(
+                CFBundleIdentifier=bundle + suffix, CFBundleExecutable="Test",
+                CFBundleSupportedPlatforms=["iPhoneOS"], CFBundleShortVersionString="1.0", CFBundleVersion="1"))
+            payload[directory + "Test"] = device
+        for package in ("PIL", "lxml"):
+            payload[root + f"python/native-packages/fixture/{package}/__init__.py"] = b"fixture"
+        candidate = root + "nodejs-project/plugins/learning/skills.mjs"
+        with tempfile.TemporaryDirectory() as directory:
+            ipa = Path(directory) / "fixture.ipa"
+            for version in ("exact", "missing", "stale"):
+                with self.subTest(version=version):
+                    with zipfile.ZipFile(ipa, "w") as archive:
+                        for key, data in payload.items():
+                            if key == candidate and version == "missing":
+                                continue
+                            archive.writestr(key, b"old" if key == candidate and version == "stale" else data)
+                    check = ipa_verifier["verify"]
+                    if version == "exact":
+                        result = check(ipa, bundle, commit, v3=True)
+                        self.assertEqual(result["matchedSourceFiles"], len(sources))
+                        self.assertEqual(result["sha256"], hashlib.sha256(ipa.read_bytes()).hexdigest())
+                    else:
+                        with self.assertRaisesRegex(ValueError, "plugins/learning/skills.mjs"):
+                            check(ipa, bundle, commit, v3=True)
 
 
 if __name__ == "__main__":

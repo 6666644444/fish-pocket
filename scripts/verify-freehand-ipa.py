@@ -20,15 +20,23 @@ SOURCE_MEMBERS = (
     "runtime/freehand-route.mjs",
     "runtime/package-compatibility.mjs",
 )
+V3_SOURCE_MEMBERS = (
+    "plugins/learning/index.mjs",
+    "plugins/learning/skills.mjs",
+    "plugins/learning/companion-bridge.mjs",
+    "plugins/learning/companion-memory-shadow.mjs",
+    "plugins/learning/pdf.mjs",
+    "plugins/learning/research-tool.mjs",
+)
 
 
-def source_blobs(source_ref: str) -> tuple[str, dict[str, bytes]]:
+def source_blobs(source_ref: str, *, v3: bool = False) -> tuple[str, dict[str, bytes]]:
     repo = Path(__file__).resolve().parent.parent
     commit = subprocess.check_output(
         ["git", "rev-parse", "--verify", "--end-of-options", f"{source_ref}^{{commit}}"], cwd=repo,
     ).decode("ascii").strip()
     return commit, {name: subprocess.check_output(["git", "show", f"{commit}:engine/{name}"], cwd=repo)
-                    for name in SOURCE_MEMBERS}
+                    for name in SOURCE_MEMBERS + (V3_SOURCE_MEMBERS if v3 else ())}
 
 
 def verify_device_executable(archive: zipfile.ZipFile, plist_path: str, info: dict) -> None:
@@ -64,13 +72,16 @@ def verify_device_executable(archive: zipfile.ZipFile, plist_path: str, info: di
         raise ValueError(f"Expected the iOS device platform: {member.filename}")
 
 
-def verify(ipa: Path, bundle_id: str, source_ref: str | None = None, app_group: str | None = None) -> dict:
+def verify(ipa: Path, bundle_id: str, source_ref: str | None = None, app_group: str | None = None, *, v3: bool = False) -> dict:
+    if v3 and not source_ref:
+        raise ValueError("V3 verification requires a pinned source commit")
     with zipfile.ZipFile(ipa) as archive:
         corrupt = archive.testzip()
         if corrupt is not None:
             raise ValueError(f"IPA checksum failed for {corrupt}")
         names = archive.namelist()
-        if len(set(names)) != len(names):
+        name_set = set(names)
+        if len(name_set) != len(names):
             raise ValueError("IPA has duplicate entries")
         [info_path] = [name for name in names if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", name)]
         root = info_path.removesuffix("Info.plist")
@@ -113,10 +124,11 @@ def verify(ipa: Path, bundle_id: str, source_ref: str | None = None, app_group: 
                    "executablePlatform": "iPhoneOS arm64", "declaredAppGroup": declared_group,
                    "signingVerified": False}
         if source_ref:
-            commit, sources = source_blobs(source_ref)
-            mismatched = [name for name, content in sources.items() if archive.read(engine + name) != content]
+            commit, sources = source_blobs(source_ref, v3=v3)
+            mismatched = [name for name, content in sources.items()
+                          if engine + name not in name_set or archive.read(engine + name) != content]
             if mismatched:
-                raise ValueError("IPA FreeHand files differ from pinned source: " + ", ".join(mismatched))
+                raise ValueError("IPA engine files differ from pinned source: " + ", ".join(mismatched))
             details["matchedSourceCommit"] = commit
             details["matchedSourceFiles"] = len(sources)
     with ipa.open("rb") as handle:
@@ -132,8 +144,9 @@ if __name__ == "__main__":
     cli.add_argument("--source-ref", help="Verify the bundled FreeHand sources against this local git commit or ref")
     cli.add_argument("--app-group", help="Check the declared App Group in every bundle. Does not verify entitlements.")
     cli.add_argument("--acceptance-run", help="Record the CI run ID checked by the packaging workflow")
+    cli.add_argument("--v3", action="store_true", help="Also match V3 Learning and companion engine modules")
     args = cli.parse_args()
-    evidence = verify(args.ipa, args.bundle_id, args.source_ref, args.app_group)
+    evidence = verify(args.ipa, args.bundle_id, args.source_ref, args.app_group, v3=args.v3 or bool(args.acceptance_run))
     if args.acceptance_run:
         evidence["acceptanceRunId"] = args.acceptance_run
     print(json.dumps(evidence, indent=2))
