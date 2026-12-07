@@ -168,6 +168,8 @@ test('opt-in task drafts require live local results and survive only a completed
   result(10, 103);
   await assert.rejects(first.stage, /two successful local tool results/);
   result(10, 104);
+  await assert.rejects(() => first.stage({ ...args, trigger: undefined }), /missing required property "trigger"/);
+  assert.equal(fs.existsSync(inbox), false, 'a missing trigger must not fall through to immediate staging');
   await assert.rejects(() => first.stage({ ...args, description: '   ' }), /description is empty/);
   assert.equal((await first.stage()).status, 'waiting-for-successful-turn');
   assert.equal(fs.existsSync(inbox), false);

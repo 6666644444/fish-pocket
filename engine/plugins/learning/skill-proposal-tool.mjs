@@ -68,6 +68,9 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
     if (typeof input.body !== 'string' || input.body.length > 12_000) {
       throw new LearningError('invalid', 'body must be at most 12000 UTF-16 code units');
     }
+    if (taskEnd && input.trigger !== 'requested' && input.trigger !== 'task-end') {
+      throw new LearningError('invalid', 'select requested or task-end explicitly');
+    }
     if (input.trigger === 'task-end') {
       if (!taskEnd || turn.owner.kind !== 'bot') throw new LearningError('conflict', 'automatic task proposals are not enabled for this chat');
       const draft = skillInput(input);
@@ -94,10 +97,10 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
     parameters: {
       name: { type: 'string', required: true, description: 'New kebab-case skill name.' },
       description: { type: 'string', required: true, description: 'What the skill achieves.' },
-      whenToUse: { type: 'string', description: 'When this proven method applies.' },
+      whenToUse: { type: 'string', ...(taskEnd ? { required: true } : {}), description: 'When this proven method applies.' },
       body: { type: 'string', required: true, description: 'Markdown up to 12000 characters with steps, evidence, inputs and outputs, dependencies, failure cases and required permissions.' },
       ...(taskEnd ? {
-        trigger: { type: 'string', enum: ['requested', 'task-end'], description: 'requested only on an explicit learner request or correction; task-end for a complex successful task.' },
+        trigger: { type: 'string', enum: ['requested', 'task-end'], required: true, description: 'requested only on an explicit learner request or correction; task-end for a complex successful task.' },
       } : {}),
     },
     output: {
