@@ -1,5 +1,9 @@
 # Skill proposal admission and withdrawal recheck
 
+## App Keychain authority smoke coverage
+
+The test target now includes `testEngineBootstrapKeyCanAuthenticateNativeReview`, which obtains the production authority from the app's Keychain and checks reuse across bootstrap calls and verification of a synthetic payload. It also rejects a payload changed after signing. The test neither removes an existing credential nor displays the key in assertion output. This covers a different boundary from the fixed interoperability vector and does not claim to launch the embedded engine. On Windows the changed Swift source parsed without grammar errors, and the two targeted engine skill suites returned 27 passes and 1 Windows skip. The new test requires the iOS XCTest host and has not run here.
+
 Baseline `aa072df`; target is the commit adding this entry. V3 §17 areas 20, 22 and 23. This rechecks the earlier single-learner fixture against DSH's actual `preStep`/inbox ordering and its file system skill provider.
 
 1. **Mixed input escaped the old check.** The isolated regression failed at `learning-team.test.mjs:125` with `Missing expected rejection`: a learner message next to a schedule message could stage a proposal. The route now requires explicit source metadata on every original input, requires every input to survive admission, and invalidates proposal permission if the same turn claims new input at a later step. The regression also checks source-less messages, later interruption, and ordinary empty continuation steps. This is scoped to proposal staging; teaching mode switching is unchanged.

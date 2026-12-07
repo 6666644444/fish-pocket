@@ -14,6 +14,28 @@ final class LearningSkillCandidateTests: XCTestCase {
         XCTAssertFalse(LearningSkillCandidateAuthority.verifies(fixture, tag: tag, encodedKey: nil))
     }
 
+    func testEngineBootstrapKeyCanAuthenticateNativeReview() throws {
+        guard let encoded = LearningSkillCandidateAuthority.bootstrapKey(),
+              let persisted = LearningSkillCandidateAuthority.currentKey else {
+            return XCTFail("The app's skill review authority must be available from Keychain")
+        }
+        // Do not print Keychain material as part of an XCTest failure.
+        XCTAssertTrue(encoded == persisted && encoded == LearningSkillCandidateAuthority.bootstrapKey(),
+                      "Engine launch and native review must use the same persisted authority")
+        let ascii = Array(encoded.utf8)
+        guard ascii.count == 64 else { return XCTFail("Unexpected key encoding") }
+        let bytes = stride(from: 0, to: ascii.count, by: 2).compactMap { index -> UInt8? in
+            UInt8(String(decoding: ascii[index..<(index + 2)], as: UTF8.self), radix: 16)
+        }
+        guard bytes.count == 32 else { return XCTFail("Unexpected key encoding") }
+        let payload = Data("skill candidate Keychain fixture".utf8)
+        let tag = HMAC<SHA256>.authenticationCode(for: Data("firefly.skill-candidate.v2\0".utf8) + payload,
+                                                   using: SymmetricKey(data: bytes))
+            .map { String(format: "%02x", $0) }.joined()
+        XCTAssertTrue(LearningSkillCandidateAuthority.verifies(payload, tag: tag, encodedKey: persisted))
+        XCTAssertFalse(LearningSkillCandidateAuthority.verifies(payload + Data([0]), tag: tag, encodedKey: persisted))
+    }
+
     private func sign(_ payload: Data) throws -> Data {
         let key = SymmetricKey(data: Data(repeating: 0x12, count: 32))
         let tag = HMAC<SHA256>.authenticationCode(for: Data("firefly.skill-candidate.v2\0".utf8) + payload,
