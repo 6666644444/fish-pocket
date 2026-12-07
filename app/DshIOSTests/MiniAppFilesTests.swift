@@ -53,9 +53,13 @@ final class MiniAppFilesTests: XCTestCase {
             try files.createDirectory(at: pages, withIntermediateDirectories: false)
             let page = pages.appending(path: "index.html")
             try Data("<html></html>".utf8).write(to: page)
+            let filename = "\u{0301}note.txt"
+            let file = pages.appendingPathComponent(filename)
+            try Data("note".utf8).write(to: file)
 
             XCTAssertEqual(MiniAppFiles.directory("页面", in: folder)?.path, pages.path)
             XCTAssertEqual(MiniAppFiles.regularFile("页面/index.html", in: folder)?.path, page.path)
+            XCTAssertEqual(MiniAppFiles.regularFile("页面/\(filename)", in: folder)?.path, file.path)
             XCTAssertNil(MiniAppFiles.regularFile("页面", in: folder))
             XCTAssertNil(MiniAppFiles.item("页面/index.html/missing", in: folder))
 

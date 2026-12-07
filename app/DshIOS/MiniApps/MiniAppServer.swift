@@ -80,7 +80,7 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
         if path.hasPrefix("/__fishapp/") { return runtime(String(path.dropFirst("/__fishapp/".count))) }
         if path == "/" || path.isEmpty { return entry(in: folder) }
 
-        let relative = String(path.drop { $0 == "/" })
+        let relative = String(decoding: path.utf8.drop { $0 == 0x2F }, as: UTF8.self)
         guard let item = MiniAppFiles.item(relative, in: folder) else { return .notFound }
         if item.isDirectory {
             guard let index = MiniAppFiles.regularFile(relative + "/index.html", in: folder),

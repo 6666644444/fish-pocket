@@ -74,13 +74,14 @@ actor MiniAppPublisher {
     /// Every file of the working copy, by its path in it; hidden ones (the published copies) left out.
     private nonisolated static func sources(_ folder: URL) -> [(String, URL)] {
         let base = folder.standardizedFileURL
-        let prefix = base.path + "/"
+        let prefix = (base.path + "/").utf8
         guard let files = FileManager.default.enumerator(at: base, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles) else { return [] }
         var found: [(String, URL)] = []
         while let file = files.nextObject() as? URL {
-            guard file.path.hasPrefix(prefix),
+            let bytes = file.path.utf8
+            guard bytes.starts(with: prefix),
                   (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
-            let path = String(file.path.dropFirst(prefix.count))
+            let path = String(decoding: bytes.dropFirst(prefix.count), as: UTF8.self)
             guard let source = MiniAppFiles.regularFile(path, in: base) else { continue }
             found.append((path, source))
         }

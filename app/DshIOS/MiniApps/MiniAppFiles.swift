@@ -20,12 +20,15 @@ enum MiniAppFiles {
     }
 
     static func item(_ path: String, in root: URL) -> Item? {
-        let components = path.split(separator: "/")
-        guard !path.hasPrefix("/"), !path.utf8.contains(0), !path.contains("\\"),
+        // File separators are bytes, even beside a combining mark in a filename.
+        let bytes = path.utf8
+        let components = bytes.split(separator: 0x2F)
+        guard bytes.first != 0x2F, !bytes.contains(0), !bytes.contains(0x5C),
               !components.isEmpty, var current = node(root), current.isDirectory else { return nil }
-        for component in components {
+        for part in components {
+            let component = String(decoding: part, as: UTF8.self)
             guard current.isDirectory, component != ".", component != "..",
-                  let next = node(current.url.appendingPathComponent(String(component), isDirectory: false)) else { return nil }
+                  let next = node(current.url.appendingPathComponent(component, isDirectory: false)) else { return nil }
             current = next
         }
         return current
@@ -34,8 +37,10 @@ enum MiniAppFiles {
     private static func node(_ url: URL) -> Item? {
         // Use a path without a trailing slash, including for directories. On POSIX a
         // trailing slash can cause a final symbolic link to be followed by a stat call.
-        var path = url.path
-        while path.count > 1, path.last == "/" { path.removeLast() }
+        let bytes = url.path.utf8
+        var units = bytes[bytes.startIndex..<bytes.endIndex]
+        while units.count > 1, units.last == 0x2F { units = units.dropLast() }
+        let path = String(decoding: units, as: UTF8.self)
         guard let type = (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType,
               type == .typeDirectory || type == .typeRegular else { return nil }
         return Item(url: URL(fileURLWithPath: path, isDirectory: type == .typeDirectory), isDirectory: type == .typeDirectory)
