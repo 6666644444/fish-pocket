@@ -329,6 +329,10 @@ export class SkillFiles {
     return { ...this.#summary(name, at.kind, at.file), body: parseSkill(text)?.body ?? text };
   }
 
+  hasName(name) {
+    return Boolean(this.#locate(checkName(name, { creating: true })));
+  }
+
   create(input, { beforePublish, afterAbortedPublication } = {}) {
     const skill = skillInput(input);
     const { name } = skill;

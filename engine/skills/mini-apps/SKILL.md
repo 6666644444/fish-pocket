@@ -78,3 +78,5 @@ Mention once that it is under Mini Apps at the top of the app's Explore tab and 
 ## Changing an app
 
 Edit the files in its folder; the next time it opens, it runs the new code with its stored data kept. If the stored data's shape changes, migrate it in code (read the old shape, write the new) rather than losing what the user saved. To rename it or change its icon, edit `app.json`. End with the same link line.
+
+If a Mini App has a button that prepares text for the user to discuss with Agent, declare `"permissions": {"agentDraft": "Explain what the button prepares"}` in `app.json`. Use `window.fireflyMiniApp?.requestAgentDraft(text)` in the app's main page. Keep the text at most 500 UTF-16 code units. The installed app asks the user to confirm before opening an unsent draft. The browser preview has no such bridge; always handle its absence. Reopen or reload the app after publishing a version that changes the permission.

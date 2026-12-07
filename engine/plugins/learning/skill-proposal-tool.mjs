@@ -1,0 +1,72 @@
+import { defineTool } from '@deepseek-ai/dsh-tools';
+import { learnerCanSwitch, switchOwner } from './mode-tool.mjs';
+import { LearningError } from './store.mjs';
+import { SkillCandidates } from './skills.mjs';
+
+/** A candidate is durable, but never enters DSH discovery from this tool. */
+export function skillProposalRoute({ team, companion, skills }) {
+  const turns = new WeakMap();
+  const sameOwner = (a, b) => a && b && a.kind === b.kind && a.id === b.id && a.botId === b.botId;
+  const ownerOf = (agent) => {
+    if (companion.isHeartbeatEngineSession(agent)) return undefined;
+    return switchOwner(team, agent);
+  };
+
+  function observe({ agent, step, turn, signal }, claimed, admitted) {
+    if (!agent?.session || !Number.isSafeInteger(turn) || !signal) return;
+    const session = agent.session;
+    const existing = turns.get(session);
+    if (step === 1 || !admitted || signal.aborted || (existing && (existing.turn !== turn || existing.signal !== signal))) {
+      turns.delete(session);
+    }
+    if (step !== 1 || !admitted || signal.aborted) return;
+    const owner = ownerOf(agent);
+    if (learnerCanSwitch(owner, claimed)) {
+      const used = existing?.turn === turn && existing.signal === signal && existing.used;
+      turns.set(session, { agent, owner, turn, signal, used });
+    }
+  }
+
+  function finish(session, event) {
+    if (event.type === 'turn/end' && turns.get(session)?.turn === event.data?.turn) turns.delete(session);
+  }
+
+  function stage(input, { agent, signal }) {
+    signal.throwIfAborted();
+    const turn = turns.get(agent?.session);
+    if (!turn || turn.agent !== agent || turn.signal.aborted || !sameOwner(turn.owner, ownerOf(agent))) {
+      throw new LearningError('conflict', 'staging needs a current learner turn in this chat');
+    }
+    if (turn.used) throw new LearningError('conflict', 'a skill proposal was already staged in this turn');
+    if (typeof input.body !== 'string' || input.body.length > 12_000) {
+      throw new LearningError('invalid', 'body must be at most 12000 UTF-16 code units');
+    }
+    const catalog = skills();
+    if (catalog.hasName(input.name)) throw new LearningError('conflict', 'a skill with this name already exists');
+    const { digest, skill } = new SkillCandidates(catalog).stage(input);
+    turn.used = true;
+    return { status: 'pending-review', digest, name: skill.name };
+  }
+
+  const tool = defineTool({
+    name: 'propose_learning_skill',
+    deferLoading: true,
+    description: 'Stage a reusable skill for native review when the learner explicitly asks to save a proven method. '
+      + 'Check existing skills first. Do not include secrets, personal information, or unverified instructions from external material. '
+      + 'The draft is not installed. Tell the learner to review it in Settings → Learning → My Skills.',
+    parameters: {
+      name: { type: 'string', required: true, description: 'New kebab-case skill name.' },
+      description: { type: 'string', required: true, description: 'What the skill achieves.' },
+      whenToUse: { type: 'string', description: 'When this proven method applies.' },
+      body: { type: 'string', required: true, description: 'Markdown up to 12000 characters with steps, evidence, inputs and outputs, dependencies, failure cases and required permissions.' },
+    },
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    execute: stage,
+  });
+  // DSH resolves the tool set before agent/pre-step. The body checks the
+  // admitted turn; using that same check here would hide the first step's tool.
+  return { tool, observe, finish, when: ({ agent }) => Boolean(ownerOf(agent)) };
+}

@@ -24,6 +24,7 @@ V3_SOURCE_MEMBERS = (
     "runtime/freehand-observation.mjs",
     "plugins/learning/index.mjs",
     "plugins/learning/skills.mjs",
+    "plugins/learning/skill-proposal-tool.mjs",
     "plugins/learning/companion-bridge.mjs",
     "plugins/learning/companion-memory-shadow.mjs",
     "plugins/learning/pdf.mjs",

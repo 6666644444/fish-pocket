@@ -65,7 +65,8 @@ struct MiniAppScreen: View {
     /// The published copy is in place (made now the first time, or after the agent changed it).
     @State private var ready = false
     @State private var addingToHome = false
-    @State private var agentDraft: String?
+    @State private var agentDraft: MiniAppAgentDraft?
+    @State private var reloadID = 0
 
     var body: some View {
         NavigationStack {
@@ -74,6 +75,7 @@ struct MiniAppScreen: View {
                     MiniAppWebView(page: page, app: app, requestDraft: { draft in
                         if agentDraft == nil { agentDraft = draft }
                     })
+                    .id(reloadID)
                 } else { Color(uiColor: .systemBackground) }
             }
                 .task {
@@ -104,7 +106,11 @@ struct MiniAppScreen: View {
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         Menu {
-                            Button("重新载入", systemImage: "arrow.clockwise") { page.reload() }
+                            Button("重新载入", systemImage: "arrow.clockwise") {
+                                agentDraft = nil
+                                page.reset()
+                                reloadID += 1
+                            }
                             Button("让 Agent 修改", systemImage: "wand.and.stars") { MiniAppPresenter.askAgent(MiniAppPresenter.editDraft(app)) }
                             Button("添加到主屏幕", systemImage: "plus.square.on.square") { addingToHome = true }
                         } label: {
@@ -119,12 +125,12 @@ struct MiniAppScreen: View {
         .sheet(isPresented: $addingToHome) { AddToHomeScreenSheet(target: .miniApp(app)) }
         .alert("让 Agent 帮忙", isPresented: Binding(get: { agentDraft != nil }, set: { if !$0 { agentDraft = nil } }), presenting: agentDraft) { draft in
             Button("继续") {
-                guard MiniAppServer.permitsAgentDraft(in: app.folder) else { return }
-                MiniAppPresenter.askAgent(draft)
+                guard MiniAppServer.agentDraftPublication(in: app.folder) == draft.publication else { return }
+                MiniAppPresenter.askAgent(draft.text)
             }
             Button("取消", role: .cancel) {}
         } message: { draft in
-            Text(verbatim: draft)
+            Text(verbatim: draft.text)
         }
     }
 
@@ -182,19 +188,26 @@ final class MiniAppPage {
         withAnimation { error = message }
     }
 
-    func reload() {
+    func reset() {
         errors = []
         error = nil
-        webView?.reload()
+        loaded = false
+        backdrop = nil
+        webView = nil
     }
 }
 
 /// The app's page in a web view of its own: its own storage, nothing of the user's sign-ins,
 /// and no way to the engine on this phone. It may use the network.
+private struct MiniAppAgentDraft {
+    let text: String
+    let publication: String
+}
+
 private struct MiniAppWebView: UIViewRepresentable {
     let page: MiniAppPage
     let app: MiniApp
-    let requestDraft: (String) -> Void
+    let requestDraft: (MiniAppAgentDraft) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(page: page, app: app, requestDraft: requestDraft) }
 
@@ -221,8 +234,10 @@ private struct MiniAppWebView: UIViewRepresentable {
             MainActor.assumeIsolated { page?.backdrop = Color(uiColor: view.underPageBackgroundColor) }
         }
         let url = URL(string: "\(MiniAppServer.scheme)://\(app.id)/")!
-        Task {
-            if let rules = await LocalNetworkRules.list { configuration.userContentController.add(rules) }
+        Task { [weak page, weak view] in
+            let rules = await LocalNetworkRules.list
+            guard let view, page?.webView === view else { return }
+            if let rules { configuration.userContentController.add(rules) }
             view.load(URLRequest(url: url))
         }
         return view
@@ -231,6 +246,10 @@ private struct MiniAppWebView: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {}
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        view.navigationDelegate = nil
+        view.uiDelegate = nil
+        view.stopLoading()
+        coordinator.backdrop = nil
         view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.messageName)
         if coordinator.draftAllowed {
             view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.draftMessageName)
@@ -244,10 +263,10 @@ private struct MiniAppWebView: UIViewRepresentable {
         /// Follows the page's background for `MiniAppPage.backdrop`, while the web view lives.
         var backdrop: NSKeyValueObservation?
 
-        init(page: MiniAppPage, app: MiniApp, requestDraft: @escaping (String) -> Void) {
-            let allowed = MiniAppServer.permitsAgentDraft(in: app.folder)
-            draftAllowed = allowed
-            messages = Messages(page: page, app: app, draftAllowed: allowed, requestDraft: requestDraft)
+        init(page: MiniAppPage, app: MiniApp, requestDraft: @escaping (MiniAppAgentDraft) -> Void) {
+            let publication = MiniAppServer.agentDraftPublication(in: app.folder)
+            draftAllowed = publication != nil
+            messages = Messages(page: page, app: app, publication: publication, requestDraft: requestDraft)
             appId = app.id
         }
 
@@ -255,13 +274,13 @@ private struct MiniAppWebView: UIViewRepresentable {
         final class Messages: NSObject, WKScriptMessageHandler {
             weak var page: MiniAppPage?
             private let app: MiniApp
-            private let draftAllowed: Bool
-            private let requestDraft: (String) -> Void
+            private let publication: String?
+            private let requestDraft: (MiniAppAgentDraft) -> Void
 
-            init(page: MiniAppPage, app: MiniApp, draftAllowed: Bool, requestDraft: @escaping (String) -> Void) {
+            init(page: MiniAppPage, app: MiniApp, publication: String?, requestDraft: @escaping (MiniAppAgentDraft) -> Void) {
                 self.page = page
                 self.app = app
-                self.draftAllowed = draftAllowed
+                self.publication = publication
                 self.requestDraft = requestDraft
             }
 
@@ -272,11 +291,14 @@ private struct MiniAppWebView: UIViewRepresentable {
                                                         scheme: origin.protocol, host: origin.host),
                       let text = message.body as? String, !text.isEmpty, text.utf16.count <= 2_000 else { return }
                 MainActor.assumeIsolated {
+                    guard let page, let activeView = page.webView, message.webView === activeView else { return }
                     if message.name == MiniAppServer.draftMessageName {
-                        if draftAllowed, MiniAppServer.permitsAgentDraft(in: app.folder),
-                           let draft = MiniAppServer.agentDraft(text) { requestDraft(draft) }
+                        if let publication, MiniAppServer.agentDraftPublication(in: app.folder) == publication,
+                           let draft = MiniAppServer.agentDraft(text) {
+                            requestDraft(MiniAppAgentDraft(text: draft, publication: publication))
+                        }
                     } else if message.name == MiniAppServer.messageName {
-                        page?.report(text)
+                        page.report(text)
                     }
                 }
             }
@@ -303,17 +325,20 @@ private struct MiniAppWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             // A moment for the modules the page imports to run and draw.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                guard let page = self?.messages.page, !page.loaded else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak webView] in
+                guard let webView, let page = self?.messages.page, page.webView === webView, !page.loaded else { return }
                 withAnimation(.easeOut(duration: 0.2)) { page.loaded = true }
             }
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            MainActor.assumeIsolated { messages.page?.loaded = true }
             let ns = error as NSError
             guard ns.code != NSURLErrorCancelled else { return }
-            MainActor.assumeIsolated { messages.page?.report(error.localizedDescription) }
+            MainActor.assumeIsolated {
+                guard let page = messages.page, page.webView === webView else { return }
+                page.loaded = true
+                page.report(error.localizedDescription)
+            }
         }
 
         // No camera or microphone in this version.

@@ -35,6 +35,7 @@ import { appleEmbedder, appleQueryVectors, embedPending } from './embed.mjs';
 import { quizTool } from './quiz-tool.mjs';
 import { gradePhotoQuiz, photoQuizModels } from './quiz-photo.mjs';
 import { learnerCanSwitch, learningModeTool, switchOwner } from './mode-tool.mjs';
+import { skillProposalRoute } from './skill-proposal-tool.mjs';
 import { ResearchRunner, backgroundOnly, researchTool } from './research-tool.mjs';
 import { describeResearchConfig, listProfileModels, testCustomProfile, updateResearchConfig } from './research-config.mjs';
 import {
@@ -573,8 +574,11 @@ export default class Learning {
     // Sessions whose current turn a background-job notice opened (set at each turn's first step).
     const backgroundTurns = new Set();
     const learnerTurns = new WeakSet();
+    const proposals = skillProposalRoute({ team, companion, skills });
+    ctx.on('session/event', proposals.finish);
     this.backgroundTurns = backgroundTurns;
     if (ctx.tools?.register) {
+      ctx.effect(() => ctx.tools.register(proposals.tool, { when: proposals.when }), 'learning: stage skill proposal');
       const modeTool = learningModeTool((mode, exec) => {
         const { agent, signal } = exec;
         signal?.throwIfAborted();
@@ -619,11 +623,15 @@ export default class Learning {
     // Track which turns can switch modes. Only add the usual learning note at the start
     // of a turn with new messages: a retry already has it. Learning trouble never fails the turn.
     const toldPaused = new Set();
-    ctx.on('agent/pre-step', async ({ agent, messages, step, signal }, next) => {
+    ctx.on('agent/pre-step', async ({ agent, messages, step, signal, turn }, next) => {
       const decision = await next();
+      const admitted = decision.kind !== 'reject' && !signal?.aborted;
+      const claimed = messages ?? decision.messages ?? [];
+      // Require both a genuine incoming learner message and its admission by the loop.
+      const admittedClaims = step === 1 && admitted ? (messages ?? []).filter((message) => decision.messages?.includes(message)) : [];
+      proposals.observe({ agent, step, signal, turn }, admittedClaims, admitted);
       if (step === 1 && agent) learnerTurns.delete(agent);
-      if (agent && decision.kind !== 'reject' && !signal?.aborted) {
-        const claimed = messages ?? decision.messages ?? [];
+      if (agent && admitted) {
         if (learnerCanSwitch(switchOwner(team, agent), claimed)) learnerTurns.add(agent);
       }
       if (decision.kind === 'reject' || signal?.aborted || step !== 1 || !decision.messages?.length) return decision;

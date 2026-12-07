@@ -29,6 +29,29 @@ final class MiniAppFilesTests: XCTestCase {
         }
     }
 
+    func testAgentDraftPermissionIsBoundToPublication() throws {
+        try withFolder { folder in
+            let files = FileManager.default
+            let build = folder.appending(path: MiniAppPublisher.buildFolder)
+            let previous = folder.appending(path: MiniAppPublisher.previousFolder)
+            let permission = #"{"permissions":{"agentDraft":"Prepare a draft for review"}}"#
+            func writeSnapshot(_ id: String, _ manifest: String) throws {
+                try files.createDirectory(at: build, withIntermediateDirectories: false)
+                try Data(#"{"publicationID":"\#(id)"}"#.utf8).write(to: build.appending(path: "build.json"))
+                try Data(manifest.utf8).write(to: build.appending(path: "app.json"))
+            }
+            try writeSnapshot("first", permission)
+            let first = try XCTUnwrap(MiniAppServer.agentDraftPublication(in: folder))
+            try files.moveItem(at: build, to: previous)
+            XCTAssertEqual(MiniAppServer.agentDraftPublication(in: folder), first)
+            try writeSnapshot("second", permission)
+            let second = try XCTUnwrap(MiniAppServer.agentDraftPublication(in: folder))
+            XCTAssertNotEqual(first, second)
+            try Data("{}".utf8).write(to: build.appending(path: "app.json"))
+            XCTAssertNil(MiniAppServer.agentDraftPublication(in: folder), "Do not fall back after a permission is revoked")
+        }
+    }
+
     func testPageMessageRequiresTheOpenedMiniAppsMainFrame() {
         let checks: [(Bool, String, String, Bool)] = [
             (true, "fishapp", "fixture", true),

@@ -53,8 +53,9 @@ function plugin(dir, options = {}) {
   const routes = new Map();
   const handlers = new Map();
   const tools = [];
+  const disposers = [];
   const ctx = {
-    effect: (run) => run(),
+    effect: (run) => { const dispose = run(); if (dispose) disposers.push(dispose); },
     on: (name, handler) => { handlers.set(name, handler); },
     connection: { fetch: { register: (route) => { routes.set(route.path, route); return () => {}; } } },
     tools: { register: (tool, options) => { tools.push({ tool, options }); return () => {}; } },
@@ -65,12 +66,13 @@ function plugin(dir, options = {}) {
     return { status: response.status, body: await response.json() };
   };
   const preStep = handlers.get('agent/pre-step');
-  const step = (sessionId, messages, agent = { session: { id: sessionId, header: {} } }, number = 1) =>
-    preStep({ agent, messages, step: number, signal: { aborted: false } }, async () => ({ kind: 'proceed', messages }));
+  const step = (sessionId, messages, agent = { session: { id: sessionId, header: {} } }, number = 1, extra = {}) =>
+    preStep({ agent, messages, step: number, signal: { aborted: false }, ...extra.position }, extra.next ?? (async () => ({ kind: 'proceed', messages })));
   const notes = async (sessionId, messages) => (await step(sessionId, messages)).messages.slice(messages.length);
   const quizWhen = tools.find((t) => t.tool.name === QUIZ).options.when;
   const modeTool = tools.find((t) => t.tool.name === 'learning_mode');
-  return { instance, post, notes, quizWhen, modeTool, step };
+  const proposal = tools.find((t) => t.tool.name === 'propose_learning_skill');
+  return { instance, post, notes, quizWhen, modeTool, proposal, step, event: handlers.get('session/event'), dispose: () => disposers.reverse().forEach((dispose) => dispose()) };
 }
 
 const user = (text) => ({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] });
@@ -78,6 +80,56 @@ const relay = (role, text, extra = {}) => ({ role: 'user', source: { kind: 'bot'
 const reminder = () => ({ role: 'user', source: { kind: 'schedule' }, content: [{ type: 'text', text: '[SCHEDULE REMINDER]\nThis is a scheduled message from the user' }] });
 const names = (list) => list.flatMap((m) => m.source.sections.map((s) => s.name));
 const text = (list) => list.map((m) => m.content[0].text).join('\n');
+
+test('a live learner can stage one reviewed-later skill without installing it', async (t) => {
+  const dir = home();
+  const catalog = path.join(dir, 'skills');
+  const p = plugin(dir, { skillsDir: catalog });
+  t.after(() => {
+    p.dispose();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const agent = { session: { id: 's-hei-2', header: {} } };
+  const controller = new AbortController();
+  const { signal } = controller;
+  const args = { name: 'check-a-graph', description: 'Check a plotted vertex', body: 'Confirm the minimum against the input.' };
+  const extra = { position: { signal, turn: 5 } };
+  const stage = (value = args) => p.proposal.tool.execute(value, { agent, signal });
+  const userMessage = user('Save this proven method.');
+  assert.equal(p.proposal.options.when({ agent }), true);
+  assert.equal(p.proposal.options.when({ agent: { session: { id: 's-hei-2', header: { origin: 'subagent' } } } }), false);
+  await p.step(agent.session.id, [reminder()], agent, 1, extra);
+  await assert.rejects(async () => stage(), /current learner turn/);
+  await p.step(agent.session.id, [userMessage], agent, 1, { ...extra, next: async () => ({ kind: 'proceed', messages: [] }) });
+  await assert.rejects(async () => stage(), /current learner turn/);
+  await p.step(agent.session.id, [userMessage], agent, 1, extra);
+  await p.step(agent.session.id, [], agent, 2, extra);
+  await assert.rejects(async () => stage({ ...args, body: 'a'.repeat(12_001) }), /12000/);
+  fs.mkdirSync(catalog);
+  fs.writeFileSync(path.join(catalog, 'existing.md'), 'owned by the user');
+  await assert.rejects(async () => stage({ ...args, name: 'existing' }), /already exists/);
+  const staged = await stage();
+  assert.equal(staged.status, 'pending-review');
+  assert.deepEqual(fs.readdirSync(catalog), ['existing.md']);
+  const inbox = path.join(dir, 'firefly-skill-candidates');
+  assert.deepEqual(fs.readdirSync(inbox), [`${staged.digest}.json`]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(inbox, `${staged.digest}.json`), 'utf8')).skill.body, args.body);
+  await assert.rejects(async () => stage({ ...args, name: 'another-skill' }), /already staged/);
+  await p.step(agent.session.id, [userMessage], agent, 1, extra);
+  await assert.rejects(async () => stage({ ...args, name: 'another-skill' }), /already staged/);
+  p.event(agent.session, { type: 'turn/end', data: { turn: 5 } });
+  await assert.rejects(async () => stage(), /current learner turn/);
+
+  await p.step(agent.session.id, [userMessage], agent, 1, { position: { signal, turn: 6 } });
+  const reassignedTeam = team();
+  reassignedTeam.bots['bot-hei'].sessionId = 's-new';
+  reassignedTeam.bots['bot-test'].sessionId = 's-hei-2';
+  writeTeam(dir, reassignedTeam);
+  await assert.rejects(async () => stage(), /current learner turn/);
+  controller.abort();
+  await assert.rejects(async () => stage(), { name: 'AbortError' });
+  assert.deepEqual(fs.readdirSync(inbox), [`${staged.digest}.json`]);
+});
 
 // Reading the team
 

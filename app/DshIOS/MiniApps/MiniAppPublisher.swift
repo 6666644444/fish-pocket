@@ -116,7 +116,8 @@ actor MiniAppPublisher {
                     try files.copyItem(at: file, to: target)
                 }
             }
-            let info: [String: Any] = ["fingerprint": fingerprint, "compiler": MiniAppCompiler.version, "builtAt": Date.now.timeIntervalSince1970]
+            let info: [String: Any] = ["fingerprint": fingerprint, "compiler": MiniAppCompiler.version,
+                                       "builtAt": Date.now.timeIntervalSince1970, "publicationID": UUID().uuidString]
             try JSONSerialization.data(withJSONObject: info, options: [.sortedKeys]).write(to: staging.appending(path: manifest))
 
             let current = folder.appending(path: buildFolder, directoryHint: .isDirectory)
