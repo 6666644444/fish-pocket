@@ -7,7 +7,7 @@ import WebKit
 @MainActor
 final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
     enum Request: Equatable {
-        case short(String), long, screen(Bool)
+        case short(String), long, screen(Bool), scanCode
 
         init?(_ body: Any) {
             guard let fields = body as? [String: Any], let method = fields["method"] as? String else { return nil }
@@ -23,6 +23,9 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
                 guard fields.count == 2, let value = fields["on"] as? NSNumber,
                       CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
                 self = .screen(value.boolValue)
+            case "camera.scanCode":
+                guard fields.count == 1 else { return nil }
+                self = .scanCode
             default: return nil
             }
         }
@@ -32,6 +35,10 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
     private let appID: String
     private let vibration: MiniAppServer.PermissionDeclaration?
     private let screen: MiniAppServer.PermissionDeclaration?
+    private let camera: MiniAppServer.PermissionDeclaration?
+    private var scanID: UUID?
+    private var scanner: MiniAppCodeScanner?
+    private var scanMonitor: Task<Void, Never>?
     private let awakeOwner = UUID()
     private var monitor: Task<Void, Never>?
     private var lastVibration: ContinuousClock.Instant?
@@ -42,14 +49,90 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
         appID = app.id
         vibration = MiniAppServer.permissionDeclaration("vibrate", in: app.folder)
         screen = MiniAppServer.permissionDeclaration("screen", in: app.folder)
+        camera = MiniAppServer.permissionDeclaration("camera", in: app.folder)
     }
 
-    var registered: Bool { vibration != nil || screen != nil }
-    var capabilities: [String] { [vibration, screen].compactMap { $0?.capability } }
+    var registered: Bool { !capabilities.isEmpty }
+    var capabilities: [String] {
+        [vibration, screen, MiniAppCodeScanner.supported ? camera : nil].compactMap { $0?.capability }
+    }
 
     func navigationChanged(committed: Bool) {
         self.committed = committed
         releaseScreen()
+        cancelScan()
+    }
+
+    func cancelScan() {
+        scanID = nil
+        scanMonitor?.cancel()
+        scanMonitor = nil
+        scanner?.finish(.unavailable)
+        scanner = nil
+    }
+
+    private func canScan(_ view: WKWebView) -> Bool {
+        allows(view, camera) && page?.mediaGrants?.isAllowed(.camera) == true
+    }
+
+    private func startScan(_ view: WKWebView, reply: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        guard scanID == nil, canScan(view), MiniAppCodeScanner.supported else { reply(nil, "Camera access unavailable"); return }
+        let id = UUID()
+        scanID = id
+        Task { [weak self, weak view] in
+            let available = await MiniAppCodeScanner.cameraAvailable()
+            guard let self, self.scanID == id else { reply(nil, "Camera access unavailable"); return }
+            guard available, let view, self.canScan(view), let presenter = self.presenter(for: view) else {
+                self.scanID = nil
+                reply(nil, "Camera access unavailable")
+                return
+            }
+            let scanner = MiniAppCodeScanner { [weak self, weak view] outcome in
+                guard let self, self.scanID == id else { reply(nil, "Camera access unavailable"); return }
+                self.scanID = nil
+                self.scanMonitor?.cancel()
+                self.scanMonitor = nil
+                self.scanner = nil
+                guard let view, self.canScan(view) else { reply(nil, "Camera access unavailable"); return }
+                switch outcome {
+                case .found(let text, let format): reply(["text": text, "format": format], nil)
+                case .closed: reply(NSNull(), nil)
+                case .unavailable: reply(nil, "Camera access unavailable")
+                }
+            }
+            self.scanner = scanner
+            presenter.present(scanner, animated: true)
+            self.scanMonitor = Task { [weak self, weak view, weak scanner] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    guard let self else { scanner?.finish(.unavailable); return }
+                    guard self.scanID == id else { return }
+                    guard let view, self.canScan(view), scanner?.presentingViewController != nil else {
+                        self.cancelScan()
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    private func presenter(for view: UIView) -> UIViewController? {
+        // Use the controller hosting this view, never the topmost unrelated sheet.
+        var responder: UIResponder? = view
+        while let item = responder {
+            if let controller = item as? UIViewController {
+                guard controller.viewIfLoaded?.window === view.window, controller.presentedViewController == nil,
+                      !controller.isBeingDismissed, !controller.isBeingPresented else { return nil }
+                var ancestor = controller.parent
+                while let current = ancestor {
+                    guard current.presentedViewController == nil, !current.isBeingDismissed else { return nil }
+                    ancestor = current.parent
+                }
+                return controller
+            }
+            responder = item.next
+        }
+        return nil
     }
 
     func releaseScreen() {
@@ -84,6 +167,9 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
                                                    scheme: origin.protocol, host: origin.host),
                   let request = Request(message.body) else { replyHandler(nil, "Invalid device request"); return }
             switch request {
+            case .scanCode:
+                startScan(view, reply: replyHandler)
+                return
             case .screen(let on):
                 guard allows(view, screen) else { replyHandler(nil, "Screen access unavailable"); return }
                 if on { keepAwake(view) } else { releaseScreen() }
@@ -97,7 +183,7 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
                         let feedback: UIImpactFeedbackGenerator.FeedbackStyle = style == "light" ? .light : style == "heavy" ? .heavy : .medium
                         UIImpactFeedbackGenerator(style: feedback).impactOccurred()
                     case .long: AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
-                    case .screen: break
+                    case .screen, .scanCode: break
                     }
                 }
             }

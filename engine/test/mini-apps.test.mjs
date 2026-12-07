@@ -46,6 +46,24 @@ test('device SDK exposes only declared capabilities and validates request values
   ]);
 });
 
+test('camera SDK returns scanned data, distinguishes cancel and preserves permission denial', async () => {
+  const calls = [];
+  const result = [{ text: 'example', format: 'qr' }, null];
+  const window = { webkit: { messageHandlers: { fireflyAppDevice: { async postMessage(body) {
+    calls.push(JSON.parse(JSON.stringify(body)));
+    if (!result.length) throw new Error('Camera access unavailable');
+    return result.shift();
+  } } } } };
+  vm.runInNewContext(sdkSource(['vibrate']), { window });
+  assert.equal(window.fishpocket.camera, undefined);
+  vm.runInNewContext(sdkSource(['camera']), { window });
+  const scan = window.fishpocket.camera.scanCode;
+  assert.deepEqual(await scan(), { text: 'example', format: 'qr' });
+  assert.equal(await scan(), null);
+  await assert.rejects(scan(), /Camera access unavailable/);
+  assert.deepEqual(calls, Array.from({ length: 3 }, () => ({ method: 'camera.scanCode' })));
+});
+
 test('Agent SDK leaves absent bridges unavailable and sends only supported fields', async () => {
   const source = sdkSource();
   const handlers = {};

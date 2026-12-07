@@ -16,7 +16,8 @@ final class MiniAppFilesTests: XCTestCase {
         XCTAssertEqual(Request(["method": "vibrate.short", "style": "heavy"]), .short("heavy"))
         XCTAssertNil(Request(["method": "vibrate.short", "style": "unknown"]))
         XCTAssertEqual(Request(["method": "vibrate.long"]), .long)
-        XCTAssertNil(Request(["method": "camera.scanCode"]))
+        XCTAssertEqual(Request(["method": "camera.scanCode"]), .scanCode)
+        XCTAssertNil(Request(["method": "camera.scanCode", "image": "unexpected"]))
     }
 
     @MainActor
@@ -225,7 +226,7 @@ final class MiniAppFilesTests: XCTestCase {
             try Data("<!doctype html><html><head><title>\(title)</title></head><body></body></html>".utf8).write(to: home)
         }
         try writeHome("initial")
-        try Data(#"{"name":"Fixture","icon":"🧪","permissions":{"agent":"Test declared access","screen":"Test screen permission"}}"#.utf8)
+        try Data(#"{"name":"Fixture","icon":"🧪","permissions":{"agent":"Test declared access","screen":"Test screen permission","camera":"Test camera permission"}}"#.utf8)
             .write(to: folder.appending(path: "app.json"))
         let app = try XCTUnwrap(MiniApp.load(folder))
         XCTAssertTrue(MiniAppPublisher.build(folder))
@@ -263,6 +264,10 @@ final class MiniAppFilesTests: XCTestCase {
         XCTAssertEqual(device, "object:undefined")
         let offscreen = try await script("try { await fishpocket.screen.keepOn(true); return 'accepted'; } catch (e) { return String(e); }", in: initial)
         XCTAssertTrue(offscreen?.contains("Screen access unavailable") == true)
+        let camera = try await script("return typeof fishpocket.camera;", in: initial)
+        XCTAssertEqual(camera, MiniAppCodeScanner.supported ? "object" : "undefined")
+        let scanDenied = try await script("try { await webkit.messageHandlers.fireflyAppDevice.postMessage({method: 'camera.scanCode'}); return 'accepted'; } catch (e) { return String(e); }", in: initial)
+        XCTAssertTrue(scanDenied?.contains("Camera access unavailable") == true)
         let wrote = try await script("await fishpocket.storage.set('item', {title: '小岛'}); return (await fishpocket.storage.get('item')).title;", in: initial)
         XCTAssertEqual(wrote, "小岛")
 

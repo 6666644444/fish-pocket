@@ -284,6 +284,7 @@ final class MiniAppPage {
 
     func stopMedia() {
         mediaGrants?.revokeAll()
+        deviceMessages?.cancelScan()
         webView?.setCameraCaptureState(.none) {}
         webView?.setMicrophoneCaptureState(.none) {}
     }
@@ -514,6 +515,7 @@ struct MiniAppWebView: UIViewRepresentable {
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             MainActor.assumeIsolated {
+                if let page = messages.page, page.webView === webView { page.stopMedia() }
                 agentMessages.navigationChanged(committed: false)
                 deviceMessages.navigationChanged(committed: false)
             }

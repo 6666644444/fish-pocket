@@ -21,7 +21,7 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
     static let agentMessageName = "fireflyAppAgent"
     static let deviceMessageName = "fireflyAppDevice"
     static func sdkSource(deviceCapabilities: [String]) -> String {
-        let names = deviceCapabilities.filter { $0 == "vibrate" || $0 == "screen" }
+        let names = deviceCapabilities.filter { ["vibrate", "screen", "camera"].contains($0) }
         let literals = names.map { "'\($0)'" }.joined(separator: ",")
         return storageAPI.replacingOccurrences(of: "/* device-capabilities */", with: literals)
     }
@@ -121,6 +121,9 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
                 if (typeof on !== 'boolean') throw new TypeError('Expected a screen setting');
                 await device.postMessage({ method: 'screen.keepOn', on });
             } });
+        }
+        if (device && capabilities.includes('camera')) {
+            sdk.camera = Object.freeze({ scanCode: async () => device.postMessage({ method: 'camera.scanCode' }) });
         }
         window.fishpocket = Object.freeze(sdk);
     })();

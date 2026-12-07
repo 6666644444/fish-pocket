@@ -72,6 +72,8 @@ For an app that needs a direct Agent response, declare `permissions.agent` with 
 
 Declare `permissions.vibrate` or `permissions.screen` with a brief reason in the published manifest to make the corresponding SDK object available in the installed app. Call `fishpocket.vibrate.short('light' | 'medium' | 'heavy')` or `.long()` for feedback in response to a user action. Call `fishpocket.screen.keepOn(true)` only when the user wants the screen awake, and `keepOn(false)` when the activity ends. Firefly also releases it on navigation, close or leaving the foreground. Handle rejection and missing capabilities, including in preview.
 
+For scanning QR codes and barcodes, declare `permissions.camera` with a reason and ask the user to allow camera access in the installed Mini App's menu. From a scan button call `fishpocket.camera.scanCode()` on supported devices. The native scanner returns `{text, format}` or `null` when the user closes it. An unavailable or revoked camera rejects the call. Handle the returned string as data; show it and let the user decide what to do with it.
+
 If the app fails when the user opens it, they see the error with a button that starts a new conversation asking you to fix it, with the error and the app's path.
 
 ## Tell the user
