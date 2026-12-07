@@ -1,10 +1,46 @@
 import Foundation
 import JavaScriptCore
+import UIKit
 import WebKit
 import XCTest
 @testable import DshIOS
 
 final class MiniAppFilesTests: XCTestCase {
+    @MainActor
+    func testDeviceRequestsRejectUnknownValuesAndNumericBooleans() {
+        typealias Request = MiniAppDeviceMessages.Request
+        XCTAssertEqual(Request(["method": "screen.keepOn", "on": true]), .screen(true))
+        XCTAssertEqual(Request(["method": "screen.keepOn", "on": false]), .screen(false))
+        XCTAssertNil(Request(["method": "screen.keepOn", "on": 1]))
+        XCTAssertNil(Request(["method": "screen.keepOn", "on": false, "scene": "other"]))
+        XCTAssertEqual(Request(["method": "vibrate.short", "style": "heavy"]), .short("heavy"))
+        XCTAssertNil(Request(["method": "vibrate.short", "style": "unknown"]))
+        XCTAssertEqual(Request(["method": "vibrate.long"]), .long)
+        XCTAssertNil(Request(["method": "camera.scanCode"]))
+    }
+
+    @MainActor
+    func testReleasingMiniAppScreenDoesNotReleaseAnActiveCall() {
+        let call = UUID(), miniApp = UUID()
+        let shared = UIApplication.shared
+        let prior = shared.isIdleTimerDisabled
+        defer {
+            ScreenAwake.set(false, owner: call)
+            ScreenAwake.set(false, owner: miniApp)
+            shared.isIdleTimerDisabled = prior
+        }
+        shared.isIdleTimerDisabled = false
+        for (first, second) in [(call, miniApp), (miniApp, call)] {
+            ScreenAwake.set(true, owner: first)
+            ScreenAwake.set(true, owner: second)
+            ScreenAwake.set(false, owner: first)
+            ScreenAwake.set(false, owner: first)
+            XCTAssertTrue(shared.isIdleTimerDisabled)
+            ScreenAwake.set(false, owner: second)
+            XCTAssertFalse(shared.isIdleTimerDisabled)
+        }
+    }
+
     @MainActor
     func testNativeAgentRequestRejectsUntrustedRoutingFields() {
         typealias Request = MiniAppAgentMessages.Request
@@ -189,7 +225,7 @@ final class MiniAppFilesTests: XCTestCase {
             try Data("<!doctype html><html><head><title>\(title)</title></head><body></body></html>".utf8).write(to: home)
         }
         try writeHome("initial")
-        try Data(#"{"name":"Fixture","icon":"🧪","permissions":{"agent":"Test declared access"}}"#.utf8)
+        try Data(#"{"name":"Fixture","icon":"🧪","permissions":{"agent":"Test declared access","screen":"Test screen permission"}}"#.utf8)
             .write(to: folder.appending(path: "app.json"))
         let app = try XCTUnwrap(MiniApp.load(folder))
         XCTAssertTrue(MiniAppPublisher.build(folder))
@@ -223,6 +259,10 @@ final class MiniAppFilesTests: XCTestCase {
         defer { MiniAppWebView.dismantleUIView(initial, coordinator: initialCoordinator) }
         let denied = try await script("try { await fishpocket.agent.start('hello'); return 'accepted'; } catch (e) { return String(e); }", in: initial)
         XCTAssertTrue(denied?.contains("Agent access not granted") == true)
+        let device = try await script("return typeof fishpocket.screen + ':' + typeof fishpocket.vibrate;", in: initial)
+        XCTAssertEqual(device, "object:undefined")
+        let offscreen = try await script("try { await fishpocket.screen.keepOn(true); return 'accepted'; } catch (e) { return String(e); }", in: initial)
+        XCTAssertTrue(offscreen?.contains("Screen access unavailable") == true)
         let wrote = try await script("await fishpocket.storage.set('item', {title: '小岛'}); return (await fishpocket.storage.get('item')).title;", in: initial)
         XCTAssertEqual(wrote, "小岛")
 

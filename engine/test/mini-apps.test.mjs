@@ -9,12 +9,42 @@ import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('../skills/mini-apps/scripts/check.mjs', import.meta.url));
 
-function sdkSource() {
+function sdkSource(capabilities = []) {
   const swift = fs.readFileSync(new URL('../../app/DshIOS/MiniApps/MiniAppServer.swift', import.meta.url), 'utf8');
   return swift.split('static let storageAPI = """')[1].split('"""')[0]
     .replaceAll('\\(storageMessageName)', 'fireflyAppStorage')
-    .replaceAll('\\(agentMessageName)', 'fireflyAppAgent').replaceAll('\\\\', '\\');
+    .replaceAll('\\(agentMessageName)', 'fireflyAppAgent')
+    .replaceAll('\\(deviceMessageName)', 'fireflyAppDevice')
+    .replace('/* device-capabilities */', capabilities.map((name) => JSON.stringify(name)).join(','))
+    .replaceAll('\\\\', '\\');
 }
+
+test('device SDK exposes only declared capabilities and validates request values', async () => {
+  const calls = [];
+  const window = { webkit: { messageHandlers: {} } };
+  vm.runInNewContext(sdkSource(['screen', 'vibrate']), { window });
+  assert.equal(window.fishpocket.screen, undefined);
+  assert.equal(window.fishpocket.vibrate, undefined);
+  window.webkit.messageHandlers.fireflyAppDevice = { async postMessage(body) {
+    calls.push(JSON.parse(JSON.stringify(body)));
+    if (body.method === 'vibrate.long') throw new Error('Vibration unavailable');
+  } };
+  vm.runInNewContext(sdkSource(['screen']), { window });
+  assert.equal(window.fishpocket.vibrate, undefined);
+  await assert.rejects(window.fishpocket.screen.keepOn(1), /Expected a screen setting/);
+  await window.fishpocket.screen.keepOn();
+  await window.fishpocket.screen.keepOn(false);
+  vm.runInNewContext(sdkSource(['vibrate']), { window });
+  assert.equal(window.fishpocket.screen, undefined);
+  await assert.rejects(window.fishpocket.vibrate.short('invalid'), /Invalid vibration style/);
+  await window.fishpocket.vibrate.short();
+  await window.fishpocket.vibrate.short('heavy');
+  await assert.rejects(window.fishpocket.vibrate.long(), /unavailable/);
+  assert.deepEqual(calls, [
+    { method: 'screen.keepOn', on: true }, { method: 'screen.keepOn', on: false },
+    { method: 'vibrate.short', style: 'medium' }, { method: 'vibrate.short', style: 'heavy' }, { method: 'vibrate.long' },
+  ]);
+});
 
 test('Agent SDK leaves absent bridges unavailable and sends only supported fields', async () => {
   const source = sdkSource();
@@ -144,6 +174,9 @@ test('the checker reports draft permissions the native app would refuse', () => 
   assert.match(verify({ agentDraft: true }).out, /nonblank reason/);
   assert.equal(verify({ agent: 'Generate in an app-owned conversation' }).code, 0);
   assert.match(verify({ agent: true }).out, /"agent" requires a nonblank reason/);
+  assert.equal(verify({ screen: 'Keep the timer visible', vibrate: 'Confirm a button press' }).code, 0);
+  assert.match(verify({ screen: ' ' }).out, /"screen" requires a nonblank reason/);
+  assert.match(verify({ vibrate: 1 }).out, /"vibrate" requires a nonblank reason/);
   assert.match(verify(['agentDraft']).out, /must be an object/);
   assert.equal(verify({ agentDraft: 'Review first', location: { en: 'Nearby' } }).code, 0);
   assert.match(verify({ agentDraft: ' \n ' }).out, /nonblank reason/);

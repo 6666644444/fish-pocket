@@ -70,6 +70,8 @@ For an app that needs a direct Agent response, declare `permissions.agent` with 
 
 `fishpocket.agent.sessions()` lists this installation's nonarchived sessions newest first as `[{session, title, updatedAt, running}]`, with `updatedAt` in milliseconds. `fishpocket.agent.open(session)` requests dismissal of the Mini App and opens the selected chat in Firefly. Call it from an explicit button or list action; switching views ends the page's grant. Neither call creates a new chat.
 
+Declare `permissions.vibrate` or `permissions.screen` with a brief reason in the published manifest to make the corresponding SDK object available in the installed app. Call `fishpocket.vibrate.short('light' | 'medium' | 'heavy')` or `.long()` for feedback in response to a user action. Call `fishpocket.screen.keepOn(true)` only when the user wants the screen awake, and `keepOn(false)` when the activity ends. Firefly also releases it on navigation, close or leaving the foreground. Handle rejection and missing capabilities, including in preview.
+
 If the app fails when the user opens it, they see the error with a button that starts a new conversation asking you to fix it, with the error and the app's path.
 
 ## Tell the user

@@ -186,6 +186,7 @@ struct MiniAppScreen: View {
             Text("miniapp.agent.scope") + Text(verbatim: "\n\n\(app.name) · \(review.declaration.reason)")
         }
         .onChange(of: scenePhase) { _, phase in
+            if phase != .active { page.deviceMessages?.releaseScreen() }
             if phase == .background {
                 mediaReview = nil
                 agentReview = nil
@@ -259,6 +260,7 @@ final class MiniAppPage {
     @ObservationIgnored weak var webView: WKWebView?
     var mediaGrants: MiniAppMediaGrants?
     var agentMessages: MiniAppAgentMessages?
+    var deviceMessages: MiniAppDeviceMessages?
 
     func report(_ message: String) {
         guard !errors.contains(message) else { return }
@@ -271,6 +273,8 @@ final class MiniAppPage {
         mediaGrants = nil
         agentMessages?.navigationChanged(committed: false)
         agentMessages = nil
+        deviceMessages?.navigationChanged(committed: false)
+        deviceMessages = nil
         errors = []
         error = nil
         loaded = false
@@ -310,6 +314,7 @@ struct MiniAppWebView: UIViewRepresentable {
         page.webView = view
         page.mediaGrants = context.coordinator.mediaGrants
         page.agentMessages = context.coordinator.agentMessages
+        page.deviceMessages = context.coordinator.deviceMessages
         context.coordinator.backdrop = view.observe(\.underPageBackgroundColor, options: [.initial, .new]) { [weak page] view, _ in
             MainActor.assumeIsolated { page?.backdrop = Color(uiColor: view.underPageBackgroundColor) }
         }
@@ -332,7 +337,11 @@ struct MiniAppWebView: UIViewRepresentable {
         configuration.userContentController.add(coordinator.messages, name: MiniAppServer.messageName)
         configuration.userContentController.addScriptMessageHandler(coordinator.storageMessages, contentWorld: .page,
                                                                     name: MiniAppServer.storageMessageName)
-        configuration.userContentController.addUserScript(WKUserScript(source: MiniAppServer.storageAPI,
+        if coordinator.deviceMessages.registered {
+            configuration.userContentController.addScriptMessageHandler(coordinator.deviceMessages, contentWorld: .page,
+                                                                        name: MiniAppServer.deviceMessageName)
+        }
+        configuration.userContentController.addUserScript(WKUserScript(source: MiniAppServer.sdkSource(deviceCapabilities: coordinator.deviceMessages.capabilities),
                                                                          injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if coordinator.agentMessages.registered {
             configuration.userContentController.addScriptMessageHandler(coordinator.agentMessages, contentWorld: .page,
@@ -356,9 +365,11 @@ struct MiniAppWebView: UIViewRepresentable {
             page.webView = nil
             page.mediaGrants = nil
             page.agentMessages = nil
+            page.deviceMessages = nil
         }
         coordinator.mediaGrants.revokeAll()
         coordinator.agentMessages.navigationChanged(committed: false)
+        coordinator.deviceMessages.navigationChanged(committed: false)
         view.setCameraCaptureState(.none) {}
         view.setMicrophoneCaptureState(.none) {}
         view.navigationDelegate = nil
@@ -370,6 +381,9 @@ struct MiniAppWebView: UIViewRepresentable {
         if coordinator.agentMessages.registered {
             view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.agentMessageName, contentWorld: .page)
         }
+        if coordinator.deviceMessages.registered {
+            view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.deviceMessageName, contentWorld: .page)
+        }
         if coordinator.draftAllowed {
             view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.draftMessageName)
         }
@@ -379,6 +393,7 @@ struct MiniAppWebView: UIViewRepresentable {
         let messages: Messages
         let storageMessages: StorageMessages
         let agentMessages: MiniAppAgentMessages
+        let deviceMessages: MiniAppDeviceMessages
         let appId: String
         let draftAllowed: Bool
         let mediaGrants: MiniAppMediaGrants
@@ -391,6 +406,7 @@ struct MiniAppWebView: UIViewRepresentable {
             messages = Messages(page: page, app: app, permission: permission, requestDraft: requestDraft)
             storageMessages = StorageMessages(page: page, app: app)
             agentMessages = MiniAppAgentMessages(page: page, app: app)
+            deviceMessages = MiniAppDeviceMessages(page: page, app: app)
             appId = app.id
             mediaGrants = MiniAppMediaGrants(app: app)
         }
@@ -482,17 +498,25 @@ struct MiniAppWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-            MainActor.assumeIsolated { agentMessages.navigationChanged(committed: false) }
+            MainActor.assumeIsolated {
+                agentMessages.navigationChanged(committed: false)
+                deviceMessages.navigationChanged(committed: false)
+            }
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             MainActor.assumeIsolated {
-                agentMessages.navigationChanged(committed: webView.url?.scheme == MiniAppServer.scheme && webView.url?.host() == appId)
+                let committed = webView.url?.scheme == MiniAppServer.scheme && webView.url?.host() == appId
+                agentMessages.navigationChanged(committed: committed)
+                deviceMessages.navigationChanged(committed: committed)
             }
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            MainActor.assumeIsolated { agentMessages.navigationChanged(committed: false) }
+            MainActor.assumeIsolated {
+                agentMessages.navigationChanged(committed: false)
+                deviceMessages.navigationChanged(committed: false)
+            }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

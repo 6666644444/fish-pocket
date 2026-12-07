@@ -19,6 +19,12 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
     static let draftMessageName = "fireflyAgentDraft"
     static let storageMessageName = "fireflyAppStorage"
     static let agentMessageName = "fireflyAppAgent"
+    static let deviceMessageName = "fireflyAppDevice"
+    static func sdkSource(deviceCapabilities: [String]) -> String {
+        let names = deviceCapabilities.filter { $0 == "vibrate" || $0 == "screen" }
+        let literals = names.map { "'\($0)'" }.joined(separator: ",")
+        return storageAPI.replacingOccurrences(of: "/* device-capabilities */", with: literals)
+    }
     static let storageAPI = """
     (() => {
         const call = async (method, key, value) => {
@@ -101,6 +107,20 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
                     await invoke({ method: 'open', session });
                 }
             });
+        }
+        const device = window.webkit?.messageHandlers?.\(deviceMessageName);
+        const capabilities = [/* device-capabilities */];
+        if (device && capabilities.includes('vibrate')) {
+            sdk.vibrate = Object.freeze({ short: async (style = 'medium') => {
+                if (!['light', 'medium', 'heavy'].includes(style)) throw new TypeError('Invalid vibration style');
+                await device.postMessage({ method: 'vibrate.short', style });
+            }, long: async () => { await device.postMessage({ method: 'vibrate.long' }); } });
+        }
+        if (device && capabilities.includes('screen')) {
+            sdk.screen = Object.freeze({ keepOn: async (on = true) => {
+                if (typeof on !== 'boolean') throw new TypeError('Expected a screen setting');
+                await device.postMessage({ method: 'screen.keepOn', on });
+            } });
         }
         window.fishpocket = Object.freeze(sdk);
     })();
