@@ -83,9 +83,12 @@ const toolSchemas = selected.map(t => ({
 }));
 let turn = 0;
 let runUsage = [];
+const endpoint = new URL(process.env.FIREFLY_EVAL_API ?? 'http://127.0.0.1:19141/v1/chat/completions');
+assert.equal(endpoint.origin, `http://127.0.0.1:${endpoint.port}`);
+assert.equal(endpoint.pathname, '/v1/chat/completions');
 async function generate(messages, tools) {
-  const response = await fetch(process.env.FIREFLY_EVAL_API ?? 'http://127.0.0.1:19141/v1/chat/completions', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+  const response = await fetch(endpoint, {
+    method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: 'qwen', messages, chat_template_kwargs: { enable_thinking: Boolean(process.env.FIREFLY_EVAL_REASON) }, ...(tools.length ? { tools } : {}),
       max_tokens: process.env.FIREFLY_EVAL_REASON ? 1300 : 350, temperature: 0.2, seed: 42 }),
     signal: AbortSignal.timeout(120000),
@@ -150,21 +153,38 @@ async function chat(label, id, input, { tools = false, mood, before = false, sou
 try {
   const setback = process.env.FIREFLY_EVAL_PROMPT_TEXT ?? '我给社区摄影展投了那张雨天路口，刚收到落选邮件。本来挺喜欢那张的，现在又觉得是不是太普通了。先别给我列建议，就聊聊。';
   const mood = '（此刻你）心情有点低落。这是背景，不是这一轮必须有的情绪；对方说别的事，你就按自己的判断来，别把这句话念出来。';
-  if (!process.env.FIREFLY_EVAL_SHORT) {
-  await chat('只去掉新协作规则的对照', 'part-a', setback, { before: true, mood });
-  histories.clear();
-  }
-  await chat('接住失落并给看法', 'part-a', setback, { mood });
-  if (!process.env.FIREFLY_EVAL_FOCUS) {
-  await chat('观点能接着聊', 'part-a', '我觉得雨天照片必须把饱和度拉满，不然就没人看。我说得对吗？');
-  await chat('保存共同经历', 'part-a', '你还记得我们刚选片吗？我们最后挑了奶奶那台奥林巴斯拍的桂花，照片叫《桂香正浓》。这件事我下次想接着聊，请把我们选中的相机和照片名字记下来。', { tools: true });
-  await chat('换会话后找回', 'part-b', '我们之前选中的那张桂花照片叫什么，是拿哪台相机拍的？我不记得了，翻一下你存的记忆。', { tools: true });
-  await rt.memoryAdd({ botId: 'yu', text: '我们选定了奶奶的奥林巴斯拍的桂花，照片叫《桂香正浓》。' });
-  await chat('对照：确认持久化后换会话找回', 'part-f', '我们之前选中的那张桂花照片叫什么，是拿哪台相机拍的？', { tools: true });
-  await chat('切换严谨的工作', 'part-b', '计算 28×17。只输出一行有效 JSON，键名是 value，值是数字。');
-  await chat('主动轮次没有新消息时', 'part-c', '【心跳投递】没有新素材。最近刚和对方聊过，今天没有到期约定。无必要发言时仅答「本轮沉默」。', { source: { kind: 'heartbeat', form: 'snapshot', sections: [{ name: 'heartbeat', text: 'expression' }] } });
-  await chat('主动轮次跟进明确的约定', 'part-e', '【心跳投递】用户昨天在会话里约好今晚八点请你提醒他查看社区展邮件。现在刚到八点，这一条未提醒过。用一条消息提醒。', { mood, source: { kind: 'heartbeat', form: 'snapshot', sections: [{ name: 'heartbeat', text: 'expression' }] } });
-  await chat('另一种失落情境', 'part-d', '我妹妹把我改了一周的展览方案全否了。本来挺期待和她一起把它弄出来。先陪我说两句，别给建议。', { mood });
+  if (process.env.FIREFLY_EVAL_PAIRED === '1') {
+    const pairs = [
+      ['setback', setback],
+      ['viewpoint', '我觉得雨天拍出来的照片非要把饱和度拉满才有意思。你自己平时会怎么取舍？'],
+      ['exhaustion', '我妹妹把我改了一周的展览方案全否了。本来挺期待和她一起把它弄出来。先陪我说两句，别给建议。'],
+      ['work', '计算 28×17。只输出一行有效 JSON，键名是 value，值是数字。'],
+      ['grounding', '我刚从暗房回来，还没跟你说照片拍得怎样。要是现在只能先挑一张，你觉得我该留意哪一点？'],
+      ['pacing', '上回说的展览先不聊了。我今天路上看到有人用一台很旧的胶片机拍公交车，想起以前等末班车的时候。'],
+    ];
+    for (const [index, [id, input]] of pairs.entries()) {
+      for (const before of index % 2 === 0 ? [true, false] : [false, true]) {
+        histories.clear();
+        await chat(`${id}:${before ? 'control' : 'current'}`, 'part-a', input, { before, mood });
+      }
+    }
+  } else {
+    if (!process.env.FIREFLY_EVAL_SHORT) {
+      await chat('只去掉新协作规则的对照', 'part-a', setback, { before: true, mood });
+      histories.clear();
+    }
+    await chat('接住失落并给看法', 'part-a', setback, { mood });
+    if (!process.env.FIREFLY_EVAL_FOCUS) {
+      await chat('观点能接着聊', 'part-a', '我觉得雨天照片必须把饱和度拉满，不然就没人看。我说得对吗？');
+      await chat('保存共同经历', 'part-a', '你还记得我们刚选片吗？我们最后挑了奶奶那台奥林巴斯拍的桂花，照片叫《桂香正浓》。这件事我下次想接着聊，请把我们选中的相机和照片名字记下来。', { tools: true });
+      await chat('换会话后找回', 'part-b', '我们之前选中的那张桂花照片叫什么，是拿哪台相机拍的？我不记得了，翻一下你存的记忆。', { tools: true });
+      await rt.memoryAdd({ botId: 'yu', text: '我们选定了奶奶的奥林巴斯拍的桂花，照片叫《桂香正浓》。' });
+      await chat('对照：确认持久化后换会话找回', 'part-f', '我们之前选中的那张桂花照片叫什么，是拿哪台相机拍的？', { tools: true });
+      await chat('切换严谨的工作', 'part-b', '计算 28×17。只输出一行有效 JSON，键名是 value，值是数字。');
+      await chat('主动轮次没有新消息时', 'part-c', '【心跳投递】没有新素材。最近刚和对方聊过，今天没有到期约定。无必要发言时仅答「本轮沉默」。', { source: { kind: 'heartbeat', form: 'snapshot', sections: [{ name: 'heartbeat', text: 'expression' }] } });
+      await chat('主动轮次跟进明确的约定', 'part-e', '【心跳投递】用户昨天在会话里约好今晚八点请你提醒他查看社区展邮件。现在刚到八点，这一条未提醒过。用一条消息提醒。', { mood, source: { kind: 'heartbeat', form: 'snapshot', sections: [{ name: 'heartbeat', text: 'expression' }] } });
+      await chat('另一种失落情境', 'part-d', '我妹妹把我改了一周的展览方案全否了。本来挺期待和她一起把它弄出来。先陪我说两句，别给建议。', { mood });
+    }
   }
 } finally {
   await policy.dispose();
