@@ -353,5 +353,6 @@ jobs:
             app/build/RuntimeUnavailable.xcresult
             app/build/xctest-*.log
             app/build/smoke/**
+            app/build/office-smoke/**
           retention-days: 5
           if-no-files-found: ignore

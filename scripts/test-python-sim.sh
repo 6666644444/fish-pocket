@@ -22,3 +22,14 @@ cp "$root/docs/firefly-v3-evidence/office-fixture.py" "$app/nodejs-project/"
 SIMCTL_CHILD_DSH_TEST_ROOT="$out/container/root" SIMCTL_CHILD_DSH_TEST_BUNDLE="$app" SIMCTL_CHILD_DSH_TEST_CONTAINER="$out/container" \
   xcrun simctl spawn "$SIM_DEVICE" "$app/python-smoke" \
     --import=file:///opt/dsh/nodejs-project/runtime/real-paths.mjs /opt/dsh/nodejs-project/python-packages.mjs
+
+# Preserve the actual editable documents produced by bundled Python for review.
+# Take only the three known fixture outputs from this invocation's test root.
+fixtures="$out/container/root/home/dsh/office-smoke"
+for ext in docx xlsx pptx; do test -s "$fixtures/edited.$ext"; done
+evidence_root="$root/app/build/office-smoke"
+mkdir -p "$evidence_root"
+evidence="$(mktemp -d "$evidence_root/run.XXXXXX")"
+for ext in docx xlsx pptx; do cp "$fixtures/edited.$ext" "$evidence/"; done
+(cd "$evidence" && shasum -a 256 edited.docx edited.xlsx edited.pptx > SHA256SUMS)
+printf 'Office documents for preview and share verification: %s\n' "$evidence"

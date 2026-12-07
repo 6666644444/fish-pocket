@@ -42,14 +42,14 @@ assert.equal(await python(['-c', 'print("regular again")']), 'regular again');
 console.log('Pillow and lxml run repeatedly from the simulator app bundle');
 const office = await python(['--native', '-c', `
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import runpy, sys
 
-with TemporaryDirectory(dir='/tmp', prefix='office-smoke-') as directory:
-    fixture = '/opt/dsh/nodejs-project/office-fixture.py'
-    sys.argv = [fixture, directory]
-    runpy.run_path(fixture, run_name='__main__')
-    assert {file.suffix for file in Path(directory).glob('edited.*')} == {'.docx', '.xlsx', '.pptx'}
+directory = Path('/home/dsh/office-smoke')
+directory.mkdir()
+fixture = '/opt/dsh/nodejs-project/office-fixture.py'
+sys.argv = [fixture, str(directory)]
+runpy.run_path(fixture, run_name='__main__')
+assert {file.suffix for file in directory.glob('edited.*')} == {'.docx', '.xlsx', '.pptx'}
 print('office-round-trip')
 `]);
 assert.equal(office.split('\n').at(-1), 'office-round-trip');
