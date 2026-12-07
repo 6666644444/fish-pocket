@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Capture the app's Quick Look surfaces using the exact files the Python smoke edited.
+# Capture Quick Look using the exact files the Python smoke edited or published.
 # This checks the mount and input bytes. Review screenshot contents and export separately.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

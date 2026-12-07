@@ -16,6 +16,7 @@ REQUIRED_NATIVE_STEPS = (
 )
 REQUIRED_ENGINE_STEPS = (
     "Upstream planner and translations",
+    "Verify workbook editing and POSIX publication",
     "Install",
     "Check dependency advisories",
     "Verify pinned offline chat plugins",

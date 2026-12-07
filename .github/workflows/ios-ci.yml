@@ -68,6 +68,15 @@ jobs:
           node --test scripts/test/upstream-plan.test.mjs
           python3 scripts/test/test_ipa_acceptance.py
           node scripts/strings-coverage.mjs
+      - name: Verify workbook editing and POSIX publication
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          python3 -m venv "$work/venv"
+          "$work/venv/bin/python" -m pip install --only-binary=:all: --require-hashes --no-deps -r scripts/test/workbook-requirements.txt
+          "$work/venv/bin/python" -B scripts/test/run-workbook-contract.py
       - name: Install
         working-directory: engine
         run: npm ci --ignore-scripts --no-audit --no-fund

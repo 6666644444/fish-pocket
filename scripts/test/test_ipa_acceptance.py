@@ -34,7 +34,7 @@ class IPAAcceptanceTests(unittest.TestCase):
         self.jobs = {"jobs": [dict(name=name, run_id=123, run_attempt=2, head_sha=self.commit, status="completed", conclusion="success")
                               for name in ("engine-tests", "build-and-test")]}
         self.jobs["jobs"][0]["steps"] = [dict(name=name, status="completed", conclusion="success") for name in (
-            "Upstream planner and translations", "Install", "Check dependency advisories",
+            "Upstream planner and translations", "Verify workbook editing and POSIX publication", "Install", "Check dependency advisories",
             "Verify pinned offline chat plugins", "Full engine regression suite",
         )]
         self.jobs["jobs"][1]["steps"] = [dict(name=name, status="completed", conclusion="success") for name in (
@@ -109,7 +109,7 @@ class IPAAcceptanceTests(unittest.TestCase):
             self.check(jobs=jobs)
 
     def test_successful_engine_job_without_required_checks_cannot_authorize_packaging(self):
-        for name in ("Check dependency advisories", "Verify pinned offline chat plugins", "Full engine regression suite"):
+        for name in ("Verify workbook editing and POSIX publication", "Check dependency advisories", "Verify pinned offline chat plugins", "Full engine regression suite"):
             for mode in ("absent", "skipped", "duplicate"):
                 jobs = copy.deepcopy(self.jobs)
                 steps = jobs["jobs"][0]["steps"]

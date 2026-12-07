@@ -24,13 +24,16 @@ SIMCTL_CHILD_DSH_TEST_ROOT="$out/container/root" SIMCTL_CHILD_DSH_TEST_BUNDLE="$
     --import=file:///opt/dsh/nodejs-project/runtime/real-paths.mjs /opt/dsh/nodejs-project/python-packages.mjs
 
 # Preserve the actual editable documents produced by bundled Python for review.
-# Take only the three known fixture outputs from this invocation's test root.
+# Use the workspace-published XLSX as the preview input; retain its separate source.
 fixtures="$out/container/root/home/dsh/office-smoke"
-for ext in docx xlsx pptx; do test -s "$fixtures/edited.$ext"; done
+for name in edited.docx edited.xlsx edited.pptx workspace-copy.xlsx; do test -s "$fixtures/$name"; done
 evidence_root="$root/app/build/office-smoke"
 mkdir -p "$evidence_root"
 evidence="$(mktemp -d "$evidence_root/run.XXXXXX")"
-for ext in docx xlsx pptx; do cp "$fixtures/edited.$ext" "$evidence/"; done
+for ext in docx pptx; do cp "$fixtures/edited.$ext" "$evidence/"; done
+cp "$fixtures/edited.xlsx" "$evidence/source.xlsx"
+cp "$fixtures/workspace-copy.xlsx" "$evidence/edited.xlsx"
+(cd "$evidence" && shasum -a 256 source.xlsx > SOURCE-XLSX-SHA256)
 (cd "$evidence" && shasum -a 256 edited.docx edited.xlsx edited.pptx > SHA256SUMS)
 printf 'Office documents for preview and share verification: %s\n' "$evidence"
 if [ -n "${GITHUB_OUTPUT:-}" ]; then printf 'office_evidence=%s\n' "$evidence" >> "$GITHUB_OUTPUT"; fi
