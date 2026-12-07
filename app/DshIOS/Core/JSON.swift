@@ -23,7 +23,9 @@ enum JSON: Hashable, Sendable {
 
     var string: String? { if case .string(let value) = self { return value }; return nil }
     var double: Double? { if case .number(let value) = self { return value }; return nil }
-    var int: Int? { double.map { Int($0) } }
+    // Preserve truncation for existing consumers, but reject numbers Swift
+    // cannot represent instead of trapping while decoding a reply.
+    var int: Int? { double.flatMap { Int(exactly: $0.rounded(.towardZero)) } }
     var bool: Bool? { if case .bool(let value) = self { return value }; return nil }
     var array: [JSON] { if case .array(let value) = self { return value }; return [] }
     var object: [String: JSON] { if case .object(let value) = self { return value }; return [:] }

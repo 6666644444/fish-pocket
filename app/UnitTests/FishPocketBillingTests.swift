@@ -16,6 +16,10 @@ enum FishPocketBillingTests {
             if value == wanted { print("ok   \(what)") } else { failures += 1; print("FAIL \(what): \(value) ≠ \(wanted)") }
         }
 
+        expect(json("1e40").int, nil, "oversized JSON number cannot trap")
+        expect(json("-1e40").int, nil, "undersized JSON number cannot trap")
+        expect(json("-2.5").int, -2, "JSON accessor retains truncation toward zero")
+
         // A day split by kind.
         let day = FishPocketUsage(json("""
         {"date":"2026-11-28","credits":5457,"inputTokens":120000,"cacheHitInputTokens":100000,"outputTokens":3000,"requests":12,
