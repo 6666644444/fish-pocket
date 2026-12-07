@@ -102,6 +102,14 @@ enum ShareInbox {
     }
 
     private static var inbox: URL? { root?.appending(path: "inbox", directoryHint: .isDirectory) }
+    private static var staging: URL? { root?.appending(path: "claimed", directoryHint: .isDirectory) }
+
+    // A new app process can recover deliveries nobody acknowledged. This must
+    // run once, before either the foreground scan or a deep link claims a share.
+    private static let recoverOnLaunch: Void = {
+        guard let inbox, let staging else { return }
+        recoverClaims(from: staging, into: inbox)
+    }()
 
     // MARK: Extension
 
@@ -129,11 +137,13 @@ enum ShareInbox {
 
     // MARK: App
 
-    /// Take a delivery out of the shared container into the app's own temporary folder.
+    /// Claim a sealed delivery without removing it from persistent storage until
+    /// the composer consumes it. Both folders are on the same App Group volume.
     /// nil when it is gone (already taken) or not sealed.
     static func take(_ id: String) -> Taken? {
-        guard let inbox else { return nil }
-        return take(id, from: inbox, into: FileManager.default.temporaryDirectory.appending(path: "shared", directoryHint: .isDirectory))
+        _ = recoverOnLaunch
+        guard let inbox, let staging else { return nil }
+        return take(id, from: inbox, into: staging)
     }
 
     static func take(_ id: String, from inbox: URL, into staging: URL) -> Taken? {
@@ -141,17 +151,21 @@ enum ShareInbox {
         return claimLock.withLock { claim(id, from: inbox, into: staging) }
     }
 
-    private static func claim(_ id: String, from inbox: URL, into staging: URL) -> Taken? {
-        let source = inbox.appending(path: id, directoryHint: .isDirectory)
-        let record = source.appending(path: manifest)
-        guard let folderValues = try? source.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+    private static func readDelivery(in folder: URL) -> Delivery? {
+        let record = folder.appending(path: manifest)
+        guard let folderValues = try? folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
               folderValues.isDirectory == true, folderValues.isSymbolicLink == false,
               let recordValues = try? record.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
               recordValues.isRegularFile == true, recordValues.isSymbolicLink == false,
-              let data = try? Data(contentsOf: record),
-              let delivery = try? JSONDecoder().decode(Delivery.self, from: data) else { return nil }
+              let data = try? Data(contentsOf: record) else { return nil }
+        return try? JSONDecoder().decode(Delivery.self, from: data)
+    }
+
+    private static func claim(_ id: String, from inbox: URL, into staging: URL) -> Taken? {
+        let source = inbox.appending(path: id, directoryHint: .isDirectory)
+        guard let delivery = readDelivery(in: source) else { return nil }
         // A second claimant must never clear files already handed to a composer.
-        let folder = staging.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let folder = staging.appending(path: "\(id).\(UUID().uuidString)", directoryHint: .isDirectory)
         do {
             try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
             try FileManager.default.moveItem(at: source, to: folder)
@@ -163,6 +177,24 @@ enum ShareInbox {
             return values.isSymbolicLink == false && (values.isRegularFile == true || values.isDirectory == true)
         }
         return Taken(id: id, target: delivery.target, text: delivery.text, files: files, folder: folder)
+    }
+
+    static func recoverClaims(from staging: URL, into inbox: URL) {
+        claimLock.withLock {
+            let files = FileManager.default
+            guard let folders = try? files.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil),
+                  !folders.isEmpty else { return }
+            do { try files.createDirectory(at: inbox, withIntermediateDirectories: true) }
+            catch { return }
+            for folder in folders {
+                let parts = folder.lastPathComponent.split(separator: ".", omittingEmptySubsequences: false)
+                guard parts.count == 2, UUID(uuidString: String(parts[0])) != nil,
+                      UUID(uuidString: String(parts[1])) != nil, readDelivery(in: folder) != nil else { continue }
+                // If another delivery has this name, leave both intact. Never
+                // replace a pending inbox entry during recovery.
+                try? files.moveItem(at: folder, to: inbox.appending(path: String(parts[0]), directoryHint: .isDirectory))
+            }
+        }
     }
 
     /// Retain a share whose destination could not be opened. The existing manifest
@@ -181,6 +213,7 @@ enum ShareInbox {
 
     /// Sealed deliveries still waiting, newest first; stale ones and folders never sealed are cleared away.
     static func waiting(now: Date = .now) -> [String] {
+        _ = recoverOnLaunch
         guard let inbox, let ids = try? FileManager.default.contentsOfDirectory(atPath: inbox.path) else { return [] }
         var fresh: [(String, Date)] = []
         for id in ids {

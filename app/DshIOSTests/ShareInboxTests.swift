@@ -81,4 +81,48 @@ final class ShareInboxTests: XCTestCase {
         XCTAssertNotEqual(retried.folder, taken.folder)
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(retried.files.first)), contents)
     }
+
+    func testRelaunchRecoversUnacknowledgedShareWithoutReplacingInboxEntry() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let inbox = root.appending(path: "inbox", directoryHint: .isDirectory)
+        let staging = root.appending(path: "staging", directoryHint: .isDirectory)
+        defer { try? files.removeItem(at: root) }
+
+        func write(_ id: String, text: String) throws {
+            let folder = inbox.appending(path: id, directoryHint: .isDirectory)
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: folder.appending(path: "note.txt"))
+            let manifest = ShareInbox.Delivery(target: .session("target"), text: text, files: ["note.txt"], createdAt: .now)
+            try JSONEncoder().encode(manifest).write(to: folder.appending(path: "delivery.json"))
+        }
+
+        let orphan = UUID().uuidString
+        let collision = UUID().uuidString
+        let consumed = UUID().uuidString
+        try write(orphan, text: "恢复附件")
+        try write(collision, text: "existing claim")
+        try write(consumed, text: "already acknowledged")
+        let claim = try XCTUnwrap(ShareInbox.take(orphan, from: inbox, into: staging))
+        let older = try XCTUnwrap(ShareInbox.take(collision, from: inbox, into: staging))
+        let done = try XCTUnwrap(ShareInbox.take(consumed, from: inbox, into: staging))
+        try files.removeItem(at: done.folder)
+        try write(collision, text: "new inbox entry")
+        let unrelated = staging.appending(path: UUID().uuidString)
+        try Data([7]).write(to: unrelated)
+        XCTAssertNil(ShareInbox.take(orphan, from: inbox, into: staging))
+
+        ShareInbox.recoverClaims(from: staging, into: inbox)
+        ShareInbox.recoverClaims(from: staging, into: inbox)
+
+        XCTAssertFalse(files.fileExists(atPath: claim.folder.path))
+        XCTAssertTrue(files.fileExists(atPath: older.folder.path))
+        XCTAssertEqual(try Data(contentsOf: unrelated), Data([7]))
+        XCTAssertNil(ShareInbox.take(consumed, from: inbox, into: staging))
+        let retried = try XCTUnwrap(ShareInbox.take(orphan, from: inbox, into: staging))
+        XCTAssertEqual(retried.target, .session("target"))
+        XCTAssertEqual(retried.text, "恢复附件")
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(retried.files.first)), Data("恢复附件".utf8))
+        XCTAssertEqual(ShareInbox.take(collision, from: inbox, into: staging)?.text, "new inbox entry")
+    }
 }
