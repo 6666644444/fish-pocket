@@ -88,6 +88,11 @@ final class MiniAppSessionRegistry {
         return true
     }
 
+    func isCurrent(_ app: MiniApp, installation: UUID) throws -> Bool {
+        guard let current = try load().installations[app.id], current.id == installation else { return false }
+        return identity(of: app) == current.directory
+    }
+
     func permits(_ session: String, app: MiniApp, workspaceID: String, liveSessions: Set<String>) throws -> Bool {
         let state = try load()
         guard let current = state.installations[app.id], identity(of: app) == current.directory else { return false }

@@ -1,0 +1,145 @@
+import Foundation
+
+/// Native admission shared by future SDK entry points. The caller supplies a
+/// grant check bound to its page and publication, never page-supplied authority.
+@MainActor
+struct MiniAppAgentAdmission {
+    struct Refused: Error {}
+
+    let app: MiniApp
+    let registry: MiniAppSessionRegistry
+    let currentEngine: () -> AppModel?
+    let checkPageGrant: () throws -> Void
+
+    struct Target {
+        fileprivate let engine: AppModel
+        fileprivate let installation: UUID
+        fileprivate let workspaceID: String
+        let sessionID: String
+    }
+
+    func prepare(continuing sessionID: String?) async throws -> Target {
+        try Task.checkCancellation()
+        try checkPageGrant()
+        guard let engine = currentEngine(), engine.connected,
+              let installation = try registry.begin(app) else { throw Refused() }
+
+        if let sessionID {
+            // A missing continuation is an error. In particular, do not create
+            // a blank session or a workspace as a side effect of a denied ID.
+            guard let workspace = engine.workspaces.first(where: { $0.path == MiniAppStore.enginePath && $0.sessionIds.contains(sessionID) }) else {
+                throw Refused()
+            }
+            let target = Target(engine: engine, installation: installation, workspaceID: workspace.id, sessionID: sessionID)
+            try validate(target)
+            return target
+        }
+
+        let workspaceID: String
+        if let existing = engine.workspaces.first(where: { $0.path == MiniAppStore.enginePath }) {
+            workspaceID = existing.id
+        } else {
+            let result = try await engine.client.call("workspace/create", ["request": ["path": .string(MiniAppStore.enginePath)]])
+            try validate(engine, installation: installation)
+            guard let id = result["workspace"]["workspaceId"].string, !id.isEmpty,
+                  result["workspace"]["path"].string == MiniAppStore.enginePath else { throw Refused() }
+            workspaceID = id
+        }
+        // Omitting sessionId tells DSH to mint one, rather than claim a blank conversation.
+        let result = try await engine.client.call("session/create", ["request": ["workspaceId": .string(workspaceID)]])
+        try validate(engine, installation: installation)
+        guard let id = result["sessionId"].string, !id.isEmpty else { throw Refused() }
+        // Creation and workspace membership arrive over different transports.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while liveWorkspace(workspaceID, sessionID: id, engine: engine) == nil {
+            guard ContinuousClock.now < deadline else { throw Refused() }
+            try await Task.sleep(for: .milliseconds(100))
+            try validate(engine, installation: installation)
+        }
+        guard try registry.record(id, app: app, workspaceID: workspaceID, installation: installation) else { throw Refused() }
+        engine.notePlaceholder(id, cwd: MiniAppStore.enginePath)
+        let target = Target(engine: engine, installation: installation, workspaceID: workspaceID, sessionID: id)
+        try validate(target)
+        return target
+    }
+
+    func dispatch(_ target: Target, content: [JSON], requestID: String) async throws {
+        try validate(target)
+        let model = SessionModel(sessionId: target.sessionID, app: target.engine)
+        try await model.prompt(content: content, steer: false, requestId: requestID) { try validate(target) }
+    }
+
+    /// Consume only the admitted session's durable stream. When it drops,
+    /// reconstruct from a snapshot instead of mixing halves of two transcripts.
+    func reply(_ target: Target, requestID: String) async throws -> String {
+        let reply = try await withThrowingTaskGroup(of: String.self) { group in
+            group.addTask { try await observeReply(target, requestID: requestID) }
+            group.addTask {
+                try await Task.sleep(for: .seconds(300))
+                throw Refused()
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw Refused() }
+            return first
+        }
+        try validate(target)
+        return reply
+    }
+
+    private func observeReply(_ target: Target, requestID: String) async throws -> String {
+        try validate(target)
+        let args: JSON = ["request": [
+            "address": ["kind": "session", "sessionId": .string(target.sessionID)],
+            "maxMessages": 160,
+            "turnWindow": ["minMessages": 24, "minTurns": 2],
+        ]]
+        while !Task.isCancelled {
+            var reply = MiniAppAgentReply(requestID: requestID)
+            let stream = target.engine.mux.open("session/follow", args)
+            do {
+                for try await frame in stream {
+                    try Task.checkCancellation()
+                    switch frame["type"].string {
+                    case "snapshot":
+                        reply = MiniAppAgentReply(requestID: requestID)
+                        for record in frame["records"].array { reply.observe(record["event"]) }
+                    case "event": reply.observe(frame["event"])
+                    default: continue
+                    }
+                    switch reply.outcome {
+                    case .waiting: continue
+                    case .unavailable: throw Refused()
+                    case .reply(let text):
+                        try validate(target)
+                        return text
+                    }
+                }
+            } catch is URLError {
+                // Retry transport failures, never engine errors or denied grants.
+            }
+            try await Task.sleep(for: .seconds(1))
+            try validate(target)
+        }
+        throw CancellationError()
+    }
+
+    func validate(_ target: Target) throws {
+        try validate(target.engine, installation: target.installation)
+        guard let workspace = liveWorkspace(target.workspaceID, sessionID: target.sessionID, engine: target.engine),
+              !target.engine.isArchived(target.sessionID),
+              try registry.permits(target.sessionID, app: app, workspaceID: workspace.id, liveSessions: Set(workspace.sessionIds)) else {
+            throw Refused()
+        }
+    }
+
+    private func liveWorkspace(_ workspaceID: String, sessionID: String, engine: AppModel) -> Workspace? {
+        engine.workspaces.first { $0.id == workspaceID && $0.path == MiniAppStore.enginePath && $0.sessionIds.contains(sessionID) }
+    }
+
+    private func validate(_ engine: AppModel, installation: UUID) throws {
+        try Task.checkCancellation()
+        try checkPageGrant()
+        guard currentEngine() === engine, engine.connected,
+              try registry.isCurrent(app, installation: installation) else { throw Refused() }
+    }
+}

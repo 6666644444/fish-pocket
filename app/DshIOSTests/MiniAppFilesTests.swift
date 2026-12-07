@@ -5,6 +5,44 @@ import XCTest
 @testable import DshIOS
 
 final class MiniAppFilesTests: XCTestCase {
+    func testAgentReplyUsesOnlyTheAdmittedCompletedTurn() {
+        let first = miniAppTurn(1, request: "other", answer: "private")
+        let own = miniAppTurn(2, request: "mine", answer: "expected")
+        var reply = MiniAppAgentReply(requestID: "mine")
+        first.forEach { reply.observe($0) }
+        reply.observe(["type": "agent/inbox/spliced", "data": ["inserted": [own[1]["data"]]]])
+        XCTAssertEqual(reply.outcome, .waiting)
+        own.dropFirst().forEach { reply.observe($0) }
+        XCTAssertEqual(reply.outcome, .waiting, "Reconnect may start after the turn boundary")
+        reply = MiniAppAgentReply(requestID: "mine")
+        (first + own + miniAppTurn(3, request: "later", answer: "later")).forEach { reply.observe($0) }
+        XCTAssertEqual(reply.outcome, .reply("expected"))
+    }
+
+    func testAgentReplyRefusesBatchedInputsFailureAndTextBeforeTools() {
+        let first = miniAppTurn(1, request: "mine", answer: "expected")
+        let scenarios: [[JSON]] = [
+            [first[0], first[1], miniAppTurn(1, request: "other", answer: "private")[1], first[2], first[3]],
+            [first[0], first[1], first[2], ["type": "turn/end", "data": ["turn": 1, "reason": ["kind": "aborted"]]]],
+            [first[0], first[1], ["type": "assistant/message", "surfaceOp": "append", "data": ["turn": 1, "message": ["content": [["type": "text", "text": "before"], ["type": "tool-call"]]]]], first[3]],
+        ]
+        for events in scenarios {
+            var reply = MiniAppAgentReply(requestID: "mine")
+            events.forEach { reply.observe($0) }
+            XCTAssertEqual(reply.outcome, .unavailable)
+        }
+    }
+
+    private func miniAppTurn(_ turn: Int, request: String, answer: String) -> [JSON] {
+        let turn = JSON.number(Double(turn))
+        return [
+            ["type": "turn/start", "data": ["turn": turn]],
+            ["type": "user/message", "surfaceOp": "append", "data": ["source": ["kind": "user", "rpcId": .string(request)]]],
+            ["type": "assistant/message", "surfaceOp": "append", "data": ["turn": turn, "message": ["content": [["type": "text", "text": .string(answer)]]]]],
+            ["type": "turn/end", "data": ["turn": turn, "reason": ["kind": "completed"]]],
+        ]
+    }
+
     @MainActor
     func testNativeRegistryDoesNotTransferSessionsToRecreatedFolder() throws {
         try withFolder { fixture in
@@ -21,13 +59,17 @@ final class MiniAppFilesTests: XCTestCase {
             }
             let initial = try install()
             let initialID = try XCTUnwrap(registry().begin(initial))
+            XCTAssertTrue(try registry().isCurrent(initial, installation: initialID))
             XCTAssertTrue(try registry().record("s", app: initial, workspaceID: "w", installation: initialID))
             XCTAssertTrue(try registry().permits("s", app: initial, workspaceID: "w", liveSessions: ["s"]))
             try files.moveItem(at: folder, to: fixture.appending(path: "old-notes"))
             let replacement = try install()
+            XCTAssertFalse(try registry().isCurrent(replacement, installation: initialID))
             XCTAssertFalse(try registry().permits("s", app: replacement, workspaceID: "w", liveSessions: ["s"]))
             let newID = try XCTUnwrap(registry().begin(replacement))
             XCTAssertNotEqual(newID, initialID)
+            XCTAssertTrue(try registry().isCurrent(replacement, installation: newID))
+            XCTAssertFalse(try registry().isCurrent(replacement, installation: initialID))
             XCTAssertFalse(try registry().record("late", app: replacement, workspaceID: "w", installation: initialID))
             XCTAssertFalse(try registry().permits("s", app: replacement, workspaceID: "w", liveSessions: ["s"]))
         }

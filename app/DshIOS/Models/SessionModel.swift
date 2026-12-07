@@ -627,8 +627,10 @@ final class SessionModel {
 
     /// `session/prompt` as the web sends it: attachments before the text, the
     /// client's request id (it comes back as `source.rpcId` on the durable message).
-    func prompt(content: [JSON], steer: Bool, requestId: String) async throws {
+    func prompt(content: [JSON], steer: Bool, requestId: String, authorize: (() throws -> Void)? = nil) async throws {
         await modelCatalog?.adoptRoutableModel(self, app: app)
+        // A Mini App page or engine may have been replaced while selecting a model.
+        try authorize?()
         if let subagentAddress {
             try await client.call("subagents/prompt", ["request": [
                 "requestId": .string(requestId),
