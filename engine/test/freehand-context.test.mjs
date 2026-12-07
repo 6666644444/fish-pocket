@@ -751,6 +751,16 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   const revision = contextCandidates(session).revision;
   assert.ok((await tool.execute({ action: 'shorten', revision, ids: [result.id] }, { agent, signal: next.signal })).staged);
   assert.match((await send(session, next)).messages[2].content[0].text, /Middle omitted/);
+  const returned = { ...request(), signal: new AbortController().signal };
+  hook({ agent, signal: returned.signal, turn: 8, step: 1, messages: [user('Review the earlier report')] }, () => {});
+  mkdirSync(join(home, 'bot'));
+  const teamFile = join(home, 'bot', 'state.json');
+  writeFileSync(teamFile, JSON.stringify({ bots: { b: { sessionId: session.id } } }));
+  sessionEvent(session, { type: 'user/message', data: { source: { kind: 'user' } } });
+  writeFileSync(teamFile, JSON.stringify({ bots: {} }));
+  assert.equal(await send(session, returned), returned, 'a live ownership change permanently drops the projection');
+  assert.deepEqual(contextCandidates(session).shortened, []);
+  assert.equal(contextTaskMeter(session).available, false);
 
   const background = { ...next, signal: new AbortController().signal };
   hook({ agent, signal: background.signal, step: 1, messages: [createUserMessage({ source: { kind: 'heartbeat' }, content: [text('Check in')] })] }, () => {});
@@ -770,8 +780,7 @@ test('plugin stages through the native tool contract and drops a cancelled turnâ
   assert.equal((await preview.execute({}, { agent })).turn, 4);
   assert.equal((await preview.execute({ turn: 5 }, { agent })).available, false);
   assert.ok(activeContextTurnSignal(session));
-  mkdirSync(join(home, 'bot'));
-  writeFileSync(join(home, 'bot', 'state.json'), JSON.stringify({ bots: { b: { sessionId: session.id } } }));
+  writeFileSync(teamFile, JSON.stringify({ bots: { b: { sessionId: session.id } } }));
   // A tool can already be in the request's catalog when ownership changes.
   assert.match((await tool.execute({ action: 'inspect' }, { agent })).reason, /user-started/);
   assert.match((await preview.execute({}, { agent })).reason, /user-started/);

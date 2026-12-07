@@ -90,6 +90,9 @@ export default class FreehandContext {
         }
         return;
       }
+      // Durable events can see a migration that reverses before the next
+      // provider or tool call. Invalidate the live turn at that boundary too.
+      recheckContextTurnOwner(session);
       if (event.type === 'workspace/changes' && ownsLiveWorkspaceTurn(session, event.data?.turn)
         && ordinary({ agent: { session } })) observeWorkspaceChanges(session, event);
       if (event.type !== 'turn/end') return;
