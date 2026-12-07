@@ -1,7 +1,9 @@
 import os from 'node:os';
+import path from 'node:path';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { TeamIndex, teamFile } from '../../runtime/bot-compatibility.mjs';
 import { freehandTurnMode } from '../../runtime/freehand-admission.mjs';
+import { createObservation, OBSERVATION_ROUTE } from '../../runtime/freehand-observation.mjs';
 import { observeWorkspaceChanges, previewWorkspaceChanges } from '../../runtime/freehand-workspace.mjs';
 import {
   activeContextTurnSignal, admitContextTurn, contextCandidates, contextTaskMeter, forgetContextTurn, hasContextDispatch,
@@ -34,9 +36,19 @@ export default class FreehandContext {
   static inject = ['tools'];
 
   constructor(ctx, config = {}) {
-    // Explicit development opt-in until provider and task-level comparisons pass.
-    if (config.enabled !== true) return;
-    const team = new TeamIndex(() => teamFile(process.env.DSH_HOME || os.homedir()));
+    const development = config.enabled === true;
+    const home = process.env.DSH_HOME || os.homedir();
+    const observation = config.nativeObservation === true && createObservation(
+      config.observationFile ?? path.join(home, 'firefly-observation.json'), () => !development && hasContextDispatch());
+    if (observation) ctx.inject(['connection'], (scope) => scope.effect(() => scope.connection.fetch.register({
+      path: OBSERVATION_ROUTE,
+      methods: ['GET', 'POST'],
+      requestBody: 'buffered',
+      fetch: (request) => observation.respond(request),
+    }), 'firefly: local model observation'));
+    if (!development && !observation) return;
+    const team = new TeamIndex(() => teamFile(home));
+    const observationTurns = new WeakMap();
     const measurement = { measureBot: config.measureBot === true, measureGroup: config.measureGroup === true,
       contextEdits: config.contextEdits !== false };
     const control = (name) => config[name] === undefined ? measurement.contextEdits : config[name] === true;
@@ -56,7 +68,13 @@ export default class FreehandContext {
         && ordinary({ agent: { session } })) observeWorkspaceChanges(session, event);
       if (event.type !== 'turn/end') return;
       const meter = settleContextTurn(session, event.data);
-      if (meter && config.logMetrics === true) {
+      if (!development) {
+        const active = observationTurns.get(session);
+        if (active && active.turn === event.data?.turn) {
+          observationTurns.delete(session);
+          if (meter) observation.finish(active.epoch, meter);
+        }
+      } else if (meter && config.logMetrics === true) {
         const owner = team.ownerOf(session.id);
         ctx.logger.info('freehand-turn %s %s', owner?.kind ?? 'conversation', JSON.stringify(meter));
       }
@@ -65,6 +83,18 @@ export default class FreehandContext {
       () => limits.has(execution.name) && execution.agent && ordinary(execution) ? limitContextToolDispatch(execution, limits, next) : next()));
     ctx.on('agent/pre-step', ({ agent, messages, signal, turn, step }, next) => {
       if (step === 1) {
+        if (!development) {
+          const epoch = observation.admission();
+          if (epoch === undefined) return next();
+          forgetContextTurn(agent.session);
+          observationTurns.delete(agent.session);
+          if (ordinary({ agent }) && freehandTurnMode(agent.session, undefined, messages, { contextEdits: false }) === 'meter') {
+            admitContextTurn(agent.session, signal, turn, 'meter', undefined,
+              () => observation.valid(epoch) && ordinary({ agent }));
+            observationTurns.set(agent.session, { turn, epoch });
+          }
+          return next();
+        }
         forgetContextTurn(agent.session);
         const { known, owner } = team.resolveOwner(agent.session.id);
         if (!known || owner) revokeContextOwnership(agent.session);
@@ -80,6 +110,7 @@ export default class FreehandContext {
       }
       return next();
     });
+    if (!development) return;
     if (measurement.contextEdits) ctx.effect(() => ctx.tools.register(editContext(ordinary), {
       when: (scope) => hasContextDispatch() && ordinary(scope),
     }), 'freehand-context: context editor');

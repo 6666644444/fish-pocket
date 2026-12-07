@@ -154,3 +154,4 @@
         measureBot: false
         measureGroup: false
         logMetrics: false
+        nativeObservation: true

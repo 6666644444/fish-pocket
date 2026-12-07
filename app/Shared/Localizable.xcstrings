@@ -46681,6 +46681,69 @@
         }
       }
     },
+    "模型用量观测" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Model usage monitoring" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Seguimiento del uso del modelo" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "モデルの使用量を計測" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "모델 사용량 모니터링" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "模型用量觀測" } }
+      }
+    },
+    "当前引擎不支持模型用量观测" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The current engine does not support model usage monitoring." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "El motor actual no admite el seguimiento del uso del modelo." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "現在のエンジンではモデルの使用量を計測できません。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "현재 엔진은 모델 사용량 모니터링을 지원하지 않습니다." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "目前的引擎不支援模型用量觀測" } }
+      }
+    },
+    "只在本机记录普通会话的模型用量和耗时。关闭后清除本次运行的统计。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Records model usage and timing for regular chats on this device. Turning it off clears the stats for this run." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Registra en este dispositivo el uso del modelo y los tiempos de los chats normales. Al desactivarlo, se borran las estadísticas de la ejecución actual." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "通常のチャットのモデル使用量と所要時間をこの端末に記録します。オフにすると、今回の実行の統計が消去されます。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "일반 채팅의 모델 사용량과 소요 시간을 이 기기에 기록합니다. 끄면 이번 실행의 통계가 지워집니다." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "只在這台裝置記錄一般對話的模型用量和耗時。關閉後會清除本次執行的統計。" } }
+      }
+    },
+    "最近一轮观测" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Latest observed turn" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Último turno observado" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "直近の計測結果" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "최근 측정한 대화 차례" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "最近一輪觀測" } }
+      }
+    },
+    "模型请求次数" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Model requests" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Solicitudes al modelo" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "モデルへのリクエスト数" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "모델 요청 횟수" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "模型請求次數" } }
+      }
+    },
+    "模型耗时" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Model time" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Tiempo del modelo" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "モデルの所要時間" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "모델 소요 시간" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "模型耗時" } }
+      }
+    },
+    "最后一次请求的输入 Token" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Input tokens in the last request" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Tokens de entrada de la última solicitud" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "最後のリクエストの入力トークン数" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "마지막 요청의 입력 토큰" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "最後一次請求的輸入 Token" } }
+      }
+    },
     "刷新失败，请重试" : {
       "localizations" : {
         "en" : {

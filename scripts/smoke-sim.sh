@@ -172,6 +172,9 @@ check "learning and local jobs mounted" \
   "['learning', 'ios-jobs'].every(id => r.result.value.some(x => (x.entryId === id || x.entryId?.endsWith(':' + id)) && x.enabled === true && !x.error))" "$rows"
 check "Firefly companion route responds" "r.ok === true && Array.isArray(r.result.heartbeatEngineIds)" \
   "$(curl -fsS -m 15 -b "$jar" -H 'Content-Type: application/json' -d '{}' "http://$host/api/learning/companion.meta")"
+check "Firefly observation settings are served by the running engine" \
+  "r.ok === true && r.available === true && typeof r.enabled === 'boolean'" \
+  "$(curl -fsS -m 15 -b "$jar" "http://$host/api/firefly/observation")"
 
 # Both the immutable bundle and the writable profile must contain the six plugins on a fresh install.
 chat_profile="$(data_dir)/Library/Application Support/dsh-ios/root/home/dsh/.dsh/profiles/web"

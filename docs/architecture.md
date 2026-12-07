@@ -41,6 +41,8 @@ Agent 能用的命令和本机工具，按「调用最后落到哪里」分成�
 
 还有第三种「我们注入的东西」，不在底层：**给 App 用的中层插件**，比如 `ios-call`、`ios-speech`、`ios-voice-message`、`ios-connectors`、`fish-pocket`。它们是普通的 DSH 插件，给 App 开 HTTP 接口、给模型加提示、工具或命令，由 App 来调用或画出来（见「上层」和「语音」两张子图）。`connectors` 命令就是这种：连接器列表是 App 从 DS Bot 读来交给 `ios-connectors` 的，命令只在会话里记一张卡片，连接在 App 的连接器页里做，所以它不进上表的底层。
 
+Firefly 的模型用量观测也走这条原生插件接口。`EngineClient` 通过 `/api/firefly/observation` 读取或更新本机开关。一次观测只读 DSH 已经产生的请求用量，开关保存在引擎配置目录，最近一轮的统计存在当前引擎进程内。
+
 新加一项时先想它属于哪种：只是让某个命令能跑，放底层的内嵌运行时；要用 iOS 或 App 的能力，走本机桥（`native/ios-native` 加一项能力，需要界面的在 App 里实现）；是 App 的某个功能需要引擎配合，写成 `engine/plugins/ios-*` 插件。不管哪种，只要 Agent 能做的事变了，都要同步更新 `engine/skills/ios-environment`。
 
 ## 子图
