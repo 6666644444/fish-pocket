@@ -22,7 +22,7 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
     (() => {
         const call = async (method, key, value) => {
             const body = { method };
-            if (method !== 'keys') {
+            if (method !== 'keys' && method !== 'watch' && method !== 'changes') {
                 if (typeof key !== 'string' || !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,79}$/.test(key) || key.includes('\\n')) {
                     throw new TypeError('Invalid storage key');
                 }
@@ -34,9 +34,53 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
             }
             return JSON.parse(await window.webkit.messageHandlers.\(storageMessageName).postMessage(body));
         };
+        const listeners = new Set();
+        let timer, running = false, generation = 0;
+        const visible = () => listeners.size > 0 && document.visibilityState === 'visible';
+        const schedule = () => {
+            clearTimeout(timer);
+            if (visible() && !running) timer = setTimeout(poll, 1000);
+        };
+        const poll = async () => {
+            if (!visible() || running) return;
+            const version = generation;
+            running = true;
+            try {
+                for (const change of await call('changes')) {
+                    if (version !== generation || !listeners.size) break;
+                    for (const listen of [...listeners]) {
+                        if (!listeners.has(listen)) continue;
+                        try { listen(change); } catch (error) { console.error(error); }
+                    }
+                }
+            } catch (error) {
+                if (version === generation && String(error).includes('Storage unavailable for this page')) {
+                    listeners.clear();
+                    document.removeEventListener('visibilitychange', schedule);
+                }
+            }
+            finally { running = false; schedule(); }
+        };
+        const onChange = fn => {
+            if (typeof fn !== 'function') throw new TypeError('Expected a storage listener');
+            const listen = change => fn(change);
+            listeners.add(listen);
+            if (listeners.size === 1) {
+                document.addEventListener('visibilitychange', schedule);
+                call('watch').then(schedule, () => {});
+            }
+            return () => {
+                listeners.delete(listen);
+                if (!listeners.size) {
+                    generation++;
+                    clearTimeout(timer);
+                    document.removeEventListener('visibilitychange', schedule);
+                }
+            };
+        };
         window.fishpocket = Object.freeze({ storage: Object.freeze({
             get: (key) => call('get', key), set: (key, value) => call('set', key, value),
-            remove: (key) => call('remove', key), keys: () => call('keys')
+            remove: (key) => call('remove', key), keys: () => call('keys'), onChange
         }) });
     })();
     """

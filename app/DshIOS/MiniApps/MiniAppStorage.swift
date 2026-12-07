@@ -47,6 +47,31 @@ struct MiniAppStorage {
         }.sorted()
     }
 
+    struct Stamp: Equatable {
+        let inode: UInt64
+        let seconds: Int
+        let nanoseconds: Int
+        let size: Int64
+    }
+
+    func stamp(_ key: String) throws -> Stamp? {
+        let file = try entry(key)
+        guard try hasDirectory(), try exists(file, regular: true) else { return nil }
+        var info = stat()
+        guard file.path.withCString({ lstat($0, &info) }) == 0,
+              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else { return nil }
+        return Stamp(inode: info.st_ino, seconds: info.st_mtimespec.tv_sec,
+                     nanoseconds: info.st_mtimespec.tv_nsec, size: info.st_size)
+    }
+
+    func stamps() throws -> [String: Stamp] {
+        let names = try keys()
+        guard names.count <= Self.maxKeys else { throw CocoaError(.fileReadCorruptFile) }
+        var stamps: [String: Stamp] = [:]
+        for key in names { stamps[key] = try stamp(key) }
+        return stamps
+    }
+
     func read(_ key: String) throws -> String? {
         let file = try entry(key)
         guard try hasDirectory() else { return nil }
@@ -97,5 +122,41 @@ struct MiniAppStorage {
         default: throw CocoaError(.featureUnsupported)
         }
         return "null"
+    }
+}
+
+/// State belongs to the open WebView's message handler, never to the app ID globally.
+struct MiniAppStorageChanges {
+    private var known: [String: MiniAppStorage.Stamp]?
+
+    mutating func reply(to body: Any, storage: MiniAppStorage) throws -> String {
+        let request = body as? [String: Any]
+        let method = request?["method"] as? String
+        switch method {
+        case "watch":
+            known = try storage.stamps()
+            return "null"
+        case "changes":
+            guard let before = known else { return "[]" }
+            let now = try storage.stamps()
+            var events: [String] = []
+            for key in Set(before.keys).union(now.keys).sorted() where before[key] != now[key] {
+                // At most two values per reply. Invalid or racing writes are not sent;
+                // leave their old stamp in place so a later stable write is still seen.
+                guard let value = try? (storage.read(key) ?? "null"),
+                      try storage.stamp(key) == now[key] else { continue }
+                let encodedKey = String(decoding: try JSONEncoder().encode(key), as: UTF8.self)
+                events.append("{\"key\":\(encodedKey),\"value\":\(value)}")
+                known?[key] = now[key]
+                if events.count == 2 { break }
+            }
+            return "[" + events.joined(separator: ",") + "]"
+        default:
+            let result = try storage.reply(to: body)
+            if known != nil, method == "set" || method == "remove", let key = request?["key"] as? String {
+                known?[key] = try? storage.stamp(key)
+            }
+            return result
+        }
     }
 }

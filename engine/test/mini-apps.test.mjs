@@ -4,9 +4,44 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('../skills/mini-apps/scripts/check.mjs', import.meta.url));
+
+test('the injected storage listener pauses when hidden and stops when removed', async () => {
+  const swift = fs.readFileSync(new URL('../../app/DshIOS/MiniApps/MiniAppServer.swift', import.meta.url), 'utf8');
+  const source = swift.split('static let storageAPI = """')[1].split('"""')[0]
+    .replaceAll('\\(storageMessageName)', 'fireflyAppStorage').replaceAll('\\\\', '\\');
+  let pending;
+  const methods = [], events = [], handlers = new Map();
+  const document = {
+    visibilityState: 'visible',
+    addEventListener(name, handler) { handlers.set(name, handler); },
+    removeEventListener(name) { handlers.delete(name); },
+  };
+  const window = { webkit: { messageHandlers: { fireflyAppStorage: { async postMessage(body) {
+    methods.push(body.method);
+    return body.method === 'changes' ? '[{"key":"entry","value":"小岛"}]' : 'null';
+  } } } } };
+  vm.runInNewContext(source, { window, document, console,
+    setTimeout(handler) { pending = handler; return 1; }, clearTimeout() { pending = undefined; } });
+  const stop = window.fishpocket.storage.onChange(({ key, value }) => events.push([key, value]));
+  await new Promise(setImmediate);
+  assert.deepEqual(methods, ['watch']);
+  assert.equal(typeof pending, 'function');
+  document.visibilityState = 'hidden';
+  handlers.get('visibilitychange')();
+  assert.equal(pending, undefined);
+  document.visibilityState = 'visible';
+  handlers.get('visibilitychange')();
+  await pending();
+  assert.deepEqual(events, [['entry', '小岛']]);
+  stop();
+  assert.equal(pending, undefined);
+  assert.equal(handlers.size, 0);
+  assert.deepEqual(methods, ['watch', 'changes']);
+});
 
 function app(files) {
   const folder = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mini-apps-')), 'sample');

@@ -356,6 +356,7 @@ struct MiniAppWebView: UIViewRepresentable {
             private weak var page: MiniAppPage?
             private let app: MiniApp
             private let publication: String?
+            private var changes = MiniAppStorageChanges()
 
             init(page: MiniAppPage, app: MiniApp) {
                 self.page = page
@@ -376,7 +377,7 @@ struct MiniAppWebView: UIViewRepresentable {
                         return
                     }
                     do {
-                        replyHandler(try MiniAppStorage(appFolder: app.folder).reply(to: message.body), nil)
+                        replyHandler(try changes.reply(to: message.body, storage: MiniAppStorage(appFolder: app.folder)), nil)
                     } catch {
                         replyHandler(nil, "Storage request refused")
                     }

@@ -5,6 +5,25 @@ import XCTest
 @testable import DshIOS
 
 final class MiniAppFilesTests: XCTestCase {
+    func testStorageChangesDeliverExternalUpdatesAndSuppressOwnWrites() throws {
+        try withFolder { folder in
+            let storage = MiniAppStorage(appFolder: folder)
+            var observer = MiniAppStorageChanges()
+            let poll = ["method": "changes"]
+            try storage.write("deleted", json: "true")
+            _ = try observer.reply(to: ["method": "watch"], storage: storage)
+            _ = try observer.reply(to: ["method": "set", "key": "local", "json": "1"], storage: storage)
+            XCTAssertEqual(try observer.reply(to: poll, storage: storage), "[]")
+            try storage.write("a", json: #"{"city":"广州"}"#)
+            try storage.write("b", json: "false")
+            try storage.remove("deleted")
+            XCTAssertEqual(try observer.reply(to: poll, storage: storage),
+                           #"[{"key":"a","value":{"city":"广州"}},{"key":"b","value":false}]"#)
+            XCTAssertEqual(try observer.reply(to: poll, storage: storage), #"[{"key":"deleted","value":null}]"#)
+            XCTAssertEqual(try observer.reply(to: poll, storage: storage), "[]")
+        }
+    }
+
     @MainActor
     func testMediaGrantRequiresEachCapabilityAndExpiresOnRevocationOrRepublish() throws {
         try withFolder { folder in
