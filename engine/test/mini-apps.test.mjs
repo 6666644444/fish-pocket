@@ -218,6 +218,35 @@ test('Agent SDK leaves absent bridges unavailable and sends only supported field
   ]);
 });
 
+test('Agent status never carries model text and progress runs only after an owned reply', async () => {
+  const calls = [], statuses = [], progress = [];
+  let resolveRun, rejectRun;
+  const window = { webkit: { messageHandlers: { fireflyAppAgent: { postMessage(body) {
+    calls.push(JSON.parse(JSON.stringify(body)));
+    return new Promise((resolve, reject) => { resolveRun = resolve; rejectRun = reject; });
+  } } } } };
+  vm.runInNewContext(sdkSource(), { window, console });
+  const options = { onStatus: (...args) => statuses.push(args), onProgress: (...args) => progress.push(args) };
+  const run = window.fishpocket.agent.run('example', options);
+  const status = window.__fireflyMiniAppAgentStatus;
+  const id = calls[0].statusID;
+  status('other', 'submitted');
+  status(id, 'submitted');
+  assert.deepEqual(statuses, [['submitted']]);
+  assert.deepEqual(progress, []);
+  resolveRun('{"session":"own","reply":"final"}');
+  assert.equal((await run).reply, 'final');
+  status(id, 'submitted');
+  assert.deepEqual(statuses, [['submitted'], ['completed']]);
+  assert.deepEqual(progress, [['final', 'own']]);
+  const rejected = window.fishpocket.agent.run('mixed input', options);
+  rejectRun(new Error('Agent request unavailable'));
+  await assert.rejects(rejected, /unavailable/);
+  status(calls[1].statusID, 'submitted');
+  assert.deepEqual(statuses, [['submitted'], ['completed']]);
+  assert.deepEqual(progress, [['final', 'own']]);
+});
+
 test('the injected storage listener pauses when hidden and stops when removed', async () => {
   const source = sdkSource();
   let pending;

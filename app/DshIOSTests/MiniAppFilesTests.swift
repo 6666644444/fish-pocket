@@ -100,6 +100,9 @@ final class MiniAppFilesTests: XCTestCase {
         XCTAssertNil(Request(["method": "run", "prompt": "hello", "session": 42]))
         XCTAssertNil(Request(["method": "run", "prompt": "hello", "workspaceId": "other"]))
         XCTAssertNil(Request(["method": "run", "prompt": "hello", "requestId": "other"]))
+        XCTAssertEqual(Request(["method": "run", "prompt": "hello", "statusID": "1"])?.statusID, "1")
+        XCTAssertNil(Request(["method": "run", "prompt": "hello", "statusID": "1'2"]))
+        XCTAssertNil(Request(["method": "start", "prompt": "hello", "statusID": "1"]))
         XCTAssertNil(Request(["method": "run", "prompt": String(repeating: "😀", count: 6001)]))
         XCTAssertNil(Request(["method": "cancel", "prompt": "hello"]))
         XCTAssertNotNil(Request(["method": "sessions"]))
@@ -127,6 +130,7 @@ final class MiniAppFilesTests: XCTestCase {
         let first = miniAppTurn(1, request: "mine", answer: "expected")
         let scenarios: [[JSON]] = [
             [first[0], first[1], miniAppTurn(1, request: "other", answer: "private")[1], first[2], first[3]],
+            [first[0], first[1], first[2], miniAppTurn(1, request: "other", answer: "private")[1], first[3]],
             [first[0], first[1], first[2], ["type": "turn/end", "data": ["turn": 1, "reason": ["kind": "aborted"]]]],
             [first[0], first[1], ["type": "assistant/message", "surfaceOp": "append", "data": ["turn": 1, "message": ["content": [["type": "text", "text": "before"], ["type": "tool-call"]]]]], first[3]],
             [first[0], first[1], ["type": "assistant/message", "surfaceOp": "append", "data": ["turn": 1, "message": ["content": [["type": "tool-call"], ["type": "text", "text": "still the tool step"]]]]], first[3]],

@@ -61,11 +61,17 @@ final class MiniAppAgentMessages: NSObject, WKScriptMessageHandlerWithReply {
         let method: Method
         let prompt: String?
         let session: String?
+        let statusID: String?
 
         init?(_ body: Any) {
-            guard let fields = body as? [String: Any], Set(fields.keys).isSubset(of: ["method", "prompt", "session"]),
+            guard let fields = body as? [String: Any], Set(fields.keys).isSubset(of: ["method", "prompt", "session", "statusID"]),
                   let name = fields["method"] as? String, let method = Method(rawValue: name) else { return nil }
             self.method = method
+            if let raw = fields["statusID"] {
+                guard method == .run, let id = raw as? String, !id.isEmpty, id.utf8.count <= 16,
+                      id.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+                statusID = id
+            } else { statusID = nil }
             if let raw = fields["session"], !(raw is NSNull) {
                 guard let id = raw as? String, !id.isEmpty, id.utf16.count <= 160 else { return nil }
                 session = id
@@ -130,7 +136,15 @@ final class MiniAppAgentMessages: NSObject, WKScriptMessageHandlerWithReply {
                         let text = prompt + "\n\n[Mini App: \(self.app.id); folder: \(self.app.enginePath)]"
                         try await admission.dispatch(target, content: [["type": "text", "text": .string(text)]], requestID: requestID)
                         var fields: [String: JSON] = ["session": .string(target.sessionID)]
-                        if request.method == .run { fields["reply"] = .string(try await admission.reply(target, requestID: requestID)) }
+                        if request.method == .run {
+                            try admission.validate(target)
+                            if let statusID = request.statusID, let view {
+                                // Do not send identifiers or model text. A pending evaluation does
+                                // not delay the turn, and a later caller cannot use it for routing.
+                                view.evaluateJavaScript("window.__fireflyMiniAppAgentStatus?.('\(statusID)', 'submitted')", completionHandler: nil)
+                            }
+                            fields["reply"] = .string(try await admission.reply(target, requestID: requestID))
+                        }
                         try admission.validate(target)
                         result = .object(fields)
                     }

@@ -142,11 +142,33 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
         if (agent) {
             const invoke = async body => JSON.parse(await agent.postMessage(body));
             const validSession = id => typeof id === 'string' && id.length > 0 && id.length <= 160;
+            let statusSequence = 0;
+            const statusListeners = new Map();
+            const notify = (id, phase) => {
+                const callback = statusListeners.get(id);
+                if (!callback) return;
+                try { callback(phase); } catch (error) { console.error(error); }
+            };
+            Object.defineProperty(window, '__fireflyMiniAppAgentStatus', { value: notify });
             const send = async (method, prompt, options) => {
                 if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000) throw new TypeError('Invalid Agent prompt');
                 const session = options?.session ?? null;
                 if (session !== null && !validSession(session)) throw new TypeError('Invalid Agent session');
-                return invoke({ method, prompt, session });
+                const body = { method, prompt, session };
+                if (method !== 'run') return invoke(body);
+                const id = typeof options?.onStatus === 'function' ? String(++statusSequence) : null;
+                if (id !== null) {
+                    statusListeners.set(id, options.onStatus);
+                    body.statusID = id;
+                }
+                try {
+                    const result = await invoke(body);
+                    if (id !== null) notify(id, 'completed');
+                    if (typeof options?.onProgress === 'function' && typeof result.reply === 'string') {
+                        try { options.onProgress(result.reply, result.session); } catch (error) { console.error(error); }
+                    }
+                    return result;
+                } finally { if (id !== null) statusListeners.delete(id); }
             };
             sdk.agent = Object.freeze({ start: (prompt, options) => send('start', prompt, options),
                 run: (prompt, options) => send('run', prompt, options),
