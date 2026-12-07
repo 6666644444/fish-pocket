@@ -24,11 +24,24 @@ struct LearningSkillsPage: View {
     @State private var editing: LearningSkillDraft?
     @State private var reading: LearningSkill?
     @State private var deleting: LearningSkill?
+    @State private var candidates: [LearningSkillCandidate] = []
+    @State private var reviewing: LearningSkillCandidate?
+
+    private var candidateDirectory: URL {
+        EnginePaths.dshHome.appendingPathComponent("firefly-skill-candidates", isDirectory: true)
+    }
 
     private var client: LearningClient { LearningClient(engine: app.client) }
 
     var body: some View {
         List {
+            if !candidates.isEmpty {
+                Section("待审核的 Skills") {
+                    ForEach(candidates) { candidate in
+                        Button(candidate.name) { reviewing = candidate }
+                    }
+                }
+            }
             Section {
                 if !loaded {
                     ProgressView().frame(maxWidth: .infinity)
@@ -84,6 +97,22 @@ struct LearningSkillsPage: View {
         .sheet(item: $reading) { skill in
             NavigationStack { LearningSkillReader(skill: skill) }
         }
+        .sheet(item: $reviewing) { candidate in
+            NavigationStack {
+                ScrollView {
+                    Text(verbatim: candidate.preview).font(.body.monospaced())
+                        .textSelection(.enabled).padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .navigationTitle(candidate.name)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { reviewing = nil } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("批准并启用") { Task { await publish(candidate) } }
+                    }
+                }
+            }
+        }
         .confirmationDialog(
             "删除这个 Skill？",
             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -106,6 +135,25 @@ struct LearningSkillsPage: View {
             loadError = error.localizedDescription
         }
         loaded = true
+        let directory = candidateDirectory
+        let existing = Set(skills.map(\.name))
+        candidates = await Task.detached(priority: .utility) {
+            guard let files = try? LearningSkillCandidate.files(in: directory) else { return [] }
+            return files.prefix(128).compactMap { try? LearningSkillCandidate.read($0) }
+                .filter { !existing.contains($0.name) }
+        }.value
+    }
+
+    private func publish(_ candidate: LearningSkillCandidate) async {
+        do {
+            let catalog = EnginePaths.dshHome.appendingPathComponent("skills", isDirectory: true)
+            let source = candidateDirectory.appendingPathComponent(candidate.id + ".json")
+            try await Task.detached(priority: .userInitiated) { try candidate.publish(into: catalog, source: source) }.value
+            reviewing = nil
+            await load()
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
+        }
     }
 
     private func open(_ skill: LearningSkill) async {

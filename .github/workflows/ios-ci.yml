@@ -231,6 +231,7 @@ jobs:
                xcodebuild -project DshIOS.xcodeproj -scheme DshIOS -showdestinations 2>/dev/null | grep -F "id:$udid" >/dev/null; then
               echo "picked: $line"
               echo "udid=$udid" >> "$GITHUB_OUTPUT"
+              echo "$candidates" > build/simulator-candidates.txt
               exit 0
             fi
           done <<< "$candidates"
@@ -241,16 +242,47 @@ jobs:
       # Use the exact simulator whose boot was verified above. Parallel XCTest
       # workers may clone it and encounter the preview runtime mount failure at install time.
       - name: Build and test (iOS simulator)
+        id: xctest
         working-directory: app
+        env:
+          FIRST_DEVICE: ${{ steps.sim.outputs.udid }}
         run: |
           set -o pipefail
-          xcodebuild -project DshIOS.xcodeproj -scheme DshIOS \
-            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath build/DerivedData -skipPackagePluginValidation \
-            -resultBundlePath build/TestResults.xcresult \
-            -parallel-testing-enabled NO \
-            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
-            test -quiet
+          run_tests() {
+            xcodebuild -project DshIOS.xcodeproj -scheme DshIOS \
+              -destination "platform=iOS Simulator,id=$1" \
+              -derivedDataPath build/DerivedData -skipPackagePluginValidation \
+              -resultBundlePath build/TestResults.xcresult \
+              -parallel-testing-enabled NO \
+              ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+              test -quiet 2>&1 | tee "build/xctest-$2.log"
+          }
+          if run_tests "$FIRST_DEVICE" first; then
+            echo "udid=$FIRST_DEVICE" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Retry once only when CoreSimulator lost a runtime before test launch.
+          grep -Eq 'Failed to prepare device.*runtime is not available.*runtime path not found' build/xctest-first.log || exit 1
+          grep -Eq 'Failing tests:|XCTAssert.*failed' build/xctest-first.log && exit 1
+          first_os="$(sed -nE "/id:$FIRST_DEVICE,/s/.*OS:([^,]+),.*/\1/p" build/simulator-candidates.txt)"
+          [ -n "$first_os" ] || exit 1
+          while IFS= read -r line; do
+            os="$(sed -nE 's/.*OS:([^,]+),.*/\1/p' <<< "$line")"
+            [ -n "$os" ] && [ "$os" != "$first_os" ] || continue
+            udid="$(sed -nE 's/.*id:([0-9A-F-]{36}).*/\1/p' <<< "$line")"
+            [ -n "$udid" ] || continue
+            xcrun simctl boot "$udid" || true
+            if xcrun simctl bootstatus "$udid" -b; then
+              echo "Retrying XCTest with a different runtime: $line"
+              if [ -d build/TestResults.xcresult ]; then
+                mv build/TestResults.xcresult build/RuntimeUnavailable.xcresult
+              fi
+              run_tests "$udid" retry || exit 1
+              echo "udid=$udid" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done < build/simulator-candidates.txt
+          exit 1
 
       # -quiet 会把测试结果也藏起来：从结果包里读出用例数并打印。一个用例都没跑也算失败，
       # 免得测试目标没接上时 CI 依然显示绿色。
@@ -282,7 +314,7 @@ jobs:
       - name: Learning SQLite on NodeMobile
         timeout-minutes: 10
         env:
-          SIM_DEVICE: ${{ steps.sim.outputs.udid }}
+          SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
         # XCTest may shut down this device when it tears down its simulator workers.
         # bootstatus -b boots it again if needed before the standalone Node launch.
         run: |
@@ -292,14 +324,14 @@ jobs:
       - name: Python packages on NodeMobile
         timeout-minutes: 5
         env:
-          SIM_DEVICE: ${{ steps.sim.outputs.udid }}
+          SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
         run: bash scripts/test-python-sim.sh
 
       - name: Native engine and moved-container smoke test
         if: github.ref == 'refs/heads/feat/firefly-v3' || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
         timeout-minutes: 10
         env:
-          SIM_DEVICE: ${{ steps.sim.outputs.udid }}
+          SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
         run: bash scripts/test-root-sim.sh
 
       - name: Engine and UI route smoke test
@@ -307,7 +339,7 @@ jobs:
         # This runs 17 separate simulator launches. Keep each launch check intact.
         timeout-minutes: 24
         env:
-          SIM_DEVICE: ${{ steps.sim.outputs.udid }}
+          SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
           SMOKE_SCREENS: key
         run: bash scripts/smoke-sim.sh
 
@@ -318,6 +350,8 @@ jobs:
           name: TestResults
           path: |
             app/build/TestResults.xcresult
+            app/build/RuntimeUnavailable.xcresult
+            app/build/xctest-*.log
             app/build/smoke/**
           retention-days: 5
           if-no-files-found: ignore
