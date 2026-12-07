@@ -3,15 +3,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { PRELOAD, installRealPaths } from '../runtime/real-paths.mjs';
 
-// A view like native/root's: /virtual/… is real/… under a scratch directory.
+// A view like native/root's: a reserved host-shaped path maps to a scratch tree.
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-real-paths-')));
+const virtualRoot = path.join(path.dirname(scratch), `virtual-${path.basename(scratch).slice('dsh-real-paths-'.length)}`);
+const virtualPath = (...parts) => path.join(virtualRoot, ...parts);
+const remap = (p, from, to) => p === from || p.startsWith(from + path.sep) ? to + p.slice(from.length) : p;
 const view = {
-  real: (p) => (p.startsWith('/virtual') ? scratch + p.slice('/virtual'.length) : p),
-  virtual: (p) => (p.startsWith(scratch) ? `/virtual${p.slice(scratch.length)}` : p),
+  real: (p) => remap(p, virtualRoot, scratch),
+  virtual: (p) => remap(p, scratch, virtualRoot),
 };
 const originals = { rmSync: fs.rmSync, cpSync: fs.cpSync, rmdirSync: fs.rmdirSync };
 installRealPaths(view);
@@ -20,15 +23,15 @@ test.after(() => { Object.assign(fs, originals); originals.rmSync(scratch, { rec
 test('rmSync removes what the engine path names', () => {
   fs.mkdirSync(`${scratch}/r/s`, { recursive: true });
   fs.writeFileSync(`${scratch}/r/s/f`, 'x');
-  fs.rmSync('/virtual/r', { recursive: true });
+  fs.rmSync(virtualPath('r'), { recursive: true });
   assert.equal(fs.existsSync(`${scratch}/r`), false);
 });
 
 test('rmSync takes URLs and Buffers, and paths outside the view as they are', () => {
-  for (const target of [new URL('file:///virtual/u'), Buffer.from('/virtual/b')]) {
-    fs.writeFileSync(`${scratch}/${path.basename(String(target))}`, 'x');
+  for (const [name, target] of [['u', pathToFileURL(virtualPath('u'))], ['b', Buffer.from(virtualPath('b'))]]) {
+    fs.writeFileSync(path.join(scratch, name), 'x');
     fs.rmSync(target);
-    assert.equal(fs.existsSync(`${scratch}/${path.basename(String(target))}`), false);
+    assert.equal(fs.existsSync(path.join(scratch, name)), false);
   }
   fs.writeFileSync(`${scratch}/plain`, 'x');
   fs.rmSync(`${scratch}/plain`);
@@ -41,9 +44,9 @@ test('an invalid argument fails the way Node fails it', () => {
 
 test('errors name the path the caller gave', () => {
   fs.mkdirSync(`${scratch}/d`);
-  assert.throws(() => fs.rmSync('/virtual/d'), (error) => {
+  assert.throws(() => fs.rmSync(virtualPath('d')), (error) => {
     assert.equal(error.message.includes(scratch), false, error.message);
-    assert.equal(error.message.includes('/virtual/d'), true, error.message);
+    assert.equal(error.message.includes(virtualPath('d')), true, error.message);
     return true;
   });
   fs.rmdirSync(`${scratch}/d`);
@@ -51,9 +54,9 @@ test('errors name the path the caller gave', () => {
 
 test('recursive rmdirSync takes the view; plain rmdirSync goes through libc', () => {
   fs.mkdirSync(`${scratch}/rd/s`, { recursive: true });
-  fs.rmdirSync('/virtual/rd', { recursive: true });
+  fs.rmdirSync(virtualPath('rd'), { recursive: true });
   assert.equal(fs.existsSync(`${scratch}/rd`), false);
-  assert.throws(() => fs.rmdirSync('/virtual/none'), { code: 'ENOENT' });
+  assert.throws(() => fs.rmdirSync(virtualPath('none')), { code: 'ENOENT' });
 });
 
 test('cpSync copies between engine paths and filters on them', () => {
@@ -61,13 +64,13 @@ test('cpSync copies between engine paths and filters on them', () => {
   fs.writeFileSync(`${scratch}/c/s/f`, 'x');
   fs.writeFileSync(`${scratch}/c/skip`, 'x');
   const seen = [];
-  fs.cpSync('/virtual/c', '/virtual/c2', {
+  fs.cpSync(virtualPath('c'), virtualPath('c2'), {
     recursive: true,
     filter: (source) => { seen.push(source); return !source.endsWith('skip'); },
   });
   assert.equal(fs.readFileSync(`${scratch}/c2/s/f`, 'utf8'), 'x');
   assert.equal(fs.existsSync(`${scratch}/c2/skip`), false);
-  assert.ok(seen.includes('/virtual/c/s/f'), seen.join());
+  assert.ok(seen.includes(virtualPath('c', 's', 'f')), seen.join());
 });
 
 test('a relative path is resolved before the view sees it', () => {

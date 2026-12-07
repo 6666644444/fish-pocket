@@ -13,7 +13,7 @@ const require = createRequire(import.meta.url);
 // comes by path, which the redirect does not match.
 installModuleRedirects();
 const stand = require('sharp');
-const real = require(new URL('../node_modules/sharp/./dist/index.cjs', import.meta.url).pathname);
+const real = require(fileURLToPath(new URL('../node_modules/sharp/./dist/index.cjs', import.meta.url)));
 const { prepareImageFile, readRequestImageFile } = await import('@deepseek-ai/dsh-attachment-local');
 
 const addon = fileURLToPath(new URL('../../vendor/image/dsh_image.node', import.meta.url));

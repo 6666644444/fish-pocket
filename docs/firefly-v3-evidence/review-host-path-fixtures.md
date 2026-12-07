@@ -1,0 +1,9 @@
+# Host path and image fixture recheck
+
+Baseline `b99b41d`; target is the commit containing this record. Covers the local regression environment for V3 §17 filesystem and platform compatibility. This is not native acceptance or a claim that the complete review count has been met.
+
+- Windows Node `26.13.0` baseline: **641 passed, 26 failed, 7 skipped**. Re-ran the path and Sharp suites on the CI-pinned Node `24.20.0` before editing: the same four filesystem cases and one Sharp file failed. Node 26 has also removed the recursive `rmdir` API that the Node 24 fixture exercises.
+- Sharp's fixture passed an encoded URL pathname (`/C:/…`) to `require`; using `fileURLToPath` loads the same pinned Sharp oracle on both path formats. The virtual path fixture now uses a reserved, host-shaped path and native file URL conversion. Both remain real filesystem tests: removal, error redaction, copy filtering, and relative paths still run. No production shim or native permissions were changed.
+- With the fixture edits, Node `24.20.0` targeted suites: **30 passed, 0 failed, 24 skipped**. The 24 pre-existing skips require the Mac image addon. Full suite on that same Node: **666 passed, 21 failed, 31 skipped** (718 total, exit 1). The additional cases are from Sharp now loading. The five absent failures are exactly the two fixture groups above. Upstream planner tests (2) and synthetic IPA verifier tests (7) also passed locally.
+
+Remaining Windows groups: browser download/mount fixture (1); child process and direct pnpm (6, including an explicit symlink privilege denial); executable or owner-only mode assertions (3); Unix shell, terminal, confinement and ripgrep fixtures (11). The latter are grouped by test owner, not declared harmless or assigned a root cause here. The full suite remains red; a candidate still needs the pinned Linux engine and macOS/iOS regression evidence. No CI was polled.
