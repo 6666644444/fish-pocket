@@ -23,6 +23,10 @@ class IPAAcceptanceTests(unittest.TestCase):
                         path=".github/workflows/ios-ci.yml", event="push", status="completed", conclusion="success")
         self.jobs = {"jobs": [dict(name=name, run_id=123, run_attempt=2, head_sha=self.commit, status="completed", conclusion="success")
                               for name in ("engine-tests", "build-and-test")]}
+        self.jobs["jobs"][0]["steps"] = [dict(name=name, status="completed", conclusion="success") for name in (
+            "Upstream planner and translations", "Install", "Check dependency advisories",
+            "Verify pinned offline chat plugins", "Full engine regression suite",
+        )]
         self.jobs["jobs"][1]["steps"] = [dict(name=name, status="completed", conclusion="success") for name in (
             "Build and test (iOS simulator)", "Test summary", "Learning SQLite on NodeMobile",
             "Python packages on NodeMobile", "Capture Office previews in Firefly",
@@ -85,6 +89,21 @@ class IPAAcceptanceTests(unittest.TestCase):
         step["conclusion"] = "skipped"
         with self.assertRaisesRegex(ValueError, "Capture Office previews in Firefly"):
             self.check(jobs=jobs)
+
+    def test_successful_engine_job_without_required_checks_cannot_authorize_packaging(self):
+        for name in ("Check dependency advisories", "Verify pinned offline chat plugins", "Full engine regression suite"):
+            for mode in ("absent", "skipped", "duplicate"):
+                jobs = copy.deepcopy(self.jobs)
+                steps = jobs["jobs"][0]["steps"]
+                step = next(step for step in steps if step["name"] == name)
+                if mode == "absent":
+                    steps.remove(step)
+                elif mode == "skipped":
+                    step["conclusion"] = "skipped"
+                else:
+                    steps.append(step.copy())
+                with self.subTest(name=name, mode=mode), self.assertRaisesRegex(ValueError, name):
+                    self.check(jobs=jobs)
 
     def test_success_from_a_different_run_attempt_cannot_authorize_packaging(self):
         jobs = copy.deepcopy(self.jobs)

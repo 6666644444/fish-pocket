@@ -13,6 +13,13 @@ REQUIRED_NATIVE_STEPS = (
     "Native engine and moved-container smoke test",
     "Engine and UI route smoke test",
 )
+REQUIRED_ENGINE_STEPS = (
+    "Upstream planner and translations",
+    "Install",
+    "Check dependency advisories",
+    "Verify pinned offline chat plugins",
+    "Full engine regression suite",
+)
 
 
 def verify(run, jobs, repository, commit, run_id):
@@ -30,7 +37,7 @@ def verify(run, jobs, repository, commit, run_id):
     attempt = run.get("run_attempt")
     if type(attempt) is not int or attempt < 1:
         raise ValueError("Acceptance must name a valid run attempt")
-    for name in ("engine-tests", "build-and-test"):
+    for name, required_steps in (("engine-tests", REQUIRED_ENGINE_STEPS), ("build-and-test", REQUIRED_NATIVE_STEPS)):
         matching = [job for job in jobs["jobs"] if job.get("name") == name]
         if len(matching) != 1:
             raise ValueError(f"Expected exactly one acceptance job: {name}")
@@ -41,11 +48,10 @@ def verify(run, jobs, repository, commit, run_id):
             run["id"], commit, "completed", "success"
         ):
             raise ValueError(f"Acceptance job did not pass for this commit: {name}")
-        if name == "build-and-test":
-            for step_name in REQUIRED_NATIVE_STEPS:
-                steps = [step for step in job.get("steps", []) if step.get("name") == step_name]
-                if len(steps) != 1 or (steps[0].get("status"), steps[0].get("conclusion")) != ("completed", "success"):
-                    raise ValueError(f"Required acceptance step did not pass: {step_name}")
+        for step_name in required_steps:
+            steps = [step for step in job.get("steps", []) if step.get("name") == step_name]
+            if len(steps) != 1 or (steps[0].get("status"), steps[0].get("conclusion")) != ("completed", "success"):
+                raise ValueError(f"Required acceptance step did not pass: {step_name}")
 
 
 if __name__ == "__main__":
