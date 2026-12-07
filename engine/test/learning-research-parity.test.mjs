@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { METHODS } from '../plugins/learning/index.mjs';
 import { LearningStore } from '../plugins/learning/store.mjs';
-import { extractPdfBuffer, renderPdfView } from '../plugins/learning/pdf.mjs';
+import { extractPdfBuffer, MAX_PDF_BYTES, renderPdfView } from '../plugins/learning/pdf.mjs';
 import { runResearch, validateReportOutput } from '../plugins/learning/research.mjs';
 import {
   callCustomModel,
@@ -111,6 +111,67 @@ test('a cancelled PDF extraction never returns parsed text', async () => {
   await assert.rejects(extractPdfBuffer(makeMinimalPdf(['Do not read this']), { signal }), /cancelled research PDF/);
 });
 
+test('a streaming research PDF enforces its byte limit before the rest of the body is read', async () => {
+  const byteChunk = Buffer.alloc(1024 * 1024);
+  byteChunk.write('%PDF-1.4');
+  const lastAllowed = MAX_PDF_BYTES / byteChunk.length;
+  for (const declaredLength of [undefined, '2048', String(MAX_PDF_BYTES + 1)]) {
+    let pulls = 0;
+    let cancelled = false;
+    let fallbacks = 0;
+    const body = new ReadableStream({
+      pull(controller) {
+        controller.enqueue(byteChunk);
+        if (++pulls === lastAllowed + 3) controller.close();
+      },
+      cancel() { cancelled = true; },
+    }, { highWaterMark: 0 });
+    const headers = { 'content-type': 'application/pdf' };
+    if (declaredLength !== undefined) headers['content-length'] = declaredLength;
+    const web = { fetch: async () => { fallbacks += 1; return { body: { kind: 'text', content: 'fallback' } }; } };
+    await assert.rejects(fetchPage(web, 'https://example.com/large.pdf', undefined, {
+      fetchImpl: async () => new Response(body, { headers }),
+    }), /PDF exceeds 20 MB limit/);
+    assert.equal(cancelled, true);
+    assert.equal(pulls, Number(declaredLength) > MAX_PDF_BYTES ? 0 : lastAllowed + 1);
+    assert.equal(fallbacks, 0);
+  }
+});
+
+test('cancelling a stalled PDF body aborts the read without falling back', { timeout: 1500 }, async () => {
+  const abort = new AbortController();
+  let cancelled = false;
+  let pulls = 0;
+  const body = new ReadableStream({
+    pull(controller) {
+      if (++pulls === 1) controller.enqueue(Buffer.from('%PDF-1.4\n'));
+      else abort.abort(new Error('research cancelled during download'));
+    },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  const web = { fetch: async () => assert.fail('a cancelled read must not fall back to HTML') };
+  await assert.rejects(fetchPage(web, 'https://example.com/partial.pdf', abort.signal, {
+    fetchImpl: async () => new Response(body, { headers: { 'content-type': 'application/pdf' } }),
+  }), /research cancelled during download/);
+  assert.equal(cancelled, true);
+  assert.equal(pulls, 2);
+});
+
+test('PDF probing still reads a split PDF signature and falls back for an ordinary HTML page', async () => {
+  const url = 'https://example.com/download.pdf';
+  const pdf = makeMinimalPdf(['PDF text across chunks']);
+  const body = new ReadableStream({ start(controller) {
+    for (const part of [pdf.subarray(0, 2), pdf.subarray(2, 9), pdf.subarray(9)]) controller.enqueue(part);
+    controller.close();
+  } });
+  const web = { fetch: async () => ({ url, body: { kind: 'html', content: '<p>Site moved this download</p>' } }) };
+  const result = await fetchPage(web, url, undefined, { fetchImpl: async () => new Response(body) });
+  assert.equal(result.isPdf, true);
+  assert.match(result.text, /PDF text across chunks/);
+  const html = await fetchPage(web, url, undefined, { fetchImpl: async () => new Response('<p>ordinary HTML</p>') });
+  assert.equal(html.text, 'Site moved this download');
+});
+
 test('an explicit PDF range can read beyond the initial window without polluting its cache', async () => {
   const url = 'https://example.com/long.pdf';
   const pdf = makeMinimalPdf(Array.from({ length: 202 }, (_, i) => `Unique text for PDF page number ${i + 1}.`));
@@ -176,12 +237,7 @@ test('P0: fetchPage extracts multi-page network PDF via bundled unpdf, supports 
   let downloads = 0;
   const fetchImpl = async () => {
     downloads += 1;
-    return {
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'application/pdf' }),
-      arrayBuffer: async () => pdfBuf.buffer.slice(pdfBuf.byteOffset, pdfBuf.byteOffset + pdfBuf.byteLength),
-    };
+    return new Response(pdfBuf, { headers: { 'content-type': 'application/pdf' } });
   };
   const web = { fetch: async () => { throw new Error('HTML-only fetch should not be called for valid PDF'); } };
   const store = new LearningStore(':memory:');

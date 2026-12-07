@@ -97,6 +97,58 @@ export function sessionTarget(agent) {
   return undefined;
 }
 
+class PdfDownloadLimit extends Error {
+  constructor() { super(`PDF exceeds ${MAX_PDF_BYTES / (1024 * 1024)} MB limit`); }
+}
+
+function discardBody(body) {
+  // Fetch cancellation may reject if the transport has already closed.
+  void body?.cancel().catch(() => {});
+}
+
+async function readPdfBody(res, signal) {
+  const reader = res.body?.getReader();
+  if (!reader) return null;
+  const cancel = () => discardBody(reader);
+  signal.addEventListener('abort', cancel, { once: true });
+  const chunks = [];
+  let size = 0;
+  let slab;
+  let used = 0;
+  let complete = false;
+  try {
+    signal.throwIfAborted();
+    for (;;) {
+      const { value, done } = await reader.read();
+      signal.throwIfAborted();
+      if (done) {
+        complete = true;
+        if (slab) chunks.push(slab.subarray(0, used));
+        return Buffer.concat(chunks, size);
+      }
+      if (size + value.byteLength > MAX_PDF_BYTES) throw new PdfDownloadLimit();
+      // Coalesce small network chunks so even a fragmented body cannot grow the chunk table unboundedly.
+      for (let offset = 0; offset < value.byteLength;) {
+        if (!slab) slab = Buffer.allocUnsafe(Math.min(64 * 1024, MAX_PDF_BYTES - size));
+        const count = Math.min(slab.length - used, value.byteLength - offset);
+        slab.set(value.subarray(offset, offset + count), used);
+        used += count;
+        size += count;
+        offset += count;
+        if (used === slab.length) {
+          chunks.push(slab);
+          slab = undefined;
+          used = 0;
+        }
+      }
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    if (!complete) cancel();
+    reader.releaseLock();
+  }
+}
+
 /**
  * Download raw PDF bytes following up to 5 safe http(s) redirects.
  * Returns `null` if the response is not a valid `%PDF-` binary so HTML/error paths stay intact.
@@ -104,15 +156,18 @@ export function sessionTarget(agent) {
 async function fetchPdfBinary(url, { signal, fetchImpl = fetch } = {}) {
   let current = url;
   for (let hop = 0; hop < 5; hop += 1) {
+    const timeout = AbortSignal.timeout(30_000);
+    const downloadSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const res = await fetchImpl(current, {
       redirect: 'manual',
       headers: {
         'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15',
         accept: 'application/pdf,*/*;q=0.8',
       },
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
+      signal: downloadSignal,
     });
     if (res.status >= 300 && res.status < 400) {
+      discardBody(res.body);
       const loc = res.headers?.get?.('location');
       if (!loc) return null;
       const next = new URL(loc, current);
@@ -122,12 +177,22 @@ async function fetchPdfBinary(url, { signal, fetchImpl = fetch } = {}) {
       current = next.toString();
       continue;
     }
-    if (!res.ok) return null;
+    if (!res.ok) {
+      discardBody(res.body);
+      return null;
+    }
+    const mediaType = res.headers?.get?.('content-type')?.split(';', 1)[0].trim().toLowerCase();
+    const isHtml = mediaType === 'text/html' || mediaType === 'application/xhtml+xml';
     const lenHeader = Number(res.headers?.get?.('content-length') ?? 0);
-    if (lenHeader > MAX_PDF_BYTES) throw new Error('PDF exceeds 20 MB limit');
-    const arr = res.arrayBuffer ? await res.arrayBuffer() : await new Response(res.body).arrayBuffer();
-    const buf = Buffer.from(arr);
-    if (buf.length > MAX_PDF_BYTES) throw new Error('PDF exceeds 20 MB limit');
+    if (lenHeader > MAX_PDF_BYTES) {
+      discardBody(res.body);
+      if (isHtml) return null;
+      throw new PdfDownloadLimit();
+    }
+    const buf = await readPdfBody(res, downloadSignal).catch((error) => {
+      if (isHtml && error instanceof PdfDownloadLimit) return null;
+      throw error;
+    });
     if (!isPdfBytes(buf)) return null;
     return { url: current, buffer: buf };
   }
@@ -156,7 +221,10 @@ export async function fetchPage(web, url, signal, { fetchImpl, pageRange, query,
   }
 
   const tryPdf = async () => {
-    const dl = await fetchPdfBinary(url, { signal, fetchImpl: fetchImpl ?? fetch }).catch(() => null);
+    const dl = await fetchPdfBinary(url, { signal, fetchImpl: fetchImpl ?? fetch }).catch((error) => {
+      if (error instanceof PdfDownloadLimit) throw error;
+      return null;
+    });
     signal?.throwIfAborted();
     if (!dl) return null;
     const parsed = await extractPdfBuffer(dl.buffer, { signal, pageRange });
