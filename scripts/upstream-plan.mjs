@@ -36,7 +36,24 @@ function dependencyVersions(cwd, commit) {
 const dependencyPath = /(?:^|\/)(?:package(?:-lock)?\.json|pins\.json|Package\.(?:swift|resolved)|project\.yml|(?:build|fetch)-[^/]+\.sh)$/;
 const interfacePath = /^(?:native\/|engine\/(?:boot\.mjs|main\.mjs|plugins\/|runtime\/|ios\.patch\.yml)|app\/(?:Shared\/|[^/]+\/(?:Browser|Core|Models|Native|Remote)\/)|docs\/(?:remote-control\.md|action-catalog\.md|export-format\.md|webui\/))/;
 const lowRiskFile = /^docs\/(?:architecture|action-catalog|remote-control|export-format|webui\/(?:parity|protocol|settings-plugins|shell))\.md$/;
-const looksLikeCode = /(?:^|\n)\s{0,3}(?:<|!?\[|~~~| {4})|(?:!include|javascript:|data:)/i;
+const looksLikeCode = /^(?:[ \t]{0,3}(?:<|!?\[)| {4}|\t)|(?:!include|javascript:|data:)/i;
+
+function proseLines(source) {
+  const prose = [false]; // Match Git's one-based diff line numbers.
+  let open;
+  for (const text of source.split(/\r?\n/)) {
+    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text);
+    // Containers and ambiguous fence-like text go to manual review. The
+    // automatic path deliberately handles only ordinary paragraphs and fences.
+    if (!fence && /`{3,}|~{3,}/.test(text)) return null;
+    prose.push(!open && !fence && !looksLikeCode.test(text));
+    if (!fence) continue;
+    const [, marker, tail] = fence;
+    if (!open) open = marker;
+    else if (marker[0] === open[0] && marker.length >= open.length && !tail.trim()) open = undefined;
+  }
+  return open ? null : prose;
+}
 
 function proseOnly(cwd, base, target, change) {
   if (change.status !== 'M' || !lowRiskFile.test(change.file)) return false;
@@ -45,9 +62,16 @@ function proseOnly(cwd, base, target, change) {
   if (!/^\d+$/.test(added) || !/^\d+$/.test(deleted) || Number(added) + Number(deleted) > 80) return false;
   const mode = git(cwd, ['ls-tree', target, '--', change.file]).stdout.split(' ')[0];
   if (mode !== '100644') return false;
-  const changedLines = git(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--unified=0', base, target, '--', change.file]).stdout
-    .split('\n').filter(line => /^[+-]/.test(line) && !/^(?:\+\+\+|---)/.test(line)).map(line => line.slice(1));
-  return changedLines.every(line => !line.includes(String.fromCharCode(96).repeat(3)) && !looksLikeCode.test(line));
+  const [before, after] = [base, target].map(ref => proseLines(git(cwd, ['show', `${ref}:${change.file}`]).stdout));
+  if (!before || !after) return false;
+  const patch = git(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--unified=0', base, target, '--', change.file]).stdout;
+  const rangeIsProse = (lines, start, count) => {
+    for (let offset = 0; offset < Number(count ?? 1); offset++) if (!lines[Number(start) + offset]) return false;
+    return true;
+  };
+  const hunks = [...patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)];
+  return hunks.length > 0 && hunks.every(([, oldLine, oldCount, newLine, newCount]) =>
+    rangeIsProse(before, oldLine, oldCount) && rangeIsProse(after, newLine, newCount));
 }
 
 export function planSync(cwd, fork, target) {

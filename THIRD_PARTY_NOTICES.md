@@ -20,6 +20,7 @@
 | [pnpm](https://github.com/pnpm/pnpm) | 11.28.5 | MIT | Rico Sta. Cruz、Zoltan Kochan 及贡献者 | 插件安装 |
 | [DS Bot](https://github.com/Fei2411/DS-Bot)（`ds-bot`） | 0.4.6 | Apache-2.0 | Copyright 2026 Fei2411 and the DS Bot contributors | Bot 功能的后台，内置在引擎里 |
 | [dsh-image-gen](https://github.com/shanliuling/dsh-image-gen)（`dsh-image-gen`） | 0.11.4 | Apache-2.0 | Copyright 2026 shanliuling | 生图功能的后台，内置在引擎里；网页版里的画布、图库和 Studio 是它自己的界面 |
+| [unpdf](https://github.com/unjs/unpdf)（含内置 PDF.js 和解码器） | 2.2.3 | unpdf 为 MIT；PDF.js 为 Apache-2.0；解码器见随包许可证 | Copyright (c) 2023-PRESENT Johann Schopplich；PDF.js 和解码器各自的贡献者 | 知识库 PDF 文本提取 |
 | [Simple Icons](https://github.com/simple-icons/simple-icons) | 16.37.0 | CC0-1.0 | Simple Icons 贡献者 | Bot 连接器页面的品牌图标 |
 | [page-agent](https://github.com/alibaba/page-agent)（`@page-agent/page-controller`、`@page-agent/ui`） | 1.12.4 | MIT | Copyright (c) 2026 SimonLuvRamen, Copyright (c) 2026 Alibaba Group Holding Limited | 智能体操作浏览器时读网页、点击和输入，操作时网页上的光效、指针和状态面板 |
 | [ai-motion](https://www.npmjs.com/package/ai-motion) | 0.4.8 | MIT | Copyright (c) 2025 Simon | page-agent 遮罩层的动态光效 |
@@ -75,7 +76,8 @@ iOS 原生 Python 另打包 `python-docx 1.2.0`、`openpyxl 3.1.5`、`python-ppt
   - 手绘风格手册取自 [yang0/handraw-style](https://github.com/yang0/handraw-style)（MIT），原作者 yang0 要求使用时署名，App 的生图设置页里也写明了出处。
   - 封面构图类型取自 [JimLiu/baoyu-skills](https://github.com/JimLiu/baoyu-skills) 的 baoyu-cover-image 技能（MIT）。
   - 案例集取自 [freestylefly/awesome-gpt-image-2](https://github.com/freestylefly/awesome-gpt-image-2)（MIT），只打包了提示词文字，示例图片在网页版里按需从网上加载，不随 App 分发。
-- **`just-bash` 自带的 CPython（Python 许可证）：** 位于 `just-bash/vendor/cpython-emscripten`，随 just-bash 一起打包，但 iOS 上没有启用 `python` 命令。
+- **`unpdf`：** 包根目录的 `LICENSE` 和 `dist/licenses/` 下的 PDF.js、JBIG2、OpenJPEG 许可证随 npm 包保留。
+- **`just-bash` 自带的 CPython：** 构建脚本移除 `just-bash/vendor/cpython-emscripten`；iOS 使用另行打包的 CPython，见上方说明。
 
 ## 吉祥物（不适用 MIT）
 

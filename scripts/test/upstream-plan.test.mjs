@@ -66,3 +66,23 @@ test('same-path conflicts and automatically mergeable dependencies both require 
   assert.deepEqual(conflict.conflicts, ['engine/boot.mjs']);
   assert.deepEqual(conflict.overlap, ['engine/boot.mjs']);
 });
+
+test('changes inside existing Markdown fences require review even when the markers are unchanged', (t) => {
+  const { cwd, git, set, commit, base } = fixture(t);
+  for (const fence of ['```', '~~~~']) {
+    git('checkout', '--detach', base);
+    set('docs/architecture.md', ['Intro', '', `${fence}bash`, 'run harmless-example', fence, '', 'Outro'].join('\n'));
+    const docs = commit('document a command');
+    set('firefly/settings.json', '{}');
+    const fork = commit('firefly');
+    git('checkout', '--detach', docs);
+    set('docs/architecture.md', ['Intro', '', `${fence}bash`, 'run changed-example', fence, '', 'Outro'].join('\n'));
+    const target = commit('update only the code line');
+    const plan = planSync(cwd, fork, target);
+    assert.equal(plan.status, 'review', fence);
+    assert.deepEqual(plan.manual, ['docs/architecture.md']);
+
+    set('docs/architecture.md', ['New intro', '', `${fence}bash`, 'run harmless-example', fence, '', 'Outro'].join('\n'));
+    assert.equal(planSync(cwd, fork, commit('prose only')).status, 'low-risk', fence);
+  }
+});
