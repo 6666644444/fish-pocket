@@ -123,11 +123,12 @@ export class IosSubprocessRuntime extends SubprocessRuntime {
     if (spec.signal?.aborted) throw spec.signal.reason ?? new Error('aborted');
     if (!Array.isArray(spec.argv) || spec.argv.length === 0) throw new TypeError('argv must be a non-empty array');
     const plan = this.plan(spec.argv);
-    const env = stringEnv({ ...scrubbedParentEnv(), ...spec.env });
+    const hostEnv = { ...scrubbedParentEnv(), ...spec.env };
+    const env = stringEnv(hostEnv);
     // Confinement fences the interpreter's filesystem; a Node worker runs
     // outside it either way (sandbox-ios reports enforcement as partial).
     const argv = spec.argv[0] === CONFINE ? spec.argv.slice(spec.argv.indexOf('--') + 1) : spec.argv;
-    const direct = planDirect(argv, { cwd: spec.cwd, env });
+    const direct = planDirect(argv, { cwd: spec.cwd, env: process.platform === 'win32' ? hostEnv : env });
     // The linked programs (Python, ffmpeg), likewise, run outside the interpreter's filesystem fence.
     const native = direct ? undefined : planNative(argv, { cwd: spec.cwd, env });
     const stdin = readStdin(spec.stdio.stdin);

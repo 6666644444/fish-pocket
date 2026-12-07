@@ -166,20 +166,38 @@ test('spawnSync runs shell, node and pnpm synchronously', () => {
   assert.match(registry.stdout.trim(), /^https?:\/\//);
 });
 
-test('output to a file descriptor is in the file once the child exits', async () => {
+async function checkDescriptorOutput(reopen) {
   const dir = tmp();
   // Claude Code's Bash tool: stdio ['pipe', fd, fd], then reads the file on exit.
   for (const [file, args] of [['/bin/bash', ['-c', 'echo out; echo err >&2']], ['node', ['-e', 'console.log("out"); console.error("err")']]]) {
     const target = path.join(dir, `${path.basename(file)}.log`);
     const fd = fs.openSync(target, 'w');
-    const child = cp.spawn(file, args, { cwd: dir, stdio: ['pipe', fd, fd] });
-    // Like a real parent, give up our copy at once: the child holds its own.
-    fs.closeSync(fd);
-    assert.equal(child.stdout, null);
-    const [code] = await new Promise((r) => child.on('exit', (...a) => r(a)));
-    assert.equal(code, 0);
-    assert.deepEqual(fs.readFileSync(target, 'utf8').split('\n').filter(Boolean).sort(), ['err', 'out'], file);
+    let child;
+    const spawn = async () => {
+      try {
+        child = cp.spawn(file, args, { cwd: dir, stdio: ['pipe', fd, fd] });
+      } finally {
+        // Like a real parent, give up our copy at once: the child holds its own.
+        fs.closeSync(fd);
+      }
+      assert.equal(child.stdout, null);
+      const [code] = await new Promise((r) => child.on('exit', (...a) => r(a)));
+      assert.equal(code, 0);
+      assert.deepEqual(fs.readFileSync(target, 'utf8').split('\n').filter(Boolean).sort(), ['err', 'out'], file);
+    };
+    if (reopen) await onDevice((original) => {
+      assert.equal(original, fd);
+      return fs.openSync(target, 'a');
+    }, spawn);
+    else await spawn();
   }
+}
+
+test('output to a file descriptor is in the file once the child exits', async (t) => {
+  await checkDescriptorOutput(true);
+  await t.test('host /dev/fd fallback', { skip: process.platform === 'win32' && 'Windows has no /dev/fd' }, async () => {
+    await checkDescriptorOutput(false);
+  });
 });
 
 test('a descriptor that cannot be written loses the output, not the child', async () => {
@@ -251,10 +269,15 @@ async function spawnAndCloseLog(dir) {
 }
 
 test('on a device, a descriptor the caller closes at once is held with dup() and the output reaches its file', async () => {
-  const { openSync } = fs;
+  const dir = tmp();
   const copied = [];
-  const dup = (fd) => { copied.push(fd); return openSync(`/dev/fd/${fd}`, fs.constants.O_WRONLY); };
-  const result = await onDevice(dup, () => spawnAndCloseLog(tmp()));
+  const dup = (fd) => {
+    copied.push(fd);
+    // Opening the known fixture file emulates the independently held append
+    // descriptor; this does not claim to exercise the C dup() implementation.
+    return fs.openSync(path.join(dir, 'proxy.log'), 'a');
+  };
+  const result = await onDevice(dup, () => spawnAndCloseLog(dir));
   assert.equal(copied.length, 1);
   assert.equal(result.code, 0);
   assert.equal(result.log, 'proxy up\n');

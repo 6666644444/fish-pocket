@@ -5,10 +5,12 @@
 // need the engine are added by the caller (shell.mjs).
 import path from 'node:path';
 import { Bash, InMemoryFs, MountableFs, OverlayFs, ReadWriteFs, defineCommand } from 'just-bash';
+import { shellPath } from './shell-paths.mjs';
 
 /** Keep only the outermost of nested roots, sorted: one key per confinement. */
 export function normalizeWritable(writable) {
   // Mounts cannot nest; a root inside another granted root is already covered.
+  writable = writable?.map(shellPath);
   return writable?.filter((root) => !writable.some((other) => other !== root && root.startsWith(`${other}/`))).sort();
 }
 
@@ -25,14 +27,14 @@ const READ_LIMIT = 10 * 1024 * 1024;
  * an error, saying why.
  */
 async function skipLargeFiles({ stdout, stderr, exitCode }, args, ctx) {
-  const cwd = path.resolve('/', ctx.cwd);
+  const cwd = path.posix.resolve('/', ctx.cwd);
   let failed = false;
   const lines = [];
   for (const line of stderr.split('\n').filter(Boolean)) {
     const unread = /^rg: (.+): Unable to read file$/.exec(line);
     let size = 0;
     if (unread) {
-      try { size = (await ctx.fs.stat(path.resolve(cwd, unread[1]))).size; } catch { /* gone: an error as reported */ }
+      try { size = (await ctx.fs.stat(path.posix.resolve(cwd, unread[1]))).size; } catch { /* gone: an error as reported */ }
     }
     if (size <= READ_LIMIT) {
       lines.push(line);
@@ -236,7 +238,7 @@ function rgCommand() {
     });
     if (!options.some((a) => /^(-[a-zA-Z]*[isS][a-zA-Z]*|--ignore-case|--smart-case|--case-sensitive)$/.test(a))) options.unshift('--case-sensitive');
     const sortModified = options.includes('--sort=modified');
-    const cwd = path.resolve('/', ctx.cwd);
+    const cwd = path.posix.resolve('/', ctx.cwd);
     // What is not an option may be a search root (or the pattern).
     const roots = [...options.filter((a) => !a.startsWith('-')), ...paths];
     // Each glob is checked for every file and directory, and each costs, `**`
@@ -277,7 +279,7 @@ function rgCommand() {
     const files = result.stdout.split('\n').filter(Boolean);
     const mtimes = new Map();
     for (const file of files) {
-      try { mtimes.set(file, (await ctx.fs.stat(path.resolve(cwd, file))).mtime?.getTime?.() ?? 0); } catch { mtimes.set(file, 0); }
+      try { mtimes.set(file, (await ctx.fs.stat(path.posix.resolve(cwd, file))).mtime?.getTime?.() ?? 0); } catch { mtimes.set(file, 0); }
     }
     files.sort((a, b) => mtimes.get(a) - mtimes.get(b));
     return { ...result, stdout: files.map((f) => `${f}\n`).join('') };
@@ -297,10 +299,14 @@ export const LOCAL_COMMANDS = [rgCommand(), trapCommand()];
 // just-bash's real-directory filesystems rooted at "/" return realpath()
 // without the leading slash ("Users/x"), which then leaks into $PWD and pwd.
 const absoluteRealpath = (Base) => class extends Base {
-  async realpath(target) { return path.posix.resolve('/', await super.realpath(target)); }
+  async realpath(target) {
+    const resolved = await super.realpath(target);
+    return path.posix.resolve('/', process.platform === 'win32' ? resolved.replaceAll('\\', '/') : resolved);
+  }
 };
 const RootReadWriteFs = absoluteRealpath(ReadWriteFs);
 const RootOverlayFs = absoluteRealpath(OverlayFs);
+const PosixMountableFs = absoluteRealpath(MountableFs);
 
 /**
  * /dev for the interpreter: `null` discards writes and reads empty. just-bash
@@ -321,7 +327,8 @@ class DevFs extends InMemoryFs {
  * command stubs, which make its commands resolvable through PATH.
  */
 export function shellFs(writable) {
-  return new MountableFs({
+  const Filesystem = process.platform === 'win32' ? PosixMountableFs : MountableFs;
+  return new Filesystem({
     base: writable === undefined
       ? new RootReadWriteFs({ root: '/', allowSymlinks: true, maxFileReadSize: READ_LIMIT })
       : new RootOverlayFs({ root: '/', mountPoint: '/', readOnly: true, allowSymlinks: true, maxFileReadSize: READ_LIMIT }),

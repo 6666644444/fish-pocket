@@ -8,6 +8,7 @@ import path from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
 import IosSubprocessRuntime from '../plugins/subprocess-ios/index.mjs';
 import { useShellWorkers } from '../runtime/shell-pool.mjs';
+import { shellPath } from '../runtime/shell-paths.mjs';
 import { buildGlobCommand, buildGrepCommand } from '@deepseek-ai/dsh-tool-fs-search';
 
 // As in the app (boot.mjs): scripts run in shell workers, not on this thread.
@@ -123,7 +124,7 @@ test('sandbox-ios confinement fences writes to the granted roots', async () => {
     const inside = await run('workspace-write', 'echo ok > inside.txt');
     assert.equal(inside.outcome.exitCode, 0, inside.err);
     assert.equal(fs.readFileSync(path.join(ws, 'inside.txt'), 'utf8'), 'ok\n');
-    const escape = await run('workspace-write', `echo no > ${outside}/x.txt`);
+    const escape = await run('workspace-write', `echo no > ${JSON.stringify(`${shellPath(outside)}/x.txt`)}`);
     assert.notEqual(escape.outcome.exitCode, 0);
     assert.match(escape.err, new RegExp(escape.confined.denialSignatures[0]));
     assert.equal(fs.existsSync(path.join(outside, 'x.txt')), false);
@@ -132,7 +133,7 @@ test('sandbox-ios confinement fences writes to the granted roots', async () => {
     // Reads (and cwd) still work under confinement; only the write is denied.
     const roOut = sp.spawn(spec((await ctx.get('sandbox').confine(['bash', '-c', 'cat inside.txt; pwd'], { mode: 'read-only', workspaceRoot: ws })).argv, ws));
     await roOut.done;
-    assert.equal(roOut.collected.stdout.readFrom(0).text, `ok\n${ws}\n`);
+    assert.equal(roOut.collected.stdout.readFrom(0).text, `ok\n${shellPath(ws)}\n`);
     assert.equal(fs.existsSync(path.join(ws, 'again.txt')), false);
   } finally {
     fs.rmSync(outside, { recursive: true, force: true });
@@ -144,7 +145,18 @@ test('pwd and $PWD are absolute', async () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ios-')));
   const h = sp.spawn(spec(['bash', '-c', 'pwd; echo "$PWD"'], dir));
   await h.done;
-  assert.equal(h.collected.stdout.readFrom(0).text, `${dir}\n${dir}\n`);
+  assert.equal(h.collected.stdout.readFrom(0).text, `${shellPath(dir)}\n${shellPath(dir)}\n`);
+});
+
+test('Windows shell rejects a different drive or UNC working directory', { skip: process.platform !== 'win32' && 'Windows path namespace only' }, async () => {
+  const sp = await runtime();
+  const other = path.resolve('/').toLowerCase().startsWith('z:') ? 'Y:' : 'Z:';
+  for (const cwd of [`${other}\\folder`, '\\\\example.invalid\\share\\folder', '//example.invalid/share/folder']) {
+    const h = sp.spawn(spec(['bash', '-c', 'pwd; echo wrong-root'], cwd));
+    assert.equal((await h.done).exitCode, 127);
+    assert.equal(h.collected.stdout.readFrom(0).text, '');
+    assert.match(h.collected.stderr.readFrom(0).text, /outside the mounted host drive/);
+  }
 });
 
 test('rg accepts the argv templates of dsh-tool-fs-search', async () => {
@@ -240,9 +252,10 @@ test("rg reads the search tools' globs and patterns as ripgrep does", async () =
   assert.deepEqual((await glob({ pattern: '**/*.{ts,tsx}' })).files, ['src/a.ts', 'src/b.tsx', 'src/lib/c.ts', 'src/lib/deep/d.ts']);
   assert.deepEqual((await grep({ pattern: 'MARKER', include: '*.{ts,tsx}' })).files, ['src/a.ts', 'src/lib/deep/d.ts']);
   // Under an absolute path a glob with a directory is still read from the working directory.
-  assert.deepEqual((await glob({ pattern: 'src/**/*.ts', path: dir })).files, ['a.ts', 'lib/c.ts', 'lib/deep/d.ts'].map((f) => `${dir}/src/${f}`));
-  assert.deepEqual((await grep({ pattern: 'MARKER', include: 'src/**', path: dir })).files, ['a.ts', 'lib/deep/d.ts'].map((f) => `${dir}/src/${f}`));
-  assert.equal((await glob({ pattern: 'lib/*.ts', path: `${dir}/src` })).code, 1);
+  const absoluteDir = shellPath(dir);
+  assert.deepEqual((await glob({ pattern: 'src/**/*.ts', path: absoluteDir })).files, ['a.ts', 'lib/c.ts', 'lib/deep/d.ts'].map((f) => `${absoluteDir}/src/${f}`));
+  assert.deepEqual((await grep({ pattern: 'MARKER', include: 'src/**', path: absoluteDir })).files, ['a.ts', 'lib/deep/d.ts'].map((f) => `${absoluteDir}/src/${f}`));
+  assert.equal((await glob({ pattern: 'lib/*.ts', path: `${absoluteDir}/src` })).code, 1);
   // The grep tool has no other way to ignore case.
   assert.deepEqual((await grep({ pattern: '(?i)marker', path: 'src' })).files, ['src/a.ts', 'src/b.tsx', 'src/lib/c.ts', 'src/lib/deep/d.ts']);
   // Scripts spell globs their own ways.
@@ -278,7 +291,7 @@ test('rg skips a file too large for the shell to read instead of failing the sea
   assert.match(named.err, /big\.log: over 10 MB.*Node or Python/);
 });
 
-test('each run starts from the interpreter\'s own state: its PATH, shopt, readonly', async () => {
+test('each run starts from the interpreter\'s own state: its PATH, shopt, readonly', async (t) => {
   const sp = await runtime();
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ios-state-')));
   for (const name of ['venv', 'other']) {
@@ -291,8 +304,11 @@ test('each run starts from the interpreter\'s own state: its PATH, shopt, readon
     return h.collected.stdout.readFrom(0).text + h.collected.stderr.readFrom(0).text;
   };
   // Sequential runs share one worker and one interpreter, as conversations do.
-  assert.equal(await run('tool', `/bin:${dir}/venv/bin`), 'venv\n');
-  assert.equal(await run('tool', `/bin:${dir}/other/bin`), 'other\n');
+  const executable = fs.statSync(path.join(dir, 'venv/bin/tool')).mode & 0o111;
+  await t.test('shell resolves executable scripts on the caller PATH', { skip: !executable && process.platform === 'win32' && 'host cannot store POSIX execute bits' }, async () => {
+    assert.equal(await run('tool', `/bin:${shellPath(dir)}/venv/bin`), 'venv\n');
+    assert.equal(await run('tool', `/bin:${shellPath(dir)}/other/bin`), 'other\n');
+  });
   assert.equal(await run('shopt -s nullglob; readonly R=1; echo set'), 'set\n');
   assert.equal(await run('echo [*.none]; R=2; echo "$R"'), '[*.none]\n2\n');
 });
@@ -313,11 +329,12 @@ test('rg takes Claude Code Grep argv: --max-columns, ripgrep case rules', async 
     const outcome = await h.done;
     return { code: outcome.exitCode, out: h.collected.stdout.readFrom(0).text, err: h.collected.stderr.readFrom(0).text };
   };
-  const grep = await run(['--hidden', '--glob', '!.git', '--max-columns', '30', '-n', 'needle', dir]);
+  const root = shellPath(dir);
+  const grep = await run(['--hidden', '--glob', '!.git', '--max-columns', '30', '-n', 'needle', root]);
   assert.equal(grep.code, 0, grep.err);
-  assert.deepEqual(grep.out.trim().split('\n').map((l) => l.slice(dir.length + 1)), ['a.txt:1:beta needle', 'a.txt:3:[Omitted long line]']);
-  assert.equal((await run(['-i', '-c', 'needle', dir])).out.trim(), `${dir}/a.txt:3`);
-  assert.equal((await run(['-l', '--max-columns=5', 'needle', dir])).out.trim(), `${dir}/a.txt`);
+  assert.deepEqual(grep.out.trim().split('\n').map((l) => l.slice(root.length + 1)), ['a.txt:1:beta needle', 'a.txt:3:[Omitted long line]']);
+  assert.equal((await run(['-i', '-c', 'needle', root])).out.trim(), `${root}/a.txt:3`);
+  assert.equal((await run(['-l', '--max-columns=5', 'needle', root])).out.trim(), `${root}/a.txt`);
 });
 
 test('/dev/null works confined and unconfined; **/ globs match at the root', async () => {

@@ -23,9 +23,13 @@ function project() {
   return dir;
 }
 
-const waitFor = async (read, pattern, ms = 15000) => {
+const waitFor = async (read, pattern, ms = 15000, closed = () => false) => {
   const end = Date.now() + ms;
-  while (Date.now() < end) { if (pattern.test(read())) return true; await new Promise((r) => setTimeout(r, 50)); }
+  while (Date.now() < end) {
+    if (pattern.test(read())) return true;
+    if (closed()) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
   return false;
 };
 
@@ -36,7 +40,7 @@ test('simple command lines tokenize; shell syntax does not', () => {
 
 test('pnpm .bin shims and env assignments resolve to their Node program', () => {
   const dir = project();
-  const env = { PATH: `/bin:${path.join(dir, 'node_modules/.bin')}` };
+  const env = { PATH: ['/bin', path.join(dir, 'node_modules/.bin')].join(path.delimiter) };
   const plan = planDirect(['sh', '-c', 'MODE=dev srv --port 1'], { cwd: dir, env });
   assert.equal(plan.script, path.join(dir, 'node_modules/srv/bin/srv.js'));
   assert.deepEqual(plan.args, ['--port', '1']);
@@ -49,7 +53,7 @@ test('ctx.subprocess streams a long-running Node program before it exits', async
   ctx.plugin(IosSubprocessRuntime);
   await new Promise((r) => setTimeout(r, 20));
   const dir = project();
-  const h = ctx.get('subprocess').spawn({ argv: ['bash', '-c', 'srv --port 2'], cwd: dir, graceMs: 100, stdio: { stdin: 'ignore', stdout: { maxBytes: 1 << 20 }, stderr: { maxBytes: 1 << 20 } }, env: { PATH: `/bin:${path.join(dir, 'node_modules/.bin')}` } });
+  const h = ctx.get('subprocess').spawn({ argv: ['bash', '-c', 'srv --port 2'], cwd: dir, graceMs: 100, stdio: { stdin: 'ignore', stdout: { maxBytes: 1 << 20 }, stderr: { maxBytes: 1 << 20 } }, env: { PATH: ['/bin', path.join(dir, 'node_modules/.bin')].join(path.delimiter) } });
   assert.ok(await waitFor(() => h.collected.stdout.readFrom(0).text, /READY --port 2/));
   h.terminate();
   assert.equal((await h.done).signal, 'SIGTERM');
@@ -57,12 +61,21 @@ test('ctx.subprocess streams a long-running Node program before it exits', async
 
 test('pnpm run of a never-exiting script shows its output (pnpm dev)', async () => {
   const dir = project();
+  // On Windows pnpm normally chooses cmd.exe; exercise the iOS lifecycle's
+  // Bourne shell route explicitly rather than attempting to emulate cmd.exe.
+  if (process.platform === 'win32') fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'scriptShell: /bin/sh\n');
   const child = cp.spawn('pnpm', ['dev'], { cwd: dir });
   let out = '';
+  let closed = false;
+  child.once('close', () => { closed = true; });
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
-  const seen = await waitFor(() => out, /READY --port 1 dev/, 30000);
-  child.kill();
+  let seen;
+  try {
+    seen = await waitFor(() => out, /READY --port 1 dev/, 30000, () => closed);
+  } finally {
+    child.kill();
+  }
   assert.ok(seen, out);
 });
 

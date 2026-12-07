@@ -82,8 +82,8 @@ function nodeTarget(file) {
 }
 
 function lookup(program, cwd, env) {
-  if (program.includes('/')) return path.resolve(cwd, program);
-  for (const dir of (env.PATH ?? '').split(':')) {
+  if (program.includes('/') || (process.platform === 'win32' && program.includes('\\'))) return path.resolve(cwd, program);
+  for (const dir of (env.PATH ?? '').split(path.delimiter)) {
     if (!dir) continue;
     const candidate = path.resolve(cwd, dir, program);
     if (isFile(candidate)) return candidate;

@@ -33,6 +33,7 @@ import { currentActionCaller, withActionCaller } from './action-command.mjs';
 import { captureShellQueueMeter } from './freehand-context.mjs';
 import { hostCommands, shell } from './shell.mjs';
 import { normalizeWritable, shellFs, writableKey } from './shell-core.mjs';
+import { shellPath } from './shell-paths.mjs';
 
 const ENTRY = new URL('./shell-worker.mjs', import.meta.url);
 
@@ -89,6 +90,7 @@ export class ShellPool {
   exec(writable, script, options = {}) {
     if (this.closing) return Promise.resolve(ABORTED);
     writable = normalizeWritable(writable);
+    if (options.cwd !== undefined) options = { ...options, cwd: shellPath(options.cwd) };
     const { signal, ...rest } = options;
     const owner = currentActionCaller();
     const job = {
@@ -352,5 +354,7 @@ export function useShellWorkers(options) {
  * a Node child's child_process and the spawnSync helper are threads of their own.
  */
 export function execShell(writable, script, options) {
-  return pool ? pool.exec(writable, script, options) : shell(writable).exec(script, options);
+  if (pool) return pool.exec(writable, script, options);
+  if (options?.cwd !== undefined) options = { ...options, cwd: shellPath(options.cwd) };
+  return shell(writable).exec(script, options);
 }
