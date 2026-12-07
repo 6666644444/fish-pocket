@@ -1,5 +1,5 @@
 {
-  "candidate": "422e42f023adb1b0b733713f35430787fde1233e",
+  "candidate": "285c81a7c3d4cefcc1c5ab663d53b01fd9bfcca8",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -257,6 +257,21 @@
       "disposition": "Give each import an immutable revision, pass it on native citation reads, and show only the captured quote for an unversioned hit.",
       "remainingRisk": "PDFKit and navigation still need iOS validation. Citation-specific restore, persisted research citations, numeric-only Bot reads and stale embedding writes are outside this check.",
       "evidenceFile": "review-knowledge-citation-identity.md", "evidenceAnchor": "## A stale citation never substitutes a replacement document"
+    },
+    {
+      "round": 22,
+      "area": 12,
+      "baseline": "bd5e3aab92947559e1fbefc33efe1b2d18c5e02b",
+      "target": "285c81a7c3d4cefcc1c5ab663d53b01fd9bfcca8",
+      "scope": "Vector writeback after document retirement during provider work",
+      "sourceTrace": "Learning vector queue, local language and embedding, Swift import scoping, and the vector transaction.",
+      "challengedAssumption": "A returned vector still belongs to the same chunk whenever its numeric ID exists.",
+      "counterexample": "Replace a document inside an Apple embedding callback and mix a stale three-dimensional cloud vector with a live two-dimensional vector.",
+      "testResult": "Both new cases fail on baseline. Apple leaves the replacement pending, and the cloud batch stores the live vector without adopting the stale dimension. Windows Learning 52 pass; full engine 710 pass, 0 fail, 38 skip.",
+      "disposition": "Carry the source revision through pending reads and writes, and check local job identity before applying results or metadata.",
+      "remainingRisk": "Installed iOS provider behavior, indexing scheduler retry latency and legacy numeric clients remain outside the verified scope.",
+      "evidenceFile": "review-knowledge-vector-writeback.md",
+      "evidenceAnchor": "## Old embedding work cannot attach to a replacement chunk"
     }
   ]
 }
