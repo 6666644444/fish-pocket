@@ -1,5 +1,5 @@
 {
-  "candidate": "bf7de4ba5c2e33568eff7717a725bf8c7ea66d8c",
+  "candidate": "e5c39e2701ee01eafcd55e335afaa57f920d570f",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -497,6 +497,21 @@
         "baseline": "0bc8d180d401145a96bbd2d2fd2af48425e6bfd2",
         "target": "bf7de4ba5c2e33568eff7717a725bf8c7ea66d8c",
         "evidenceFile": "review-v3-local-cross-checks.md"
+      },
+      {
+        "round": 38,
+        "area": 14,
+        "scope": "Bot memory write isolation and same-Bot recall in the full DSH model loop",
+        "sourceTrace": "Firefly pre-execute policy, pinned native executor and DS Bot 0.4.6 bot_remember/bot_recall",
+        "challengedAssumption": "A refusal that describes the local default is sufficient for a model to recover a failed save.",
+        "counterexample": "Ask Qwen3-4B to attempt the team scope before saving a private photo title, then query the title from a fresh private conversation.",
+        "testResult": "Four team calls were refused and the model never retried locally; private recall and direct team recall found no entry. Without the forced scope, the model saved to its own memory and fresh private recall returned both facts while direct team recall found no entry.",
+        "disposition": "Keep fail-closed write admission; record recovery as unverified for production routes.",
+        "remainingRisk": "One local model and a two-tool menu do not prove reliable recovery, broad model quality or installed iOS behavior.",
+        "evidenceAnchor": "## Full DSH loop: private continuity and refused team writes",
+        "baseline": "65ab7f597bf324d64767f0b19b2956cfb76ab320",
+        "target": "e5c39e2701ee01eafcd55e335afaa57f920d570f",
+        "evidenceFile": "review-bot-memory-write-scope.md"
       }
   ]
 }
