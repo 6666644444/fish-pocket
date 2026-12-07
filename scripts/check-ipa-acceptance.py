@@ -9,6 +9,7 @@ REQUIRED_NATIVE_STEPS = (
     "Test summary",
     "Learning SQLite on NodeMobile",
     "Python packages on NodeMobile",
+    "Capture Office previews in Firefly",
     "Native engine and moved-container smoke test",
     "Engine and UI route smoke test",
 )

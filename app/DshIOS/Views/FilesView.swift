@@ -540,6 +540,12 @@ struct FileContentView: View {
                     // own viewer when it knows the format.
                     if let localURL, QLPreviewController.canPreview(localURL as NSURL) {
                         QuickLookView(url: localURL).id(revision).ignoresSafeArea(edges: .bottom)
+                        #if DEBUG && targetEnvironment(simulator)
+                        .onAppear { if loaded { OfficePreviewCheck.recordMounted(localURL) } }
+                        .onChange(of: loaded) { _, ready in
+                            if ready { OfficePreviewCheck.recordMounted(localURL) }
+                        }
+                        #endif
                     } else {
                         unsupported
                     }
@@ -1166,3 +1172,23 @@ struct QuickLookView: UIViewControllerRepresentable {
         func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as NSURL }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+/// Evidence of the workspace stat and Quick Look mount. The screenshot needs separate content review.
+enum OfficePreviewCheck {
+    static var path: String? {
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: "dshOpen") == "officepreview",
+              let token = defaults.string(forKey: "dshOfficeRun"), UUID(uuidString: token) != nil,
+              let format = defaults.string(forKey: "dshOfficeFormat"), ["docx", "xlsx", "pptx"].contains(format)
+        else { return nil }
+        return "/home/dsh/office-preview-\(token)/edited.\(format)"
+    }
+
+    static func recordMounted(_ url: URL) {
+        guard let path, url == EnginePaths.real(path) else { return }
+        let marker = url.appendingPathExtension("mounted")
+        try? Data("workspace-stat-and-quick-look-mount\n".utf8).write(to: marker, options: .atomic)
+    }
+}
+#endif

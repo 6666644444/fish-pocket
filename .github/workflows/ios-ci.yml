@@ -322,10 +322,19 @@ jobs:
           scripts/test-learning-sim.sh
 
       - name: Python packages on NodeMobile
+        id: python-sim
         timeout-minutes: 5
         env:
           SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
         run: bash scripts/test-python-sim.sh
+
+      - name: Capture Office previews in Firefly
+        if: github.ref == 'refs/heads/feat/firefly-v3' || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
+        timeout-minutes: 7
+        env:
+          SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
+          OFFICE_EVIDENCE: ${{ steps.python-sim.outputs.office_evidence }}
+        run: bash scripts/test-office-preview-sim.sh "$OFFICE_EVIDENCE"
 
       - name: Native engine and moved-container smoke test
         if: github.ref == 'refs/heads/feat/firefly-v3' || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''

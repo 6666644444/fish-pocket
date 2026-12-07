@@ -24,7 +24,8 @@ class IPAAcceptanceTests(unittest.TestCase):
                               for name in ("engine-tests", "build-and-test")]}
         self.jobs["jobs"][1]["steps"] = [dict(name=name, status="completed", conclusion="success") for name in (
             "Build and test (iOS simulator)", "Test summary", "Learning SQLite on NodeMobile",
-            "Python packages on NodeMobile", "Native engine and moved-container smoke test",
+            "Python packages on NodeMobile", "Capture Office previews in Firefly",
+            "Native engine and moved-container smoke test",
             "Engine and UI route smoke test",
         )]
 
@@ -76,6 +77,13 @@ class IPAAcceptanceTests(unittest.TestCase):
                 steps.append(steps[-1])
             with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "Engine and UI route smoke test"):
                 self.check(jobs=jobs)
+
+    def test_successful_native_job_without_mounted_office_evidence_cannot_authorize_packaging(self):
+        jobs = copy.deepcopy(self.jobs)
+        step = next(step for step in jobs["jobs"][1]["steps"] if step["name"] == "Capture Office previews in Firefly")
+        step["conclusion"] = "skipped"
+        with self.assertRaisesRegex(ValueError, "Capture Office previews in Firefly"):
+            self.check(jobs=jobs)
 
     def test_success_from_a_different_run_attempt_cannot_authorize_packaging(self):
         jobs = copy.deepcopy(self.jobs)

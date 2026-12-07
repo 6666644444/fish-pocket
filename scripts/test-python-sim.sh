@@ -33,3 +33,4 @@ evidence="$(mktemp -d "$evidence_root/run.XXXXXX")"
 for ext in docx xlsx pptx; do cp "$fixtures/edited.$ext" "$evidence/"; done
 (cd "$evidence" && shasum -a 256 edited.docx edited.xlsx edited.pptx > SHA256SUMS)
 printf 'Office documents for preview and share verification: %s\n' "$evidence"
+if [ -n "${GITHUB_OUTPUT:-}" ]; then printf 'office_evidence=%s\n' "$evidence" >> "$GITHUB_OUTPUT"; fi
