@@ -116,3 +116,10 @@ This index records the highest demonstrated evidence for these specific changes.
 | 5: Freeze and delivery | Same-commit CI gate and artifact verifier exercised separately; prior intermediate artifacts recorded elsewhere. | Completed independent reviews and final acceptance candidate; IPA download and SHA-256 for that candidate. |
 
 Device-only steps are skipped under the current no-iPhone instruction. Keep them marked unverified, including in-place upgrade, signing/App Group behavior and true background delivery.
+
+| Follow-up checkpoint | Reproduction and evidence | Remaining limitation |
+| --- | --- | --- |
+| Candidate capacity (`a8bf9ad`) | Fill 128 records; refuse a new digest, continue deduplication, and allow a new record after explicit rejection. Included in the local skill run. | This is a record cap for the internal API; it is not a filesystem quota against unrestricted tools or concurrent processes. |
+| Route controls (`cbc1003`) | Stage an edit on an allowed route, switch the same model to an unlisted endpoint, and switch back. Original request and time limits apply outside the set, observation continues, and the old edit does not return. **46/46** targeted cases. | Configuration only; no app controls, quality results, or release of experimental Bot capabilities. |
+| Archive provenance (`b05bbae`) | Four packaging check tests passed. A synthetic archive with the exact selected engine files passes, a missing or stale Learning skill file fails, and the reported SHA-256 matches an independent calculation. | This verifies 14 selected source files for a V3 acceptance build. No final IPA has been built or downloaded. |
+| Native parsing and destination (`43b60f0`, `ea3a0b1`) | Added Swift integer overflow fixtures and paired Docling destination/credential reads under the same app-process lock as settings writes. [Latest combined CI](https://github.com/6666644444/fish-pocket/actions/runs/47727194071). | Swift and the iOS UI regressions require macOS CI; changing settings cannot recall bytes already sent. |
