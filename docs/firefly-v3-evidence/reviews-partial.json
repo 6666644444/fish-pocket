@@ -1,5 +1,5 @@
 {
-  "candidate": "0936507b5130700c894a4c041fb567356c95affd",
+  "candidate": "730aa59e1bc3eff2e0d3d08c085a6f7aaa1f306b",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -149,6 +149,18 @@
       "disposition": "Check the entire tracked verbatim source set and reject extra files in raw copied directories.",
       "remainingRisk": "Synthetic archive only; actual device archive, native compilation provenance, installed package versions, generated chat plugins and signing require separate evidence.",
       "evidenceFile": "review-ipa-source-members.md", "evidenceAnchor": "## Entire verbatim engine source set"
+    },
+    {
+      "round": 13, "area": 15,
+      "baseline": "25a816ef1c20d2052af5b1cf0f9c0a69afadd730", "target": "730aa59e1bc3eff2e0d3d08c085a6f7aaa1f306b",
+      "scope": "Learning backup recovery before live library replacement",
+      "sourceTrace": "Learning backup.restore, portable staging and SQLite checks, then real LearningStore migrations and note search.",
+      "challengedAssumption": "A healthy SQLite header and quick_check guarantee the backup is usable by Learning.",
+      "counterexample": "Remove a mandatory table or column from a real backup without damaging the SQLite file, or relabel an incomplete schema as v1. Also restore a real v1 backup with a searchable Chinese note.",
+      "testResult": "The baseline missing-table fixture reached the replacement callback. The patched path rejected all three incomplete files without changing live bytes. The real v1 backup migrated without altering the source or losing searchable text. Full engine 703 pass, 0 fail, 38 skip.",
+      "disposition": "Validate and migrate the isolated copy and checkpoint its migrated pages before replacing the live file.",
+      "remainingRisk": "No iOS SQLite or power-loss test. Optional FTS schema and all SQL semantics are not certified; concurrent work during library shutdown needs a separate review.",
+      "evidenceFile": "review-learning-restore-schema.md", "evidenceAnchor": "## File integrity does not establish an openable library"
     }
   ]
 }
