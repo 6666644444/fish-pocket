@@ -11,6 +11,24 @@ final class MiniAppFilesTests: XCTestCase {
         XCTAssertNil(MiniAppServer.agentDraft(String(repeating: "😀", count: 251)))
     }
 
+    func testAgentDraftRequiresPermissionInPublishedManifest() throws {
+        try withFolder { folder in
+            let declaration = Data(#"{"permissions":{"agentDraft":"Prepare a draft for review"}}"#.utf8)
+            try declaration.write(to: folder.appending(path: "app.json"))
+            XCTAssertFalse(MiniAppServer.permitsAgentDraft(in: folder))
+            let published = folder.appending(path: MiniAppPublisher.buildFolder)
+            try FileManager.default.createDirectory(at: published, withIntermediateDirectories: false)
+            try Data("{}".utf8).write(to: published.appending(path: "build.json"))
+            let manifest = published.appending(path: "app.json")
+            try Data(#"{"permissions":{"agentDraft":true}}"#.utf8).write(to: manifest)
+            XCTAssertFalse(MiniAppServer.permitsAgentDraft(in: folder))
+            try declaration.write(to: manifest)
+            XCTAssertTrue(MiniAppServer.permitsAgentDraft(in: folder))
+            try Data("{}".utf8).write(to: manifest)
+            XCTAssertFalse(MiniAppServer.permitsAgentDraft(in: folder))
+        }
+    }
+
     func testPageMessageRequiresTheOpenedMiniAppsMainFrame() {
         let checks: [(Bool, String, String, Bool)] = [
             (true, "fishapp", "fixture", true),

@@ -193,16 +193,18 @@ private struct MiniAppWebView: UIViewRepresentable {
     let app: MiniApp
     let requestDraft: (String) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(page: page, appId: app.id, requestDraft: requestDraft) }
+    func makeCoordinator() -> Coordinator { Coordinator(page: page, app: app, requestDraft: requestDraft) }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: app.dataStoreId)
         configuration.setURLSchemeHandler(MiniAppServer(app: app), forURLScheme: MiniAppServer.scheme)
         configuration.userContentController.add(context.coordinator.messages, name: MiniAppServer.messageName)
-        configuration.userContentController.add(context.coordinator.messages, name: MiniAppServer.draftMessageName)
-        configuration.userContentController.addUserScript(WKUserScript(source: MiniAppServer.draftAPI,
-                                                                         injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        if context.coordinator.draftAllowed {
+            configuration.userContentController.add(context.coordinator.messages, name: MiniAppServer.draftMessageName)
+            configuration.userContentController.addUserScript(WKUserScript(source: MiniAppServer.draftAPI,
+                                                                             injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
         let view = PageWebView(frame: .zero, configuration: configuration)
@@ -227,41 +229,49 @@ private struct MiniAppWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.messageName)
-        view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.draftMessageName)
+        if coordinator.draftAllowed {
+            view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.draftMessageName)
+        }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         let messages: Messages
         let appId: String
+        let draftAllowed: Bool
         /// Follows the page's background for `MiniAppPage.backdrop`, while the web view lives.
         var backdrop: NSKeyValueObservation?
 
-        init(page: MiniAppPage, appId: String, requestDraft: @escaping (String) -> Void) {
-            messages = Messages(page: page, appId: appId, requestDraft: requestDraft)
-            self.appId = appId
+        init(page: MiniAppPage, app: MiniApp, requestDraft: @escaping (String) -> Void) {
+            let allowed = MiniAppServer.permitsAgentDraft(in: app.folder)
+            draftAllowed = allowed
+            messages = Messages(page: page, app: app, draftAllowed: allowed, requestDraft: requestDraft)
+            appId = app.id
         }
 
         /// The content controller keeps its handlers: this one holds the page weakly.
         final class Messages: NSObject, WKScriptMessageHandler {
             weak var page: MiniAppPage?
-            private let appId: String
+            private let app: MiniApp
+            private let draftAllowed: Bool
             private let requestDraft: (String) -> Void
 
-            init(page: MiniAppPage, appId: String, requestDraft: @escaping (String) -> Void) {
+            init(page: MiniAppPage, app: MiniApp, draftAllowed: Bool, requestDraft: @escaping (String) -> Void) {
                 self.page = page
-                self.appId = appId
+                self.app = app
+                self.draftAllowed = draftAllowed
                 self.requestDraft = requestDraft
             }
 
             func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
                 let frame = message.frameInfo
                 let origin = frame.securityOrigin
-                guard MiniAppServer.acceptsPageMessage(appId: appId, isMainFrame: frame.isMainFrame,
+                guard MiniAppServer.acceptsPageMessage(appId: app.id, isMainFrame: frame.isMainFrame,
                                                         scheme: origin.protocol, host: origin.host),
                       let text = message.body as? String, !text.isEmpty, text.utf16.count <= 2_000 else { return }
                 MainActor.assumeIsolated {
                     if message.name == MiniAppServer.draftMessageName {
-                        if let draft = MiniAppServer.agentDraft(text) { requestDraft(draft) }
+                        if draftAllowed, MiniAppServer.permitsAgentDraft(in: app.folder),
+                           let draft = MiniAppServer.agentDraft(text) { requestDraft(draft) }
                     } else if message.name == MiniAppServer.messageName {
                         page?.report(text)
                     }

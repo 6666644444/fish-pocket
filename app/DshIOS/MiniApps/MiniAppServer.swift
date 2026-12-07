@@ -31,6 +31,23 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
         return draft.isEmpty ? nil : draft
     }
 
+    static func permitsAgentDraft(manifest: Data) -> Bool {
+        guard manifest.count <= 64 * 1024,
+              let root = (try? JSONSerialization.jsonObject(with: manifest)) as? [String: Any],
+              let permissions = root["permissions"] as? [String: String],
+              let reason = permissions["agentDraft"] else { return false }
+        return !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && reason.utf16.count <= 500
+    }
+
+    static func permitsAgentDraft(in folder: URL) -> Bool {
+        guard let published = MiniAppPublisher.served(folder),
+              let manifest = MiniAppFiles.regularFile("app.json", in: published),
+              let handle = try? FileHandle(forReadingFrom: manifest) else { return false }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 64 * 1024 + 1) else { return false }
+        return permitsAgentDraft(manifest: data)
+    }
+
     static func acceptsPageMessage(appId: String, isMainFrame: Bool, scheme: String, host: String) -> Bool {
         isMainFrame && scheme == Self.scheme && host == appId && MiniApp.validId(appId)
     }
