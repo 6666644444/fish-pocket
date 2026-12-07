@@ -629,7 +629,8 @@ export default class Learning {
       const claimed = messages ?? decision.messages ?? [];
       // Require both a genuine incoming learner message and its admission by the loop.
       const admittedClaims = step === 1 && admitted ? (messages ?? []).filter((message) => decision.messages?.includes(message)) : [];
-      proposals.observe({ agent, step, signal, turn }, admittedClaims, admitted);
+      proposals.observe({ agent, step, signal, turn }, step === 1 ? admittedClaims : (messages ?? []),
+        admitted && (step !== 1 || admittedClaims.length === (messages?.length ?? 0)));
       if (step === 1 && agent) learnerTurns.delete(agent);
       if (agent && admitted) {
         if (learnerCanSwitch(switchOwner(team, agent), claimed)) learnerTurns.add(agent);

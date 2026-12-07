@@ -23,40 +23,58 @@ function frontmatter(file) {
 
 const sample = { name: 'exam-review', description: 'Review a chapter before an exam', body: '# Exam review\n\nAsk me three questions.' };
 
-test('DSH discovers a reviewed catalog file after the watcher has already started', async () => {
+test('a running DSH watcher discovers publication and forgets a withdrawn skill', async () => {
   const catalog = root();
   const home = path.dirname(catalog);
   const controller = new AbortController();
   let notify;
-  const invalidated = new Promise(resolve => { notify = resolve; });
   const provider = new FileSystemSkillProvider({ get: () => undefined, logger: console }, {
-    signal: controller.signal, invalidate: notify,
+    signal: controller.signal, invalidate: () => notify?.(),
   }, { dshHome: home, agentsHome: path.join(home, 'agents'), watch: true, watchUsePolling: true });
+  async function afterInvalidation(mutate, predicate) {
+    const deadline = new AbortController();
+    const expired = delay(5_000, null, { signal: deadline.signal }).then(() => {
+      throw new Error('DSH did not converge after catalog mutation');
+    });
+    try {
+      let invalidated = new Promise(resolve => { notify = resolve; });
+      mutate();
+      do {
+        await Promise.race([invalidated, expired]);
+        invalidated = new Promise(resolve => { notify = resolve; });
+      } while (!await predicate());
+    } finally {
+      notify = undefined;
+      deadline.abort();
+    }
+  }
   try {
     const candidates = new SkillCandidates(new SkillFiles(catalog));
     candidates.stage({ ...sample, whenToUse: 'Before a test' });
     const skills = result => Array.isArray(result) ? result : result.candidates;
     assert.deepEqual(skills(await provider.list({})), []);
     // Match the native publication layout: content without the Learning editor's ownership mark.
-    fs.mkdirSync(path.join(catalog, sample.name), { recursive: true });
     const folder = path.join(catalog, sample.name);
     const temporary = path.join(folder, '.approval-fixture');
-    fs.writeFileSync(temporary, '---\nname: exam-review\ndescription: "Review a chapter before an exam"\nwhenToUse: "Before a test"\n---\n\n' + sample.body + '\n');
-    fs.linkSync(temporary, path.join(folder, 'SKILL.md'));
-    fs.unlinkSync(temporary);
-    const deadline = new AbortController();
-    try {
-      await Promise.race([invalidated, delay(5_000, null, { signal: deadline.signal }).then(() => {
-        throw new Error('DSH did not invalidate discovery after native-style publication');
-      })]);
-    } finally {
-      deadline.abort();
-    }
+    const published = path.join(folder, 'SKILL.md');
+    await afterInvalidation(() => {
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(temporary, '---\nname: exam-review\ndescription: "Review a chapter before an exam"\nwhenToUse: "Before a test"\n---\n\n' + sample.body + '\n');
+      fs.linkSync(temporary, published);
+      fs.unlinkSync(temporary);
+    }, async () => skills(await provider.list({})).some(entry => entry.name === sample.name));
     const [entry] = skills(await provider.list({}));
     assert.equal(entry?.name, sample.name);
     assert.equal(entry.source, 'user-dsh');
     assert.equal((await provider.get(entry, {})).content, sample.body);
     assert.equal(entry.metadata, undefined);
+    const attachment = path.join(folder, 'notes.txt');
+    fs.writeFileSync(attachment, 'keep');
+    const archived = path.join(home, 'firefly-skill-candidates', '.withdrawn-fixture');
+    await afterInvalidation(() => fs.renameSync(published, archived), async () => skills(await provider.list({})).length === 0);
+    assert.equal(await provider.get(entry, {}), undefined, 'the old locator cannot load a withdrawn skill');
+    assert.equal(fs.readFileSync(attachment, 'utf8'), 'keep');
+    assert.match(fs.readFileSync(archived, 'utf8'), /Ask me three questions/);
   } finally {
     await provider.dispose();
     fs.rmSync(home, { recursive: true, force: true });

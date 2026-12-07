@@ -51,4 +51,27 @@ final class LearningSkillCandidateTests: XCTestCase {
         XCTAssertThrowsError(try restarted.withdraw(from: catalog, source: proposal))
         XCTAssertEqual(try Data(contentsOf: output), Data(reviewed.preview.utf8))
     }
+
+    func testReviewRefusesLinkedCandidatesAndCaseEquivalentCatalogNames() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: root) }
+        let raw = Data(#"{"version":1,"skill":{"name":"reviewed","description":"Fixture","body":"Steps"}}"#.utf8)
+        let digest = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
+        let proposal = root.appendingPathComponent(digest + ".json")
+        let outside = root.appendingPathComponent("outside")
+        try raw.write(to: outside)
+        try files.createSymbolicLink(at: proposal, withDestinationURL: outside)
+        XCTAssertThrowsError(try LearningSkillCandidate.read(proposal))
+        try files.removeItem(at: proposal)
+        try raw.write(to: proposal)
+        let candidate = try LearningSkillCandidate.read(proposal)
+        let catalog = root.appendingPathComponent("skills", isDirectory: true)
+        try files.createDirectory(at: catalog, withIntermediateDirectories: false)
+        let existing = catalog.appendingPathComponent("Reviewed.md")
+        try Data("existing".utf8).write(to: existing)
+        XCTAssertThrowsError(try candidate.publish(into: catalog, source: proposal))
+        XCTAssertEqual(try Data(contentsOf: existing), Data("existing".utf8))
+    }
 }

@@ -18,6 +18,8 @@ The [Mini App Photos review](firefly-v3-evidence/review-mini-app-photos.md) rech
 
 The [Mini App browser geolocation review](firefly-v3-evidence/review-mini-app-browser-geolocation.md) exercises the script against iframe calls, an expired watch, zero timeout and a refused accuracy upgrade. Installed WebKit injection remains pending.
 
+The [skill turn and withdrawal recheck](firefly-v3-evidence/review-skill-turn-and-withdrawal.md) reproduced a mixed-input admission failure and exercised the installed DSH provider's publication and withdrawal watcher on Windows. Source authentication and native execution remain open.
+
 The frozen source baseline is `f0bb03e`; the current local regression snapshot is `97e1869`. The Windows Node 26.13.0 targeted run at that snapshot has 297 passes, no failures, and one privilege-related skip. Use `node --test` with the named files under `engine/test/` to rerun the engine cases. The previous full Windows run and the named iOS runs are described in the [development record](firefly-v3-development.md).
 
 | V3 review | Evidence and adversarial check | Open evidence |

@@ -16,12 +16,13 @@ export function skillProposalRoute({ team, companion, skills }) {
     if (!agent?.session || !Number.isSafeInteger(turn) || !signal) return;
     const session = agent.session;
     const existing = turns.get(session);
-    if (step === 1 || !admitted || signal.aborted || (existing && (existing.turn !== turn || existing.signal !== signal))) {
+    if (step === 1 || !admitted || signal.aborted || (step > 1 && claimed.length > 0)
+      || (existing && (existing.turn !== turn || existing.signal !== signal))) {
       turns.delete(session);
     }
     if (step !== 1 || !admitted || signal.aborted) return;
     const owner = ownerOf(agent);
-    if (learnerCanSwitch(owner, claimed)) {
+    if (claimed.length > 0 && claimed.every(message => message.source && learnerCanSwitch(owner, [message]))) {
       const used = existing?.turn === turn && existing.signal === signal && existing.used;
       turns.set(session, { agent, owner, turn, signal, used });
     }

@@ -120,7 +120,17 @@ test('a live learner can stage one reviewed-later skill without installing it', 
   p.event(agent.session, { type: 'turn/end', data: { turn: 5 } });
   await assert.rejects(async () => stage(), /current learner turn/);
 
-  await p.step(agent.session.id, [userMessage], agent, 1, { position: { signal, turn: 6 } });
+  const mixed = { position: { signal, turn: 6 } };
+  await p.step(agent.session.id, [userMessage, reminder()], agent, 1, mixed);
+  await assert.rejects(async () => stage(), /current learner turn/);
+  await p.step(agent.session.id, [{ ...userMessage, source: undefined }], agent, 1, mixed);
+  await assert.rejects(async () => stage(), /current learner turn/);
+  await p.step(agent.session.id, [userMessage], agent, 1, mixed);
+  await p.step(agent.session.id, [reminder()], agent, 2, mixed);
+  await p.step(agent.session.id, [], agent, 3, mixed);
+  await assert.rejects(async () => stage(), /current learner turn/);
+
+  await p.step(agent.session.id, [userMessage], agent, 1, { position: { signal, turn: 7 } });
   const reassignedTeam = team();
   reassignedTeam.bots['bot-hei'].sessionId = 's-new';
   reassignedTeam.bots['bot-test'].sessionId = 's-hei-2';

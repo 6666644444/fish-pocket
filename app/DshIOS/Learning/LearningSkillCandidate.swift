@@ -110,14 +110,24 @@ struct LearningSkillCandidate: Identifiable, Sendable {
 
     static func read(_ url: URL) throws -> Self {
         let id = url.deletingPathExtension().lastPathComponent
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard url.pathExtension == "json", id.utf8.count == 64,
-              values.isRegularFile == true, values.isSymbolicLink == false,
-              let size = values.fileSize, size <= maxRecordBytes else { throw CocoaError(.fileReadCorruptFile) }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
+              id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        // Bind the size and type check to the opened descriptor. A path-level
+        // check followed by a second open can race a symlink or blocking FIFO.
+        let directory = url.deletingLastPathComponent()
+        let parent = directory.path.withCString { Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
+        guard parent >= 0 else { throw CocoaError(.fileReadNoSuchFile) }
+        defer { _ = Darwin.close(parent) }
+        let fd = url.lastPathComponent.withCString { openat(parent, $0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
+        guard fd >= 0 else { throw CocoaError(.fileReadNoSuchFile) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var file = stat()
+        guard fstat(fd, &file) == 0, (file.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              file.st_size > 0, file.st_size <= Int64(maxRecordBytes) else { throw CocoaError(.fileReadCorruptFile) }
         let data = try handle.read(upToCount: maxRecordBytes + 1) ?? Data()
-        guard data.count == size,
+        guard Int64(data.count) == file.st_size,
               SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == id else {
             throw CocoaError(.fileReadCorruptFile)
         }
@@ -160,7 +170,9 @@ struct LearningSkillCandidate: Identifiable, Sendable {
         let values = try catalog.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard values.isDirectory == true, values.isSymbolicLink == false else { throw CocoaError(.fileWriteInvalidFileName) }
         let reserved = try manager.contentsOfDirectory(atPath: catalog.path)
-        guard !reserved.contains(name), !reserved.contains("\(name).md") else { throw CocoaError(.fileWriteFileExists) }
+        guard !reserved.contains(where: { let key = $0.lowercased(); return key == name || key == "\(name).md" }) else {
+            throw CocoaError(.fileWriteFileExists)
+        }
         let folder = catalog.appendingPathComponent(name, isDirectory: true)
         try manager.createDirectory(at: folder, withIntermediateDirectories: false)
         let temporary = folder.appendingPathComponent(".approval-\(UUID().uuidString)")
