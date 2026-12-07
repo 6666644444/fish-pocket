@@ -109,7 +109,7 @@ function entryAt(file) {
   }
 }
 
-function skillInput({ name, description, whenToUse, body }) {
+export function skillInput({ name, description, whenToUse, body }) {
   checkName(name, { creating: true });
   return {
     name,
@@ -146,19 +146,32 @@ export class SkillCandidates {
     const digest = candidateHash(bytes);
     const file = this.#file(digest, true);
     if (entryAt(file)) return this.preview(digest);
+    // Review notices and receipts key off the original record digest. Look up
+    // equivalent content without replacing that record or changing its hash.
+    const proposedFile = renderSkill(skill);
     // Count unresolved and published records as well; never silently evict
     // a draft or discard the only receipt supporting a rollback.
     let count = 0;
     const dir = fs.opendirSync(this.dir);
     try {
       for (let entry; (entry = dir.readSync());) {
-        if (CANDIDATE_FILE.test(entry.name) && ++count >= MAX_CANDIDATE_RECORDS) {
-          throw new LearningError('conflict', 'the candidate inbox is full');
+        const match = CANDIDATE_FILE.exec(entry.name);
+        if (!match) continue;
+        if (++count > MAX_CANDIDATE_RECORDS) break;
+        if (!entry.isFile()) continue;
+        let existing;
+        try { existing = this.preview(match[1]); }
+        catch (error) {
+          // Corrupt records still count and remain visible in the review inbox.
+          if (error instanceof LearningError || error?.code === 'ENOENT') continue;
+          throw error;
         }
+        if (existing.proposedFile === proposedFile) return existing;
       }
     } finally {
       dir.closeSync();
     }
+    if (count >= MAX_CANDIDATE_RECORDS) throw new LearningError('conflict', 'the candidate inbox is full');
     writeWhole(file, bytes);
     return this.preview(digest);
   }

@@ -157,7 +157,7 @@ test('opt-in task drafts require live local results and survive only a completed
     const { signal } = new AbortController();
     const position = { turn, signal };
     await p.step(session.id, [user('Compare these graphs.')], agent, 1, { position });
-    return { position, stage: async () => p.proposal.tool.execute(args, { agent, signal }) };
+    return { position, stage: async (value = args) => p.proposal.tool.execute(value, { agent, signal }) };
   };
   const result = (turn, seq, isError = false) => p.event(session, { type: 'tool/result', seq, data: { turn, message: { isError } } });
   const end = (turn, kind) => p.event(session, { type: 'turn/end', seq: 120, data: { turn, reason: { kind } } });
@@ -168,6 +168,7 @@ test('opt-in task drafts require live local results and survive only a completed
   result(10, 103);
   await assert.rejects(first.stage, /two successful local tool results/);
   result(10, 104);
+  await assert.rejects(() => first.stage({ ...args, description: '   ' }), /description is empty/);
   assert.equal((await first.stage()).status, 'waiting-for-successful-turn');
   assert.equal(fs.existsSync(inbox), false);
   end(10, 'aborted');

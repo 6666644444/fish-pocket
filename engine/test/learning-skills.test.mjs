@@ -327,6 +327,23 @@ test('candidate review survives restart and publication is exact, deduplicated, 
   assert.equal(skills.get({ name: sample.name }).body.trim(), 'User edited this later.');
 });
 
+test('repeated task evidence preserves the first draft and does not consume another inbox slot', (t) => {
+  const dir = root();
+  t.after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
+  const skills = new SkillFiles(dir);
+  const first = new SkillCandidates(skills);
+  const provenance = { kind: 'completed-task', turn: 7, toolResultEvents: [4, 6] };
+  const { digest } = first.stage(sample, provenance);
+  const file = path.join(first.dir, `${digest}.json`);
+  const original = fs.readFileSync(file);
+  const reopened = new SkillCandidates(skills);
+  assert.equal(reopened.stage(sample, { ...provenance, turn: 9, toolResultEvents: [16, 18] }).digest, digest);
+  assert.equal(reopened.stage(sample).digest, digest);
+  assert.deepEqual(fs.readFileSync(file), original);
+  assert.deepEqual(fs.readdirSync(first.dir), [`${digest}.json`]);
+  assert.notEqual(reopened.stage({ ...sample, body: 'New version' }, provenance).digest, digest);
+});
+
 test('candidate approval refuses stale bytes, rejected hashes and occupied names', (t) => {
   const dir = root();
   t.after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));

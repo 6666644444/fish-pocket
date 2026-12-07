@@ -1,7 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { learnerCanSwitch, switchOwner } from './mode-tool.mjs';
 import { LearningError } from './store.mjs';
-import { SkillCandidates } from './skills.mjs';
+import { SkillCandidates, skillInput } from './skills.mjs';
 
 /** A candidate is durable, but never enters DSH discovery from this tool. */
 export function skillProposalRoute({ team, companion, skills, taskEnd = false, warn = () => {} }) {
@@ -23,9 +23,8 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
     if (step !== 1 || !admitted || signal.aborted) return;
     const owner = ownerOf(agent);
     if (claimed.length > 0 && claimed.every(message => message.source && learnerCanSwitch(owner, [message]))) {
-      const used = existing?.turn === turn && existing.signal === signal && existing.used;
       if (!existing || existing.turn !== turn || existing.signal !== signal) {
-        turns.set(session, { agent, owner, turn, signal, used, results: new Map() });
+        turns.set(session, { agent, owner, turn, signal, used: false, results: new Map() });
       } else if (sameOwner(existing.owner, owner) && existing.agent === agent) {
         turns.set(session, existing);
       }
@@ -71,11 +70,12 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
     }
     if (input.trigger === 'task-end') {
       if (!taskEnd || turn.owner.kind !== 'bot') throw new LearningError('conflict', 'automatic task proposals are not enabled for this chat');
-      if (typeof input.whenToUse !== 'string' || !input.whenToUse.trim()) throw new LearningError('invalid', 'task drafts need an applicability condition');
+      const draft = skillInput(input);
+      if (!draft.whenToUse) throw new LearningError('invalid', 'task drafts need an applicability condition');
       const evidence = [...turn.results].filter(([, successful]) => successful).slice(-8).map(([seq]) => seq);
       if (evidence.length < 2) throw new LearningError('invalid', 'task drafts need at least two successful local tool results in this turn');
-      if (skills().hasName(input.name)) throw new LearningError('conflict', 'a skill with this name already exists');
-      turn.pending = { input: { name: input.name, description: input.description, whenToUse: input.whenToUse, body: input.body }, evidence };
+      if (skills().hasName(draft.name)) throw new LearningError('conflict', 'a skill with this name already exists');
+      turn.pending = { input: draft, evidence };
       turn.used = true;
       return { status: 'waiting-for-successful-turn', name: input.name };
     }
