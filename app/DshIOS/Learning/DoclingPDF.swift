@@ -3,6 +3,7 @@ import Foundation
 enum DoclingPDF {
     private static let addressKey = "learning.docling.address"
     private static let secretKey = "learning.docling.apiKey"
+    private static let configurationLock = NSLock()
     private static let pageBreak = "<!-- firefly-docling-page-break -->"
     static let officeExtensions = ["docx", "pptx", "xlsx", "csv", "html", "htm"]
 
@@ -18,10 +19,12 @@ enum DoclingPDF {
 
     static func save(address: String, key: String, clearKey: Bool) {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        if self.address != trimmed || clearKey { LearningKeychain.write(secretKey, nil) }
-        UserDefaults.standard.set(trimmed, forKey: addressKey)
-        if !clearKey && !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            LearningKeychain.write(secretKey, key.trimmingCharacters(in: .whitespacesAndNewlines))
+        configurationLock.withLock {
+            if self.address != trimmed || clearKey { LearningKeychain.write(secretKey, nil) }
+            UserDefaults.standard.set(trimmed, forKey: addressKey)
+            if !clearKey && !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                LearningKeychain.write(secretKey, key.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
         }
     }
 
@@ -57,8 +60,10 @@ enum DoclingPDF {
     }
 
     private static func markdown(_ data: Data, ext: String, endpoint: URL) async throws -> String {
-        guard endpoint == Self.endpoint(address) else { throw Failure.destinationChanged }
-        let key = LearningKeychain.read(secretKey)
+        let key = try configurationLock.withLock {
+            guard endpoint == Self.endpoint(address) else { throw Failure.destinationChanged }
+            return LearningKeychain.read(secretKey)
+        }
         let options = ext == "pdf" ? [
             "from_formats": "pdf", "to_formats": "md", "do_ocr": "true",
             "do_table_structure": "true", "do_formula_enrichment": "true",
@@ -82,6 +87,7 @@ enum DoclingPDF {
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.setValue(key, forHTTPHeaderField: "X-Api-Key")
+        try Task.checkCancellation()
         let (reply, response) = try await session.upload(for: request, from: body)
         guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status),
               let result = try? JSONDecoder().decode(Reply.self, from: reply),
