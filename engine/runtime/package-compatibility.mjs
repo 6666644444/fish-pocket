@@ -11,6 +11,17 @@ function replace(source, before, after) {
   return source.slice(0, start) + after + source.slice(start + before.length);
 }
 
+function patchBotPrompt(source) {
+  // Adjust the compiled-in rules before DS Bot joins them with user instructions.
+  source = replace(source, '## You are the Main Bot (Chief of Staff)', '## You are the Main Bot');
+  source = replace(source, "You run the user\\'s Bot team: you decide who does what, create new Bots, and report back.",
+    "You can coordinate the user\\'s Bot team when needed: decide who handles a task, create new Bots, and share outcomes.");
+  source = replace(source,
+    'Chat like a teammate texting: short sentences, often two or three short messages instead of one long one, no headings.',
+    'In conversation, use your established voice and respond to the details that matter to the user. Let the task determine the amount of structure and detail.');
+  return replace(source, "a Bot on the user's team in DS Bot.", "the user's personal AI Bot.");
+}
+
 function patchMood(source) {
   source = 'import { moodPaused, MoodJudgeQueue, roomUserText } from ' + support + ';\n' + source;
   source = replace(source, 'readdirSync, existsSync }', 'readdirSync, existsSync, statSync }');
@@ -385,6 +396,7 @@ function patchQueueController(source) {
 // Match the exact upstream files or the bytes produced by chat-plugin-repairs.mjs.
 // The load hook only modifies the in-memory source and skips other versions.
 const patches = {
+  'ds-bot/src/host/prompt.js': [['7cfbbd18e181190b8e1cf81f893debca9c44425e1655060a9e574028177f7d2c'], patchBotPrompt],
   '@deepseek-ai/dsh-api-session-controller/lib/index.js': [['c6ce8f8014d943c8f2dceaf7a9b184a56b2de757de6097938646549d2d2a9087'], patchQueueController],
   '@deepseek-ai/dsh-api-session-controller/lib/typert.host.js': [['16074047e84df9f0e54be62316b35a3d3f35fc53e8ab6b755699b10fa1aed436'], patchQueueSchemas],
   '@deepseek-ai/dsh-agent-loop/lib/index.js': [['f09f60814d4e96a880f41b9fc3832f33c56a28f954f48810d8439ce83ad6ffa8'], patchAgentContext],
@@ -407,7 +419,7 @@ const patches = {
 
 export function patchInstalledModule(url, result) {
   if (result.format !== 'module' || !url.startsWith('file:')) return result;
-  const match = new URL(url).pathname.match(/\/node_modules\/((?:@[^/]+\/)?[^/]+)\/((?:lib|dist)\/[^/]+\.js)$/);
+  const match = new URL(url).pathname.match(/\/node_modules\/((?:@[^/]+\/)?[^/]+)\/((?:lib|dist)\/[^/]+\.js|src\/host\/prompt\.js)$/);
   const key = match ? `${match[1]}/${match[2]}` : undefined;
   if (!key || !Object.hasOwn(patches, key) || result.source == null) return result;
   const [expected, apply] = patches[key];

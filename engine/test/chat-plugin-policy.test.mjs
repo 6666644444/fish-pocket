@@ -10,6 +10,7 @@ import { indexTeam } from '../plugins/learning/dsbot.mjs';
 import { LearningStore } from '../plugins/learning/store.mjs';
 import { currentTurnUserText } from '../runtime/chat-plugin-support.mjs';
 import { patchInstalledModule } from '../runtime/package-compatibility.mjs';
+import { installModuleRedirects } from '../runtime/module-redirects.mjs';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -295,36 +296,50 @@ test('refresh restores a one-shot mood only within its original live turn and sc
   assert.equal(mood(withinTurn), '');
 });
 
-test('DS Bot office tone is stripped from bot-identity while preserving collaboration protocols', async (t) => {
+test('the pinned DS Bot assembly softens stock office tone without rewriting the user’s instructions', async (t) => {
   const { ctx, agent, admit } = await setup(t, { personaPrefix: 'You are a coding agent powered by the {{model}} model.' });
-  ctx.systemPrompt.section({
-    name: 'bot-identity',
-    order: 640,
-    interpolate: false,
-    text: [
-      '# Your identity',
-      "You are 小爱, a Bot on the user's team in DS Bot.",
-      '## You are the Main Bot (Chief of Staff)',
-      "- You run the user's Bot team: you decide who does what, create new Bots, and report back.",
-      '- Chat like a teammate texting: short sentences, often two or three short messages instead of one long one, no headings. When the user asks for a deliverable, write it out in full.',
-      '- Call list_bots whenever you need to know who exists.',
-    ].join('\n'),
+  const promptUrl = new URL('./src/host/prompt.js', import.meta.resolve('ds-bot/package.json'));
+  installModuleRedirects();
+  const unknown = { format: 'module', source: fs.readFileSync(promptUrl, 'utf8') + '\n// unrecognized source' };
+  assert.equal(patchInstalledModule(promptUrl.href, unknown), unknown);
+  const { install } = await import(promptUrl);
+  const instructions = [
+    '## You are the Main Bot (Chief of Staff)',
+    "- You run the user's Bot team: you decide who does what, create new Bots, and report back.",
+    '- Chat like a teammate texting: short sentences, often two or three short messages instead of one long one, no headings.',
+    '用户明确要求：闲聊时像朋友，复杂报告用标题。',
+  ].join('\n');
+  const fiber = ctx.plugin({
+    name: 'pinned-bot-prompt', inject: ['systemPrompt'],
+    apply: (scope) => install({ ctx: scope, selfOf: (id) => ['bird-now', 'bird-group'].includes(id) ? 'bird' : undefined,
+      botOf: (id) => id === 'bird' ? { name: '小爱', role: "a Bot on the user's team in DS Bot.", instructions } : undefined,
+      roomOf: (id) => id === 'group' ? { id } : undefined, isMain: () => true }),
   });
-  const owner = agent('bird-now');
-  const toolSet = await admit(owner);
-  try {
-    const assembled = await ctx.systemPrompt.assemble({ agent: owner, scope: owner, toolSet });
-    const prefix = assembled.sections.find(({ name }) => name === 'deployment:persona-prefix')?.text;
-    const identity = assembled.sections.find(({ name }) => name === 'bot-identity')?.text;
-    assert.equal(prefix, 'You are a personal AI assistant powered by the {{model}} model.');
-    assert.doesNotMatch(identity, /Chief of Staff/);
-    assert.doesNotMatch(identity, /Chat like a teammate texting/);
-    assert.match(identity, /## You are the Main Bot\n/);
-    assert.match(identity, /Call list_bots whenever you need to know who exists\./);
-    assert.match(identity, /When the user asks for a deliverable, write it out in full\./);
-  } finally {
-    toolSet.dispose();
-  }
+  t.after(() => fiber.dispose());
+  await new Promise(setImmediate);
+  const assemble = async (id) => {
+    const owner = { ...agent(id), id };
+    const toolSet = await admit(owner);
+    try {
+      const { sections } = await ctx.systemPrompt.assemble({ agent: owner, scope: owner, toolSet });
+      return Object.fromEntries(sections.map(({ name, text }) => [name, text]));
+    } finally { toolSet.dispose(); }
+  };
+  const fields = await assemble('bird-now');
+  assert.equal(fields['deployment:persona-prefix'], 'You are a personal AI assistant powered by the {{model}} model.');
+  assert.doesNotMatch(fields['bot-team-rules'], /Chat like a teammate texting|no headings/);
+  assert.match(fields['bot-team-rules'], /Call list_bots whenever you need to know who exists/);
+  assert.match(fields['bot-team-rules'], /write it out in full in the chat/);
+  assert.ok(fields['bot-identity'].includes(instructions));
+  assert.match(fields['bot-identity'], /You are 小爱, the user's personal AI Bot\. Your role: a Bot on the user's team in DS Bot\./);
+  assert.match(fields['bot-identity'], /## You are the Main Bot\n- You can coordinate/);
+  assert.match(fields['bot-identity'], /load the ds-bot-maintenance skill/i);
+  assert.deepEqual(await assemble('bird-group'), fields);
+  const relay = await assemble('group');
+  assert.match(relay['bot-identity'], /call group_relay exactly once/);
+  assert.match(relay['deployment:persona-prefix'], /^You are a coding agent/);
+  const ordinary = await assemble('ordinary');
+  assert.match(ordinary['deployment:persona-prefix'], /^You are a coding agent/);
 });
 
 test('bundled chat plugin compatibility patches apply cleanly to feiyu-mood and memewiki', () => {

@@ -6,36 +6,18 @@ const TONE_TOOLS = new Set(['fish_tone', 'fish_grammar', 'fish_judge', 'fish_fla
 const TONE_SKILL = 'fish-sense';
 const TONE_VOICE = 'fish-tone:voice';
 const TONE_FLAVOR = 'fish-tone:flavor';
-const BOT_IDENTITY = 'bot-identity';
+const BOT_TEAM_RULES = 'bot-team-rules';
 const PERSONA_PREFIX = 'deployment:persona-prefix';
 const MEME_LOOKUP = 'search_meme_wiki';
 const MEME_FEEDBACK = 'feedback_meme_wiki';
 const OPTIONS = ['memePrefetch', 'toneOriginal'];
 const OPTION_DEFAULTS = { memePrefetch: true, toneOriginal: true };
 
-function stripBotOfficeTone(text) {
-  if (typeof text !== 'string' || !text) return text;
-  return text
-    .replace(/^## You are the Main Bot \(Chief of Staff\)$/m, '## You are the Main Bot')
-    .replace(
-      "You run the user's Bot team: you decide who does what, create new Bots, and report back.",
-      "You can coordinate the user's Bot team when needed: decide who handles a task, create new Bots, and share outcomes.",
-    )
-    .replace(
-      'Chat like a teammate texting: short sentences, often two or three short messages instead of one long one, no headings.',
-      'In conversation, use your established voice and respond to the details that matter to the user. Let the task determine the amount of structure and detail.',
-    )
-    .replace(
-      "a Bot on the user's team in DS Bot.",
-      "the user's personal AI Bot.",
-    );
-}
-
 function softenBotPersonaPrefix(text) {
   if (typeof text !== 'string' || !text) return text;
   return text.replace(
-    'You are a coding agent powered by',
-    'You are a personal AI assistant powered by',
+    /^You are a coding agent powered by the (\{\{model\}\}) model\.(?=\n|$)/,
+    'You are a personal AI assistant powered by the $1 model.',
   );
 }
 
@@ -164,19 +146,17 @@ export function installChatPluginPolicies(ctx, open, team, companion = null) {
     const agent = context.agent;
     const voice = accepted.sections.some((section) => section.name === TONE_VOICE);
     const flavor = accepted.sections.some((section) => section.name === TONE_FLAVOR);
-    const botIdentity = accepted.sections.some((section) => section.name === BOT_IDENTITY);
+    // The DS Bot group relay has an identity section, but it is not a participant.
+    const botParticipant = accepted.sections.some((section) => section.name === BOT_TEAM_RULES && section.text);
     const moodContext = accepted.contexts.some((entry) => entry.name === 'feiyu-mood');
     const prefetch = accepted.contexts.some((entry) => entry.name === 'memewiki:prefetch');
     const meme = ctx.tools.get(MEME_LOOKUP, agent, context.toolSet);
-    if (!voice && !flavor && !botIdentity && !moodContext && !prefetch && !meme) return accepted;
+    if (!voice && !flavor && !botParticipant && !moodContext && !prefetch && !meme) return accepted;
     const allowTone = (voice || flavor) && tone(agent);
     const inLearning = learning(agent?.session?.id);
     const toneSections = [];
     const sections = accepted.sections.flatMap((section) => {
-      if (section.name === BOT_IDENTITY) {
-        return [{ ...section, text: stripBotOfficeTone(section.text) }];
-      }
-      if (botIdentity && section.name === PERSONA_PREFIX) {
+      if (botParticipant && section.name === PERSONA_PREFIX) {
         return [{ ...section, text: softenBotPersonaPrefix(section.text) }];
       }
       if (section.name !== TONE_VOICE && section.name !== TONE_FLAVOR) return [section];
