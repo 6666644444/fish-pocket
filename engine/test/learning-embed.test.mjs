@@ -189,6 +189,47 @@ test('plugin: import starts indexing; search embeds the query and ranks by meani
   disposers.reverse().forEach((d) => d());
 });
 
+test('plugin: an import during a blocked Apple job gets a follow-up pass without retrying every skipped chunk', async (t) => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-learning-embed-')), 'learning', 'learning.db');
+  const routes = new Map();
+  const disposers = [];
+  const ctx = {
+    effect: (run) => { const d = run(); if (typeof d === 'function') disposers.push(d); },
+    on: () => {},
+    connection: { fetch: { register: (route) => { routes.set(route.path, route); return () => routes.delete(route.path); } } },
+  };
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const calls = [];
+  const embedder = {
+    detect: async () => 'en',
+    embed: async (texts) => {
+      calls.push(...texts);
+      if (calls.length === 1) { entered.resolve(); await release.promise; }
+      return { available: true, model: 'apple-nl-sentence/en/r1', vectors: texts.map((text) => text === '###' ? null : [1, 0]) };
+    },
+  };
+  const plugin = new Learning(ctx, { file, embedder });
+  t.after(async () => {
+    release.resolve();
+    await plugin.indexing();
+    disposers.reverse().forEach((d) => d());
+    fs.rmSync(path.dirname(path.dirname(file)), { recursive: true, force: true });
+  });
+  const post = async (method, body) => {
+    const response = await routes.get(`${ROUTE}/${method}`).fetch(new Request(`http://x${ROUTE}/${method}`, { method: 'POST', body: JSON.stringify(body ?? {}) }));
+    assert.equal(response.status, 200);
+    return (await response.json()).result;
+  };
+  await post('kb.documents.import', { title: 'First', kind: 'txt', text: '###' });
+  await entered.promise;
+  await post('kb.documents.import', { title: 'Second', kind: 'txt', text: 'A new car.' });
+  release.resolve();
+  await plugin.indexing();
+  assert.deepEqual(calls, ['###', 'A new car.']);
+  assert.equal((await post('kb.status')).vectors.models[0].chunks, 1);
+});
+
 test('plugin without the addon: search is keyword only and kb.status says so', async () => {
   const routes = new Map();
   const ctx = { effect: (run) => run(), on: () => {}, connection: { fetch: { register: (r) => { routes.set(r.path, r); return () => {}; } } } };

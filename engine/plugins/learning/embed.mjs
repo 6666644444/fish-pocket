@@ -47,11 +47,12 @@ export function modelLanguage(model) {
  * then on, so a turn never waits on work that cannot succeed. Stops early on `signal`.
  * @returns {Promise<{ stored:number, documents:number }>}
  */
-export async function embedPending(store, embedder, { signal, batch = BATCH } = {}) {
+export async function embedPending(store, embedder, { signal, batch = BATCH, attempted = new Set() } = {}) {
   let stored = 0;
   let documents = 0;
   for (const document of store.documentsToEmbed(APPLE_PREFIX)) {
     if (signal?.aborted) break;
+    if (attempted.has(document.sourceRevision)) continue;
     const current = () => {
       if (signal?.aborted) return false;
       try { store.getDocument({ id: document.id, sourceRevision: document.sourceRevision }); return true; }
@@ -61,6 +62,7 @@ export async function embedPending(store, embedder, { signal, batch = BATCH } = 
       }
     };
     if (!current()) continue;
+    attempted.add(document.sourceRevision);
     documents += 1;
     let { language } = document;
     try {

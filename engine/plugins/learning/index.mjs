@@ -475,9 +475,10 @@ export default class Learning {
     const embedder = config.embedder !== undefined ? config.embedder : appleEmbedder();
     let stop = new AbortController();
     let indexing = null;
+    let indexRequested = false;
     const index = () => {
       if (!embedder || stop.signal.aborted) return null;
-      if (indexing) return indexing;
+      if (indexing) { indexRequested = true; return indexing; }
       let library;
       try {
         library = open();
@@ -485,9 +486,23 @@ export default class Learning {
       } catch {
         return null;
       }
-      indexing = embedPending(library, embedder, { signal: stop.signal })
-        .catch((error) => { if (!stop.signal.aborted) ctx.logger?.warn?.(`learning: indexing stopped: ${error?.message ?? error}`); })
-        .finally(() => { indexing = null; });
+      const signal = stop.signal;
+      const attempted = new Set();
+      indexing = Promise.resolve().then(async () => {
+        const warn = (error) => { if (!signal.aborted) ctx.logger?.warn?.(`learning: indexing stopped: ${error?.message ?? error}`); };
+        try {
+          while (!signal.aborted && library.getSettings().appleEmbedding) {
+            indexRequested = false;
+            try { await embedPending(library, embedder, { signal, attempted }); }
+            catch (error) { warn(error); }
+            if (!indexRequested) break;
+          }
+        } catch (error) { warn(error); }
+        finally {
+          indexing = null;
+          indexRequested = false;
+        }
+      });
       return indexing;
     };
     this.indexing = () => indexing;
