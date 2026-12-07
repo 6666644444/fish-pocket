@@ -1,8 +1,37 @@
 import Foundation
+import JavaScriptCore
 import XCTest
 @testable import DshIOS
 
 final class MiniAppFilesTests: XCTestCase {
+    func testJSONModulePreservesLiteralKeysAndRejectsInvalidJSON() throws {
+        try withFolder { folder in
+            try Data("<html></html>".utf8).write(to: folder.appending(path: "index.html"))
+            let app = try XCTUnwrap(MiniApp.load(folder))
+            let server = MiniAppServer(app: app)
+            let url = try XCTUnwrap(URL(string: "fishapp://\(app.id)/data.json?module"))
+            let context = try XCTUnwrap(JSContext())
+            func load(_ json: String) throws -> JSValue? {
+                try Data(json.utf8).write(to: folder.appending(path: "data.json"))
+                let response = server.respond(to: url, sourceFolder: { _ in folder })
+                XCTAssertEqual(response.status, 200)
+                let module = String(decoding: response.body, as: UTF8.self)
+                let prefix = "export default "
+                XCTAssertTrue(module.hasPrefix(prefix) && module.hasSuffix(";"))
+                let expression = module.dropFirst(prefix.count).dropLast()
+                context.exception = nil
+                return context.evaluateScript("(\(expression))")
+            }
+            let value = try XCTUnwrap(load(#"{"__proto__":{"label":"literal key"},"note":"行\n次"}"#))
+            XCTAssertNil(context.exception)
+            context.setObject(value, forKeyedSubscript: "fixture" as NSString)
+            XCTAssertTrue(context.evaluateScript("Object.keys(fixture).includes('__proto__')")?.toBool() == true)
+            XCTAssertEqual(value.forProperty("note")?.toString(), "行\n次")
+            _ = try load("[1,]")
+            XCTAssertNotNil(context.exception)
+        }
+    }
+
     private func withFolder(_ test: (URL) throws -> Void) throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appending(path: "mini-app-\(UUID().uuidString.lowercased())", directoryHint: .isDirectory)

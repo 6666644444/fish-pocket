@@ -98,7 +98,7 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
             return .text("const s=document.createElement('style');s.textContent=\(css);document.head.appendChild(s);export default \(css);", type: "text/javascript")
         }
         if asModule && ext == "json" {
-            return .text("export default \(text());", type: "text/javascript")
+            return .text(Self.jsonModule(text()), type: "text/javascript")
         }
         switch ext {
         case "html", "htm":
@@ -181,6 +181,12 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
     static func jsString(_ text: String) -> String {
         let data = try! JSONSerialization.data(withJSONObject: [text], options: [.withoutEscapingSlashes])
         return String(decoding: data.dropFirst().dropLast(), as: UTF8.self)
+    }
+
+    private static func jsonModule(_ text: String) -> String {
+        // Import JSON with JSON semantics, including literal keys such as __proto__.
+        // Interpolating the file as an expression instead evaluates JavaScript.
+        "export default JSON.parse(\(jsString(text)));"
     }
 }
 
