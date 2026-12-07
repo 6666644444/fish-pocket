@@ -4,6 +4,16 @@ import os
 import sys
 
 
+REQUIRED_NATIVE_STEPS = (
+    "Build and test (iOS simulator)",
+    "Test summary",
+    "Learning SQLite on NodeMobile",
+    "Python packages on NodeMobile",
+    "Native engine and moved-container smoke test",
+    "Engine and UI route smoke test",
+)
+
+
 def verify(run, jobs, repository, commit, run_id):
     criteria = (
         str(run.get("id")) == run_id,
@@ -25,6 +35,11 @@ def verify(run, jobs, repository, commit, run_id):
             run["id"], commit, "completed", "success"
         ):
             raise ValueError(f"Acceptance job did not pass for this commit: {name}")
+        if name == "build-and-test":
+            for step_name in REQUIRED_NATIVE_STEPS:
+                steps = [step for step in job.get("steps", []) if step.get("name") == step_name]
+                if len(steps) != 1 or (steps[0].get("status"), steps[0].get("conclusion")) != ("completed", "success"):
+                    raise ValueError(f"Required acceptance step did not pass: {step_name}")
 
 
 if __name__ == "__main__":

@@ -20,6 +20,11 @@ class IPAAcceptanceTests(unittest.TestCase):
                         path=".github/workflows/ios-ci.yml", event="push", status="completed", conclusion="success")
         self.jobs = {"jobs": [dict(name=name, run_id=123, head_sha=self.commit, status="completed", conclusion="success")
                               for name in ("engine-tests", "build-and-test")]}
+        self.jobs["jobs"][1]["steps"] = [dict(name=name, status="completed", conclusion="success") for name in (
+            "Build and test (iOS simulator)", "Test summary", "Learning SQLite on NodeMobile",
+            "Python packages on NodeMobile", "Native engine and moved-container smoke test",
+            "Engine and UI route smoke test",
+        )]
 
     def check(self, run=None, jobs=None):
         verify(run if run is not None else self.run, jobs if jobs is not None else self.jobs,
@@ -45,6 +50,19 @@ class IPAAcceptanceTests(unittest.TestCase):
         for jobs in invalid:
             with self.subTest(jobs=jobs), self.assertRaises(ValueError):
                 self.check(jobs={"jobs": jobs})
+
+    def test_successful_native_job_without_required_smoke_cannot_authorize_packaging(self):
+        for mode in ("absent", "skipped", "duplicate"):
+            jobs = copy.deepcopy(self.jobs)
+            steps = jobs["jobs"][1]["steps"]
+            if mode == "absent":
+                steps.pop()
+            elif mode == "skipped":
+                steps[-1]["conclusion"] = "skipped"
+            else:
+                steps.append(steps[-1])
+            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "Engine and UI route smoke test"):
+                self.check(jobs=jobs)
 
 
 class IPAArchiveTests(unittest.TestCase):
