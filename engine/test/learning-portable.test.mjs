@@ -214,14 +214,14 @@ function listFiles(root, skip) {
   return out;
 }
 
-function plugin(home) {
+function plugin(home, config = {}) {
   const routes = new Map();
   const ctx = {
     effect: (run) => run(), on: () => {},
     connection: { fetch: { register: (route) => { routes.set(route.path, route); return () => {}; } } },
     tools: { register: () => () => {} },
   };
-  const instance = new Learning(ctx, { file: path.join(home, 'learning', 'learning.db'), embedder: null, skillsDir: path.join(home, 'skills'), services: {} });
+  const instance = new Learning(ctx, { file: path.join(home, 'learning', 'learning.db'), embedder: null, skillsDir: path.join(home, 'skills'), services: {}, ...config });
   const post = async (method, body) => {
     const response = await routes.get(`${ROUTE}/${method}`).fetch(new Request(`http://x${ROUTE}/${method}`, { method: 'POST', body: JSON.stringify(body ?? {}) }));
     return { status: response.status, body: await response.json() };
@@ -279,6 +279,39 @@ test('restore: a backup replaces the library, the current one is kept as a backu
   const back = (await post('backup.restore', { name: restored.previous })).body.result;
   assert.equal(back.restored, restored.previous);
   assert.equal((await post('notebooks.list')).body.result.length, 2);
+});
+
+test('restore refuses new writes and deletion while draining the live indexer', async (t) => {
+  const home = fakeHome();
+  let release, entered;
+  t.after(() => { release?.('en'); });
+  const started = new Promise(resolve => { entered = resolve; });
+  const { post, instance } = plugin(home, { embedder: {
+    detect: () => new Promise(resolve => { release = resolve; entered(); }),
+    embed: async () => ({ available: false }),
+  } });
+  await post('notebooks.create', { title: 'backup original' });
+  const backup = (await post('backup.create')).body.result;
+  await post('settings.update', { appleEmbedding: true });
+  await post('notebooks.create', { title: 'write acknowledged before restore' });
+  await post('kb.documents.import', { title: 'live', kind: 'txt', text: 'An example document.' });
+  assert.ok(instance.indexing(), 'the indexing promise must be pending before restore');
+  await started;
+  const restoring = post('backup.restore', { name: backup.name });
+  // Inline request handlers reach closeLibrary before this next event-loop callback.
+  await new Promise(resolve => setImmediate(resolve));
+  try {
+    assert.equal((await post('notebooks.create', { title: 'write made during restore' })).status, 409);
+    assert.equal((await post('data.delete', { confirm: 'delete-learning-data' })).status, 409);
+    assert.equal((await post('backup.delete', { name: backup.name })).status, 409);
+  } finally { release('en'); await restoring; }
+  assert.equal((await restoring).body.result.restored, backup.name);
+  assert.deepEqual((await post('notebooks.list')).body.result.map(n => n.title), ['backup original']);
+  const safety = (await restoring).body.result.previous;
+  assert.equal((await post('backup.restore', { name: safety })).status, 200);
+  assert.deepEqual((await post('notebooks.list')).body.result.map(n => n.title).sort(),
+    ['backup original', 'write acknowledged before restore']);
+  assert.equal((await post('notebooks.create', { title: 'write after restore' })).status, 200);
 });
 
 test('names: the phone\'s local time when the app sends it, UTC otherwise; a bad one is ignored', () => {

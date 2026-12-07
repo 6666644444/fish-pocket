@@ -449,7 +449,12 @@ export default class Learning {
    */
   constructor(ctx, config = {}) {
     let store;
+    let replacingLibrary = false;
+    const requireLibraryAvailable = () => {
+      if (replacingLibrary) throw new LearningError('conflict', 'the learning library is being replaced; try again when it finishes');
+    };
     const open = () => {
+      requireLibraryAvailable();
       if (!store) {
         store = new LearningStore(config.file ?? libraryFile(), config.storeOptions);
         // Nothing runs before this plugin starts: research left `running` by a stopped engine is paused.
@@ -511,45 +516,55 @@ export default class Learning {
     const busy = () => {
       if (runner.running.size) throw new LearningError('conflict', 'research is running; stop it first');
     };
-    const closeLibrary = async () => {
+    const drainIndexer = async () => {
       stop.abort();
       await indexing?.catch(() => {});
-      stop = new AbortController();
+    };
+    const closeLibrary = () => {
       store?.close();
       store = undefined;
     };
-    let restoring = false;
+    const replacing = async (replace) => {
+      requireLibraryAvailable();
+      busy();
+      replacingLibrary = true;
+      try {
+        await drainIndexer();
+        return replace();
+      } finally {
+        stop = new AbortController();
+        replacingLibrary = false;
+      }
+    };
     const portable = {
       export: (p) => exportLibrary(open(), learningDir(), Date.now(), { local: p?.local }),
       import: (p) => (p?.data !== undefined ? importLibrary(open(), p.data) : importExport(open(), String(p?.path ?? ''))),
       backup: (p) => publicBackup(backupLibrary(open(), learningDir(), Date.now(), { local: p?.local })),
       listBackups: () => listBackups(learningDir()).map(publicBackup),
       deleteBackup: (p) => {
-        if (restoring) throw new LearningError('conflict', 'a restore is in progress');
+        requireLibraryAvailable();
         return deleteBackup(learningDir(), p?.name);
       },
       restore: async (p) => {
-        busy();
-        if (restoring) throw new LearningError('conflict', 'a restore is in progress');
+        requireLibraryAvailable();
         const name = String(p?.name ?? '');
         const found = listBackups(learningDir()).find((b) => b.name === name);
         if (!found) throw new LearningError('not-found', `no backup named ${name}`);
-        restoring = true;
-        try {
-          const safety = backupLibrary(open(), learningDir(), Date.now(), { local: p?.local, tag: BEFORE_RESTORE });
-          await closeLibrary();
-          const result = restoreLibrary(libraryPath(), found.path, () => safety, config.storeOptions);
-          open();
-          return result;
-        } finally {
-          restoring = false;
-        }
+        const current = open();
+        const result = await replacing(() => restoreLibrary(libraryPath(), found.path, () => {
+          const safety = backupLibrary(current, learningDir(), Date.now(), { local: p?.local, tag: BEFORE_RESTORE });
+          closeLibrary();
+          return safety;
+        }, config.storeOptions));
+        open();
+        return result;
       },
       deleteAll: async (p) => {
         if (p?.confirm !== 'delete-learning-data') throw new LearningError('invalid', 'confirm must be "delete-learning-data"');
-        busy();
-        await closeLibrary();
-        return deleteLearningData(learningDir());
+        return replacing(() => {
+          closeLibrary();
+          return deleteLearningData(learningDir());
+        });
       },
     };
     const kb = { embedder, index, runner, portable, team, companion, credentials: () => service('credentials'), fetchImpl: config.fetchImpl, get: service };
