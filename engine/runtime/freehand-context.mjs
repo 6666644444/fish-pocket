@@ -26,7 +26,8 @@ export function activeContextTurnSignal(session, capability = 'contextEdits') {
   const signal = eligibleTurns.get(session);
   const meter = metersBySession.get(session);
   if (!signal || signal.aborted || !meter?.capabilities[capability] || !ownsContextMeter(session, meter)) return undefined;
-  if (meter.preparedRoute === null && (capability === 'contextEdits' || capability === 'toolTimeouts')) return undefined;
+  if ((capability === 'contextEdits' || capability === 'toolTimeouts') &&
+    (meter.preparedRoute === null || (meter.experimentalRoutes && !meter.experimentalRoutes.has(meter.preparedRoute?.digest)))) return undefined;
   return signal;
 }
 export function ownsLiveWorkspaceTurn(session, turn) {
@@ -37,7 +38,8 @@ export function admitContextTurn(session, signal, turn, mode = 'edit', rates, st
   eligibleTurns.set(session, signal);
   const capabilities = { contextEdits: mode === 'edit', taskUsage: controls.taskUsage ?? mode === 'edit',
     toolTimeouts: controls.toolTimeouts ?? mode === 'edit', workspacePreview: controls.workspacePreview ?? mode === 'edit' };
-  metersBySession.set(session, { signal, turn, mode, rates, stillOwned, capabilities, cost: new Map(), pricedAttempts: 0,
+  metersBySession.set(session, { signal, turn, mode, rates, stillOwned, capabilities,
+    experimentalRoutes: controls.experimentalRoutes, cost: new Map(), pricedAttempts: 0,
     started: performance.now(), attempts: 0, retries: 0,
     finished: 0, failed: 0, cancelled: 0, modelElapsedMs: 0, lastPosition: undefined,
     toolBatches: 0, toolCallsRequested: 0, toolBatchElapsedMs: 0,
@@ -221,9 +223,9 @@ export function suggestContextToolTimeout(session, limits, { tool, timeoutMs }) 
 // until the tool stops, so an expired call cannot be mistaken for a safe retry.
 export function limitContextToolDispatch(execution, limits, run) {
   const batch = activeToolBatches.getStore();
-  if (!batch?.open || !batch.meter.capabilities.toolTimeouts || batch.session !== execution.agent?.session) return run();
+  if (!batch?.open || batch.session !== execution.agent?.session) return run();
   if (batch.meter.ended !== undefined || batch.meter.signal.aborted || !ownsContextMeter(batch.session, batch.meter)
-    || batch.meter.preparedRoute === null || batch.routeEpoch !== batch.meter.routeEpoch) return run();
+    || !activeContextTurnSignal(batch.session, 'toolTimeouts') || batch.routeEpoch !== batch.meter.routeEpoch) return run();
   const configured = limits?.get(execution.name);
   const ms = Math.min(configured ?? 0, batch.timeoutSuggestions?.get(execution.name) ?? Infinity);
   if (!ms || execution.signal.aborted) return run();
@@ -524,7 +526,8 @@ async function* streamContextRequest(session, request, stream, position) {
     }
     meter.preparedRoute = route;
   }
-  const edit = meter?.mode === 'meter' ? undefined : projectContextRequest(session, request, position?.route);
+  const editRoute = meter?.experimentalRoutes && !meter.experimentalRoutes.has(route?.digest) ? null : route;
+  const edit = meter?.mode === 'meter' ? undefined : projectContextRequest(session, request, editRoute);
   const count = meter && request.signal === meter.signal && request.signal && !request.signal.aborted;
   let contextWindow = null;
   if (count) {

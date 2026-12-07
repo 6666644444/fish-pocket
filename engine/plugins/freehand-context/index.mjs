@@ -41,6 +41,9 @@ export default class FreehandContext {
       contextEdits: config.contextEdits !== false };
     const control = (name) => config[name] === undefined ? measurement.contextEdits : config[name] === true;
     const controls = { taskUsage: control('taskUsage'), toolTimeouts: control('toolTimeouts'), workspacePreview: control('workspacePreview') };
+    if (config.experimentalRoutes !== undefined) controls.experimentalRoutes = new Set(
+      (Array.isArray(config.experimentalRoutes) ? config.experimentalRoutes : []).filter((digest) =>
+        typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest)));
     const limits = new Map(Object.entries(config.toolTimeoutsMs ?? {}).filter(([, ms]) =>
       Number.isSafeInteger(ms) && ms >= 100 && ms <= 600_000));
     const ordinary = ({ agent }) => {

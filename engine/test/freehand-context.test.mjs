@@ -371,6 +371,41 @@ test('an unbound adapter retains native tool timing and cannot carry a timeout s
   assert.equal(suggestContextToolTimeout(session, limits, { tool: 'read', timeoutMs: 200 }).effectiveTimeoutMs, 200);
 });
 
+test('an explicit route allowlist gates projections and tool limits without disabling observation', async () => {
+  const { session, request, result } = fixture();
+  const signal = new AbortController().signal;
+  const snapshot = {};
+  const makeRoute = (baseUrl) => preparedFreehandRoute(bindFreehandRoute({}, snapshot,
+    { provider: 'test', id: 'test', api: 'openai-responses', baseUrl }, 'fixture'));
+  const allowed = makeRoute('https://allowed.invalid/v1');
+  const unlisted = makeRoute('https://unlisted.invalid/v1');
+  admitContextTurn(session, signal, 1, 'edit', undefined, undefined,
+    { experimentalRoutes: new Set([allowed.digest]) });
+  const input = { ...request(), signal };
+  let sent;
+  async function dispatch(route) {
+    for await (const _ of dispatchContextRequest(session, input, async function* (value) {
+      sent = value;
+      yield { type: 'finish', reason: { kind: 'tool-calls' } };
+    }, { route })) { /* drain */ }
+  }
+  await dispatch(allowed);
+  assert.equal(stageContextEdit(session, { action: 'shorten', revision: contextCandidates(session).revision,
+    ids: [result.id] }, signal).staged, true);
+  await dispatch(allowed);
+  assert.notEqual(sent, input);
+  await dispatch(unlisted);
+  assert.equal(sent, input);
+  const limits = new Map([['read', 4000]]);
+  const execution = { agent: { session }, name: 'read', signal };
+  assert.equal(suggestContextToolTimeout(session, limits, { tool: 'read', timeoutMs: 100 }).applied, false);
+  await measureContextToolBatch(session, signal, 1, () => limitContextToolDispatch(execution, limits,
+    () => assert.equal(execution.signal, signal)));
+  await dispatch(allowed);
+  assert.equal(sent, input, 'an unlisted route discards the previous projection');
+  assert.equal(contextTurnMeter(session).attempts, 4);
+});
+
 function fixture() {
   const callId = 'call-1';
   const call = createAssistantMessage({ source: { provider: 'test', model: 'test' },
