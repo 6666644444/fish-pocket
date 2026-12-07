@@ -28,6 +28,7 @@ V3_SOURCE_MEMBERS = (
     "plugins/learning/companion-memory-shadow.mjs",
     "plugins/learning/pdf.mjs",
     "plugins/learning/research-tool.mjs",
+    "plugins/learning/webtext.mjs",
 )
 
 
@@ -40,19 +41,16 @@ def source_blobs(source_ref: str, *, v3: bool = False) -> tuple[str, dict[str, b
                     for name in SOURCE_MEMBERS + (V3_SOURCE_MEMBERS if v3 else ())}
 
 
-def verify_device_executable(archive: zipfile.ZipFile, plist_path: str, info: dict) -> None:
-    name = info["CFBundleExecutable"]
-    if not isinstance(name, str) or not name or name in (".", "..") or any(c in name for c in "/\\"):
-        raise ValueError(f"Invalid executable name in {plist_path}")
-    member = archive.getinfo(plist_path.removesuffix("Info.plist") + name)
+def verify_device_binary(archive: zipfile.ZipFile, path: str, expected_filetype: int) -> None:
+    member = archive.getinfo(path)
     with archive.open(member) as handle:
         header = handle.read(32)
         if len(header) != 32:
             raise ValueError(f"Truncated Mach-O header: {member.filename}")
         magic, cpu, _, filetype, count, size, _, _ = struct.unpack("<8I", header)
         # This workflow explicitly builds a thin arm64 executable for iPhoneOS.
-        if (magic, cpu, filetype) != (0xFEEDFACF, 0x0100000C, 2):
-            raise ValueError(f"Expected a thin arm64 Mach-O executable: {member.filename}")
+        if (magic, cpu, filetype) != (0xFEEDFACF, 0x0100000C, expected_filetype):
+            raise ValueError(f"Unexpected arm64 Mach-O header: {member.filename}")
         if not 0 < count <= size // 8 or size > min(1024 * 1024, member.file_size - len(header)):
             raise ValueError(f"Invalid Mach-O load command table: {member.filename}")
         commands = handle.read(size)
@@ -69,8 +67,35 @@ def verify_device_executable(archive: zipfile.ZipFile, plist_path: str, info: di
                 raise ValueError(f"Truncated Mach-O build version: {member.filename}")
             platforms.append(struct.unpack_from("<I", commands, offset + 8)[0])
         offset += length
-    if offset != size or platforms != [2] or info.get("CFBundleSupportedPlatforms") != ["iPhoneOS"]:
+    if offset != size or platforms != [2]:
         raise ValueError(f"Expected the iOS device platform: {member.filename}")
+
+
+def verify_device_executable(archive: zipfile.ZipFile, plist_path: str, info: dict) -> None:
+    name = info["CFBundleExecutable"]
+    if not isinstance(name, str) or not name or name in (".", "..") or any(c in name for c in "/\\"):
+        raise ValueError(f"Invalid executable name in {plist_path}")
+    if info.get("CFBundleSupportedPlatforms") != ["iPhoneOS"]:
+        raise ValueError(f"Expected the iOS device platform: {plist_path}")
+    verify_device_binary(archive, plist_path.removesuffix("Info.plist") + name, 2)
+
+
+def verify_python_modules(archive: zipfile.ZipFile, root: str, names: set[str]) -> list[str]:
+    verified = []
+    for package, module in (("PIL", "_imaging"), ("lxml", "etree"), ("lxml", "objectify")):
+        qualified = f"{package}.{module}"
+        source = root + f"python/native-packages/{package}/{module}"
+        pattern = re.escape(source) + r"(?:\.[^/]+)?\.fwork"
+        pointers = [name for name in names if re.fullmatch(pattern, name)]
+        target = f"Frameworks/{qualified}.framework/{qualified}"
+        if len(pointers) != 1 or root + target not in names:
+            raise ValueError(f"Missing or ambiguous Python native module: {qualified}")
+        pointer = archive.getinfo(pointers[0])
+        if pointer.file_size > 256 or archive.read(pointer).strip() != target.encode("ascii"):
+            raise ValueError(f"Unexpected Python framework pointer: {qualified}")
+        verify_device_binary(archive, root + target, 6)  # MH_DYLIB
+        verified.append(qualified)
+    return verified
 
 
 def verify(ipa: Path, bundle_id: str, source_ref: str | None = None, app_group: str | None = None, *, v3: bool = False) -> dict:
@@ -124,6 +149,8 @@ def verify(ipa: Path, bundle_id: str, source_ref: str | None = None, app_group: 
                    "bundleId": bundle_id, "extensions": sorted(extension_ids), "freehandDefault": "off",
                    "executablePlatform": "iPhoneOS arm64", "declaredAppGroup": declared_group,
                    "signingVerified": False}
+        if v3:
+            details["verifiedPythonModules"] = verify_python_modules(archive, root, name_set)
         if source_ref:
             commit, sources = source_blobs(source_ref, v3=v3)
             mismatched = [name for name, content in sources.items()

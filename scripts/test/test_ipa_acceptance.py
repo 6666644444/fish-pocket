@@ -79,24 +79,43 @@ class IPAArchiveTests(unittest.TestCase):
                 CFBundleSupportedPlatforms=["iPhoneOS"], CFBundleShortVersionString="1.0", CFBundleVersion="1"))
             payload[directory + "Test"] = device
         for package in ("PIL", "lxml"):
-            payload[root + f"python/native-packages/fixture/{package}/__init__.py"] = b"fixture"
+            payload[root + f"python/native-packages/{package}/__init__.py"] = b"fixture"
+        for package, module in (("PIL", "_imaging"), ("lxml", "etree"), ("lxml", "objectify")):
+            name = f"{package}.{module}"
+            target = f"Frameworks/{name}.framework/{name}"
+            payload[root + f"python/native-packages/{package}/{module}.fwork"] = (target + "\n").encode()
+            binary = bytearray(device)
+            struct.pack_into("<I", binary, 12, 6)  # MH_DYLIB
+            payload[root + target] = bytes(binary)
         candidate = root + "nodejs-project/plugins/learning/skills.mjs"
         with tempfile.TemporaryDirectory() as directory:
             ipa = Path(directory) / "fixture.ipa"
-            for version in ("exact", "missing", "stale"):
+            for version in ("exact", "missing", "stale", "missing-binary", "bad-pointer", "simulator-binary"):
                 with self.subTest(version=version):
                     with zipfile.ZipFile(ipa, "w") as archive:
                         for key, data in payload.items():
                             if key == candidate and version == "missing":
                                 continue
+                            if key.endswith("/PIL._imaging") and version == "missing-binary":
+                                continue
+                            if key.endswith("/PIL/_imaging.fwork") and version == "bad-pointer":
+                                data = b"../other/framework\n"
+                            if key.endswith("/PIL._imaging") and version == "simulator-binary":
+                                binary = bytearray(data)
+                                struct.pack_into("<I", binary, 40, 7)  # PLATFORM_IOSSIMULATOR
+                                data = bytes(binary)
                             archive.writestr(key, b"old" if key == candidate and version == "stale" else data)
                     check = ipa_verifier["verify"]
                     if version == "exact":
                         result = check(ipa, bundle, commit, v3=True)
                         self.assertEqual(result["matchedSourceFiles"], len(sources))
                         self.assertEqual(result["sha256"], hashlib.sha256(ipa.read_bytes()).hexdigest())
-                    else:
+                        self.assertEqual(result["verifiedPythonModules"], ["PIL._imaging", "lxml.etree", "lxml.objectify"])
+                    elif version in ("missing", "stale"):
                         with self.assertRaisesRegex(ValueError, "plugins/learning/skills.mjs"):
+                            check(ipa, bundle, commit, v3=True)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "PIL._imaging"):
                             check(ipa, bundle, commit, v3=True)
 
 
