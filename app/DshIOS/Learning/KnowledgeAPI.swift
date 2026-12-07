@@ -448,20 +448,33 @@ struct EmbeddingProvider: Equatable, Sendable {
 
     private static let baseKey = "learning.embedding.baseURL"
     private static let modelKey = "learning.embedding.model"
+    private static let configurationLock = NSLock()
     static let keyAccount = "learning.embedding.apiKey"
 
     /// The configured provider, or nil when none is set up.
     static var current: EmbeddingProvider? {
+        configurationLock.withLock { readConfiguration() }
+    }
+
+    private static func readConfiguration() -> EmbeddingProvider? {
         let defaults = UserDefaults.standard
         guard let base = defaults.string(forKey: baseKey), !base.isEmpty,
               let model = defaults.string(forKey: modelKey), !model.isEmpty else { return nil }
         return EmbeddingProvider(baseURL: base, model: model)
     }
 
-    static func save(_ provider: EmbeddingProvider?) {
-        let defaults = UserDefaults.standard
-        defaults.set(provider?.baseURL, forKey: baseKey)
-        defaults.set(provider?.model, forKey: modelKey)
+    @discardableResult
+    static func save(_ provider: EmbeddingProvider?, key: String? = nil) -> Bool {
+        configurationLock.withLock {
+            if provider == nil || readConfiguration()?.endpoint != provider?.endpoint {
+                LearningKeychain.write(keyAccount, nil)
+            }
+            let defaults = UserDefaults.standard
+            defaults.set(provider?.baseURL, forKey: baseKey)
+            defaults.set(provider?.model, forKey: modelKey)
+            if provider != nil, let key, !key.isEmpty { LearningKeychain.write(keyAccount, key) }
+            return LearningKeychain.read(keyAccount)?.isEmpty == false
+        }
     }
 
     /// The engine's name for this provider's vectors: host and model, so two providers or
@@ -472,7 +485,10 @@ struct EmbeddingProvider: Equatable, Sendable {
     }
 
     var endpoint: URL? {
-        guard var url = URL(string: baseURL.trimmingCharacters(in: .whitespacesAndNewlines)), url.scheme == "https" else { return nil }
+        guard let parts = URLComponents(string: baseURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+              parts.scheme?.lowercased() == "https", let host = parts.host, !host.isEmpty,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              var url = parts.url else { return nil }
         if !url.path.hasSuffix("/embeddings") { url.appendPathComponent("embeddings") }
         return url
     }
@@ -516,7 +532,11 @@ struct EmbeddingProvider: Equatable, Sendable {
 
     func embed(_ texts: [String]) async throws -> [[Float]] {
         guard let endpoint else { throw LearningError(kind: "invalid", message: String(localized: "向量服务的地址必须以 https:// 开头"), status: 0) }
-        guard let key = LearningKeychain.read(Self.keyAccount), !key.isEmpty else {
+        let savedKey = try Self.configurationLock.withLock {
+            guard Self.readConfiguration() == self else { throw CancellationError() }
+            return LearningKeychain.read(Self.keyAccount)
+        }
+        guard let key = savedKey, !key.isEmpty else {
             throw LearningError(kind: "invalid", message: String(localized: "还没有填写向量服务的 API Key"), status: 0)
         }
         var request = URLRequest(url: endpoint, timeoutInterval: 60)
@@ -524,13 +544,23 @@ struct EmbeddingProvider: Equatable, Sendable {
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.setValue("Bearer \(key)", forHTTPHeaderField: "authorization")
         request.httpBody = try Self.requestBody(model: model, texts: texts)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        guard Self.current == self else { throw CancellationError() }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             let message = (try? JSON.parse(data))?["error"]["message"].string ?? String(localized: "向量服务请求失败（HTTP \(status)）")
             throw LearningError(kind: "transport", message: message, status: status)
         }
         return try Self.parse(data, count: texts.count)
+    }
+
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
     }
 
     /// Embed every chunk that lacks this provider's vector, in batches.

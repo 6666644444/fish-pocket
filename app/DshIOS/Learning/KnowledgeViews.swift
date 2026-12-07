@@ -611,14 +611,13 @@ struct KnowledgeSettingsPage: View {
             app.showToast(String(localized: "地址必须以 https:// 开头，并且要填写模型"), tone: .warning)
             return
         }
-        EmbeddingProvider.save(provider)
-        if !apiKey.isEmpty { LearningKeychain.write(EmbeddingProvider.keyAccount, apiKey); apiKey = ""; hasKey = true }
+        hasKey = EmbeddingProvider.save(provider, key: apiKey)
+        apiKey = ""
         Haptics.select()
     }
 
     private func remove() {
         EmbeddingProvider.save(nil)
-        LearningKeychain.write(EmbeddingProvider.keyAccount, nil)
         baseURL = ""; model = ""; apiKey = ""; hasKey = false
     }
 

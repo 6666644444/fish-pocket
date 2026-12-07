@@ -250,6 +250,8 @@ final class KnowledgeAPITests: XCTestCase {
         XCTAssertEqual(provider.engineModel, "openai/api.example.com/text-embedding-3-small")
         XCTAssertEqual(provider.endpoint?.absoluteString, "https://api.example.com/v1/embeddings")
         XCTAssertNil(EmbeddingProvider(baseURL: "http://insecure.example.com", model: "m").endpoint, "only https")
+        XCTAssertNil(EmbeddingProvider(baseURL: "https://user@api.example.com/v1", model: "m").endpoint)
+        XCTAssertNil(EmbeddingProvider(baseURL: "https://api.example.com/v1?tenant=one", model: "m").endpoint)
         let body = try JSON.parse(EmbeddingProvider.requestBody(model: "m", texts: ["a", "b"]))
         XCTAssertEqual(body["model"].string, "m")
         XCTAssertEqual(body["input"].array.compactMap(\.string), ["a", "b"])
@@ -259,6 +261,16 @@ final class KnowledgeAPITests: XCTestCase {
         XCTAssertThrowsError(try EmbeddingProvider.parse(data(#"{"data":[{"index":0,"embedding":[1]}]}"#), count: 2))
         XCTAssertThrowsError(try EmbeddingProvider.parse(data(#"{"error":{"message":"bad key"}}"#), count: 1)) { error in
             XCTAssertEqual(error.localizedDescription, "bad key")
+        }
+    }
+
+    func testEmbeddingDoesNotUseAnInactiveProvider() async {
+        let stale = EmbeddingProvider(baseURL: "https://stale.invalid/\(UUID())", model: "synthetic")
+        do {
+            _ = try await stale.embed(["synthetic document"])
+            XCTFail("An inactive provider must not receive a request")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
         }
     }
 
