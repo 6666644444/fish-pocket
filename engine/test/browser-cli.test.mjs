@@ -89,10 +89,11 @@ test('file responses publish through shell mounts and reserve distinct default n
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'cli-output-test-'));
   t.after(() => fs.rm(base, { recursive: true, force: true }));
   const root = path.join(base, 'work');
+  const work = '/work';
   await fs.mkdir(root);
   const disk = new MountableFs({
-    base: new OverlayFs({ root: '/', mountPoint: '/', readOnly: true, allowSymlinks: true }),
-    mounts: [{ mountPoint: root, filesystem: new ReadWriteFs({ root, allowSymlinks: true }) }],
+    base: new OverlayFs({ root: path.parse(path.resolve('/tmp')).root, mountPoint: '/', readOnly: true, allowSymlinks: true }),
+    mounts: [{ mountPoint: work, filesystem: new ReadWriteFs({ root, allowSymlinks: true }) }],
   });
   const pdf = { actions: [{ name: 'pdf', takes: ['path'] }], params: [{ name: 'path', schema: { type: 'string' } }] };
   const agent = { id: 'reader' }, owner = { agent, agents: new Map([[agent.id, agent]]), tools: {}, signal };
@@ -104,30 +105,41 @@ test('file responses publish through shell mounts and reserve distinct default n
       const value = await browserFileWriter(caller)(args, async ({ shellOutputFile }) => {
         staged.push(shellOutputFile);
         await fs.writeFile(shellOutputFile, bytes);
-        return { savedTo: args.path ?? path.join(root, 'downloads', 'title.pdf') };
+        return { savedTo: args.path ?? '/work/downloads/title.pdf' };
       });
       return { content: [{ type: 'text', text: value.savedTo }] };
     } });
-  const invoke = (...args) => withActionCaller(owner, () => run(['pdf', ...args], { signal, cwd: root, fs: disk }));
+  const invoke = (...args) => withActionCaller(owner, () => run(['pdf', ...args], { signal, cwd: work, fs: disk }));
   const generated = await Promise.all([invoke(), invoke()]);
+  for (const result of generated) assert.equal(result.exitCode, 0, result.stderr);
   const outputs = generated.map(result => result.stdout.trim());
-  assert.deepEqual(outputs.sort(), [path.join(root,'downloads/title (2).pdf'), path.join(root,'downloads/title.pdf')]);
-  for (const file of outputs) assert.deepEqual(await fs.readFile(file), bytes);
+  assert.deepEqual(outputs.sort(), ['/work/downloads/title (2).pdf', '/work/downloads/title.pdf']);
+  for (const file of outputs) assert.deepEqual(await fs.readFile(path.join(root, path.posix.relative(work, file))), bytes);
   assert.equal((await invoke('--path', 'user.pdf')).exitCode, 0);
   assert.deepEqual(await fs.readFile(path.join(root,'user.pdf')), bytes);
-  await fs.writeFile(path.join(base, 'secret.pdf'), 'unchanged');
-  await fs.symlink(path.join(base, 'secret.pdf'), path.join(root, 'outside-link'));
-  await fs.symlink(path.join(root, 'user.pdf'), path.join(root, 'inside-link'));
-  assert.equal((await invoke('--path', 'inside-link')).exitCode, 0);
-  assert.equal((await fs.lstat(path.join(root, 'inside-link'))).isSymbolicLink(), true);
   const calls = staged.length;
-  assert.equal((await invoke('--path', 'outside-link')).exitCode, 1);
-  assert.equal(await fs.readFile(path.join(base, 'secret.pdf'), 'utf8'), 'unchanged');
   assert.equal((await invoke('--path', '../outside.pdf')).exitCode, 1);
   assert.equal(staged.length, calls);
-  await fs.symlink(base, path.join(root, 'sibling'));
-  assert.equal((await invoke('--path', 'sibling/outside.pdf')).exitCode, 1);
-  assert.equal(staged.length, calls);
-  await assert.rejects(fs.stat(path.join(base, 'outside.pdf')), { code: 'ENOENT' });
+  await t.test('directory links cannot escape the mounted output tree', async () => {
+    await fs.symlink(base, path.join(root, 'sibling'), 'junction');
+    assert.equal((await invoke('--path', 'sibling/outside.pdf')).exitCode, 1);
+    assert.equal(staged.length, calls);
+    await assert.rejects(fs.stat(path.join(base, 'outside.pdf')), { code: 'ENOENT' });
+  });
+  await t.test('file links follow only destinations inside the mount', async sub => {
+    await fs.writeFile(path.join(base, 'secret.pdf'), 'unchanged');
+    try { await fs.symlink(path.join(root, 'user.pdf'), path.join(root, 'inside-link'), 'file'); }
+    catch (error) {
+      if (process.platform === 'win32' && error.code === 'EPERM') return sub.skip('Windows does not grant file symlink privileges');
+      throw error;
+    }
+    await fs.symlink(path.join(base, 'secret.pdf'), path.join(root, 'outside-link'), 'file');
+    assert.equal((await invoke('--path', 'inside-link')).exitCode, 0);
+    assert.equal((await fs.lstat(path.join(root, 'inside-link'))).isSymbolicLink(), true);
+    const afterInside = staged.length;
+    assert.equal((await invoke('--path', 'outside-link')).exitCode, 1);
+    assert.equal(await fs.readFile(path.join(base, 'secret.pdf'), 'utf8'), 'unchanged');
+    assert.equal(staged.length, afterInside);
+  });
   for (const tmp of staged) await assert.rejects(fs.stat(path.dirname(tmp)), { code: 'ENOENT' });
 });

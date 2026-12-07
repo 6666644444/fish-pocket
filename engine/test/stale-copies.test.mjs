@@ -56,7 +56,7 @@ test("packages the app does not ship, the scope's libraries and other plugins st
   assert.equal(has(dirs.profile, 'dsh-live-compact'), true);
 });
 
-test('an old official dependency leaves the manifest; the rest of it is kept as written', async () => {
+test('an old official dependency leaves the manifest; the rest of it is kept as written', async (t) => {
   const manifest = {
     name: 'dsh-profile-web',
     dependencies: { '@deepseek-ai/dsh-web-app': '0.2.2-rc.1', '@deepseek-ai/dsh-base': '0.2.2-rc.4', 'dsh-live-compact': '1.1.5' },
@@ -73,7 +73,9 @@ test('an old official dependency leaves the manifest; the rest of it is kept as 
   const after = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.deepEqual(after.dependencies, { '@deepseek-ai/dsh-base': '0.2.2-rc.4', 'dsh-live-compact': '1.1.5' });
   assert.deepEqual(after.dsh, manifest.dsh);
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  await t.test('rewritten manifest is owner-only', { skip: process.platform === 'win32' && 'POSIX mode bits are not exposed on Windows' }, () => {
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  });
 });
 
 test('a profile without node_modules or a manifest is left alone', async () => {

@@ -22,7 +22,7 @@ test("DSH's own packages and the app's builtins are not third-party; everything 
   assert.equal(isThirdParty('@someone/dsh-plugin', pins), true);
 });
 
-test('third-party bundles leave the list; the packages and the rest of the manifest stay', async () => {
+test('third-party bundles leave the list; the packages and the rest of the manifest stay', async (t) => {
   const manifest = {
     name: 'dsh-profile-web',
     dependencies: { 'dsh-live-compact': '1.1.5', 'dsh-plugin-save-token': '2.0.0' },
@@ -34,7 +34,9 @@ test('third-party bundles leave the list; the packages and the rest of the manif
   assert.deepEqual(after.dsh.profile.bundles, ['@deepseek-ai/dsh-base', 'ds-bot']);
   assert.deepEqual(after.dependencies, manifest.dependencies);
   assert.equal(after.dsh.profile.other, 1);
-  assert.equal(fs.statSync(path.join(dir, 'package.json')).mode & 0o777, 0o600);
+  await t.test('rewritten manifest is owner-only', { skip: process.platform === 'win32' && 'POSIX mode bits are not exposed on Windows' }, () => {
+    assert.equal(fs.statSync(path.join(dir, 'package.json')).mode & 0o777, 0o600);
+  });
 });
 
 test('a profile with nothing to switch off is not rewritten', async () => {

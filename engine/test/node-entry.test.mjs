@@ -12,17 +12,20 @@ import { installChildProcess } from '../runtime/child-process.mjs';
 installChildProcess();
 const cp = await import('node:child_process');
 
-test('the placeholder is written executable, and rewritten when changed', () => {
+test('the placeholder is written and regenerated if changed', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ios-node-entry-'));
   const file = placeNodeEntry(root);
   assert.equal(file, path.join(root, 'usr/bin/node'));
-  assert.ok(fs.statSync(file).mode & 0o100);
+  const initialMode = fs.statSync(file).mode;
   const content = fs.readFileSync(file, 'utf8');
   fs.writeFileSync(file, 'broken');
   fs.chmodSync(file, 0o644);
   placeNodeEntry(root);
   assert.equal(fs.readFileSync(file, 'utf8'), content);
-  assert.ok(fs.statSync(file).mode & 0o100);
+  await t.test('the initial and regenerated placeholder are executable', { skip: process.platform === 'win32' && 'POSIX execute bits are not exposed on Windows' }, () => {
+    assert.ok(initialMode & 0o100);
+    assert.ok(fs.statSync(file).mode & 0o100);
+  });
 });
 
 test('spawning the placeholder runs a Node program', async () => {
