@@ -146,10 +146,19 @@ class IPAArchiveTests(unittest.TestCase):
         auth = root + "nodejs-project/runtime/skill-candidate-auth.mjs"
         bootstrap = root + "nodejs-project/boot.mjs"
         extra_skill = root + "nodejs-project/skills/untracked/SKILL.md"
+        linked_members = {
+            "linked-auth": auth,
+            "linked-office": root + "python/native-packages/docx/templates/default.docx",
+            "linked-pointer": root + "python/native-packages/PIL/_imaging.fwork",
+            "linked-framework": root + "Frameworks/PIL._imaging.framework/PIL._imaging",
+            "linked-app-binary": root + "Test",
+            "linked-extension-plist": root + "PlugIns/Share.appex/Info.plist",
+        }
         with tempfile.TemporaryDirectory() as directory:
             ipa = Path(directory) / "fixture.ipa"
             for version in ("exact", "missing", "stale", "missing-binary", "bad-pointer", "simulator-binary", "missing-template",
-                            "stale-auth", "stale-bootstrap", "linked-auth", "unexpected-skill"):
+                            "stale-auth", "stale-bootstrap", "linked-auth", "unexpected-skill", "linked-office",
+                            "linked-pointer", "linked-framework", "linked-app-binary", "linked-extension-plist"):
                 with self.subTest(version=version):
                     with zipfile.ZipFile(ipa, "w") as archive:
                         for key, data in payload.items():
@@ -167,7 +176,7 @@ class IPAArchiveTests(unittest.TestCase):
                                 data = bytes(binary)
                             if (key, version) in ((candidate, "stale"), (auth, "stale-auth"), (bootstrap, "stale-bootstrap")):
                                 data = b"old"
-                            if key == auth and version == "linked-auth":
+                            if key == linked_members.get(version):
                                 linked = zipfile.ZipInfo(key)
                                 linked.create_system = 3
                                 linked.external_attr = (stat.S_IFLNK | 0o777) << 16
@@ -199,6 +208,9 @@ class IPAArchiveTests(unittest.TestCase):
                                                                   "linked-auth": "skill-candidate-auth.mjs",
                                                                   "stale-bootstrap": "boot.mjs",
                                                                   "unexpected-skill": "untracked/SKILL.md"}[version]):
+                            check(ipa, bundle, commit, v3=True)
+                    elif version.startswith("linked-"):
+                        with self.assertRaisesRegex(ValueError, "regular IPA member"):
                             check(ipa, bundle, commit, v3=True)
                     else:
                         with self.assertRaisesRegex(ValueError, "PIL._imaging"):

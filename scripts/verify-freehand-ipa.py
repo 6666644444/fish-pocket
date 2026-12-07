@@ -64,8 +64,17 @@ def source_blobs(source_ref: str, *, v3: bool = False) -> tuple[str, dict[str, b
     return commit, sources
 
 
-def verify_device_binary(archive: zipfile.ZipFile, path: str, expected_filetype: int) -> None:
+def regular_member(archive: zipfile.ZipFile, path: str) -> zipfile.ZipInfo:
     member = archive.getinfo(path)
+    # Windows ZIP writers can omit Unix file type bits. Reject explicit
+    # links and other special entries even if their ZIP payload parses.
+    if member.is_dir() or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFREG):
+        raise ValueError(f"Expected a regular IPA member: {path}")
+    return member
+
+
+def verify_device_binary(archive: zipfile.ZipFile, path: str, expected_filetype: int) -> None:
+    member = regular_member(archive, path)
     with archive.open(member) as handle:
         header = handle.read(32)
         if len(header) != 32:
@@ -113,7 +122,7 @@ def verify_python_modules(archive: zipfile.ZipFile, root: str, names: set[str]) 
         target = f"Frameworks/{qualified}.framework/{qualified}"
         if len(pointers) != 1 or root + target not in names:
             raise ValueError(f"Missing or ambiguous Python native module: {qualified}")
-        pointer = archive.getinfo(pointers[0])
+        pointer = regular_member(archive, pointers[0])
         if pointer.file_size > 256 or archive.read(pointer).strip() != target.encode("ascii"):
             raise ValueError(f"Unexpected Python framework pointer: {qualified}")
         verify_device_binary(archive, root + target, 6)  # MH_DYLIB
@@ -134,7 +143,7 @@ def verify(ipa: Path, bundle_id: str, source_ref: str | None = None, app_group: 
             raise ValueError("IPA has duplicate entries")
         [info_path] = [name for name in names if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", name)]
         root = info_path.removesuffix("Info.plist")
-        info = plistlib.loads(archive.read(info_path))
+        info = plistlib.loads(archive.read(regular_member(archive, info_path)))
         if info["CFBundleIdentifier"] != bundle_id:
             raise ValueError("Unexpected app bundle identifier")
         declared_group = info.get("DshAppGroup")
@@ -145,7 +154,7 @@ def verify(ipa: Path, bundle_id: str, source_ref: str | None = None, app_group: 
         for name in names:
             if not re.fullmatch(re.escape(root) + r"PlugIns/[^/]+\.appex/Info\.plist", name):
                 continue
-            extension = plistlib.loads(archive.read(name))
+            extension = plistlib.loads(archive.read(regular_member(archive, name)))
             extension_ids.append(extension["CFBundleIdentifier"])
             if extension.get("DshAppGroup") != declared_group:
                 raise ValueError(f"App group differs from the main Info.plist: {name}")
@@ -179,7 +188,7 @@ def verify(ipa: Path, bundle_id: str, source_ref: str | None = None, app_group: 
                             "xlsxwriter/__init__.py", "typing_extensions.py")
             for name in office_files:
                 member = native_packages + name
-                if member not in name_set or archive.getinfo(member).file_size < 1:
+                if member not in name_set or regular_member(archive, member).file_size < 1:
                     raise ValueError(f"Missing or empty Office runtime file: {name}")
             details["verifiedOfficeFiles"] = list(office_files)
         if source_ref:
