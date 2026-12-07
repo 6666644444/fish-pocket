@@ -97,6 +97,14 @@ test('local observation is opt-in, preserves model input, and discards revoked s
   writeTeam('other-bot');
   await run(4, moved, bot, 99);
   assert.equal((await status()).latest.promptTokens, 42, 'the earlier sample is preserved');
+  writeTeam('fish');
+  const returned = begin(5, bot);
+  await attempt(5, returned, bot, 73);
+  writeTeam('other-bot');
+  hooks.get('session/event')(bot, { type: 'user/message', data: { source: { kind: 'user' } } });
+  writeTeam('fish');
+  end(5, bot);
+  assert.equal((await status()).latest.promptTokens, 42, 'an observed ownership change invalidates the sample even if the owner returns');
   const revoked = begin(3);
   await toggle(false);
   await toggle(true);

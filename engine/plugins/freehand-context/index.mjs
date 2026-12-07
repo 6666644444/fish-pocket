@@ -73,17 +73,28 @@ export default class FreehandContext {
       return current.owner?.kind === owner.kind && current.owner.botId === owner.botId && current.owner.roomId === owner.roomId;
     };
     ctx.on('session/event', (session, event) => {
+      if (!development) {
+        const active = observationTurns.get(session);
+        if (!active) return;
+        // A change observed between dispatch and the end of a turn must not
+        // vanish if the session owner later returns to its previous value.
+        if (!observation.valid(active.admission) || !stillOwnedBy(session, active.owner)) {
+          observationTurns.delete(session);
+          forgetContextTurn(session);
+          observation.finish(active.admission);
+          return;
+        }
+        if (event.type === 'turn/end' && active.turn === event.data?.turn) {
+          observationTurns.delete(session);
+          observation.finish(active.admission, active.kind, settleContextTurn(session, event.data));
+        }
+        return;
+      }
       if (event.type === 'workspace/changes' && ownsLiveWorkspaceTurn(session, event.data?.turn)
         && ordinary({ agent: { session } })) observeWorkspaceChanges(session, event);
       if (event.type !== 'turn/end') return;
       const meter = settleContextTurn(session, event.data);
-      if (!development) {
-        const active = observationTurns.get(session);
-        if (active && active.turn === event.data?.turn) {
-          observationTurns.delete(session);
-          observation.finish(active.admission, active.kind, meter);
-        }
-      } else if (meter && config.logMetrics === true) {
+      if (meter && config.logMetrics === true) {
         const owner = team.ownerOf(session.id);
         ctx.logger.info('freehand-turn %s %s', owner?.kind ?? 'conversation', JSON.stringify(meter));
       }
@@ -110,7 +121,7 @@ export default class FreehandContext {
             admitContextTurn(agent.session, signal, turn, 'meter', undefined,
               () => observation.valid(admission) && stillOwnedBy(agent.session, owner),
               { observeRoute: (route, request) => observation.observeRoute(admission, route, request) });
-            observationTurns.set(agent.session, { turn, admission, kind: owner ? 'bot' : 'conversation' });
+            observationTurns.set(agent.session, { turn, admission, owner, kind: owner ? 'bot' : 'conversation' });
           }
           return next();
         }
