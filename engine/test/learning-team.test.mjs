@@ -184,6 +184,13 @@ test('opt-in task drafts require live local results and survive only a completed
   end(11, 'completed');
   assert.equal(fs.existsSync(inbox), false);
 
+  const capped = await open(13);
+  result(13, 107);
+  result(13, 108);
+  assert.equal((await capped.stage()).status, 'waiting-for-successful-turn');
+  end(13, 'max-tokens');
+  assert.equal(fs.existsSync(inbox), false, 'a model reaching the output limit must not leave a reviewable draft');
+
   const completed = await open(12);
   result(12, 107);
   result(12, 108);

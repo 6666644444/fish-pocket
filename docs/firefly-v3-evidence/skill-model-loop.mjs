@@ -22,6 +22,8 @@ const provider = 'firefly-local-probe';
 const model = process.env.FIREFLY_EVAL_MODEL ?? 'qwen';
 const timeoutMS = Number(process.env.FIREFLY_EVAL_TIMEOUT_MS ?? 90_000);
 assert.ok(Number.isSafeInteger(timeoutMS) && timeoutMS >= 1_000 && timeoutMS <= 300_000);
+const maxTokens = Number(process.env.FIREFLY_EVAL_MAX_TOKENS ?? 512);
+assert.ok(Number.isSafeInteger(maxTokens) && maxTokens >= 128 && maxTokens <= 2048);
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'firefly-skill-model-'));
 const file = path.join(root, 'learning', 'learning.db');
 const skillsDir = path.join(root, 'skills');
@@ -73,7 +75,7 @@ try {
       execute({ point }) { if (point !== 1 && point !== 2) throw new Error('Choose 1 or 2'); return { point, y: input[point - 1] }; },
     })));
   }));
-  const agent = await ctx.get('agentLoop').create(sessionId, { provider, model, maxTokens: 512 }, { cwd: root });
+  const agent = await ctx.get('agentLoop').create(sessionId, { provider, model, maxTokens }, { cwd: root });
   const inbox = new SkillCandidates(new SkillFiles(skillsDir));
   const queuedCounts = [];
   const stopRecording = agent.ctx.on('session/event', (session, event) => {
@@ -102,9 +104,9 @@ try {
     assert.equal(events.findLast(({ type }) => type === 'turn/end')?.data.reason.kind, 'completed');
   }
   console.log(JSON.stringify({
-    fixture: 'two synthetic vertices', model, prompt, narrowedTools: process.env.FIREFLY_EVAL_NARROW_TOOLS === '1', timeoutMS, elapsedMS: Date.now() - started, queuedCounts, drafts,
+    fixture: 'two synthetic vertices', model, prompt, narrowedTools: process.env.FIREFLY_EVAL_NARROW_TOOLS === '1', timeoutMS, maxTokens, elapsedMS: Date.now() - started, queuedCounts, drafts,
     events: events.filter(({ type }) => ['turn/start', 'turn/end', 'step/end', 'request/header', 'tool/call', 'tool/result', 'assistant/message'].includes(type)).map(({ type, seq, data }) => {
-      if (type === 'request/header') return { type, seq, tools: data.header.tools?.map(({ name }) => name) };
+      if (type === 'request/header') return { type, seq, tools: data.header.tools?.map(({ name }) => name), maxTokens: data.header.maxTokens };
       if (type === 'assistant/message') return { type, seq, content: data.message.content, usage: data.usage };
       return { type, seq, data };
     }),
