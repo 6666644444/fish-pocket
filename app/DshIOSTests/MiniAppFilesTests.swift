@@ -24,6 +24,21 @@ final class MiniAppFilesTests: XCTestCase {
         }
     }
 
+    func testStorageChangesDoNotStarveLaterKeysUnderRepeatedWrites() throws {
+        try withFolder { folder in
+            let storage = MiniAppStorage(appFolder: folder)
+            var watcher = MiniAppStorageChanges()
+            _ = try watcher.reply(to: ["method": "watch"], storage: storage)
+            for key in ["a", "b", "z"] { try storage.write(key, json: "1") }
+            let request = ["method": "changes"]
+            XCTAssertEqual(try watcher.reply(to: request, storage: storage),
+                           #"[{"key":"a","value":1},{"key":"b","value":1}]"#)
+            for key in ["a", "b"] { try storage.write(key, json: "22") }
+            XCTAssertEqual(try watcher.reply(to: request, storage: storage),
+                           #"[{"key":"z","value":1},{"key":"a","value":22}]"#)
+        }
+    }
+
     @MainActor
     func testMediaGrantRequiresEachCapabilityAndExpiresOnRevocationOrRepublish() throws {
         try withFolder { folder in

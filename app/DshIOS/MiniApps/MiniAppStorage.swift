@@ -128,6 +128,7 @@ struct MiniAppStorage {
 /// State belongs to the open WebView's message handler, never to the app ID globally.
 struct MiniAppStorageChanges {
     private var known: [String: MiniAppStorage.Stamp]?
+    private var lastInspectedKey: String?
 
     mutating func reply(to body: Any, storage: MiniAppStorage) throws -> String {
         let request = body as? [String: Any]
@@ -135,20 +136,25 @@ struct MiniAppStorageChanges {
         switch method {
         case "watch":
             known = try storage.stamps()
+            lastInspectedKey = nil
             return "null"
         case "changes":
             guard let before = known else { return "[]" }
             let now = try storage.stamps()
             var events: [String] = []
-            for key in Set(before.keys).union(now.keys).sorted() where before[key] != now[key] {
-                // At most two values per reply. Invalid or racing writes are not sent;
-                // leave their old stamp in place so a later stable write is still seen.
-                guard let value = try? (storage.read(key) ?? "null"),
-                      try storage.stamp(key) == now[key] else { continue }
+            let changed = Set(before.keys).union(now.keys).sorted().filter { before[$0] != now[$0] }
+            let start = lastInspectedKey.flatMap { cursor in changed.firstIndex { $0 > cursor } } ?? 0
+            for key in (changed[start...] + changed[..<start]).prefix(2) {
+                // Rotate even on corrupt entries, so neither a hot key nor a broken
+                // file can monopolize the two reads allowed per request.
+                lastInspectedKey = key
+                guard let value = try? (storage.read(key) ?? "null") else { continue }
+                do {
+                    guard try storage.stamp(key) == now[key] else { continue }
+                } catch { continue }
                 let encodedKey = String(decoding: try JSONEncoder().encode(key), as: UTF8.self)
                 events.append("{\"key\":\(encodedKey),\"value\":\(value)}")
                 known?[key] = now[key]
-                if events.count == 2 { break }
             }
             return "[" + events.joined(separator: ",") + "]"
         default:
