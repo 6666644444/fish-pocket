@@ -15,6 +15,7 @@
   "format": "fish-pocket-export",
   "version": 1,
   "exportedAt": "2026-12-01T08:00:00.000Z",          // ISO 8601，UTC
+  "notice": "内容由 AI 生成",                       // 可选的本地化说明，旧文件可以没有
   "app": { "name": "Fish Pocket", "version": "1.1.0", "build": "30" },
 
   "bots": [

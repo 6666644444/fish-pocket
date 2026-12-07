@@ -88,6 +88,7 @@ final class DataExport {
                 "format": .string(Self.format),
                 "version": .number(Double(Self.version)),
                 "exportedAt": .string(Self.time(Date())),
+                "notice": .string(String(localized: "内容由 AI 生成")),
                 "app": [
                     "name": .string(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Firefly"),
                     "version": .string(info?["CFBundleShortVersionString"] as? String ?? ""),

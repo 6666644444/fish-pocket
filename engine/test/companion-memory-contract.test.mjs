@@ -65,10 +65,19 @@ test('the DS Bot memory panel and recall agree across correction, deletion and s
   const updated = await recall(runtime, 'private-first', { query: '露营会议' });
   assert.match(updated, /周日.*黄色帐篷/);
   assert.doesNotMatch(updated, /周五|蓝色帐篷/);
+  const correction = await assemble(hooks, 'private-first', query, [own]);
+  const correctionNote = correction.messages.find((message) => message.source.kind === 'ds-bot-memory-update');
+  assert.ok(correctionNote, 'an already open session must see corrections from the memory panel');
+  assert.match(correctionNote.content[0].text, /周日.*黄色帐篷/);
+  assert.equal(correction.messages.some((message) => message.source.kind === 'ds-bot-own-memory'), false,
+    'the existing memory prefix stays stable and receives a separate update');
   await reopened.memoryEndpoint('memory-forget', { botId: 'fish', text: corrected });
   const afterDeletion = await recall(reopened, 'private-next', { query: '露营会议' });
   assert.match(afterDeletion, /Nothing in/);
   assert.doesNotMatch(afterDeletion, /周五|周日|帐篷/);
+  const deleted = await assemble(hooks, 'private-first', query, [own, correctionNote]);
+  const removalNote = deleted.messages.find((message) => message.source.kind === 'ds-bot-memory-update');
+  assert.match(removalNote?.content[0].text ?? '', /removed.*周日.*黄色帐篷/i);
   const later = await assemble(reopenedHooks, 'private-next', query);
   const laterOwn = later.messages.find((message) => message.source.kind === 'ds-bot-own-memory');
   assert.ok(laterOwn);
