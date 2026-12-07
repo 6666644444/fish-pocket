@@ -1,5 +1,5 @@
 {
-  "candidate": "639b98b6435e0cf3c774d462e2c5f320d85e4667",
+  "candidate": "55670d7ba5e50deaaf98e423a89a2e72ff2dd3cb",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -221,6 +221,18 @@
       "disposition": "Recheck the live recipient and make an observed invalidation irreversible for the older accepted context.",
       "remainingRisk": "Real conversational empathy, unobserved change-and-restore, independent plugin slot transitions and native lifecycle behavior remain unverified.",
       "evidenceFile": "review-mood-recipient-refresh.md", "evidenceAnchor": "## An accepted mood stays bound to its live recipient"
+    },
+    {
+      "round": 19, "area": 10,
+      "baseline": "8f135ecc4edab80d7a78d4f4407ffeeeae839f55", "target": "55670d7ba5e50deaaf98e423a89a2e72ff2dd3cb",
+      "scope": "Fish and Heartbeat wake arbitration across session disposal and reopening",
+      "sourceTrace": "Pinned DSH session attachment, event and disposal observers, companion wake map, Fish busy hook and native notification scheduler.",
+      "challengedAssumption": "A wake keyed by the session ID can remain live until expiry because disposing or reopening that ID does not affect arbitration.",
+      "counterexample": "Dispose the Session object with an unfinished Heartbeat wake, reopen the same ID for a Fish wake and attempt to finish that wake from the disposed object.",
+      "testResult": "Baseline still returned busy after disposal. The patched fixture releases immediately, ignores the disposed object's events, and schedules one notification from the reopened session. Windows full engine: 708 pass, 0 fail, 38 skip.",
+      "disposition": "Retire the active wake on exact-session disposal and constrain subsequent events to the live instance that opened it.",
+      "remainingRisk": "The native scheduler was simulated; actual iOS delivery, cross-plugin quiet hours and background model-call costs are not established.",
+      "evidenceFile": "review-proactive-session-lifetime.md", "evidenceAnchor": "## Disposing a session releases its wake without consuming a reopened session's reply"
     }
   ]
 }
