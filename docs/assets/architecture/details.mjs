@@ -271,10 +271,12 @@ function miniApps() {
   const browser = { x: 250, y: 320, w: 180, h: 64, kind: 'app', title: 'Agent 的浏览器', lines: ['截图自查'] };
   const entries = { x: 470, y: 320, w: 180, h: 64, kind: 'app', title: '入口', lines: ['探索页 · 聊天卡片 · 小组件'] };
   const screen = { x: 690, y: 320, w: 170, h: 64, kind: 'app', title: '全屏页面', lines: ['独立存储 · 拦本机地址'] };
+  const grant = { x: 650, y: 435, w: 210, h: 76, kind: 'app', title: '原生 Agent 授权', lines: ['仅当前发布页 · 查会话归属', '离开页面即撤销'] };
+  const session = { x: 375, y: 435, w: 210, h: 76, kind: 'eng', title: '该应用自己的会话', lines: ['只返回匹配这次请求的回复'] };
   return {
-    h: 440,
+    h: 565,
     label: 'Mini Apps：Agent 写开发版，App 发布成快照，由 MiniAppServer 提供给全屏页面；Agent 的浏览器看的是现编译的开发版',
-    boxes: [agent, dev, pub, build, preview, server, browser, entries, screen],
+    boxes: [agent, dev, pub, build, preview, server, browser, entries, screen, grant, session],
     edges: [
       edge(agent, dev, { from: 'r', to: 'l' }),
       edge(dev, pub, { from: 'r', to: 'l' }),
@@ -285,8 +287,10 @@ function miniApps() {
       edge(dev, preview),
       edge(preview, browser),
       edge(browser, agent, { from: 'l', to: 'b', dashed: true, label: '看完再改', labelAt: [125, 300] }),
+      edge(screen, grant, { dashed: true }),
+      edge(grant, session, { from: 'l', to: 'r' }),
     ],
-    notes: [{ x: 450, y: 420, anchor: 'middle', text: '打开 Mini App 不需要引擎：发布、提供文件、编译都在 App 里' }],
+    notes: [{ x: 450, y: 545, anchor: 'middle', text: '打开 Mini App 不需要引擎；调用 Agent 需要用户授权和引擎连接' }],
   };
 }
 

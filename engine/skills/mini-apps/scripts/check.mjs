@@ -54,10 +54,13 @@ try {
     const permissions = json.permissions;
     if (!permissions || typeof permissions !== 'object' || Array.isArray(permissions)) {
       problem(manifest, '"permissions" must be an object');
-    } else if (Object.hasOwn(permissions, 'agentDraft')) {
-      const reason = permissions.agentDraft;
-      if (typeof reason !== 'string' || bytes.length > 64 * 1024 || !reason.trim() || reason.length > 500) {
-        problem(manifest, '"agentDraft" requires a nonblank reason of at most 500 UTF-16 code units and a manifest of at most 64 KiB');
+    } else {
+      for (const key of ['agentDraft', 'agent', 'camera', 'microphone']) {
+        if (!Object.hasOwn(permissions, key)) continue;
+        const reason = permissions[key];
+        if (typeof reason !== 'string' || bytes.length > 64 * 1024 || !reason.trim() || reason.length > 500) {
+          problem(manifest, `"${key}" requires a nonblank reason of at most 500 UTF-16 code units and a manifest of at most 64 KiB`);
+        }
       }
     }
   }

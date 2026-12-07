@@ -71,6 +71,7 @@ struct MiniAppScreen: View {
     @State private var addingToHome = false
     @State private var agentDraft: MiniAppAgentDraft?
     @State private var mediaReview: MiniAppServer.PermissionDeclaration?
+    @State private var agentReview: MiniAppAgentMessages.Review?
     @State private var reloadID = 0
 
     var body: some View {
@@ -125,6 +126,13 @@ struct MiniAppScreen: View {
                             if page.mediaGrants?.hasGrantedAccess == true {
                                 Button("miniapp.media.revoke", systemImage: "xmark.shield", action: page.stopMedia)
                             }
+                            if let agent = page.agentMessages {
+                                if agent.isAllowed {
+                                    Button("miniapp.agent.revoke", systemImage: "xmark.shield", action: agent.revoke)
+                                } else if let review = agent.review {
+                                    Button("miniapp.agent.grant", systemImage: "shield") { agentReview = review }
+                                }
+                            }
                             Button("让 Agent 修改", systemImage: "wand.and.stars") { MiniAppPresenter.askAgent(MiniAppPresenter.editDraft(app)) }
                             Button("添加到主屏幕", systemImage: "plus.square.on.square") { addingToHome = true }
                         } label: {
@@ -160,10 +168,18 @@ struct MiniAppScreen: View {
                 Text(verbatim: "\(app.name) · \(mediaTitle(capability))\n\n\(declaration.reason)")
             }
         }
+        .alert("miniapp.agent.grant", isPresented: Binding(get: { agentReview != nil }, set: { if !$0 { agentReview = nil } }), presenting: agentReview) { review in
+            Button("允许") { page.agentMessages?.allow(review) }
+            Button("取消", role: .cancel) {}
+        } message: { review in
+            Text("miniapp.agent.scope") + Text(verbatim: "\n\n\(app.name) · \(review.declaration.reason)")
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
                 mediaReview = nil
+                agentReview = nil
                 page.stopMedia()
+                page.agentMessages?.revoke()
             }
         }
     }
@@ -178,6 +194,7 @@ struct MiniAppScreen: View {
     private func reload() {
         agentDraft = nil
         mediaReview = nil
+        agentReview = nil
         page.reset()
         reloadID += 1
     }
@@ -230,6 +247,7 @@ final class MiniAppPage {
     private(set) var errors: [String] = []
     @ObservationIgnored weak var webView: WKWebView?
     var mediaGrants: MiniAppMediaGrants?
+    var agentMessages: MiniAppAgentMessages?
 
     func report(_ message: String) {
         guard !errors.contains(message) else { return }
@@ -240,6 +258,8 @@ final class MiniAppPage {
     func reset() {
         stopMedia()
         mediaGrants = nil
+        agentMessages?.navigationChanged(committed: false)
+        agentMessages = nil
         errors = []
         error = nil
         loaded = false
@@ -278,6 +298,7 @@ struct MiniAppWebView: UIViewRepresentable {
         #endif
         page.webView = view
         page.mediaGrants = context.coordinator.mediaGrants
+        page.agentMessages = context.coordinator.agentMessages
         context.coordinator.backdrop = view.observe(\.underPageBackgroundColor, options: [.initial, .new]) { [weak page] view, _ in
             MainActor.assumeIsolated { page?.backdrop = Color(uiColor: view.underPageBackgroundColor) }
         }
@@ -302,6 +323,10 @@ struct MiniAppWebView: UIViewRepresentable {
                                                                     name: MiniAppServer.storageMessageName)
         configuration.userContentController.addUserScript(WKUserScript(source: MiniAppServer.storageAPI,
                                                                          injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        if coordinator.agentMessages.registered {
+            configuration.userContentController.addScriptMessageHandler(coordinator.agentMessages, contentWorld: .page,
+                                                                        name: MiniAppServer.agentMessageName)
+        }
         if coordinator.draftAllowed {
             configuration.userContentController.add(coordinator.messages, name: MiniAppServer.draftMessageName)
             configuration.userContentController.addUserScript(WKUserScript(source: MiniAppServer.draftAPI,
@@ -319,8 +344,10 @@ struct MiniAppWebView: UIViewRepresentable {
         if let page = coordinator.messages.page, page.webView === view {
             page.webView = nil
             page.mediaGrants = nil
+            page.agentMessages = nil
         }
         coordinator.mediaGrants.revokeAll()
+        coordinator.agentMessages.navigationChanged(committed: false)
         view.setCameraCaptureState(.none) {}
         view.setMicrophoneCaptureState(.none) {}
         view.navigationDelegate = nil
@@ -329,6 +356,9 @@ struct MiniAppWebView: UIViewRepresentable {
         coordinator.backdrop = nil
         view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.messageName)
         view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.storageMessageName, contentWorld: .page)
+        if coordinator.agentMessages.registered {
+            view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.agentMessageName, contentWorld: .page)
+        }
         if coordinator.draftAllowed {
             view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.draftMessageName)
         }
@@ -337,6 +367,7 @@ struct MiniAppWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         let messages: Messages
         let storageMessages: StorageMessages
+        let agentMessages: MiniAppAgentMessages
         let appId: String
         let draftAllowed: Bool
         let mediaGrants: MiniAppMediaGrants
@@ -348,6 +379,7 @@ struct MiniAppWebView: UIViewRepresentable {
             draftAllowed = permission != nil
             messages = Messages(page: page, app: app, permission: permission, requestDraft: requestDraft)
             storageMessages = StorageMessages(page: page, app: app)
+            agentMessages = MiniAppAgentMessages(page: page, app: app)
             appId = app.id
             mediaGrants = MiniAppMediaGrants(app: app)
         }
@@ -436,6 +468,20 @@ struct MiniAppWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
             if let url = action.request.url, url.scheme == "http" || url.scheme == "https" { InAppSafari.open(url) }
             return nil
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            MainActor.assumeIsolated { agentMessages.navigationChanged(committed: false) }
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            MainActor.assumeIsolated {
+                agentMessages.navigationChanged(committed: webView.url?.scheme == MiniAppServer.scheme && webView.url?.host() == appId)
+            }
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            MainActor.assumeIsolated { agentMessages.navigationChanged(committed: false) }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

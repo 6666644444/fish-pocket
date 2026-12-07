@@ -5,6 +5,18 @@ import XCTest
 @testable import DshIOS
 
 final class MiniAppFilesTests: XCTestCase {
+    @MainActor
+    func testNativeAgentRequestRejectsUntrustedRoutingFields() {
+        typealias Request = MiniAppAgentMessages.Request
+        XCTAssertEqual(Request(["method": "run", "prompt": "hello", "session": "own"])?.session, "own")
+        XCTAssertNil(Request(["method": "start", "prompt": "hello", "session": NSNull()])?.session)
+        XCTAssertNil(Request(["method": "run", "prompt": "hello", "session": 42]))
+        XCTAssertNil(Request(["method": "run", "prompt": "hello", "workspaceId": "other"]))
+        XCTAssertNil(Request(["method": "run", "prompt": "hello", "requestId": "other"]))
+        XCTAssertNil(Request(["method": "run", "prompt": String(repeating: "😀", count: 6001)]))
+        XCTAssertNil(Request(["method": "cancel", "prompt": "hello"]))
+    }
+
     func testAgentReplyUsesOnlyTheAdmittedCompletedTurn() {
         let first = miniAppTurn(1, request: "other", answer: "private")
         let own = miniAppTurn(2, request: "mine", answer: "expected")
@@ -162,6 +174,8 @@ final class MiniAppFilesTests: XCTestCase {
             try Data("<!doctype html><html><head><title>\(title)</title></head><body></body></html>".utf8).write(to: home)
         }
         try writeHome("initial")
+        try Data(#"{"name":"Fixture","icon":"🧪","permissions":{"agent":"Test declared access"}}"#.utf8)
+            .write(to: folder.appending(path: "app.json"))
         let app = try XCTUnwrap(MiniApp.load(folder))
         XCTAssertTrue(MiniAppPublisher.build(folder))
         let url = try XCTUnwrap(URL(string: "fishapp://\(app.id)/"))
@@ -192,6 +206,8 @@ final class MiniAppFilesTests: XCTestCase {
 
         let (initial, initialPage, initialCoordinator) = try await open("initial")
         defer { MiniAppWebView.dismantleUIView(initial, coordinator: initialCoordinator) }
+        let denied = try await script("try { await fishpocket.agent.start('hello'); return 'accepted'; } catch (e) { return String(e); }", in: initial)
+        XCTAssertTrue(denied?.contains("Agent access not granted") == true)
         let wrote = try await script("await fishpocket.storage.set('item', {title: '小岛'}); return (await fishpocket.storage.get('item')).title;", in: initial)
         XCTAssertEqual(wrote, "小岛")
 

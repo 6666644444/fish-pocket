@@ -9,10 +9,43 @@ import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('../skills/mini-apps/scripts/check.mjs', import.meta.url));
 
-test('the injected storage listener pauses when hidden and stops when removed', async () => {
+function sdkSource() {
   const swift = fs.readFileSync(new URL('../../app/DshIOS/MiniApps/MiniAppServer.swift', import.meta.url), 'utf8');
-  const source = swift.split('static let storageAPI = """')[1].split('"""')[0]
-    .replaceAll('\\(storageMessageName)', 'fireflyAppStorage').replaceAll('\\\\', '\\');
+  return swift.split('static let storageAPI = """')[1].split('"""')[0]
+    .replaceAll('\\(storageMessageName)', 'fireflyAppStorage')
+    .replaceAll('\\(agentMessageName)', 'fireflyAppAgent').replaceAll('\\\\', '\\');
+}
+
+test('Agent SDK leaves absent bridges unavailable and sends only supported fields', async () => {
+  const source = sdkSource();
+  const handlers = {};
+  const window = { webkit: { messageHandlers: handlers } };
+  vm.runInNewContext(source, { window });
+  assert.equal(window.fishpocket.agent, undefined);
+  const calls = [];
+  handlers.fireflyAppAgent = { async postMessage(message) {
+    calls.push(JSON.parse(JSON.stringify(message)));
+    if (message.prompt === 'deny') throw new Error('Agent access not granted');
+    return message.method === 'start' ? '{"session":"app-s"}' : '{"session":"app-s","reply":"answer"}';
+  } };
+  vm.runInNewContext(source, { window });
+  const { agent } = window.fishpocket;
+  await assert.rejects(agent.run(' '), /Invalid Agent prompt/);
+  await assert.rejects(agent.run('x'.repeat(12001)), /Invalid Agent prompt/);
+  await assert.rejects(agent.start('hello', { session: { id: 'app-s' } }), /Invalid Agent session/);
+  assert.equal(calls.length, 0);
+  assert.equal((await agent.start('hello', { workspaceId: 'ignored' })).session, 'app-s');
+  assert.equal((await agent.run('continue', { session: 'app-s', requestId: 'ignored' })).reply, 'answer');
+  await assert.rejects(agent.run('deny'), /not granted/);
+  assert.deepEqual(calls, [
+    { method: 'start', prompt: 'hello', session: null },
+    { method: 'run', prompt: 'continue', session: 'app-s' },
+    { method: 'run', prompt: 'deny', session: null },
+  ]);
+});
+
+test('the injected storage listener pauses when hidden and stops when removed', async () => {
+  const source = sdkSource();
   let pending;
   const methods = [], events = [], handlers = new Map();
   const document = {
@@ -102,6 +135,8 @@ test('the checker reports draft permissions the native app would refuse', () => 
   }));
   assert.equal(verify({ agentDraft: '😀'.repeat(250) }).code, 0);
   assert.match(verify({ agentDraft: true }).out, /nonblank reason/);
+  assert.equal(verify({ agent: 'Generate in an app-owned conversation' }).code, 0);
+  assert.match(verify({ agent: true }).out, /"agent" requires a nonblank reason/);
   assert.match(verify(['agentDraft']).out, /must be an object/);
   assert.equal(verify({ agentDraft: 'Review first', location: { en: 'Nearby' } }).code, 0);
   assert.match(verify({ agentDraft: ' \n ' }).out, /nonblank reason/);

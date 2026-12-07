@@ -18,6 +18,7 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
     static let messageName = "fishapp"
     static let draftMessageName = "fireflyAgentDraft"
     static let storageMessageName = "fireflyAppStorage"
+    static let agentMessageName = "fireflyAppAgent"
     static let storageAPI = """
     (() => {
         const call = async (method, key, value) => {
@@ -78,10 +79,22 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
                 }
             };
         };
-        window.fishpocket = Object.freeze({ storage: Object.freeze({
+        const sdk = { storage: Object.freeze({
             get: (key) => call('get', key), set: (key, value) => call('set', key, value),
             remove: (key) => call('remove', key), keys: () => call('keys'), onChange
-        }) });
+        }) };
+        const agent = window.webkit?.messageHandlers?.\(agentMessageName);
+        if (agent) {
+            const send = async (method, prompt, options) => {
+                if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000) throw new TypeError('Invalid Agent prompt');
+                const session = options?.session ?? null;
+                if (session !== null && (typeof session !== 'string' || !session || session.length > 160)) throw new TypeError('Invalid Agent session');
+                return JSON.parse(await agent.postMessage({ method, prompt, session }));
+            };
+            sdk.agent = Object.freeze({ start: (prompt, options) => send('start', prompt, options),
+                run: (prompt, options) => send('run', prompt, options) });
+        }
+        window.fishpocket = Object.freeze(sdk);
     })();
     """
     static let draftAPI = """

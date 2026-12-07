@@ -84439,6 +84439,36 @@
         }
       }
     },
+    "miniapp.agent.grant" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Allow Agent Access" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Permitir acceso al agente" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "エージェントへのアクセスを許可" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "에이전트 접근 허용" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "允许使用 Agent" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "允許使用 Agent" } }
+      }
+    },
+    "miniapp.agent.revoke" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Revoke Agent Access" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Revocar acceso al agente" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "エージェントへのアクセス許可を取り消す" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "에이전트 접근 권한 취소" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "撤销 Agent 权限" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "撤銷 Agent 權限" } }
+      }
+    },
+    "miniapp.agent.scope" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "This page can send messages to the agent and read replies in its own chats. Requests may use model credits and approved tools. Work already submitted may continue after access is revoked." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Esta página puede enviar mensajes al agente y leer las respuestas en sus propios chats. Las solicitudes pueden consumir créditos del modelo y usar herramientas autorizadas. El trabajo ya enviado puede continuar tras revocar el acceso." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "このページはエージェントにメッセージを送り、このアプリのチャットで返答を読むことができます。リクエストはモデルのクレジットや許可済みのツールを使う場合があります。許可を取り消しても、送信済みの処理は続く場合があります。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "이 페이지는 에이전트에 메시지를 보내고 이 앱의 채팅에서 답변을 읽을 수 있습니다. 요청에는 모델 크레딧이나 승인된 도구가 사용될 수 있습니다. 권한을 취소해도 이미 제출된 작업은 계속될 수 있습니다." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "此页面可以向 Agent 发消息，并读取此应用会话内的回复。请求可能消耗模型额度并使用已授权的工具。撤销权限后，已提交的任务仍可能继续。" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "此頁面可以傳送訊息給 Agent，並讀取此 App 聊天中的回覆。請求可能會用掉模型額度，也可能使用已授權的工具。撤銷權限後，已送出的工作仍可能繼續。" } }
+      }
+    },
     "miniapp.media.revoke" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Revoke Camera and Microphone Access" } },
