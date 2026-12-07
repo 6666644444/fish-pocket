@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { inspectXlsx } from './plugins/ios-documents/xlsx.mjs';
+import { editXlsx, inspectXlsx, publishXlsx } from './plugins/ios-documents/xlsx.mjs';
 import { planPython, startPython } from './runtime/python/index.mjs';
 import { collect } from './runtime/native-process.mjs';
 
@@ -65,3 +65,13 @@ assert.deepEqual(range.cells.map(({ value }) => value), [5, 8, '=SUM(A2:A3)']);
 assert.equal(range.recalculated, false);
 assert.equal(range.version, sheets.version);
 console.log('The workspace XLSX reader uses bundled Python and reads the edited workbook');
+
+const officeRoot = '/home/dsh/office-smoke';
+const copy = await editXlsx(workbook, { sheet: '\u9884\u7b97', address: 'A3', version: range.version, value: 9 });
+await publishXlsx(officeRoot, 'workspace-copy.xlsx', copy, async () => {});
+await assert.rejects(publishXlsx(officeRoot, 'workspace-copy.xlsx', copy, async () => {}), /new name/);
+const reopened = await inspectXlsx(await readFile(`${officeRoot}/workspace-copy.xlsx`), { sheet: '\u9884\u7b97', address: 'A3:A4' });
+assert.deepEqual(reopened.cells.map(({ value }) => value), [9, '=SUM(A2:A3)']);
+assert.equal(reopened.version, copy.version);
+assert.deepEqual(await readFile(`${officeRoot}/edited.xlsx`), workbook);
+console.log('The workspace XLSX editor atomically publishes an editable copy without replacing the input');

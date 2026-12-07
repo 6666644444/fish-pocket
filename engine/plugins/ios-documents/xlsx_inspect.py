@@ -25,6 +25,8 @@ class BundledWorkbookImports:
 
     @staticmethod
     def find_spec(fullname, path=None, target=None):
+        if fullname in ("xlsx_edit", "xlsx_inspect"):
+            return PathFinder.find_spec(fullname, [os.path.dirname(__file__)])
         if fullname not in ("openpyxl", "et_xmlfile"):
             return None
         package_root = os.path.join(os.path.dirname(os.path.dirname(sys._stdlib_dir)), "native-packages")
@@ -224,7 +226,20 @@ def main():
         request = json.loads(sys.stdin.buffer.readline(8193))
         if not isinstance(request, dict):
             raise ValueError("Invalid workbook request.")
-        result = {"ok": True, "result": inspect(sys.stdin.buffer.read(MAX_BYTES + 1), request)}
+        data = sys.stdin.buffer.read(MAX_BYTES + 1)
+        if request.get("action") == "edit_literal":
+            import base64
+            import hashlib
+            from xlsx_edit import rewrite_literal
+
+            expected = request.get("version")
+            if expected != hashlib.sha256(data).hexdigest():
+                raise ValueError("Workbook version changed; inspect it again before editing.")
+            edited = rewrite_literal(data, request)
+            result = {"ok": True, "result": {"content": base64.b64encode(edited).decode("ascii"),
+                                                "version": hashlib.sha256(edited).hexdigest(), "recalculated": False}}
+        else:
+            result = {"ok": True, "result": inspect(data, request)}
     except ValueError as error:
         result = {"ok": False, "error": str(error)[:240]}
     except Exception:

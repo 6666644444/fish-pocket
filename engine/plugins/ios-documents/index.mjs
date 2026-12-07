@@ -2,7 +2,7 @@ import os from 'node:os';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { TeamIndex, teamFile } from '../../runtime/bot-compatibility.mjs';
 import { editNotebook, inspectNotebook, MAX_NOTEBOOK_BYTES } from './notebook.mjs';
-import { inspectXlsx, MAX_XLSX_BYTES } from './xlsx.mjs';
+import { editXlsx, inspectXlsx, publishXlsx, MAX_XLSX_BYTES } from './xlsx.mjs';
 
 const refuse = (message) => { throw new Error(`Document: ${message}`); };
 
@@ -27,22 +27,25 @@ async function targetInWorkspace(fs, root, relative, opts, extension, create = f
   return target;
 }
 
-export function documentTool(ctx, allowed, readWorkbook = inspectXlsx) {
+export function documentTool(ctx, allowed, readWorkbook = inspectXlsx, writeWorkbook = editXlsx, publishWorkbook = publishXlsx) {
   return defineTool({
     name: 'workspace_document',
     deferLoading: true,
-    description: 'Inspect a Jupyter .ipynb by cell address or page, or edit one cell source into a new .ipynb copy. Inspect an .xlsx by listing worksheets or reading up to 32 cells by exact sheet name and A1 range; formulas are never recalculated. Uses workspace-relative file paths. Does not execute cells, open links, or expose stored outputs or attachments. A code edit clears that cell’s old execution count and outputs.',
+    description: 'Inspect a Jupyter .ipynb by cell address or page, or edit one cell source into a new .ipynb copy. Inspect an .xlsx by listing worksheets or reading up to 32 cells by exact sheet name and A1 range, or edit one existing literal cell into a new .xlsx copy. Formulas are never recalculated. Uses workspace-relative file paths. Does not execute cells, open links, or expose stored outputs or attachments. A code edit clears that cell’s old execution count and outputs.',
     parameters: {
       action: { type: 'string', enum: ['inspect', 'edit_copy'], required: true },
       path: { type: 'string', required: true, description: 'Source .ipynb or .xlsx, relative to the session workspace.' },
       offset: { type: 'number', description: 'Inspect: zero-based first cell in a page.' },
       limit: { type: 'number', description: 'Inspect: page size (1–8, default 4).' },
-      address: { type: 'string', description: 'Inspect a single cell, read an XLSX A1 range, or edit this exact notebook cell address from inspect.' },
-      sheet: { type: 'string', description: 'XLSX only: exact worksheet name, used together with an A1 address.' },
+      address: { type: 'string', description: 'Inspect a single cell, read an XLSX A1 range, or edit this exact cell address from inspect.' },
+      sheet: { type: 'string', description: 'XLSX only: exact worksheet name, used together with an A1 address for read or edit.' },
       sourceOffset: { type: 'number', description: 'Inspect a single cell: continue from its previous nextSourceOffset.' },
       version: { type: 'string', description: 'Edit: source SHA-256 from inspect.' },
       source: { type: 'string', description: 'Edit: full replacement text for this cell.' },
-      output: { type: 'string', description: 'Edit: new .ipynb path in an existing workspace directory.' },
+      textValue: { type: 'string', description: 'XLSX edit only: literal replacement text, even if it starts with =.' },
+      numberValue: { type: 'number', description: 'XLSX edit only: numeric replacement.' },
+      booleanValue: { type: 'boolean', description: 'XLSX edit only: boolean replacement.' },
+      output: { type: 'string', description: 'Edit: new path with the same extension in an existing workspace directory.' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     async execute(args, exec) {
@@ -58,7 +61,6 @@ export function documentTool(ctx, allowed, readWorkbook = inspectXlsx) {
       const opts = { cwd, signal };
       const root = await fs.resolve(cwd, { signal });
       const xlsx = typeof args.path === 'string' && /\.xlsx$/i.test(args.path);
-      if (xlsx && args.action !== 'inspect') refuse('XLSX currently supports inspection only.');
       const extension = xlsx ? '.xlsx' : '.ipynb';
       const source = await targetInWorkspace(fs, root, args.path, opts, extension);
       const before = await fs.stat(source, signal);
@@ -72,7 +74,7 @@ export function documentTool(ctx, allowed, readWorkbook = inspectXlsx) {
       };
       await checkSource();
       ensureAllowed();
-      if (xlsx) {
+      if (xlsx && args.action === 'inspect') {
         const result = await readWorkbook(bytes, args, signal);
         ensureAllowed();
         await checkSource();
@@ -81,13 +83,32 @@ export function documentTool(ctx, allowed, readWorkbook = inspectXlsx) {
       }
       if (args.action === 'inspect') return inspectNotebook(bytes, args);
       if (args.action !== 'edit_copy') refuse('unknown action.');
-      const result = editNotebook(bytes, args);
+      const checkWritePolicy = () => {
+        ensureAllowed();
+        const policy = ctx.get('sandboxPolicy')?.resolve({ session: agent.session });
+        if (fs.sandboxMode === undefined || !['workspace-write', 'danger-full-access'].includes(policy?.mode)) {
+          refuse('the workspace file policy does not allow editing.');
+        }
+      };
+      checkWritePolicy();
       const dest = await targetInWorkspace(fs, root, args.output, opts, extension, true);
+      if (xlsx) {
+        const values = [args.textValue, args.numberValue, args.booleanValue].filter((value) => value !== undefined);
+        if (values.length !== 1) refuse('specify exactly one XLSX replacement value.');
+        const result = await writeWorkbook(bytes, { ...args, value: values[0] }, signal);
+        await publishWorkbook(fs.processPath(root), args.output, result, async () => {
+          await checkSource();
+          const current = await targetInWorkspace(fs, root, args.output, opts, extension, true);
+          if (current.targetKey !== dest.targetKey) refuse('the destination changed during editing.');
+          checkWritePolicy();
+        }, signal);
+        const placed = await fs.stat(dest).catch(() => undefined);
+        if (placed?.type === 'file') ctx.emit('fs/observed', dest, { kind: 'present', version: placed.version }, exec);
+        return { path: fs.processPath(dest), version: result.version, address: args.address, recalculated: false, formulaCachesMayBeStale: true };
+      }
+      const result = editNotebook(bytes, args);
       await checkSource();
-      ensureAllowed();
-      const policy = ctx.get('sandboxPolicy')?.resolve({ session: agent.session });
-      // If this composition cannot enforce the session's file policy, keep inspection available.
-      if (fs.sandboxMode === undefined || !policy || policy.mode === 'read-only') refuse('the workspace file policy does not allow editing.');
+      checkWritePolicy();
       // Even a full-access session uses the backend's workspace boundary for
       // this narrow tool. Do not inherit extra writable roots for publication.
       const fence = { mode: 'workspace-write', workspaceRoot: cwd, sessionId: agent.session.id };

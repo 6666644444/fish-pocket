@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -20,7 +20,7 @@ const example = `{
 }\n`;
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
-async function fixture(t, readWorkbook) {
+async function fixture(t, readWorkbook, writeWorkbook, publishWorkbook) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'firefly-notebook-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const cwd = path.join(dir, 'workspace');
@@ -33,7 +33,7 @@ async function fixture(t, readWorkbook) {
   services.reflect.provide('sandboxPolicy', sandboxPolicy);
   const fs = new SandboxedFileSystem(services, { cwd, diffBasisMaxBytes: 4096 });
   const ctx = { fs, get: () => sandboxPolicy, emit: (...args) => state.observations.push(args) };
-  const tool = documentTool(ctx, () => state.allowed, readWorkbook);
+  const tool = documentTool(ctx, () => state.allowed, readWorkbook, writeWorkbook, publishWorkbook);
   const session = { id: 'workspace-test', header: { cwd } };
   const inspect = (args, signal) => tool.execute({ action: 'inspect', path: 'demo.ipynb', ...args }, { agent: { session }, signal });
   const edit = (args, signal) => tool.execute({ action: 'edit_copy', path: 'demo.ipynb', output: 'copy.ipynb',
@@ -185,7 +185,7 @@ test('XLSX dispatch uses bounded workspace bytes and rejects writes, invalid sco
     return read(...params);
   };
   assert.deepEqual(await inspect(args), { version: sha(workbook), cells: [] });
-  await assert.rejects(edit({ path: pathName }), /inspection only/);
+  await assert.rejects(edit({ path: pathName, output: 'copy.xlsx' }), /exactly one XLSX replacement/);
   await assert.rejects(inspect({ ...args, path: `../${pathName}` }), /workspace-relative/);
   action = async () => { state.allowed = false; };
   await assert.rejects(inspect(args), /ordinary workspace conversation/);
@@ -196,4 +196,42 @@ test('XLSX dispatch uses bounded workspace bytes and rejects writes, invalid sco
   assert.deepEqual(await readFile(file), workbook);
   action = () => writeFile(file, 'modified while inspecting');
   await assert.rejects(inspect(args), /source changed/);
+});
+
+
+test('XLSX copy publication rechecks source, session policy, cancellation and destination after parsing', async (t) => {
+  const source = Buffer.from('workbook input');
+  const payload = Buffer.from('workbook output');
+  let afterEdit = async () => {};
+  const { cwd, state, edit } = await fixture(t, undefined, async (bytes, args) => {
+    assert.deepEqual(Buffer.from(bytes), source);
+    assert.equal(args.value, false);
+    await afterEdit();
+    return { payload, version: sha(payload) };
+  }, async (root, dest, result, validate) => {
+    await validate();
+    await writeFile(path.join(root, dest), result.payload, { flag: 'wx' });
+  });
+  const file = path.join(cwd, 'source.xlsx');
+  const copy = path.join(cwd, 'copy.xlsx');
+  const args = { path: 'source.xlsx', output: 'copy.xlsx', sheet: 'Budget', address: 'A1', booleanValue: false, version: sha(source) };
+  await writeFile(file, source);
+  await assert.rejects(edit({ ...args, textValue: '' }), /exactly one/);
+  afterEdit = async () => { state.mode = 'read-only'; };
+  await assert.rejects(edit(args), /file policy/);
+  state.mode = 'workspace-write';
+  const control = new AbortController();
+  afterEdit = async () => { control.abort(new Error('cancelled')); };
+  await assert.rejects(edit(args, control.signal), /aborted|cancelled/);
+  afterEdit = () => writeFile(copy, 'racing output');
+  await assert.rejects(edit(args), /new name/);
+  assert.equal(await readFile(copy, 'utf8'), 'racing output');
+  await rm(copy);
+  afterEdit = () => writeFile(file, 'modified source');
+  await assert.rejects(edit(args), /source changed/);
+  await writeFile(file, source);
+  afterEdit = async () => {};
+  assert.deepEqual(await edit(args), { path: await realpath(copy), version: sha(payload), address: 'A1', recalculated: false, formulaCachesMayBeStale: true });
+  assert.deepEqual(await readFile(file), source);
+  assert.deepEqual(await readFile(copy), payload);
 });

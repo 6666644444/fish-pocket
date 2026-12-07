@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -13,7 +15,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 try:
     import openpyxl
     import et_xmlfile
-    from openpyxl import Workbook, __version__ as OPENPYXL_VERSION
+    from openpyxl import load_workbook, Workbook, __version__ as OPENPYXL_VERSION
     from openpyxl.chart import BarChart
 except ImportError:
     OPENPYXL_VERSION = None
@@ -120,3 +122,41 @@ runpy.run_path(sys.argv[1], run_name='__main__')
             process = subprocess.run(command, input=b'{}\n' + self.book, cwd=root, capture_output=True,
                                      env={**os.environ, 'PYTHONPATH': str(root)}, check=True, timeout=8)
             self.assertEqual(json.loads(process.stdout)['result']['sheets'][0]['name'], self.title)
+
+
+    def test_versioned_literal_edit_preserves_other_parts_and_external_readback(self):
+        version = hashlib.sha256(self.book).hexdigest()
+        for address, value in [('A1', '  =1+1 & <x>\r\n'), ('B1', False), ('C1', 42.5)]:
+            with self.subTest(address=address):
+                reply = self.run_reader(self.book, action='edit_literal', version=version,
+                                        sheet=self.title, address=address, value=value)['result']
+                copy = base64.b64decode(reply['content'], validate=True)
+                self.assertEqual(reply['version'], hashlib.sha256(copy).hexdigest())
+                self.assertFalse(reply['recalculated'])
+                with ZipFile(io.BytesIO(self.book)) as before, ZipFile(io.BytesIO(copy)) as after:
+                    self.assertEqual(before.namelist(), after.namelist())
+                    for part in before.namelist():
+                        if part != 'xl/worksheets/sheet1.xml':
+                            self.assertEqual(before.read(part), after.read(part), part)
+                    self.assertIn(b'<f>SUM(C1:C2)</f>', after.read('xl/worksheets/sheet1.xml'))
+                book = load_workbook(io.BytesIO(copy))
+                self.assertEqual(book[self.title][address].value, value)
+                self.assertNotEqual(book[self.title][address].data_type, 'f')
+                self.assertEqual(book[self.title]['C1'].number_format, '0.00')
+                self.assertEqual(book['hidden'].sheet_state, 'hidden')
+                book.close()
+
+    def test_literal_edit_refuses_stale_formula_merged_and_missing_targets(self):
+        version = hashlib.sha256(self.book).hexdigest()
+        for address, expected, message in [('A1', '0' * 64, 'version changed'), ('E1', version, 'Formula'),
+                                            ('A3', version, 'Merged'), ('B3', version, 'Merged'),
+                                            ('A100', version, 'already exist'), ('A1:A2', version, 'single A1')]:
+            with self.subTest(address=address):
+                reply = self.run_reader(self.book, action='edit_literal', version=expected,
+                                        sheet=self.title, address=address, value='new')
+                self.assertFalse(reply['ok'])
+                self.assertIn(message, reply['error'])
+        reply = self.run_reader(self.book, action='edit_literal', version=version,
+                                sheet=self.title, address='D1', value=123)
+        self.assertFalse(reply['ok'])
+        self.assertIn('existing style', reply['error'])
