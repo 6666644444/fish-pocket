@@ -404,7 +404,8 @@ struct ConversationView: View {
                             modelSummary: context.modelSummary(model),
                             chooseModel: { headerSheet = .model },
                             shareImage: { sharing = ShareFocus(turn: nil) },
-                            chooseVoice: { headerSheet = .voice }
+                            chooseVoice: { headerSheet = .voice },
+                            chooseUsageObservation: { headerSheet = .usageObservation }
                         ) { headerSheet = .logExport }
                     }
                 }
@@ -524,6 +525,9 @@ struct ConversationView: View {
                     SheetStack { VoicePickerPage(owner: .session(sessionId)) }
                         .settingsStyle()
                 case .model: ModelSearchSheet(model: model, context: context)
+                case .usageObservation:
+                    SheetStack { FreeHandObservationPage(sessionId: sessionId) }
+                        .settingsStyle()
                 }
             }
             .sheetNotices()

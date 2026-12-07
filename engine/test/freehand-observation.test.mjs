@@ -36,7 +36,7 @@ test('local observation is opt-in, preserves model input, and discards revoked s
   markContextDispatchAvailable();
   mount();
   assert.equal(route.path, OBSERVATION_ROUTE);
-  const visit = (params) => route.fetch(new Request(`http://firefly.invalid${OBSERVATION_ROUTE}`, params === undefined
+  const visit = (params, id) => route.fetch(new Request(`http://firefly.invalid${OBSERVATION_ROUTE}${id ? `?session=${id}` : ''}`, params === undefined
     ? {} : { method: 'POST', body: JSON.stringify(params), headers: { 'content-type': 'application/json' } }));
   const toggle = async (enabled) => {
     const res = await visit({ enabled });
@@ -45,10 +45,14 @@ test('local observation is opt-in, preserves model input, and discards revoked s
   };
   const status = async () => (await visit()).json();
   assert.deepEqual(await status(), { ok: true, available: true, enabled: false, includeBots: false, latest: null });
+  assert.equal((await route.fetch(new Request(`http://firefly.invalid${OBSERVATION_ROUTE}`, {
+    method: 'POST', body: '{"enabled":true}',
+  }))).status, 415);
   assert.equal((await visit({ enabled: 'yes' })).status, 400);
   assert.equal((await visit({ experimental: true })).status, 400);
 
-  const session = { id: 'synthetic-ordinary-chat', header: {}, surface: { contentGeneration: 0 } };
+  const session = { id: 'session-00000000-0000-4000-a000-000000000001', header: {}, surface: { contentGeneration: 0 } };
+  const other = { ...session, id: 'session-00000000-0000-4000-a000-000000000002' };
   const bot = { ...session, id: 'synthetic-bot-chat' };
   const begin = (turn, chat = session, source = { kind: 'user' }) => {
     const signal = new AbortController().signal;
@@ -88,8 +92,35 @@ test('local observation is opt-in, preserves model input, and discards revoked s
   await toggle(true);
   await run(3, revoked);
   assert.equal((await status()).latest, null);
+  assert.equal((await visit({ excluded: true })).status, 400);
+  assert.equal((await visit({ enabled: true }, session.id)).status, 400);
+  assert.equal((await visit(undefined, 'synthetic')).status, 400);
+  assert.deepEqual(await (await visit(undefined, session.id)).json(), { ok: true, available: true, enabled: true, excluded: false });
+
+  const peer = begin(4, other);
+  const inFlight = begin(4);
+  assert.equal((await visit({ excluded: true }, session.id)).status, 200);
+  await run(4, inFlight, session, 78);
+  assert.equal((await status()).latest, null);
+  await run(4, peer, other, 43);
+  assert.equal((await status()).latest.promptTokens, 43, 'session exclusion does not discard another admitted turn');
+  await run(5, begin(5), session, 79);
+  assert.equal((await status()).latest.promptTokens, 43);
+  const onDisk = fs.readFileSync(file, 'utf8');
+  assert.equal(onDisk.includes(session.id), false);
+  assert.equal(JSON.parse(onDisk).excludedSessions.length, 1);
   mount();
   assert.equal((await status()).enabled, true);
   assert.equal((await status()).includeBots, true);
   assert.equal((await status()).latest, null, 'only the preference persists');
+  assert.equal((await (await visit(undefined, session.id)).json()).excluded, true);
+  await run(6, begin(6), session, 80);
+  assert.equal((await status()).latest, null, 'the exclusion survives restart');
+  assert.equal((await visit({ excluded: false }, session.id)).status, 200);
+  await run(7, begin(7), session, 81);
+  assert.equal((await status()).latest.promptTokens, 81);
+  assert.equal((await visit({ excluded: true }, session.id)).status, 200);
+  assert.equal((await status()).latest, null, 'excluding the sampled conversation clears its sample');
+  fs.writeFileSync(teamFile(home), JSON.stringify({ bots: { fish: { sessionId: session.id } } }));
+  assert.equal((await visit(undefined, session.id)).status, 409, 'Bot ownership excludes ordinary preference API');
 });

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The sheets the conversation's top bar opens.
 enum SessionHeaderSheet: String, Identifiable {
-    case subagents, jobs, reminders, logExport, voice, model
+    case subagents, jobs, reminders, logExport, voice, model, usageObservation
     var id: String { rawValue }
 }
 
@@ -21,6 +21,7 @@ struct SessionTitleMenu: View {
     let chooseModel: () -> Void
     let shareImage: () -> Void
     let chooseVoice: () -> Void
+    let chooseUsageObservation: () -> Void
     let exportLog: () -> Void
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -40,6 +41,7 @@ struct SessionTitleMenu: View {
                     Label("重命名", systemImage: "pencil")
                 }
                 Button(action: chooseVoice) { Label("声音", systemImage: "waveform") }
+                Button(action: chooseUsageObservation) { Label("模型用量观测", systemImage: "chart.bar.xaxis") }
                 Button { Task { await app.fork(session: sessionId, from: .current) } } label: {
                     Label("分叉会话", systemImage: "arrow.triangle.branch")
                 }

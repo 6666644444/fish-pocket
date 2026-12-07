@@ -46708,6 +46708,33 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "在這台裝置記錄你發起的對話輪次的模型用量和耗時。變更開關會清除最近一輪的統計。" } }
       }
     },
+    "排除此会话" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Exclude this conversation" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Excluir esta conversación" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "この会話を計測対象から外す" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "이 대화를 측정에서 제외" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "排除此對話" } }
+      }
+    },
+    "全局观测已关闭" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Monitoring is off in Settings." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "El seguimiento está desactivado en Ajustes." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "設定で使用量の計測がオフになっています。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "설정에서 사용량 측정이 꺼져 있습니다." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "設定中的全域觀測已關閉。" } }
+      }
+    },
+    "排除后，不再记录此会话的用量。此设置不会影响其他会话。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Exclude this conversation from usage monitoring. Other conversations are unaffected." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No se registrará el uso de esta conversación. Las demás conversaciones no se verán afectadas." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "この会話の使用量を記録しません。他の会話には影響しません。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "이 대화의 사용량을 기록하지 않습니다. 다른 대화에는 영향이 없습니다." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "排除後將不再記錄此對話的用量。這項設定不會影響其他對話。" } }
+      }
+    },
     "计入 Bot 私聊" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Include private Bot chats" } },

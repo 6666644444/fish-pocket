@@ -38,8 +38,12 @@ export default class FreehandContext {
   constructor(ctx, config = {}) {
     const development = config.enabled === true;
     const home = process.env.DSH_HOME || os.homedir();
+    const team = new TeamIndex(() => teamFile(home));
     const observation = config.nativeObservation === true && createObservation(
-      config.observationFile ?? path.join(home, 'firefly-observation.json'), () => !development && hasContextDispatch());
+      config.observationFile ?? path.join(home, 'firefly-observation.json'), () => !development && hasContextDispatch(), (id) => {
+        const { known, owner } = team.resolveOwner(id);
+        return known && !owner;
+      });
     if (observation) ctx.inject(['connection'], (scope) => scope.effect(() => scope.connection.fetch.register({
       path: OBSERVATION_ROUTE,
       methods: ['GET', 'POST'],
@@ -47,7 +51,6 @@ export default class FreehandContext {
       fetch: (request) => observation.respond(request),
     }), 'firefly: local model observation'));
     if (!development && !observation) return;
-    const team = new TeamIndex(() => teamFile(home));
     const observationTurns = new WeakMap();
     const measurement = { measureBot: config.measureBot === true, measureGroup: config.measureGroup === true,
       contextEdits: config.contextEdits !== false };
@@ -78,7 +81,7 @@ export default class FreehandContext {
         const active = observationTurns.get(session);
         if (active && active.turn === event.data?.turn) {
           observationTurns.delete(session);
-          if (meter) observation.finish(active.epoch, active.kind, meter);
+          observation.finish(active.admission, active.kind, meter);
         }
       } else if (meter && config.logMetrics === true) {
         const owner = team.ownerOf(session.id);
@@ -90,16 +93,23 @@ export default class FreehandContext {
     ctx.on('agent/pre-step', ({ agent, messages, signal, turn, step }, next) => {
       if (step === 1) {
         if (!development) {
-          const admission = observation.admission();
-          if (!admission) return next();
           forgetContextTurn(agent.session);
+          const previous = observationTurns.get(agent.session);
+          if (previous) observation.finish(previous.admission, previous.kind);
           observationTurns.delete(agent.session);
+          if (!observation.enabled()) return next();
           const { known, owner } = team.resolveOwner(agent.session.id);
-          const mode = known && freehandTurnMode(agent.session, owner, messages, { contextEdits: false, measureBot: admission.includeBots });
+          const mode = known && freehandTurnMode(agent.session, owner, messages, { contextEdits: false, measureBot: true });
           if (mode === 'meter') {
+            const admission = observation.admission(agent.session.id);
+            if (!admission) return next();
+            if (owner && !admission.includeBots) {
+              observation.finish(admission);
+              return next();
+            }
             admitContextTurn(agent.session, signal, turn, 'meter', undefined,
-              () => observation.valid(admission.epoch) && stillOwnedBy(agent.session, owner));
-            observationTurns.set(agent.session, { turn, epoch: admission.epoch, kind: owner ? 'bot' : 'conversation' });
+              () => observation.valid(admission) && stillOwnedBy(agent.session, owner));
+            observationTurns.set(agent.session, { turn, admission, kind: owner ? 'bot' : 'conversation' });
           }
           return next();
         }

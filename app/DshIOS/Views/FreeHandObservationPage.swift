@@ -1,10 +1,13 @@
 import SwiftUI
 
 struct FreeHandObservationPage: View {
+    var sessionId: String? = nil
     @Environment(AppModel.self) private var app
-    @State private var snapshot: Snapshot?
-    @State private var busy = false
+    @State private var loaded: (generation: Int, snapshot: Snapshot)?
+    @State private var busyGeneration: Int?
     @State private var failed = false
+    private var snapshot: Snapshot? { loaded?.generation == app.generation ? loaded?.snapshot : nil }
+    private var busy: Bool { busyGeneration == app.generation }
 
     private struct Snapshot: Decodable {
         struct Sample: Decodable {
@@ -17,21 +20,30 @@ struct FreeHandObservationPage: View {
         let enabled: Bool
         let includeBots: Bool?
         let latest: Sample?
+        let excluded: Bool?
     }
 
     var body: some View {
         Form {
             Section {
                 if let snapshot, snapshot.available {
-                    Toggle("模型用量观测", isOn: Binding(get: { snapshot.enabled }, set: { enabled in
-                        Task { await update(["enabled": .bool(enabled)]) }
-                    }))
-                    .disabled(busy)
-                    if snapshot.enabled, let includeBots = snapshot.includeBots {
-                        Toggle("计入 Bot 私聊", isOn: Binding(get: { includeBots }, set: { enabled in
-                            Task { await update(["includeBots": .bool(enabled)]) }
+                    if let excluded = snapshot.excluded {
+                        Toggle("排除此会话", isOn: Binding(get: { excluded }, set: { excluded in
+                            Task { await update(["excluded": .bool(excluded)]) }
                         }))
                         .disabled(busy)
+                        if !snapshot.enabled { Text("全局观测已关闭").foregroundStyle(.secondary) }
+                    } else if sessionId == nil {
+                        Toggle("模型用量观测", isOn: Binding(get: { snapshot.enabled }, set: { enabled in
+                            Task { await update(["enabled": .bool(enabled)]) }
+                        }))
+                        .disabled(busy)
+                        if snapshot.enabled, let includeBots = snapshot.includeBots {
+                            Toggle("计入 Bot 私聊", isOn: Binding(get: { includeBots }, set: { enabled in
+                                Task { await update(["includeBots": .bool(enabled)]) }
+                            }))
+                            .disabled(busy)
+                        }
                     }
                 } else if snapshot != nil {
                     Text("当前引擎不支持模型用量观测")
@@ -39,7 +51,11 @@ struct FreeHandObservationPage: View {
                     ProgressView()
                 }
             } footer: {
-                Text("在本机记录你发起的对话轮次的模型用量和耗时。更改开关会清除最近一轮的统计。")
+                if sessionId != nil {
+                    Text("排除后，不再记录此会话的用量。此设置不会影响其他会话。")
+                } else {
+                    Text("在本机记录你发起的对话轮次的模型用量和耗时。更改开关会清除最近一轮的统计。")
+                }
             }
             if let latest = snapshot?.latest {
                 Section("最近一轮观测") {
@@ -56,22 +72,23 @@ struct FreeHandObservationPage: View {
         }
         .navigationTitle("模型用量观测")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await update() }
+        .task(id: app.generation) { await update() }
         .refreshable { await update() }
     }
 
     private func update(_ patch: [String: JSON]? = nil) async {
-        guard !busy else { return }
-        busy = true
+        let generation = app.generation
+        guard busyGeneration != generation else { return }
+        busyGeneration = generation
         failed = false
-        defer { busy = false }
-        let client = app.client
+        defer { if busyGeneration == generation { busyGeneration = nil } }
         do {
-            let result = try await client.chatPluginRequest("api/firefly/observation", body: patch.map { .object($0) })
-            guard app.client.origin == client.origin, !Task.isCancelled else { return }
-            snapshot = try result.decode(Snapshot.self)
+            let query = sessionId.map { [URLQueryItem(name: "session", value: $0)] } ?? []
+            let result = try await app.client.chatPluginRequest("api/firefly/observation", query: query, body: patch.map { .object($0) })
+            guard app.generation == generation, !Task.isCancelled else { return }
+            loaded = (generation, try result.decode(Snapshot.self))
         } catch {
-            if !Task.isCancelled { failed = true; snapshot = nil }
+            if app.generation == generation, !Task.isCancelled { failed = true; loaded = nil }
         }
     }
 }
