@@ -11,6 +11,55 @@ function replace(source, before, after) {
   return source.slice(0, start) + after + source.slice(start + before.length);
 }
 
+function patchBotMemory(source) {
+  // Topic facts are not resident by default. Notify this conversation only
+  // when the exact old fact was surfaced here by DS Bot's own recall provider.
+  source = replace(source, '    const changes = matched.flatMap(updateChanges)', [
+    '    const isTopicChange = row => typeof row.file === "string" && row.file !== MAIN && row.file.endsWith(".md") && ["replace", "remove"].includes(row.op)',
+    '    const priorMessages = !matched.some(isTopicChange) ? [] : historyOf !== undefined ? historyOf() : (() => {',
+    '      try { return agent.session?.deriveMessages?.() ?? [] } catch { return [] }',
+    '    })()',
+    '    const epoch = contextRuntime.epochOf(sessionId)',
+    '    const recalledLines = new Set()',
+    '    const topicFacts = new Set()',
+    '    for (const message of priorMessages) {',
+    '      const recall = message.source',
+    '      if (recall?.form !== "snapshot") continue',
+    '      if (recall.kind === MEMORY_UPDATE_SOURCE && recall.fireflyTopicEpoch === epoch && Array.isArray(recall.fireflyTopicFacts)) {',
+    '        for (const fact of recall.fireflyTopicFacts) topicFacts.add(fact)',
+    '      } else if (recall.kind === MEMORY_RECALL_SOURCE && recall.epoch === epoch && Array.isArray(recall.ids)) {',
+    '        for (const line of textOf(message.content).split("\\n")) if (line.startsWith("- (")) recalledLines.add(line)',
+    '      }',
+    '    }',
+    '    const seenTopicChanges = new Set()',
+    '    const changes = matched.flatMap(row => {',
+    '      const resident = updateChanges(row)',
+    '      if (!isTopicChange(row)) return resident',
+    '      const scope = journalScope(row.scope)',
+    '      if (scope === undefined) return resident',
+    '      const before = rowEntry(row.before)',
+    '      if (!before.text) return resident',
+    '      const id = entryId(before)',
+    '      const topic = row.file.slice(0, -3)',
+    '      const factKey = createHash("sha256").update(JSON.stringify([row.scope, topic, id, before.text])).digest("hex")',
+    '      const line = `- (${tagOf(scope, bot.id)} · ${topic}) ${promptEntry(before).slice(2)}`',
+    '      if (!topicFacts.has(factKey) && !recalledLines.has(line)) return resident',
+    '      const change = updateChanges({ ...row, mainChanges: [row] })',
+    '      const after = rowEntry(row.after)',
+    '      if (change.length && after.text) {',
+    '        const revised = createHash("sha256").update(JSON.stringify([row.scope, topic, entryId(after), after.text])).digest("hex")',
+    '        topicFacts.add(revised)',
+    '        seenTopicChanges.add(revised)',
+    '      }',
+    '      return [...resident, ...change]',
+    '    })',
+  ].join('\n'));
+  return replace(source, '        kind: MEMORY_UPDATE_SOURCE,\n        form: \'snapshot\',\n        ownWatermark:',
+    '        kind: MEMORY_UPDATE_SOURCE,\n        form: \'snapshot\',\n'
+    + '        ...(seenTopicChanges.size ? { fireflyTopicEpoch: epoch, fireflyTopicFacts: [...seenTopicChanges].slice(-UPDATE_ROWS_MAX) } : {}),\n'
+    + '        ownWatermark:');
+}
+
 function patchBotPrompt(source) {
   // Adjust the compiled-in rules before DS Bot joins them with user instructions.
   source = replace(source, '## You are the Main Bot (Chief of Staff)', '## You are the Main Bot');
@@ -397,6 +446,7 @@ function patchQueueController(source) {
 // The load hook only modifies the in-memory source and skips other versions.
 const patches = {
   'ds-bot/src/host/prompt.js': [['7cfbbd18e181190b8e1cf81f893debca9c44425e1655060a9e574028177f7d2c'], patchBotPrompt],
+  'ds-bot/src/host/memory.js': [['13f0c0c186858e52f586dacfc8eef8105cdf34a12aa09b10dcdf24822383783b'], patchBotMemory],
   '@deepseek-ai/dsh-api-session-controller/lib/index.js': [['c6ce8f8014d943c8f2dceaf7a9b184a56b2de757de6097938646549d2d2a9087'], patchQueueController],
   '@deepseek-ai/dsh-api-session-controller/lib/typert.host.js': [['16074047e84df9f0e54be62316b35a3d3f35fc53e8ab6b755699b10fa1aed436'], patchQueueSchemas],
   '@deepseek-ai/dsh-agent-loop/lib/index.js': [['f09f60814d4e96a880f41b9fc3832f33c56a28f954f48810d8439ce83ad6ffa8'], patchAgentContext],
@@ -419,7 +469,7 @@ const patches = {
 
 export function patchInstalledModule(url, result) {
   if (result.format !== 'module' || !url.startsWith('file:')) return result;
-  const match = new URL(url).pathname.match(/\/node_modules\/((?:@[^/]+\/)?[^/]+)\/((?:lib|dist)\/[^/]+\.js|src\/host\/prompt\.js)$/);
+  const match = new URL(url).pathname.match(/\/node_modules\/((?:@[^/]+\/)?[^/]+)\/((?:lib|dist)\/[^/]+\.js|src\/host\/(?:prompt|memory)\.js)$/);
   const key = match ? `${match[1]}/${match[2]}` : undefined;
   if (!key || !Object.hasOwn(patches, key) || result.source == null) return result;
   const [expected, apply] = patches[key];

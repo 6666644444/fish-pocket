@@ -3,7 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { installModuleRedirects } from '../runtime/module-redirects.mjs';
 
+installModuleRedirects();
 const packageURL = import.meta.resolve('ds-bot/package.json');
 const { install } = await import(new URL('./src/host/memory.js', packageURL));
 
@@ -50,6 +52,22 @@ test('the DS Bot memory panel and recall agree across correction, deletion and s
   assert.match(topic.content[0].text, /收摊时间是十七点/);
   const repeated = await assemble(hooks, 'private-first', market, [own, topic]);
   assert.equal(repeated.messages.some((message) => message.source.kind === 'ds-bot-memory-recall'), false);
+
+  const correctedTopic = '图书市集的收摊时间改为十八点。';
+  await runtime.memoryEdit({ botId: 'fish', topic: '行程', text: '图书市集的收摊时间是十七点。', next: correctedTopic });
+  const changedTopic = await assemble(hooks, 'private-first', market, [own, topic]);
+  const topicUpdate = changedTopic.messages.find((message) => message.source.kind === 'ds-bot-memory-update');
+  assert.match(topicUpdate?.content[0].text ?? '', /Changed.*十七点.*十八点/);
+  assert.ok(!changedTopic.messages.some((message) => message.source.kind === 'ds-bot-memory-recall'), 'correction is a journal update, not a duplicate recall');
+  const queriedTopic = await recall(runtime, 'private-first', { query: '图书市集的收摊时间' });
+  assert.match(queriedTopic, /十八点/);
+  assert.doesNotMatch(queriedTopic, /十七点/);
+  const untouched = await assemble(hooks, 'private-next', query);
+  assert.ok(!untouched.messages.some((message) => /图书市集|十八点/.test(message.content[0].text)), 'a part without the recall does not receive a topic correction');
+  await runtime.memoryEndpoint('memory-forget', { botId: 'fish', topic: '行程', text: correctedTopic });
+  const forgottenTopic = await assemble(hooks, 'private-first', market, [own, topic, topicUpdate]);
+  const topicRemoval = forgottenTopic.messages.find((message) => message.source.kind === 'ds-bot-memory-update');
+  assert.match(topicRemoval?.content[0].text ?? '', /Removed.*十八点/);
 
   const { runtime: reopened, hooks: reopenedHooks } = mount();
   assert.match(await recall(reopened, 'private-next', { query: '露营会议' }), /周五.*蓝色帐篷/);

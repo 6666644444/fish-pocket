@@ -1,0 +1,9 @@
+# V3 topic memory corrections review
+
+## An open conversation learns that a recalled topic fact changed
+
+Baseline `c156720`. Traced the real DS Bot 0.4.6 panel edit and delete through its files and journal, then through the model-facing memory update and automatic recall. The update path only covered resident memory. Topic recall suppresses repeats using the original fact ID, and edits preserve that ID. Editing a recalled market closing time therefore left the old value in the open conversation without an update, although explicit lookup could read the new value.
+
+The digest-pinned DS Bot adapter recognizes journal edits and removals for topic facts previously shown in that conversation and epoch. The first notification requires the original rendered recall line to match. A delivered update carries a digest binding scope, topic, ID and revised text, so that a later edit or deletion can follow the revision without treating an unrelated fact with a reused ID as the same fact. Matching still runs inside the existing journal scope and watermark checks, and uses DS Bot's own update message and size limits. It adds no storage writes beyond the existing prompt/watermark path and no model calls.
+
+The real package regression fails on the baseline missing change notice. With the adapter, the open part receives the edit and subsequent removal, the manual query returns only the edited fact, and a separate part without the prior recall receives no unrelated topic update. Existing private Bot, group departure and resident memory cases remain green. Node 24.20.0 on Windows with staged plugins: 708 passed, 0 failed, 38 skipped. The test doesn't score how an actual provider reconciles history, cover unjournaled file edits or all batch/move operations, or establish behavior after a compaction that no longer carries the source evidence.
