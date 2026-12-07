@@ -216,6 +216,10 @@ private struct MiniAppWebView: UIViewRepresentable {
         configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: app.dataStoreId)
         configuration.setURLSchemeHandler(MiniAppServer(app: app), forURLScheme: MiniAppServer.scheme)
         configuration.userContentController.add(context.coordinator.messages, name: MiniAppServer.messageName)
+        configuration.userContentController.addScriptMessageHandler(context.coordinator.storageMessages, contentWorld: .page,
+                                                                    name: MiniAppServer.storageMessageName)
+        configuration.userContentController.addUserScript(WKUserScript(source: MiniAppServer.storageAPI,
+                                                                         injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if context.coordinator.draftAllowed {
             configuration.userContentController.add(context.coordinator.messages, name: MiniAppServer.draftMessageName)
             configuration.userContentController.addUserScript(WKUserScript(source: MiniAppServer.draftAPI,
@@ -251,6 +255,7 @@ private struct MiniAppWebView: UIViewRepresentable {
         view.stopLoading()
         coordinator.backdrop = nil
         view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.messageName)
+        view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.storageMessageName, contentWorld: .page)
         if coordinator.draftAllowed {
             view.configuration.userContentController.removeScriptMessageHandler(forName: MiniAppServer.draftMessageName)
         }
@@ -258,6 +263,7 @@ private struct MiniAppWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         let messages: Messages
+        let storageMessages: StorageMessages
         let appId: String
         let draftAllowed: Bool
         /// Follows the page's background for `MiniAppPage.backdrop`, while the web view lives.
@@ -267,7 +273,40 @@ private struct MiniAppWebView: UIViewRepresentable {
             let publication = MiniAppServer.agentDraftPublication(in: app.folder)
             draftAllowed = publication != nil
             messages = Messages(page: page, app: app, publication: publication, requestDraft: requestDraft)
+            storageMessages = StorageMessages(page: page, app: app)
             appId = app.id
+        }
+
+        final class StorageMessages: NSObject, WKScriptMessageHandlerWithReply {
+            private weak var page: MiniAppPage?
+            private let app: MiniApp
+            private let publication: String?
+
+            init(page: MiniAppPage, app: MiniApp) {
+                self.page = page
+                self.app = app
+                self.publication = MiniAppServer.publication(in: app.folder)
+            }
+
+            func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                                       replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+                MainActor.assumeIsolated {
+                    let frame = message.frameInfo
+                    let origin = frame.securityOrigin
+                    guard let view = page?.webView, message.webView === view,
+                          MiniAppServer.acceptsPageMessage(appId: app.id, isMainFrame: frame.isMainFrame,
+                                                           scheme: origin.protocol, host: origin.host),
+                          let publication, MiniAppServer.publication(in: app.folder) == publication else {
+                        replyHandler(nil, "Storage unavailable for this page")
+                        return
+                    }
+                    do {
+                        replyHandler(try MiniAppStorage(appFolder: app.folder).reply(to: message.body), nil)
+                    } catch {
+                        replyHandler(nil, "Storage request refused")
+                    }
+                }
+            }
         }
 
         /// The content controller keeps its handlers: this one holds the page weakly.

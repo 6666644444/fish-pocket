@@ -4,6 +4,37 @@ import XCTest
 @testable import DshIOS
 
 final class MiniAppFilesTests: XCTestCase {
+    func testSDKStorageBoundsAndIsolation() throws {
+        try withFolder { first in
+            try withFolder { second in
+                let a = MiniAppStorage(appFolder: first)
+                let b = MiniAppStorage(appFolder: second)
+                try a.write("entry", json: #"{"label":"照片"}"#)
+                try b.write("entry", json: "true")
+                XCTAssertEqual(try MiniAppStorage(appFolder: first).read("entry"), #"{"label":"照片"}"#)
+                XCTAssertEqual(try b.read("entry"), "true")
+                XCTAssertThrowsError(try a.write("../escape", json: "0"))
+                XCTAssertThrowsError(try a.write("entry", json: "{invalid"))
+                XCTAssertThrowsError(try a.write("entry", json: String(repeating: "1", count: MiniAppStorage.maxBytes + 1)))
+                let real = first.appendingPathComponent(".sdk-storage/entry.json")
+                let preview = MiniAppServer()
+                for path in [".sdk-storage", "%2Esdk-storage", ".SDK-STORAGE"] {
+                    let url = try XCTUnwrap(URL(string: "fishapp://fixture/\(path)/entry.json"))
+                    XCTAssertEqual(preview.respond(to: url, sourceFolder: { _ in first }).status, 404)
+                }
+                let link = second.appendingPathComponent(".sdk-storage/link.json")
+                try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+                XCTAssertThrowsError(try b.read("link"))
+                XCTAssertThrowsError(try b.write("link", json: "1"))
+                XCTAssertThrowsError(try b.remove("link"))
+                XCTAssertEqual(try b.keys(), ["entry"])
+                try b.remove("entry")
+                XCTAssertNil(try b.read("entry"))
+                XCTAssertNotNil(try a.read("entry"))
+            }
+        }
+    }
+
     func testAgentDraftLimitsAndWhitespace() {
         XCTAssertEqual(MiniAppServer.agentDraft("  检查这份记录\n"), "检查这份记录")
         XCTAssertNil(MiniAppServer.agentDraft("\n\t "))

@@ -35,6 +35,7 @@ Your files are the working copy. The user opens the published copy, which the ap
 ## What an app can do
 
 - **Store data** with `localStorage` or IndexedDB. It stays on this phone, private to that app, and survives updates to the app's code. Deleting the app deletes it. Save state as the user goes: they may leave at any moment.
+- The installed app also offers asynchronous `window.fishpocket?.storage`: `get(key)`, `set(key, JSONValue)`, `remove(key)` and `keys()`. Use up to 64 keys, each up to 80 ASCII letters, digits, underscores, dots or hyphens (start with a letter, digit or underscore), and up to 256 KiB of JSON per key. Missing keys return `null`. Handle rejected calls. This subset is unavailable in browser preview and embedded frames, and does not include `onChange` or the upstream Agent or device methods.
 - **Use the network**: `fetch` to public HTTPS APIs works when the server allows cross-origin requests (`Access-Control-Allow-Origin`). The app's origin is `fishapp://<id>`. It has no cookies or sign-ins of the user's, and cannot reach `localhost` or anything on this phone.
 - **Play sound** with the Web Audio API. Give a game sound effects. WebKit starts a page's audio only inside a tap, so create or resume the `AudioContext` in a tap handler before the first sound. Set `navigator.audioSession.type = 'ambient'` where it exists, so the sounds mix with the user's music and follow the silent switch, and give the user a way to turn them off.
 - `alert`, `confirm` and `prompt` work. A link to a web page opens in a browser sheet over the app.

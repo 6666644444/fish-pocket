@@ -17,6 +17,29 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
     /// The message handler the page's error script posts to.
     static let messageName = "fishapp"
     static let draftMessageName = "fireflyAgentDraft"
+    static let storageMessageName = "fireflyAppStorage"
+    static let storageAPI = """
+    (() => {
+        const call = async (method, key, value) => {
+            const body = { method };
+            if (method !== 'keys') {
+                if (typeof key !== 'string' || !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,79}$/.test(key) || key.includes('\\n')) {
+                    throw new TypeError('Invalid storage key');
+                }
+                body.key = key;
+            }
+            if (method === 'set') {
+                body.json = JSON.stringify(value);
+                if (typeof body.json !== 'string' || body.json.length > 262144) throw new TypeError('Invalid storage value');
+            }
+            return JSON.parse(await window.webkit.messageHandlers.\(storageMessageName).postMessage(body));
+        };
+        window.fishpocket = Object.freeze({ storage: Object.freeze({
+            get: (key) => call('get', key), set: (key, value) => call('set', key, value),
+            remove: (key) => call('remove', key), keys: () => call('keys')
+        }) });
+    })();
+    """
     static let draftAPI = """
     window.fireflyMiniApp = Object.freeze({ requestAgentDraft(text) {
         if (typeof text !== 'string' || text.length > 500 || !text.trim()) return false;
@@ -44,6 +67,10 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
     }
 
     static func agentDraftPublication(in folder: URL) -> String? {
+        publication(in: folder, requireAgentDraft: true)
+    }
+
+    static func publication(in folder: URL, requireAgentDraft: Bool = false) -> String? {
         func boundedFile(_ name: String, in snapshot: URL, limit: Int) -> Data? {
             guard let file = MiniAppFiles.regularFile(name, in: snapshot),
                   let handle = try? FileHandle(forReadingFrom: file) else { return nil }
@@ -52,15 +79,15 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
             return bytes
         }
         guard let published = MiniAppPublisher.served(folder),
-              let before = boundedFile("build.json", in: published, limit: 4096),
-              let manifest = boundedFile("app.json", in: published, limit: 64 * 1024),
-              permitsAgentDraft(manifest: manifest),
+              let before = boundedFile("build.json", in: published, limit: 4096) else { return nil }
+        let manifest = requireAgentDraft ? boundedFile("app.json", in: published, limit: 64 * 1024) : nil
+        guard !requireAgentDraft || manifest.map({ permitsAgentDraft(manifest: $0) }) == true,
               MiniAppPublisher.served(folder) == published,
               boundedFile("build.json", in: published, limit: 4096) == before else { return nil }
         var digest = SHA256()
         digest.update(data: before)
         digest.update(data: Data([0]))
-        digest.update(data: manifest)
+        if let manifest { digest.update(data: manifest) }
         return digest.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
@@ -128,6 +155,9 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
         guard appId == nil || published != nil else { return .notFound }
         let folder = published ?? source
         let path = url.path(percentEncoded: false)
+        guard !path.split(separator: "/").contains(where: {
+            String($0).caseInsensitiveCompare(MiniAppStorage.folderName) == .orderedSame
+        }) else { return .notFound }
         let asModule = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "module" } == true
 
         if path.hasPrefix("/__fishapp/") { return runtime(String(path.dropFirst("/__fishapp/".count))) }
