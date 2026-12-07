@@ -21,7 +21,8 @@ if (!arg) {
   console.error('usage: node check.mjs <id or folder>');
   process.exit(2);
 }
-const folder = path.resolve(arg.includes('/') ? arg.replace(/^~(?=\/)/, os.homedir()) : path.join(os.homedir(), 'apps', arg));
+const isPath = path.isAbsolute(arg) || arg.includes('/') || (path.sep === '\\' && arg.includes('\\'));
+const folder = path.resolve(isPath ? arg.replace(/^~(?=\/)/, os.homedir()) : path.join(os.homedir(), 'apps', arg));
 const problems = [];
 const problem = (file, message) => problems.push(`${file ? path.relative(folder, file) + ': ' : ''}${message}`);
 

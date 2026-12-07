@@ -16,7 +16,7 @@ One folder per app: `~/apps/<id>/`. The id is the folder's name and the app's ad
 - The entry, one of:
   - `App.jsx` (or `App.tsx`): a React component as the default export. The app renders it into `<div id="root">` for you. This is the default choice.
   - `index.html`: a page of your own, for apps that do not use React. `<script type="module" src="./main.js">` and relative paths work.
-- Any other files beside them: more `.jsx`/`.tsx`/`.ts`/`.js` modules, `.css`, `.json`, images, audio.
+- Any other files beside them: more `.jsx`/`.tsx`/`.ts`/`.js` modules, `.css`, `.json`, images, audio. Use regular files inside the app's folder; symbolic links are not served or published.
 
 The app ships five examples, unless the user deleted them: `~/apps/days`, `~/apps/pomodoro`, `~/apps/diary` and `~/apps/habits` (tools) and `~/apps/fruit-flip` (a game). Read one before writing your first app: they show the format, text in the phone's language, and a layout made for a phone. `fruit-flip`, `habits` and `days` also show sound effects (their `sound.js`).
 

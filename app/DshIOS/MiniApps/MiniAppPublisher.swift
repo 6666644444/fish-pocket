@@ -26,7 +26,7 @@ actor MiniAppPublisher {
     @discardableResult
     func publish(_ app: MiniApp) async -> Bool {
         if let task = running[app.id] { return await task.value }
-        let folder = app.folder
+        guard let folder = MiniAppStore.folder(app.id) else { return false }
         let task = Task.detached(priority: .userInitiated) { Self.build(folder) }
         running[app.id] = task
         let built = await task.value
@@ -37,23 +37,25 @@ actor MiniAppPublisher {
     /// Before opening `app`: its published copy, made now if there is none or it is out of
     /// date, unless an agent is working and an older one exists.
     func prepare(_ app: MiniApp, agentBusy: Bool) async {
-        let published = Self.published(app.folder)
-        if published != nil, agentBusy || published == Self.fingerprint(app.folder) { return }
+        guard let folder = MiniAppStore.folder(app.id) else { return }
+        let published = Self.published(folder)
+        if published != nil, agentBusy || published == Self.fingerprint(folder) { return }
         await publish(app)
     }
 
     /// The folder the user's copy is served from.
     nonisolated static func served(_ folder: URL) -> URL? {
-        let build = folder.appending(path: buildFolder, directoryHint: .isDirectory)
-        return FileManager.default.fileExists(atPath: build.appending(path: manifest).path) ? build : nil
+        guard let build = MiniAppFiles.directory(buildFolder, in: folder),
+              MiniAppFiles.regularFile(manifest, in: build) != nil else { return nil }
+        return build
     }
 
     // MARK: Building
 
     /// The fingerprint the published copy was made from, if there is one.
     private nonisolated static func published(_ folder: URL) -> String? {
-        let file = folder.appending(path: buildFolder).appending(path: manifest)
-        guard let data = try? Data(contentsOf: file),
+        guard let file = MiniAppFiles.regularFile("\(buildFolder)/\(manifest)", in: folder),
+              let data = try? Data(contentsOf: file),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return json["fingerprint"] as? String
     }
@@ -71,14 +73,16 @@ actor MiniAppPublisher {
 
     /// Every file of the working copy, by its path in it; hidden ones (the published copies) left out.
     private nonisolated static func sources(_ folder: URL) -> [(String, URL)] {
-        let base = folder.resolvingSymlinksInPath().standardizedFileURL
+        let base = folder.standardizedFileURL
+        let prefix = base.path + "/"
         guard let files = FileManager.default.enumerator(at: base, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles) else { return [] }
         var found: [(String, URL)] = []
         while let file = files.nextObject() as? URL {
-            guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
-            let path = String(file.resolvingSymlinksInPath().standardizedFileURL.path.dropFirst(base.path.count + 1))
-            guard !path.isEmpty, !path.hasPrefix("..") else { continue }
-            found.append((path, file))
+            guard file.path.hasPrefix(prefix),
+                  (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
+            let path = String(file.path.dropFirst(prefix.count))
+            guard let source = MiniAppFiles.regularFile(path, in: base) else { continue }
+            found.append((path, source))
         }
         return found.sorted { $0.0 < $1.0 }
     }
@@ -93,6 +97,7 @@ actor MiniAppPublisher {
         do {
             try files.createDirectory(at: staging, withIntermediateDirectories: true)
             for (path, file) in sources(folder) {
+                guard MiniAppFiles.regularFile(path, in: folder) == file else { return served(folder) != nil }
                 let target = staging.appending(path: path)
                 try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                 let ext = file.pathExtension.lowercased()

@@ -19,18 +19,21 @@ enum MiniAppExamples {
 
     @MainActor
     static func install() {
-        guard !done else { return }
-        done = true
-        guard let source = Bundle.main.url(forResource: "MiniAppExamples", withExtension: nil) else { return }
+        guard !done, let home = MiniAppStore.home,
+              let source = Bundle.main.url(forResource: "MiniAppExamples", withExtension: nil) else { return }
         let files = FileManager.default
-        renew(from: source)
+        if MiniAppStore.root == nil {
+            try? files.createDirectory(at: home.appending(path: "apps", directoryHint: .isDirectory), withIntermediateDirectories: false)
+        }
+        guard let root = MiniAppStore.root else { return }
+        done = true
+        renew(from: source, in: root)
         var offered = Set(UserDefaults.standard.stringArray(forKey: offeredKey) ?? [])
         let ids = ((try? files.contentsOfDirectory(atPath: source.path)) ?? []).filter(MiniApp.validId).sorted()
         guard ids.contains(where: { !offered.contains($0) }) else { return }
-        try? files.createDirectory(at: MiniAppStore.root, withIntermediateDirectories: true)
         var installed = self.ids
         for id in ids where !offered.contains(id) {
-            let target = MiniAppStore.root.appending(path: id, directoryHint: .isDirectory)
+            let target = root.appending(path: id, directoryHint: .isDirectory)
             // An app of the user's own by that name stays as it is.
             if !files.fileExists(atPath: target.path),
                (try? files.copyItem(at: source.appending(path: id, directoryHint: .isDirectory), to: target)) != nil {
@@ -59,15 +62,15 @@ enum MiniAppExamples {
         "pomodoro": ["b788c2e2be8b9f37fb46bc8ecfadb80c8f7db44624e00660b6e9883d78cdfc84"],
     ]
 
-    private static func renew(from source: URL) {
+    private static func renew(from source: URL, in root: URL) {
         let defaults = UserDefaults.standard
         guard defaults.integer(forKey: revisionKey) < revision else { return }
         defaults.set(revision, forKey: revisionKey)
         let files = FileManager.default
         for id in ids {
-            let target = MiniAppStore.root.appending(path: id, directoryHint: .isDirectory)
-            guard let earlier = shipped[id], let now = fingerprint(target), earlier.contains(now) else { continue }
-            let fresh = MiniAppStore.root.appending(path: ".\(id)-renewed", directoryHint: .isDirectory)
+            guard let earlier = shipped[id], let target = MiniAppFiles.directory(id, in: root),
+                  let now = fingerprint(target), earlier.contains(now) else { continue }
+            let fresh = root.appending(path: ".\(id)-renewed", directoryHint: .isDirectory)
             try? files.removeItem(at: fresh)
             guard (try? files.copyItem(at: source.appending(path: id, directoryHint: .isDirectory), to: fresh)) != nil else { continue }
             _ = try? files.replaceItemAt(target, withItemAt: fresh)
@@ -78,7 +81,8 @@ enum MiniAppExamples {
     private static func fingerprint(_ folder: URL) -> String? {
         var hash = SHA256()
         for name in ["App.jsx", "style.css", "i18n.js"] {
-            guard let data = try? Data(contentsOf: folder.appending(path: name)) else { return nil }
+            guard let file = MiniAppFiles.regularFile(name, in: folder),
+                  let data = try? Data(contentsOf: file) else { return nil }
             hash.update(data: data)
         }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()

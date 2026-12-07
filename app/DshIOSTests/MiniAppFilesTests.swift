@@ -1,0 +1,109 @@
+import Foundation
+import XCTest
+@testable import DshIOS
+
+final class MiniAppFilesTests: XCTestCase {
+    private func withFolder(_ test: (URL) throws -> Void) throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appending(path: "mini-app-\(UUID().uuidString.lowercased())", directoryHint: .isDirectory)
+        try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: folder) }
+        try test(folder)
+    }
+
+    func testAppUsesRegularHTMLOrComponentAndReadsCatalogMetadata() throws {
+        try withFolder { folder in
+            let component = folder.appending(path: "App.jsx")
+            try Data("export default function App() {}".utf8).write(to: component)
+            let icon = folder.appending(path: "icon.png")
+            try Data([0]).write(to: icon)
+            try Data(#"{"name":"Mini App fixture"}"#.utf8).write(to: folder.appending(path: "app.json"))
+            let app = try XCTUnwrap(MiniApp.load(folder))
+            XCTAssertEqual(app.name, "Mini App fixture")
+            XCTAssertEqual(app.iconImage?.path, icon.path)
+            XCTAssertEqual(MiniApp.entry(in: folder)?.path, component.path)
+
+            let html = folder.appending(path: "index.html")
+            try Data("<html></html>".utf8).write(to: html)
+            XCTAssertEqual(MiniApp.entry(in: folder)?.path, html.path)
+        }
+    }
+
+    func testPublishedCopyRequiresActualDirectoryAndRegularManifest() throws {
+        try withFolder { folder in
+            let files = FileManager.default
+            let build = folder.appending(path: MiniAppPublisher.buildFolder, directoryHint: .isDirectory)
+            try files.createDirectory(at: build, withIntermediateDirectories: false)
+            XCTAssertNil(MiniAppPublisher.served(folder))
+
+            let manifest = build.appending(path: "build.json")
+            try files.createDirectory(at: manifest, withIntermediateDirectories: false)
+            XCTAssertNil(MiniAppPublisher.served(folder))
+            try files.removeItem(at: manifest)
+
+            try Data("{}".utf8).write(to: manifest)
+            XCTAssertEqual(MiniAppPublisher.served(folder)?.path, build.path)
+        }
+    }
+
+    func testFilePolicyChecksDirectoryComponentsAndPreservesUnicodePaths() throws {
+        try withFolder { folder in
+            let files = FileManager.default
+            let pages = folder.appending(path: "页面", directoryHint: .isDirectory)
+            try files.createDirectory(at: pages, withIntermediateDirectories: false)
+            let page = pages.appending(path: "index.html")
+            try Data("<html></html>".utf8).write(to: page)
+
+            XCTAssertEqual(MiniAppFiles.directory("页面", in: folder)?.path, pages.path)
+            XCTAssertEqual(MiniAppFiles.regularFile("页面/index.html", in: folder)?.path, page.path)
+            XCTAssertNil(MiniAppFiles.regularFile("页面", in: folder))
+            XCTAssertNil(MiniAppFiles.item("页面/index.html/missing", in: folder))
+
+            // Local aliases are intentionally not part of the published file format either.
+            let alias = folder.appending(path: "local-alias")
+            try files.createSymbolicLink(at: alias, withDestinationURL: pages)
+            XCTAssertNil(MiniAppFiles.directory("local-alias", in: folder))
+            XCTAssertNil(MiniAppFiles.regularFile("local-alias/index.html", in: folder))
+        }
+    }
+
+    func testUserResponsesUsePublishedPagesAndStayWithTheOpenedApp() throws {
+        try withFolder { folder in
+            let files = FileManager.default
+            try Data("<html>draft</html>".utf8).write(to: folder.appending(path: "index.html"))
+            let app = try XCTUnwrap(MiniApp.load(folder))
+            let server = MiniAppServer(app: app)
+            let build = folder.appending(path: MiniAppPublisher.buildFolder, directoryHint: .isDirectory)
+            let pages = build.appending(path: "pages", directoryHint: .isDirectory)
+            try files.createDirectory(at: pages, withIntermediateDirectories: true)
+            try Data("{}".utf8).write(to: build.appending(path: "build.json"))
+            try Data("<html>published home</html>".utf8).write(to: build.appending(path: "index.html"))
+            try Data("<html>published section</html>".utf8).write(to: pages.appending(path: "index.html"))
+            let marker = Data([1, 2, 3])
+            try marker.write(to: pages.appending(path: "marker.png"))
+
+            func request(_ host: String, _ path: String) throws -> MiniAppServer.Response {
+                let url = try XCTUnwrap(URL(string: "fishapp://\(host)\(path)"))
+                return server.respond(to: url, sourceFolder: { _ in folder })
+            }
+            for (path, expected) in [("/", "published home"), ("/pages/", "published section")] {
+                let response = try request(app.id, path)
+                XCTAssertEqual(response.status, 200)
+                let html = String(decoding: response.body, as: UTF8.self)
+                XCTAssertTrue(html.contains(expected))
+                XCTAssertTrue(html.contains("importmap"))
+                XCTAssertFalse(html.contains("draft"))
+            }
+            let resource = try request(app.id, "/pages/marker.png")
+            XCTAssertEqual(resource.status, 200)
+            XCTAssertEqual(resource.body, marker)
+            XCTAssertEqual(try request("different-app", "/").status, 404)
+
+            // A directory cannot serve as a page (including the implicit index route).
+            let index = pages.appending(path: "index.html")
+            try files.removeItem(at: index)
+            try files.createDirectory(at: index, withIntermediateDirectories: false)
+            XCTAssertEqual(try request(app.id, "/pages/").status, 404)
+        }
+    }
+}

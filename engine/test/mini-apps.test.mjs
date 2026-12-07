@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-const script = new URL('../skills/mini-apps/scripts/check.mjs', import.meta.url).pathname;
+const script = fileURLToPath(new URL('../skills/mini-apps/scripts/check.mjs', import.meta.url));
 
 function app(files) {
   const folder = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mini-apps-')), 'sample');

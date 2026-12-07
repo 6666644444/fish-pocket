@@ -42,10 +42,10 @@ struct MiniApp: Identifiable, Hashable {
     /// The app in `folder`, if it is one: a valid name and something to open.
     static func load(_ folder: URL) -> MiniApp? {
         let id = folder.lastPathComponent
-        let files = FileManager.default
         guard validId(id), entry(in: folder) != nil else { return nil }
-        let manifest = folder.appending(path: "app.json")
-        let json = (try? Data(contentsOf: manifest)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        let json = MiniAppFiles.regularFile("app.json", in: folder)
+            .flatMap { try? Data(contentsOf: $0) }
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         // A string, or one per language (`{"zh-Hans": …, "en": …}`): the app's language, else English.
         func text(_ key: String) -> String? {
             let value: String?
@@ -58,15 +58,22 @@ struct MiniApp: Identifiable, Hashable {
             }
             return value.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
         }
-        let image = folder.appending(path: iconFile)
         return MiniApp(id: id, name: text("name").map { String($0.prefix(40)) } ?? id, icon: emoji(text("icon")) ?? defaultIcon,
-                       color: text("color") ?? defaultColor, iconImage: files.fileExists(atPath: image.path) ? image : nil,
+                       color: text("color") ?? defaultColor, iconImage: MiniAppFiles.regularFile(iconFile, in: folder),
                        summary: text("description"), folder: folder)
     }
 
     /// `index.html`, else the first of `componentEntries`.
     static func entry(in folder: URL) -> URL? {
-        (["index.html"] + componentEntries).lazy.map { folder.appending(path: $0) }.first { FileManager.default.fileExists(atPath: $0.path) }
+        htmlEntry(in: folder) ?? componentEntry(in: folder)
+    }
+
+    static func htmlEntry(in folder: URL) -> URL? {
+        MiniAppFiles.regularFile("index.html", in: folder)
+    }
+
+    static func componentEntry(in folder: URL) -> URL? {
+        componentEntries.lazy.compactMap { MiniAppFiles.regularFile($0, in: folder) }.first
     }
 
     /// Each app keeps its storage (localStorage, IndexedDB, cookies) in a store of its own,
@@ -97,18 +104,26 @@ final class MiniAppStore {
 
     /// Where the agent writes them.
     nonisolated static let enginePath = "/home/dsh/apps"
-    nonisolated static var root: URL { EnginePaths.real(enginePath) }
+    nonisolated static var home: URL? { MiniAppFiles.directory("home/dsh", in: EnginePaths.real("/")) }
+    nonisolated static var root: URL? { home.flatMap { MiniAppFiles.directory("apps", in: $0) } }
+
+    nonisolated static func folder(_ id: String) -> URL? {
+        guard MiniApp.validId(id), let root else { return nil }
+        return MiniAppFiles.directory(id, in: root)
+    }
 
     private(set) var apps: [MiniApp] = []
     private(set) var loaded = false
 
     func refresh() {
         MiniAppExamples.install()
-        let folders = (try? FileManager.default.contentsOfDirectory(at: Self.root, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
+        let folders = Self.root.flatMap {
+            try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+        } ?? []
         func made(_ app: MiniApp) -> Date {
             (try? FileManager.default.attributesOfItem(atPath: app.folder.path))?[.creationDate] as? Date ?? .distantPast
         }
-        apps = folders.compactMap(MiniApp.load)
+        apps = folders.compactMap { app($0.lastPathComponent) }
             .map { ($0, made($0)) }
             .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.id < $1.0.id }
             .map(\.0)
@@ -130,13 +145,13 @@ final class MiniAppStore {
     }
 
     func app(_ id: String) -> MiniApp? {
-        guard MiniApp.validId(id) else { return nil }
-        return MiniApp.load(Self.root.appending(path: id, directoryHint: .isDirectory))
+        Self.folder(id).flatMap(MiniApp.load)
     }
 
     /// The folder and everything the app stored.
     func delete(_ app: MiniApp) async {
-        try? FileManager.default.removeItem(at: app.folder)
+        guard let folder = Self.folder(app.id), folder == app.folder else { refresh(); return }
+        try? FileManager.default.removeItem(at: folder)
         try? await WKWebsiteDataStore.remove(forIdentifier: app.dataStoreId)
         refresh()
     }

@@ -56,7 +56,7 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
         stopped.insert(ObjectIdentifier(task))
     }
 
-    private struct Response {
+    struct Response {
         var status = 200
         var type: String
         var body: Data
@@ -68,11 +68,11 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
         static let notFound = text("Not found", type: "text/plain", status: 404)
     }
 
-    private func respond(to url: URL) -> Response {
-        guard let host = url.host(), MiniApp.validId(host), appId == nil || host == appId else { return .notFound }
-        let source = MiniAppStore.root.appending(path: host, directoryHint: .isDirectory).resolvingSymlinksInPath().standardizedFileURL
+    func respond(to url: URL, sourceFolder: (String) -> URL? = MiniAppStore.folder) -> Response {
+        guard let host = url.host(), MiniApp.validId(host), appId == nil || host == appId,
+              let source = sourceFolder(host) else { return .notFound }
         // The user's: the published copy. Without one (it is made before opening), the working copy.
-        let published = appId == nil ? nil : MiniAppPublisher.served(source)?.resolvingSymlinksInPath().standardizedFileURL
+        let published = appId == nil ? nil : MiniAppPublisher.served(source)
         let folder = published ?? source
         let path = url.path(percentEncoded: false)
         let asModule = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "module" } == true
@@ -80,14 +80,14 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
         if path.hasPrefix("/__fishapp/") { return runtime(String(path.dropFirst("/__fishapp/".count))) }
         if path == "/" || path.isEmpty { return entry(in: folder) }
 
-        guard let file = resolve(path, in: folder) else { return .notFound }
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory) else { return .notFound }
-        if isDirectory.boolValue {
-            let index = file.appending(path: "index.html")
-            guard let data = try? Data(contentsOf: index) else { return .notFound }
+        let relative = String(path.drop { $0 == "/" })
+        guard let item = MiniAppFiles.item(relative, in: folder) else { return .notFound }
+        if item.isDirectory {
+            guard let index = MiniAppFiles.regularFile(relative + "/index.html", in: folder),
+                  let data = try? Data(contentsOf: index) else { return .notFound }
             return .text(Self.inject(String(decoding: data, as: UTF8.self)), type: "text/html")
         }
+        let file = item.url
         guard let data = try? Data(contentsOf: file) else { return .notFound }
         let ext = file.pathExtension.lowercased()
         let text = { String(decoding: data, as: UTF8.self) }
@@ -112,21 +112,12 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
         }
     }
 
-    /// A path inside the app's folder; nil for anything that leaves it, symbolic links included.
-    private func resolve(_ path: String, in folder: URL) -> URL? {
-        let file = folder.appending(path: String(path.drop { $0 == "/" })).resolvingSymlinksInPath().standardizedFileURL
-        let base = folder.path.hasSuffix("/") ? folder.path : folder.path + "/"
-        return file.path.hasPrefix(base) || file.path == folder.path ? file : nil
-    }
-
     /// `index.html`, or a page that renders the component `App.jsx` (or .tsx…) exports.
     private func entry(in folder: URL) -> Response {
-        if let data = try? Data(contentsOf: folder.appending(path: "index.html")) {
+        if let entry = MiniApp.htmlEntry(in: folder), let data = try? Data(contentsOf: entry) {
             return .text(Self.inject(String(decoding: data, as: UTF8.self)), type: "text/html")
         }
-        guard let component = MiniApp.componentEntries.first(where: { FileManager.default.fileExists(atPath: folder.appending(path: $0).path) }) else {
-            return .notFound
-        }
+        guard let component = MiniApp.componentEntry(in: folder)?.lastPathComponent else { return .notFound }
         let page = """
         <!doctype html>
         <html><head><meta charset="utf-8">
