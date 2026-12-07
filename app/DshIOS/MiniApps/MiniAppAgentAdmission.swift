@@ -97,15 +97,37 @@ struct MiniAppAgentAdmission {
         ]]
         while !Task.isCancelled {
             var reply = MiniAppAgentReply(requestID: requestID)
+            var cursor: Int?
             let stream = target.engine.mux.open("session/follow", args)
             do {
                 for try await frame in stream {
                     try Task.checkCancellation()
                     switch frame["type"].string {
                     case "snapshot":
+                        guard var history = MiniAppAgentHistory(frame) else { throw Refused() }
+                        // A long turn can push its opening out of the follow page.
+                        // Find that boundary from the same immutable log cut.
+                        for _ in 0..<2 where history.needsEarlierBoundary {
+                            guard let start = history.events.first?["seq"].int else { throw Refused() }
+                            let page = try await target.engine.client.call("session/page", ["request": [
+                                "address": args["request"]["address"],
+                                "throughSeq": .number(Double(history.cursor)),
+                                "beforeSeq": .number(Double(start)),
+                                "maxMessages": 160,
+                                "turnWindow": ["minMessages": 1, "minTurns": 1],
+                            ]])
+                            try validate(target)
+                            guard history.prepend(page) else { throw Refused() }
+                        }
                         reply = MiniAppAgentReply(requestID: requestID)
-                        for record in frame["records"].array { reply.observe(record["event"]) }
-                    case "event": reply.observe(frame["event"])
+                        cursor = history.cursor
+                        for event in history.events { reply.observe(event) }
+                    case "event":
+                        let event = frame["event"]
+                        guard let last = cursor, last < Int.max, let raw = event["seq"].double,
+                              let seq = Int(exactly: raw), seq == last + 1 else { throw Refused() }
+                        cursor = seq
+                        reply.observe(event)
                     default: continue
                     }
                     switch reply.outcome {

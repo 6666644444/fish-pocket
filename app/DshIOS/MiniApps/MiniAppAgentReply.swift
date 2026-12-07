@@ -1,5 +1,44 @@
 import Foundation
 
+/// The pinned history controller returns a contiguous suffix at its cursor.
+/// A page may extend that suffix, but never fill it with events from another cut.
+struct MiniAppAgentHistory {
+    private(set) var events: [JSON]
+    private(set) var hasMore: Bool
+    private(set) var cursor: Int
+
+    init?(_ snapshot: JSON) {
+        guard let raw = snapshot["cursor"].double, let cursor = Int(exactly: raw), cursor >= -1, cursor < Int.max,
+              let page = SessionHistoryPage(snapshot, before: cursor + 1, through: cursor),
+              Self.isContiguous(page.events, endingAt: cursor),
+              page.hasMore == ((page.events.first?["seq"].int ?? 0) > 0) else { return nil }
+        self.cursor = cursor
+        events = page.events
+        hasMore = page.hasMore
+    }
+
+    var needsEarlierBoundary: Bool {
+        hasMore && events.first?["type"].string != "turn/start"
+    }
+
+    mutating func prepend(_ response: JSON) -> Bool {
+        guard hasMore, let start = events.first?["seq"].int,
+              let page = SessionHistoryPage(response, before: start, through: cursor),
+              !page.events.isEmpty, Self.isContiguous(page.events, endingAt: start - 1),
+              page.hasMore == ((page.events.first?["seq"].int ?? 0) > 0) else { return false }
+        events.insert(contentsOf: page.events, at: 0)
+        hasMore = page.hasMore
+        return true
+    }
+
+    private static func isContiguous(_ events: [JSON], endingAt end: Int) -> Bool {
+        let start = end - events.count + 1
+        return start >= 0 && events.enumerated().allSatisfy { index, event in
+            event["seq"].int == start + index
+        } && (!events.isEmpty || end == -1)
+    }
+}
+
 /// Rebuild reply ownership from durable session events. A queued inbox entry
 /// is not admission; DSH appends the user message inside the turn that reads it.
 struct MiniAppAgentReply {

@@ -126,6 +126,40 @@ final class MiniAppFilesTests: XCTestCase {
         XCTAssertEqual(reply.outcome, .reply("expected"))
     }
 
+    func testAgentHistoryRecoversAClippedTurnOnlyFromTheSameContiguousLogCut() throws {
+        func events(_ values: [JSON], startingAt first: Int) -> [JSON] {
+            values.enumerated().map { index, value in
+                var fields = value.object
+                fields["seq"] = .number(Double(first + index))
+                return .object(fields)
+            }
+        }
+        func page(_ values: [JSON], cursor: Int = 3, more: Bool) -> JSON {
+            ["cursor": .number(Double(cursor)), "hasMore": .bool(more),
+             "records": .array(values.map { ["type": "event", "event": $0] })]
+        }
+        let turn = miniAppTurn(1, request: "mine", answer: "expected")
+        let sequence = events(turn, startingAt: 0)
+        var history = try XCTUnwrap(MiniAppAgentHistory(page(Array(sequence.suffix(2)), more: true)))
+        XCTAssertTrue(history.needsEarlierBoundary)
+        XCTAssertFalse(history.prepend(page(Array(sequence.prefix(2)), cursor: 4, more: false)))
+        XCTAssertFalse(history.prepend(page([sequence[0]], more: false)), "A gap could conceal extra input")
+        XCTAssertFalse(history.prepend(page(Array(sequence.prefix(3)), more: false)), "Overlaps may replay input")
+        XCTAssertTrue(history.prepend(page(Array(sequence.prefix(2)), more: false)))
+        XCTAssertFalse(history.needsEarlierBoundary)
+        var reply = MiniAppAgentReply(requestID: "mine")
+        history.events.forEach { reply.observe($0) }
+        XCTAssertEqual(reply.outcome, .reply("expected"))
+
+        let mixed = events([turn[0], miniAppTurn(1, request: "other", answer: "private")[1], turn[1], turn[2], turn[3]], startingAt: 0)
+        var mixedHistory = try XCTUnwrap(MiniAppAgentHistory(page(Array(mixed.suffix(3)), cursor: 4, more: true)))
+        XCTAssertTrue(mixedHistory.prepend(page(Array(mixed.prefix(2)), cursor: 4, more: false)))
+        reply = MiniAppAgentReply(requestID: "mine")
+        mixedHistory.events.forEach { reply.observe($0) }
+        XCTAssertEqual(reply.outcome, .unavailable)
+        XCTAssertNil(MiniAppAgentHistory(page([sequence[1], sequence[3]], more: true)))
+    }
+
     func testAgentReplyRefusesBatchedInputsFailureAndTextBeforeTools() {
         let first = miniAppTurn(1, request: "mine", answer: "expected")
         let scenarios: [[JSON]] = [
