@@ -75,3 +75,12 @@ assert.deepEqual(reopened.cells.map(({ value }) => value), [9, '=SUM(A2:A3)']);
 assert.equal(reopened.version, copy.version);
 assert.deepEqual(await readFile(`${officeRoot}/edited.xlsx`), workbook);
 console.log('The workspace XLSX editor atomically publishes an editable copy without replacing the input');
+
+const sharedSource = await readFile(`${officeRoot}/shared-text.xlsx`);
+const sharedBefore = await inspectXlsx(sharedSource, { sheet: 'Primary', address: 'A1' });
+const sharedEdit = await editXlsx(sharedSource, { sheet: 'Primary', address: 'A1', version: sharedBefore.version, value: 'Updated' });
+const sharedPrimary = await inspectXlsx(sharedEdit.payload, { sheet: 'Primary', address: 'A1' });
+const sharedSecondary = await inspectXlsx(sharedEdit.payload, { sheet: 'Secondary', address: 'A1' });
+assert.equal(sharedPrimary.cells[0].value, 'Updated');
+assert.equal(sharedSecondary.cells[0].value, sharedBefore.cells[0].value);
+console.log('Shared-string editing preserves other worksheet references');

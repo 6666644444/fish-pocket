@@ -8,6 +8,7 @@ from openpyxl import Workbook, load_workbook
 from PIL import Image
 from pptx import Presentation
 from pptx.util import Inches
+from xlsxwriter import Workbook as SharedStringWorkbook
 
 root = Path(sys.argv[1])
 font = 'Microsoft YaHei'
@@ -31,6 +32,11 @@ shape = slide.shapes.add_textbox(Inches(1),Inches(1),Inches(4),Inches(1)); shape
 image.seek(0); slide.shapes.add_picture(image, Inches(1), Inches(2)); slide.notes_slide.notes_text_frame.text = 'Speaker notes'; slides.save(root/'draft.pptx')
 slides = Presentation(root/'draft.pptx'); run=slides.slides[0].shapes[0].text_frame.paragraphs[0].runs[0]; run.text=text; run.font.name=font; slides.save(root/'edited.pptx')
 slides = Presentation(root/'edited.pptx'); assert slides.slides[0].shapes[0].text == text and len(slides.slides[0].shapes) == 2 and slides.slides[0].notes_slide.notes_text_frame.text == 'Speaker notes'
+
+# A second producer writes shared strings, as typical Excel workbooks do.
+with SharedStringWorkbook(root/'shared-text.xlsx') as shared:
+    shared.add_worksheet('Primary').write('A1', text)
+    shared.add_worksheet('Secondary').write('A1', text)
 
 for extension in ('docx','xlsx','pptx'):
     with ZipFile(root/f'edited.{extension}') as file:

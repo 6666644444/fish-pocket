@@ -160,3 +160,44 @@ runpy.run_path(sys.argv[1], run_name='__main__')
                                 sheet=self.title, address='D1', value=123)
         self.assertFalse(reply['ok'])
         self.assertIn('existing style', reply['error'])
+
+
+    def test_edit_shared_text_keeps_other_references_and_rich_text(self):
+        ns = b'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+        table = (b'<?xml version="1.0" encoding="UTF-8"?><x:sst xmlns:x="' + ns +
+                 b'" uniqueCount="2" count=\'3\'><x:si><x:t>Common</x:t></x:si>'
+                 b'<x:si><x:r><x:rPr><x:b/></x:rPr><x:t>Rich</x:t></x:r>'
+                 b'<x:r><x:t>Text</x:t></x:r></x:si></x:sst>')
+        def modify(part, data):
+            if part == 'xl/worksheets/sheet1.xml':
+                start = data.index(b'<c r="A1"')
+                stop = data.index(b'</c>', start) + 4
+                return data[:start] + b'<c r="A1" t="s"><v>0</v></c>' + data[stop:]
+            if part == 'xl/worksheets/sheet2.xml':
+                return data.replace(b'<sheetData></sheetData>',
+                                    b'<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c>'
+                                    b'<c r="B1" t="s"><v>1</v></c></row></sheetData>')
+            if part == '[Content_Types].xml':
+                return data.replace(b'</Types>', b'<Override PartName="/xl/sharedStrings.xml" '
+                                    b'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>')
+            if part == 'xl/_rels/workbook.xml.rels':
+                return data.replace(b'</Relationships>', b'<Relationship Id="rId99" Target="sharedStrings.xml" '
+                                    b'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings"/></Relationships>')
+            return data
+        source = self.patch_book(modify, [('xl/sharedStrings.xml', table)])
+        version = hashlib.sha256(source).hexdigest()
+        reply = self.run_reader(source, action='edit_literal', version=version, sheet=self.title, address='A1', value='new')
+        self.assertTrue(reply['ok'], reply)
+        result = base64.b64decode(reply['result']['content'], validate=True)
+        book = load_workbook(io.BytesIO(result), rich_text=True)
+        self.assertEqual(book[self.title]['A1'].value, 'new')
+        self.assertEqual(book['hidden']['A1'].value, 'Common')
+        self.assertEqual(str(book['hidden']['B1'].value), 'RichText')
+        self.assertTrue(book['hidden']['B1'].value[0].font.b)
+        book.close()
+        with ZipFile(io.BytesIO(source)) as before, ZipFile(io.BytesIO(result)) as after:
+            self.assertEqual(after.read('xl/sharedStrings.xml'), table.replace(b" count='3'", b''))
+            self.assertEqual(after.read('xl/worksheets/sheet2.xml'), before.read('xl/worksheets/sheet2.xml'))
+        rich = self.run_reader(source, action='edit_literal', version=version, sheet='hidden', address='B1', value='new')
+        self.assertFalse(rich['ok'])
+        self.assertIn('Rich text', rich['error'])
