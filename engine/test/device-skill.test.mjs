@@ -7,7 +7,7 @@ import { TOOLS } from '../plugins/ios-native/tools.mjs';
 import { LISTED } from '../plugins/ios-native/cli.mjs';
 
 const dir = new URL('../skills/device/', import.meta.url);
-const text = fs.readFileSync(new URL('SKILL.md', dir), 'utf8');
+const text = fs.readFileSync(new URL('SKILL.md', dir), 'utf8').replace(/\r\n/g, '\n');
 
 test('has the frontmatter the skill catalog needs', () => {
   const [, frontmatter] = /^---\n([\s\S]*?)\n---\n/.exec(text);

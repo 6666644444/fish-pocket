@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import * as plugin from '@deepseek-ai/dsh-harness-dev-context';
 
 test('ios.patch.yml still disables harness-dev-context', () => {
-  const patch = readFileSync(new URL('../ios.patch.yml', import.meta.url), 'utf8');
+  const patch = readFileSync(new URL('../ios.patch.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.match(patch, /- id: harness-dev-context\n\s+disabled: true/);
 });
 

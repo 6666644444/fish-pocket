@@ -8,7 +8,7 @@ import vm from 'node:vm';
 import { KEYBOARD_LIMIT, runDeskPet, SKIN_LIMIT, USAGE } from '../runtime/desk-pet.mjs';
 
 const skillDir = new URL('../skills/desk-pet/', import.meta.url);
-const skill = fs.readFileSync(new URL('SKILL.md', skillDir), 'utf8');
+const skill = fs.readFileSync(new URL('SKILL.md', skillDir), 'utf8').replace(/\r\n/g, '\n');
 const rendererDir = new URL('../../app/DshIOS/KuroWorkshopRenderer/', import.meta.url);
 
 function bundledSpec() {

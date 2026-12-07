@@ -8,6 +8,8 @@ The [native admission and Office rechecks](firefly-v3-evidence/review-native-adm
 
 The [publication and acceptance-attempt recheck](firefly-v3-evidence/review-mini-app-and-ipa-attempt.md) revisits areas 22, 23, 28 and 30: it traces a Mini App draft through dismissal and reproduces the offline acceptance check consuming jobs from the wrong attempt.
 
+The [Windows pin and catalog recheck](firefly-v3-evidence/review-windows-pins-and-skill-catalog.md) revisits areas 4 and 26. Four previously failing cases return to green; 26 engine tests still fail on Windows.
+
 The frozen source baseline is `f0bb03e`; the current local regression snapshot is `97e1869`. The Windows Node 26.13.0 targeted run at that snapshot has 297 passes, no failures, and one privilege-related skip. Use `node --test` with the named files under `engine/test/` to rerun the engine cases. The previous full Windows run and the named iOS runs are described in the [development record](firefly-v3-development.md).
 
 | V3 review | Evidence and adversarial check | Open evidence |

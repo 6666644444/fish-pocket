@@ -57,7 +57,8 @@ export function pinFor(spec, { dir = process.cwd(), pins = PINS } = {}) {
   };
 
   // A local folder or tarball: its manifest, else its file name.
-  const local = /^(?:link:|file:)(.*)$/i.exec(text)?.[1] ?? (/^(?:[/~]|\.\.?(?:[/\\]|$))/.test(text) ? text : undefined);
+  const local = /^(?:link:|file:)(.*)$/i.exec(text)?.[1]
+    ?? (path.isAbsolute(text) || /^(?:[/~]|\.\.?(?:[/\\]|$))/.test(text) ? text : undefined);
   if (local !== undefined) {
     const where = path.resolve(dir, local.replace(/^~(?=\/|$)/, process.env.HOME ?? '~'));
     if (/\.(?:tgz|tar\.gz)$/i.test(where)) return byFileName(path.basename(where));
