@@ -59367,6 +59367,15 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "請輸入有效的頁碼範圍" } }
       }
     },
+    "导出会改变所选页面中可复制的文字，已保留原文件" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Export would change the copyable text on the selected pages. The original file was kept." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "La exportación cambiaría el texto que se puede copiar de las páginas seleccionadas. Se conservó el archivo original." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "書き出すと選択したページのコピー可能なテキストが変わるため、元のファイルを保持しました。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "내보내면 선택한 페이지에서 복사할 수 있는 텍스트가 달라집니다. 원본 파일은 그대로 두었습니다." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "匯出會變更所選頁面中可拷貝的文字，已保留原始檔案。" } }
+      }
+    },
     "导出失败" : {
       "localizations" : {
         "en" : {

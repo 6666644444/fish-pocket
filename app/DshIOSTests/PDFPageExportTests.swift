@@ -21,7 +21,7 @@ final class PDFPageExportTests: XCTestCase {
         try manager.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? manager.removeItem(at: root) }
         let source = root.appending(path: "sample.pdf")
-        try fixture(["First page", "第二页 selected", "第三页 selected"], at: source)
+        try fixture(["First page", "Second page selected", "Third page selected"], at: source)
         let original = try Data(contentsOf: source)
         let selection = try PDFPageExport.inspect(source)
         XCTAssertEqual(selection.count, 3)
@@ -44,5 +44,33 @@ final class PDFPageExportTests: XCTestCase {
             XCTAssertEqual($0 as? PDFPageExport.Failure, .changed)
         }
         XCTAssertEqual(try manager.contentsOfDirectory(atPath: root.path).count, 2)
+    }
+
+    func testChineseExportNeverDeliversChangedCopyableText() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try manager.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: root) }
+        let source = root.appending(path: "sample.pdf")
+        try fixture(["First page", "第二页 selected", "第三页 selected"], at: source)
+        let original = try Data(contentsOf: source)
+        let input = try XCTUnwrap(PDFDocument(data: original))
+        let selection = try PDFPageExport.inspect(source)
+        // Some PDFKit releases rewrite CJK radicals. Others can preserve the text.
+        // In either case a successful export must preserve every Unicode scalar.
+        do {
+            let url = try PDFPageExport.copy(from: source, selection: selection, pages: 2...3, into: root)
+            let copy = try XCTUnwrap(PDFDocument(url: url))
+            XCTAssertEqual(copy.pageCount, 2)
+            for index in 0..<2 {
+                let actual = try XCTUnwrap(copy.page(at: index)?.string)
+                let expected = try XCTUnwrap(input.page(at: index + 1)?.string)
+                XCTAssertTrue(expected.contains("selected"))
+                XCTAssertEqual(Array(actual.unicodeScalars), Array(expected.unicodeScalars))
+            }
+        } catch PDFPageExport.Failure.textChanged {
+            XCTAssertEqual(try manager.contentsOfDirectory(atPath: root.path), [source.lastPathComponent])
+        }
+        XCTAssertEqual(try Data(contentsOf: source), original)
     }
 }

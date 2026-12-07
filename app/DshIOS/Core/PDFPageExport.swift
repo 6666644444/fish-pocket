@@ -3,7 +3,7 @@ import PDFKit
 
 enum PDFPageExport {
     enum Failure: LocalizedError, Equatable {
-        case unavailable, range, changed, write
+        case unavailable, range, changed, write, textChanged
 
         var errorDescription: String? {
             switch self {
@@ -11,6 +11,7 @@ enum PDFPageExport {
             case .range: String(localized: "请输入有效的页码范围")
             case .changed: String(localized: "文件已更新，当前显示为旧内容")
             case .write: String(localized: "导出失败")
+            case .textChanged: String(localized: "导出会改变所选页面中可复制的文字，已保留原文件")
             }
         }
     }
@@ -77,7 +78,20 @@ enum PDFPageExport {
         defer { if !finished { try? manager.removeItem(at: folder) } }
         let name = url.deletingPathExtension().lastPathComponent
         let output = folder.appendingPathComponent("\(name.prefix(100))-\(pages.lowerBound)-\(pages.upperBound).pdf")
-        guard result.write(to: output), PDFDocument(url: output)?.pageCount == pages.count else { throw Failure.write }
+        guard result.write(to: output), let reopened = PDFDocument(url: output), reopened.pageCount == pages.count else {
+            throw Failure.write
+        }
+        for (offset, pageNumber) in pages.enumerated() {
+            try Task.checkCancellation()
+            guard let original = source.page(at: pageNumber - 1), let copied = reopened.page(at: offset) else {
+                throw Failure.write
+            }
+            // The writer can substitute CJK radical code points even when a page
+            // looks identical. Verify the copy/paste text before sharing the result.
+            guard (original.string ?? "").unicodeScalars.elementsEqual((copied.string ?? "").unicodeScalars) else {
+                throw Failure.textChanged
+            }
+        }
         guard (try? SourceVersion(url)) == version else { throw Failure.changed }
         try Task.checkCancellation()
         finished = true
