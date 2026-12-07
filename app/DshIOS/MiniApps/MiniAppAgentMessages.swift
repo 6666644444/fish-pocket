@@ -57,23 +57,30 @@ final class MiniAppAgentMessages: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     struct Request {
-        enum Method: String { case start, run }
+        enum Method: String { case start, run, sessions, open }
         let method: Method
-        let prompt: String
+        let prompt: String?
         let session: String?
 
         init?(_ body: Any) {
             guard let fields = body as? [String: Any], Set(fields.keys).isSubset(of: ["method", "prompt", "session"]),
-                  let name = fields["method"] as? String, let method = Method(rawValue: name),
-                  let prompt = fields["prompt"] as? String, prompt.utf16.count <= 12_000 else { return nil }
-            let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return nil }
+                  let name = fields["method"] as? String, let method = Method(rawValue: name) else { return nil }
             self.method = method
-            self.prompt = text
             if let raw = fields["session"], !(raw is NSNull) {
                 guard let id = raw as? String, !id.isEmpty, id.utf16.count <= 160 else { return nil }
                 session = id
             } else { session = nil }
+            switch method {
+            case .run, .start:
+                guard let text = fields["prompt"] as? String, text.utf16.count <= 12_000 else { return nil }
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return nil }
+                prompt = trimmed
+            case .sessions, .open:
+                guard fields["prompt"] == nil,
+                      method == .open ? session != nil : fields["session"] == nil else { return nil }
+                prompt = nil
+            }
         }
     }
 
@@ -100,14 +107,33 @@ final class MiniAppAgentMessages: NSObject, WKScriptMessageHandlerWithReply {
                                 throw MiniAppAgentAdmission.Refused()
                             }
                         })
-                    let target = try await admission.prepare(continuing: request.session)
-                    let requestID = UUID().uuidString.lowercased()
-                    // Only these native fields determine where the prompt goes.
-                    let text = request.prompt + "\n\n[Mini App: \(self.app.id); folder: \(self.app.enginePath)]"
-                    try await admission.dispatch(target, content: [["type": "text", "text": .string(text)]], requestID: requestID)
-                    var result: [String: String] = ["session": target.sessionID]
-                    if request.method == .run { result["reply"] = try await admission.reply(target, requestID: requestID) }
-                    try admission.validate(target)
+                    let result: JSON
+                    switch request.method {
+                    case .sessions:
+                        result = try admission.sessions()
+                    case .open:
+                        guard let id = request.session, let view, let publication = self.declaration else {
+                            throw MiniAppAgentAdmission.Refused()
+                        }
+                        let target = try await admission.prepare(continuing: id)
+                        try admission.validate(target)
+                        guard MiniAppPresenter.close(from: view, then: {
+                            guard publication.isCurrent(), (try? admission.validateOwnership(target)) != nil else { return }
+                            LinkInbox.shared.request = LinkRequest(link: .session(target.sessionID))
+                        }) else { throw MiniAppAgentAdmission.Refused() }
+                        self.revoke()
+                        result = .null
+                    case .start, .run:
+                        guard let prompt = request.prompt else { throw MiniAppAgentAdmission.Refused() }
+                        let target = try await admission.prepare(continuing: request.session)
+                        let requestID = UUID().uuidString.lowercased()
+                        let text = prompt + "\n\n[Mini App: \(self.app.id); folder: \(self.app.enginePath)]"
+                        try await admission.dispatch(target, content: [["type": "text", "text": .string(text)]], requestID: requestID)
+                        var fields: [String: JSON] = ["session": .string(target.sessionID)]
+                        if request.method == .run { fields["reply"] = .string(try await admission.reply(target, requestID: requestID)) }
+                        try admission.validate(target)
+                        result = .object(fields)
+                    }
                     replyHandler(String(decoding: try JSONEncoder().encode(result), as: UTF8.self), nil)
                 } catch {
                     replyHandler(nil, "Agent request unavailable")

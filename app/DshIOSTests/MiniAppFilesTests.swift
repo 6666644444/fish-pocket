@@ -15,6 +15,11 @@ final class MiniAppFilesTests: XCTestCase {
         XCTAssertNil(Request(["method": "run", "prompt": "hello", "requestId": "other"]))
         XCTAssertNil(Request(["method": "run", "prompt": String(repeating: "😀", count: 6001)]))
         XCTAssertNil(Request(["method": "cancel", "prompt": "hello"]))
+        XCTAssertNotNil(Request(["method": "sessions"]))
+        XCTAssertNil(Request(["method": "sessions", "session": "other"]))
+        XCTAssertNil(Request(["method": "open"]))
+        XCTAssertNil(Request(["method": "open", "session": "own", "prompt": "hello"]))
+        XCTAssertEqual(Request(["method": "open", "session": "own"])?.session, "own")
     }
 
     func testAgentReplyUsesOnlyTheAdmittedCompletedTurn() {
@@ -74,9 +79,12 @@ final class MiniAppFilesTests: XCTestCase {
             XCTAssertTrue(try registry().isCurrent(initial, installation: initialID))
             XCTAssertTrue(try registry().record("s", app: initial, workspaceID: "w", installation: initialID))
             XCTAssertTrue(try registry().permits("s", app: initial, workspaceID: "w", liveSessions: ["s"]))
+            XCTAssertEqual(try registry().ownedSessions(app: initial, workspaceID: "w", liveSessions: ["s", "unowned"]), ["s"])
+            XCTAssertTrue(try registry().ownedSessions(app: initial, workspaceID: "other", liveSessions: ["s"]).isEmpty)
             try files.moveItem(at: folder, to: fixture.appending(path: "old-notes"))
             let replacement = try install()
             XCTAssertFalse(try registry().isCurrent(replacement, installation: initialID))
+            XCTAssertTrue(try registry().ownedSessions(app: replacement, workspaceID: "w", liveSessions: ["s"]).isEmpty)
             XCTAssertFalse(try registry().permits("s", app: replacement, workspaceID: "w", liveSessions: ["s"]))
             let newID = try XCTUnwrap(registry().begin(replacement))
             XCTAssertNotEqual(newID, initialID)

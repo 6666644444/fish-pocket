@@ -89,8 +89,12 @@ final class MiniAppSessionRegistry {
     }
 
     func isCurrent(_ app: MiniApp, installation: UUID) throws -> Bool {
-        guard let current = try load().installations[app.id], current.id == installation else { return false }
-        return identity(of: app) == current.directory
+        try currentInstallation(app) == installation
+    }
+
+    func currentInstallation(_ app: MiniApp) throws -> UUID? {
+        guard let current = try load().installations[app.id], identity(of: app) == current.directory else { return nil }
+        return current.id
     }
 
     func permits(_ session: String, app: MiniApp, workspaceID: String, liveSessions: Set<String>) throws -> Bool {
@@ -105,5 +109,13 @@ final class MiniAppSessionRegistry {
         state.installations.removeValue(forKey: app.id)
         state.ledger.removeInstallation(former.id)
         try save(state)
+    }
+
+    func ownedSessions(app: MiniApp, workspaceID: String, liveSessions: Set<String>) throws -> Set<String> {
+        let state = try load()
+        guard let current = state.installations[app.id], identity(of: app) == current.directory else { return [] }
+        return Set(liveSessions.filter {
+            state.ledger.permits($0, appID: app.id, workspaceID: workspaceID, installation: current.id, liveSessions: liveSessions)
+        })
     }
 }

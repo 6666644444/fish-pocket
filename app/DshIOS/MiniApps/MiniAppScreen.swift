@@ -35,6 +35,17 @@ enum MiniAppPresenter {
         current.dismiss(animated: true, completion: next)
     }
 
+    static func close(from view: UIView, then next: @escaping () -> Void) -> Bool {
+        guard let current, let hostView = current.viewIfLoaded, view.isDescendant(of: hostView),
+              let scene = view.window?.windowScene, scene.activationState == .foregroundActive,
+              current.presentingViewController != nil, !current.isBeingDismissed else { return false }
+        current.dismiss(animated: true) { [weak scene] in
+            guard Self.current === current, scene?.activationState == .foregroundActive else { return }
+            next()
+        }
+        return true
+    }
+
     /// Close the app and start a new conversation with `draft` in the composer.
     static func askAgent(_ draft: String, whileAuthorized: @escaping () -> Bool = { true }) {
         close {

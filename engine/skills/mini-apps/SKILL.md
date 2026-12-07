@@ -68,6 +68,8 @@ To see it running, load `browser-cli`, run `browser open fishapp://<id>/` and ta
 
 For an app that needs a direct Agent response, declare `permissions.agent` with a nonblank explanation (up to 500 UTF-16 code units). The user must allow Agent access in the installed app's menu. `fishpocket.agent.start(prompt, {session})` returns `{session}` when accepted; `run(prompt, {session})` returns `{session, reply}` after completion. Omit `session` to start a new conversation. Only this installation's own live sessions can continue. Handle rejected requests, including revoked grants and unavailable replies. Present a user action before sending, and do not automatically retry. The workspace and engine are chosen by Firefly. The native grant ends on navigation, reload, close or backgrounding; an already submitted turn can finish. Preview and embedded frames do not have this access.
 
+`fishpocket.agent.sessions()` lists this installation's nonarchived sessions newest first as `[{session, title, updatedAt, running}]`, with `updatedAt` in milliseconds. `fishpocket.agent.open(session)` requests dismissal of the Mini App and opens the selected chat in Firefly. Call it from an explicit button or list action; switching views ends the page's grant. Neither call creates a new chat.
+
 If the app fails when the user opens it, they see the error with a button that starts a new conversation asking you to fix it, with the error and the app's path.
 
 ## Tell the user

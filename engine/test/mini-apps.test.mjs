@@ -26,6 +26,8 @@ test('Agent SDK leaves absent bridges unavailable and sends only supported field
   handlers.fireflyAppAgent = { async postMessage(message) {
     calls.push(JSON.parse(JSON.stringify(message)));
     if (message.prompt === 'deny') throw new Error('Agent access not granted');
+    if (message.method === 'sessions') return '[{"session":"app-s","title":"Only mine","updatedAt":123,"running":false}]';
+    if (message.method === 'open') return 'null';
     return message.method === 'start' ? '{"session":"app-s"}' : '{"session":"app-s","reply":"answer"}';
   } };
   vm.runInNewContext(source, { window });
@@ -33,13 +35,18 @@ test('Agent SDK leaves absent bridges unavailable and sends only supported field
   await assert.rejects(agent.run(' '), /Invalid Agent prompt/);
   await assert.rejects(agent.run('x'.repeat(12001)), /Invalid Agent prompt/);
   await assert.rejects(agent.start('hello', { session: { id: 'app-s' } }), /Invalid Agent session/);
+  await assert.rejects(agent.open(''), /Invalid Agent session/);
   assert.equal(calls.length, 0);
   assert.equal((await agent.start('hello', { workspaceId: 'ignored' })).session, 'app-s');
   assert.equal((await agent.run('continue', { session: 'app-s', requestId: 'ignored' })).reply, 'answer');
+  assert.equal((await agent.sessions())[0].title, 'Only mine');
+  assert.equal(await agent.open('app-s'), undefined);
   await assert.rejects(agent.run('deny'), /not granted/);
   assert.deepEqual(calls, [
     { method: 'start', prompt: 'hello', session: null },
     { method: 'run', prompt: 'continue', session: 'app-s' },
+    { method: 'sessions' },
+    { method: 'open', session: 'app-s' },
     { method: 'run', prompt: 'deny', session: null },
   ]);
 });

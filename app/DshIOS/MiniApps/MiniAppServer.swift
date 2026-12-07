@@ -85,14 +85,22 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
         }) };
         const agent = window.webkit?.messageHandlers?.\(agentMessageName);
         if (agent) {
+            const invoke = async body => JSON.parse(await agent.postMessage(body));
+            const validSession = id => typeof id === 'string' && id.length > 0 && id.length <= 160;
             const send = async (method, prompt, options) => {
                 if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000) throw new TypeError('Invalid Agent prompt');
                 const session = options?.session ?? null;
-                if (session !== null && (typeof session !== 'string' || !session || session.length > 160)) throw new TypeError('Invalid Agent session');
-                return JSON.parse(await agent.postMessage({ method, prompt, session }));
+                if (session !== null && !validSession(session)) throw new TypeError('Invalid Agent session');
+                return invoke({ method, prompt, session });
             };
             sdk.agent = Object.freeze({ start: (prompt, options) => send('start', prompt, options),
-                run: (prompt, options) => send('run', prompt, options) });
+                run: (prompt, options) => send('run', prompt, options),
+                sessions: () => invoke({ method: 'sessions' }),
+                open: async session => {
+                    if (!validSession(session)) throw new TypeError('Invalid Agent session');
+                    await invoke({ method: 'open', session });
+                }
+            });
         }
         window.fishpocket = Object.freeze(sdk);
     })();

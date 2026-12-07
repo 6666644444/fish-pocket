@@ -21,19 +21,21 @@ struct MiniAppAgentAdmission {
     func prepare(continuing sessionID: String?) async throws -> Target {
         try Task.checkCancellation()
         try checkPageGrant()
-        guard let engine = currentEngine(), engine.connected,
-              let installation = try registry.begin(app) else { throw Refused() }
+        guard let engine = currentEngine(), engine.connected else { throw Refused() }
 
         if let sessionID {
             // A missing continuation is an error. In particular, do not create
             // a blank session or a workspace as a side effect of a denied ID.
-            guard let workspace = engine.workspaces.first(where: { $0.path == MiniAppStore.enginePath && $0.sessionIds.contains(sessionID) }) else {
+            guard let workspace = engine.workspaces.first(where: { $0.path == MiniAppStore.enginePath && $0.sessionIds.contains(sessionID) }),
+                  let installation = try registry.currentInstallation(app) else {
                 throw Refused()
             }
             let target = Target(engine: engine, installation: installation, workspaceID: workspace.id, sessionID: sessionID)
             try validate(target)
             return target
         }
+
+        guard let installation = try registry.begin(app) else { throw Refused() }
 
         let workspaceID: String
         if let existing = engine.workspaces.first(where: { $0.path == MiniAppStore.enginePath }) {
@@ -124,12 +126,36 @@ struct MiniAppAgentAdmission {
     }
 
     func validate(_ target: Target) throws {
-        try validate(target.engine, installation: target.installation)
+        try Task.checkCancellation()
+        try checkPageGrant()
+        try validateOwnership(target)
+    }
+
+    /// Used after the authorized page deliberately dismisses itself to open a chat.
+    func validateOwnership(_ target: Target) throws {
+        try validateEngine(target.engine, installation: target.installation)
         guard let workspace = liveWorkspace(target.workspaceID, sessionID: target.sessionID, engine: target.engine),
               !target.engine.isArchived(target.sessionID),
               try registry.permits(target.sessionID, app: app, workspaceID: workspace.id, liveSessions: Set(workspace.sessionIds)) else {
             throw Refused()
         }
+    }
+
+    func sessions() throws -> JSON {
+        try Task.checkCancellation()
+        try checkPageGrant()
+        guard let engine = currentEngine(), engine.connected else { throw Refused() }
+        var ids = Set<String>()
+        for workspace in engine.workspaces where workspace.path == MiniAppStore.enginePath {
+            ids.formUnion(try registry.ownedSessions(app: app, workspaceID: workspace.id, liveSessions: Set(workspace.sessionIds)))
+        }
+        let sorted = ids.compactMap { engine.sessions[$0] }.filter { !engine.isArchived($0.id) }.sorted {
+            $0.updatedAt == $1.updatedAt ? $0.id < $1.id : $0.updatedAt > $1.updatedAt
+        }
+        return .array(sorted.map { summary in
+            ["session": .string(summary.id), "title": .string(engine.title(of: summary.id)),
+             "updatedAt": .number((summary.updatedAt.timeIntervalSince1970 * 1000).rounded()), "running": .bool(summary.running)]
+        })
     }
 
     private func liveWorkspace(_ workspaceID: String, sessionID: String, engine: AppModel) -> Workspace? {
@@ -139,6 +165,10 @@ struct MiniAppAgentAdmission {
     private func validate(_ engine: AppModel, installation: UUID) throws {
         try Task.checkCancellation()
         try checkPageGrant()
+        try validateEngine(engine, installation: installation)
+    }
+
+    private func validateEngine(_ engine: AppModel, installation: UUID) throws {
         guard currentEngine() === engine, engine.connected,
               try registry.isCurrent(app, installation: installation) else { throw Refused() }
     }
