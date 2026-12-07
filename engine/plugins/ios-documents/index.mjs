@@ -4,7 +4,7 @@ import { TeamIndex, teamFile } from '../../runtime/bot-compatibility.mjs';
 import { editNotebook, inspectNotebook, MAX_NOTEBOOK_BYTES } from './notebook.mjs';
 import { editXlsx, inspectXlsx, publishXlsx, MAX_XLSX_BYTES } from './xlsx.mjs';
 
-import { inspectDocx, MAX_DOCX_BYTES } from './docx.mjs';
+import { editDocx, inspectDocx, MAX_DOCX_BYTES } from './docx.mjs';
 
 const refuse = (message) => { throw new Error(`Document: ${message}`); };
 
@@ -29,11 +29,11 @@ async function targetInWorkspace(fs, root, relative, opts, extension, create = f
   return target;
 }
 
-export function documentTool(ctx, allowed, readWorkbook = inspectXlsx, writeWorkbook = editXlsx, publishWorkbook = publishXlsx, readWord = inspectDocx) {
+export function documentTool(ctx, allowed, readWorkbook = inspectXlsx, writeWorkbook = editXlsx, publishWorkbook = publishXlsx, readWord = inspectDocx, writeWord = editDocx) {
   return defineTool({
     name: 'workspace_document',
     deferLoading: true,
-    description: 'Inspect a Jupyter .ipynb by cell address or page, or edit one cell source into a new .ipynb copy. Inspect an .xlsx by listing worksheets or reading up to 32 cells by exact sheet name and A1 range, or edit one existing literal cell into a new .xlsx copy. Formula caches, when present, are stored values of unknown freshness. Formulas are never recalculated. Inspect Word .docx body paragraphs by page or p:index. Uses workspace-relative file paths. Does not execute cells, open links, or expose stored outputs or attachments. A code edit clears that cell’s old execution count and outputs.',
+    description: 'Inspect a Jupyter .ipynb by cell address or page, or edit one cell source into a new .ipynb copy. Inspect an .xlsx by listing worksheets or reading up to 32 cells by exact sheet name and A1 range, or edit one existing literal cell into a new .xlsx copy. Formula caches, when present, are stored values of unknown freshness. Formulas are never recalculated. Inspect Word .docx body paragraphs by page or p:index, or replace one exact text match into a new .docx copy. Uses workspace-relative file paths. Does not execute cells, open links, or expose stored outputs or attachments. A code edit clears that cell’s old execution count and outputs.',
     parameters: {
       action: { type: 'string', enum: ['inspect', 'edit_copy'], required: true },
       path: { type: 'string', required: true, description: 'Source .ipynb, .xlsx or .docx, relative to the session workspace.' },
@@ -43,7 +43,8 @@ export function documentTool(ctx, allowed, readWorkbook = inspectXlsx, writeWork
       sheet: { type: 'string', description: 'XLSX only: exact worksheet name, used together with an A1 address for read or edit.' },
       sourceOffset: { type: 'number', description: 'Inspect a single cell: continue from its previous nextSourceOffset (Notebook or Word).' },
       version: { type: 'string', description: 'Edit: source SHA-256 from inspect.' },
-      source: { type: 'string', description: 'Edit: full replacement text for this cell.' },
+      source: { type: 'string', description: 'Edit: Notebook cell source or Word replacement text.' },
+      expectedText: { type: 'string', description: 'Word edit: exact current text that occurs once in this paragraph.' },
       textValue: { type: 'string', description: 'XLSX edit only: literal replacement text, even if it starts with =.' },
       numberValue: { type: 'number', description: 'XLSX edit only: numeric replacement.' },
       booleanValue: { type: 'boolean', description: 'XLSX edit only: boolean replacement.' },
@@ -64,7 +65,6 @@ export function documentTool(ctx, allowed, readWorkbook = inspectXlsx, writeWork
       const root = await fs.resolve(cwd, { signal });
       const xlsx = typeof args.path === 'string' && /\.xlsx$/i.test(args.path);
       const docx = typeof args.path === 'string' && /\.docx$/i.test(args.path);
-      if (docx && args.action !== 'inspect') refuse('Word currently supports inspection only.');
       const extension = xlsx ? '.xlsx' : docx ? '.docx' : '.ipynb';
       const source = await targetInWorkspace(fs, root, args.path, opts, extension);
       const before = await fs.stat(source, signal);
@@ -96,10 +96,15 @@ export function documentTool(ctx, allowed, readWorkbook = inspectXlsx, writeWork
       };
       checkWritePolicy();
       const dest = await targetInWorkspace(fs, root, args.output, opts, extension, true);
-      if (xlsx) {
-        const values = [args.textValue, args.numberValue, args.booleanValue].filter((value) => value !== undefined);
-        if (values.length !== 1) refuse('specify exactly one XLSX replacement value.');
-        const result = await writeWorkbook(bytes, { ...args, value: values[0] }, signal);
+      if (xlsx || docx) {
+        let result;
+        if (docx) {
+          result = await writeWord(bytes, args, signal);
+        } else {
+          const values = [args.textValue, args.numberValue, args.booleanValue].filter((value) => value !== undefined);
+          if (values.length !== 1) refuse('specify exactly one XLSX replacement value.');
+          result = await writeWorkbook(bytes, { ...args, value: values[0] }, signal);
+        }
         await publishWorkbook(fs.processPath(root), args.output, result, async () => {
           await checkSource();
           const current = await targetInWorkspace(fs, root, args.output, opts, extension, true);
@@ -108,7 +113,8 @@ export function documentTool(ctx, allowed, readWorkbook = inspectXlsx, writeWork
         }, signal);
         const placed = await fs.stat(dest).catch(() => undefined);
         if (placed?.type === 'file') ctx.emit('fs/observed', dest, { kind: 'present', version: placed.version }, exec);
-        return { path: fs.processPath(dest), version: result.version, address: args.address, recalculated: false, formulaCachesMayBeStale: true };
+        return { path: fs.processPath(dest), version: result.version, address: args.address,
+          ...(xlsx ? { recalculated: false, formulaCachesMayBeStale: true } : {}) };
       }
       const result = editNotebook(bytes, args);
       await checkSource();

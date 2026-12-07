@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { inspectDocx } from './plugins/ios-documents/docx.mjs';
+import { editDocx, inspectDocx } from './plugins/ios-documents/docx.mjs';
 import { editXlsx, inspectXlsx, publishXlsx } from './plugins/ios-documents/xlsx.mjs';
 import { planPython, startPython } from './runtime/python/index.mjs';
 import { collect } from './runtime/native-process.mjs';
@@ -96,3 +96,11 @@ const word = await inspectDocx(wordFixture, { limit: 4 });
 assert.equal(word.paragraphs[0].text, '\u8424\u706b\u866b\u6587\u6863\u9a8c\u8bc1');
 assert.deepEqual(word.paragraphs.filter(({ inTable }) => inTable).map(({ text }) => text), ['A', 'B']);
 console.log('The workspace Word reader sees text and table cells from the generated document');
+
+const editedWord = await editDocx(wordFixture, { address: 'p:0', version: word.version,
+  expectedText: '\u6587\u6863', source: ' Word ' });
+await publishXlsx(officeRoot, 'workspace-copy.docx', editedWord, async () => {});
+const wordReopened = await inspectDocx(await readFile(`${officeRoot}/workspace-copy.docx`), {});
+assert.equal(wordReopened.version, editedWord.version);
+assert.equal(wordReopened.paragraphs[0].text, '\u8424\u706b\u866b Word \u9a8c\u8bc1');
+assert.deepEqual(await readFile(`${officeRoot}/edited.docx`), wordFixture);

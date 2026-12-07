@@ -64,3 +64,35 @@ class WordInspection(unittest.TestCase):
         for data in cases:
             with self.subTest(size=len(data)):
                 self.assertFalse(self.inspect(data)['ok'])
+
+    def test_exact_cross_run_edit_preserves_unrelated_bytes(self):
+        import base64
+        body = ('<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>First &amp; n</w:t></w:r>'
+                '<w:r><w:rPr><w:i/></w:rPr><w:t>ame last</w:t></w:r></w:p>'
+                '<w:p><w:r><w:t>Other</w:t></w:r></w:p>')
+        data = package(body, extra=[('word/media/item.png', b'image placeholder')])
+        args = dict(action='edit_copy', version=hashlib.sha256(data).hexdigest(), address='p:0',
+                    expectedText='name', source='\u8424\u706b <test>')
+        output = self.inspect(data, **args)
+        self.assertTrue(output['ok'], output)
+        edited = base64.b64decode(output['result']['content'], validate=True)
+        self.assertEqual(output['result']['version'], hashlib.sha256(edited).hexdigest())
+        result = self.inspect(edited)['result']['paragraphs']
+        self.assertEqual([p['text'] for p in result], ['First & \u8424\u706b <test> last', 'Other'])
+        with ZipFile(io.BytesIO(edited)) as after:
+            xml = after.read('word/document.xml')
+            self.assertIn(b'<w:rPr><w:b/></w:rPr>', xml)
+            self.assertIn(b'<w:rPr><w:i/></w:rPr>', xml)
+            self.assertIn(b'<w:p><w:r><w:t>Other</w:t></w:r></w:p>', xml)
+            self.assertEqual(after.read('word/media/item.png'), b'image placeholder')
+
+    def test_edit_rejects_ambiguous_text_stale_versions_fields_and_links(self):
+        cases = [('<w:r><w:t>old old</w:t></w:r>', None),
+                 ('<w:r><w:t>old</w:t></w:r>', '0' * 64),
+                 ('<w:r><w:t>old</w:t><w:instrText>FIELD</w:instrText></w:r>', None),
+                 ('<w:hyperlink><w:r><w:t>old</w:t></w:r></w:hyperlink>', None)]
+        for body, version in cases:
+            with self.subTest(body=body):
+                data = package('<w:p>' + body + '</w:p>')
+                self.assertFalse(self.inspect(data, action='edit_copy', address='p:0', expectedText='old', source='new',
+                                              version=version or hashlib.sha256(data).hexdigest())['ok'])

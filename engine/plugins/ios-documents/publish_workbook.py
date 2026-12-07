@@ -18,8 +18,8 @@ def create_copy(root, relative, payload, version, identity, *, before_link=None)
     parts = relative.split('/')
     if any(not p or p.startswith(('.', '~')) or p.endswith((' ', '.')) or any(c in p for c in '\\:\x00') for p in parts):
         raise ValueError('Invalid workspace destination.')
-    if not parts[-1].lower().endswith('.xlsx'):
-        raise ValueError('Expected a workbook copy name.')
+    if not parts[-1].lower().endswith(('.xlsx', '.docx')):
+        raise ValueError('Expected an Office copy name.')
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     root_fd = os.open(root, flags)
     folders = [root_fd]

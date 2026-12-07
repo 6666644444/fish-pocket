@@ -237,10 +237,10 @@ test('XLSX copy publication rechecks source, session policy, cancellation and de
 });
 
 
-test('Word inspection is read-only and drops results when workspace scope is revoked', async (t) => {
+test('Word inspection drops results when workspace scope is revoked', async (t) => {
   let revoke = false;
   const bytes = Buffer.from('Word parser input');
-  const { cwd, state, inspect, edit } = await fixture(t, undefined, undefined, undefined, async (source, args) => {
+  const { cwd, state, inspect } = await fixture(t, undefined, undefined, undefined, async (source, args) => {
     assert.deepEqual(Buffer.from(source), bytes);
     assert.equal(args.address, 'p:0');
     if (revoke) state.allowed = false;
@@ -249,7 +249,6 @@ test('Word inspection is read-only and drops results when workspace scope is rev
   await writeFile(path.join(cwd, 'sample.DOCX'), bytes);
   const args = { path: 'sample.DOCX', address: 'p:0' };
   assert.equal((await inspect(args)).paragraphs[0].text, 'fixture');
-  await assert.rejects(edit(args), /inspection only/);
   revoke = true;
   await assert.rejects(inspect(args), /ordinary workspace conversation/);
 });
