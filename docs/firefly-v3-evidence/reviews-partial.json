@@ -1,5 +1,5 @@
 {
-  "candidate": "e733db55aaf532eb057ad07869474c2b88b517d1",
+  "candidate": "a6aeec7ae790cfd09b886d01dda9bfe9ba99d350",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -332,6 +332,21 @@
       "remainingRisk": "Signing, actual archive installation, runtime native imports and App Group entitlements still require native evidence.",
       "evidenceFile": "review-ipa-regular-members.md",
       "evidenceAnchor": "## Critical IPA entries must be real files as well as matching bytes"
+    },
+    {
+      "round": 27,
+      "area": 14,
+      "baseline": "99fb547b8c8481128662c608b77badff356dc792",
+      "target": "a6aeec7ae790cfd09b886d01dda9bfe9ba99d350",
+      "scope": "Native shell caller ownership while a command waits for tool approval",
+      "sourceTrace": "Shell async owner context, pinned DSH pre-execute admission and iOS native around-dispatch hook.",
+      "challengedAssumption": "The Agent registry test at CLI entry is enough while the command later waits for approval.",
+      "counterexample": "Hold Calendar at pre-execution, register a replacement Agent with the same ID and release the old command.",
+      "testResult": "Baseline Calendar returned success and ran the old command. Calendar and Browser fixtures now reject the original command and run the new Agent once. Windows full engine 714 pass, 0 fail, 38 skip.",
+      "disposition": "Carry the exact nested call ID and recheck the shell Agent at native dispatch after approval.",
+      "remainingRisk": "No iOS run. Already-started effects and a registry change during a later asynchronous wrapper are not covered.",
+      "evidenceFile": "review-native-shell-owner-dispatch.md",
+      "evidenceAnchor": "## A replacement conversation cannot inherit an earlier shell approval"
     }
   ]
 }
