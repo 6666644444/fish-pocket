@@ -11,6 +11,7 @@ function ownerKey(owner) {
 
 export function createCompanionMemoryShadow(team) {
   const active = new WeakMap();
+  const highWater = new WeakMap();
   const stats = { turns: 0, turnsWithRecall: 0, recalled: 0, ignored: 0 };
   const ownerOf = (session) => {
     if (session?.header?.origin === 'subagent' || session?.header?.delegationDepth > 0) return undefined;
@@ -25,7 +26,8 @@ export function createCompanionMemoryShadow(team) {
       if (!session || typeof session !== 'object') return;
       if (event.type === 'turn/start') {
         const turn = event.data?.turn;
-        if (Number.isSafeInteger(turn) && turn > (active.get(session)?.turn ?? 0)) {
+        if (Number.isSafeInteger(turn) && turn > (highWater.get(session) ?? 0)) {
+          highWater.set(session, turn);
           active.delete(session);
           const owner = ownerOf(session);
           if (owner) active.set(session, { owner, turn, ids: new Set() });

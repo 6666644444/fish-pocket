@@ -47,3 +47,23 @@ test('shadow counts only committed recalls in the same owned turn and exports no
   end(bot, 4);
   assert.deepEqual(shadow.summary(), { turns: 1, turnsWithRecall: 1, recalled: 1, ignored: 2 });
 });
+
+test('a replayed turn start cannot reopen a completed or invalidated recall observation', () => {
+  const session = { id: 'synthetic' };
+  let owner = { kind: 'bot', botId: 'fish' };
+  const shadow = createCompanionMemoryShadow({ resolveOwner: () => ({ known: true, owner }) });
+  const start = (turn) => shadow.observe(session, { type: 'turn/start', data: { turn } });
+  const end = (turn) => shadow.observe(session, { type: 'turn/end', data: { turn, reason: { kind: 'completed' } } });
+  const recall = () => shadow.observe(session, { type: 'user/message', data: {
+    source: { kind: 'ds-bot-memory-recall', form: 'snapshot', ids: ['sample'] },
+  } });
+  start(1); recall(); end(1);
+  start(1); recall(); end(1);
+  start(2);
+  owner = undefined;
+  recall();
+  owner = { kind: 'bot', botId: 'fish' };
+  start(2); recall(); end(2);
+  start(3); recall(); end(3);
+  assert.deepEqual(shadow.summary(), { turns: 2, turnsWithRecall: 2, recalled: 2, ignored: 1 });
+});
