@@ -5,6 +5,34 @@ import XCTest
 @testable import DshIOS
 
 final class MiniAppFilesTests: XCTestCase {
+    @MainActor
+    func testNativeRegistryDoesNotTransferSessionsToRecreatedFolder() throws {
+        try withFolder { fixture in
+            let files = FileManager.default
+            let folder = fixture.appending(path: "notes", directoryHint: .isDirectory)
+            func install() throws -> MiniApp {
+                try files.createDirectory(at: folder, withIntermediateDirectories: false)
+                try Data("<html></html>".utf8).write(to: folder.appending(path: "index.html"))
+                return try XCTUnwrap(MiniApp.load(folder))
+            }
+            let registryFile = fixture.appending(path: "native-registry.json")
+            func registry() -> MiniAppSessionRegistry {
+                MiniAppSessionRegistry(file: registryFile) { $0 == "notes" && files.fileExists(atPath: folder.path) ? folder : nil }
+            }
+            let initial = try install()
+            let initialID = try XCTUnwrap(registry().begin(initial))
+            XCTAssertTrue(try registry().record("s", app: initial, workspaceID: "w", installation: initialID))
+            XCTAssertTrue(try registry().permits("s", app: initial, workspaceID: "w", liveSessions: ["s"]))
+            try files.moveItem(at: folder, to: fixture.appending(path: "old-notes"))
+            let replacement = try install()
+            XCTAssertFalse(try registry().permits("s", app: replacement, workspaceID: "w", liveSessions: ["s"]))
+            let newID = try XCTUnwrap(registry().begin(replacement))
+            XCTAssertNotEqual(newID, initialID)
+            XCTAssertFalse(try registry().record("late", app: replacement, workspaceID: "w", installation: initialID))
+            XCTAssertFalse(try registry().permits("s", app: replacement, workspaceID: "w", liveSessions: ["s"]))
+        }
+    }
+
     func testMiniAppSessionLedgerRejectsOtherAppsWorkspacesAndMissingSessions() throws {
         var ledger = MiniAppSessionLedger()
         let installation = UUID()

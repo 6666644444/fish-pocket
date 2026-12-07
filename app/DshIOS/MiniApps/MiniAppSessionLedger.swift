@@ -25,4 +25,8 @@ struct MiniAppSessionLedger: Codable {
     mutating func removeWorkspace(_ workspaceID: String) {
         owners = owners.filter { $0.value.workspaceID != workspaceID }
     }
+
+    mutating func removeInstallation(_ id: UUID) {
+        owners = owners.filter { $0.value.installation != id }
+    }
 }

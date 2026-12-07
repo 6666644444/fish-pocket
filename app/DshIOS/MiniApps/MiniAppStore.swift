@@ -152,6 +152,7 @@ final class MiniAppStore {
     func delete(_ app: MiniApp) async {
         guard let folder = Self.folder(app.id), folder == app.folder else { refresh(); return }
         try? FileManager.default.removeItem(at: folder)
+        try? MiniAppSessionRegistry.shared.forgetIfRemoved(app)
         try? await WKWebsiteDataStore.remove(forIdentifier: app.dataStoreId)
         refresh()
     }
