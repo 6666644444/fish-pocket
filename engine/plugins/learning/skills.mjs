@@ -140,9 +140,9 @@ export class SkillCandidates {
     return path.join(this.dir, `${digest}.json`);
   }
 
-  stage(input) {
+  stage(input, provenance) {
     const skill = skillInput(input);
-    const bytes = JSON.stringify({ version: 1, skill });
+    const bytes = JSON.stringify({ version: 1, skill, ...(provenance ? { provenance } : {}) });
     const digest = candidateHash(bytes);
     const file = this.#file(digest, true);
     if (entryAt(file)) return this.preview(digest);

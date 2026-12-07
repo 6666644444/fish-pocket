@@ -143,6 +143,58 @@ test('a live learner can stage one reviewed-later skill without installing it', 
 
 // Reading the team
 
+test('opt-in task drafts require live local results and survive only a completed learner turn', async (t) => {
+  const dir = home();
+  const catalog = path.join(dir, 'skills');
+  const inbox = path.join(dir, 'firefly-skill-candidates');
+  const p = plugin(dir, { skillsDir: catalog, taskEndSkillProposals: true });
+  t.after(() => { p.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const session = { id: 's-hei-2', header: {}, isOwnSeq: (seq) => seq >= 100 };
+  const agent = { session };
+  const args = { trigger: 'task-end', name: 'compare-graph-points', description: 'Compare graph points',
+    whenToUse: 'Two checked vertices', body: 'Use the verified input and record the difference.' };
+  const open = async (turn) => {
+    const { signal } = new AbortController();
+    const position = { turn, signal };
+    await p.step(session.id, [user('Compare these graphs.')], agent, 1, { position });
+    return { position, stage: async () => p.proposal.tool.execute(args, { agent, signal }) };
+  };
+  const result = (turn, seq, isError = false) => p.event(session, { type: 'tool/result', seq, data: { turn, message: { isError } } });
+  const end = (turn, kind) => p.event(session, { type: 'turn/end', seq: 120, data: { turn, reason: { kind } } });
+  const first = await open(10);
+  result(10, 12); // inherited event
+  result(9, 101); // previous turn
+  result(10, 102, true);
+  result(10, 103);
+  await assert.rejects(first.stage, /two successful local tool results/);
+  result(10, 104);
+  assert.equal((await first.stage()).status, 'waiting-for-successful-turn');
+  assert.equal(fs.existsSync(inbox), false);
+  end(10, 'aborted');
+  assert.equal(fs.existsSync(inbox), false);
+
+  const interrupted = await open(11);
+  result(11, 105);
+  result(11, 106);
+  await interrupted.stage();
+  await p.step(session.id, [reminder()], agent, 2, { position: interrupted.position });
+  end(11, 'completed');
+  assert.equal(fs.existsSync(inbox), false);
+
+  const completed = await open(12);
+  result(12, 107);
+  result(12, 108);
+  await completed.stage();
+  end(12, 'completed');
+  end(12, 'completed');
+  const drafts = fs.readdirSync(inbox);
+  assert.equal(drafts.length, 1);
+  assert.equal(fs.existsSync(catalog), false);
+  const draft = JSON.parse(fs.readFileSync(path.join(inbox, drafts[0]), 'utf8'));
+  assert.deepEqual(draft.provenance, { kind: 'completed-task', turn: 12, toolResultEvents: [107, 108] });
+  assert.equal(draft.skill.body, args.body);
+});
+
 test('the team index: Bot chats with every part, member Sessions, the group\'s own Session', () => {
   const index = indexTeam(team());
   assert.deepEqual(index.sessions.get('s-hei-2'), { kind: 'bot', botId: 'bot-hei' });

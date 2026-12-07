@@ -574,7 +574,10 @@ export default class Learning {
     // Sessions whose current turn a background-job notice opened (set at each turn's first step).
     const backgroundTurns = new Set();
     const learnerTurns = new WeakSet();
-    const proposals = skillProposalRoute({ team, companion, skills });
+    const proposals = skillProposalRoute({ team, companion, skills,
+      taskEnd: config.taskEndSkillProposals ?? process.env.FIREFLY_TASK_END_SKILL_PROPOSALS === '1',
+      warn: (kind) => ctx.logger?.warn?.(`learning: could not stage completed task skill (${kind})`),
+    });
     ctx.on('session/event', proposals.finish);
     this.backgroundTurns = backgroundTurns;
     if (ctx.tools?.register) {
