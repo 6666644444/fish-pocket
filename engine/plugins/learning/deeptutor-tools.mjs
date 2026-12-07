@@ -57,7 +57,8 @@ export async function searchArxiv(query, { maxResults = 5, fetchImpl = globalThi
 }
 
 /** Multi-query SmartRetriever over the learning library's KB (FTS5/LIKE + Apple vectors + RRF). */
-export async function smartSearchKnowledge(store, { query, queries, collectionId, documentIds, limit = 6, embedder } = {}) {
+export async function smartSearchKnowledge(store, { query, queries, collectionId, documentIds, limit = 6, embedder,
+  requireCurrentLibrary = () => {} } = {}) {
   const variants = [];
   if (typeof query === 'string' && query.trim()) variants.push(query.trim());
   if (Array.isArray(queries)) {
@@ -84,6 +85,7 @@ export async function smartSearchKnowledge(store, { query, queries, collectionId
     if (embedder && store.getSettings().appleEmbedding) {
       try { queryVectors = await appleQueryVectors(store, embedder, q); } catch { queryVectors = undefined; }
     }
+    requireCurrentLibrary(store);
     const res = store.searchKnowledge({
       query: q.slice(0, 200),
       queryVectors: queryVectors?.length ? queryVectors : undefined,
@@ -109,7 +111,7 @@ export async function smartSearchKnowledge(store, { query, queries, collectionId
   return { mode, queries: effective, results };
 }
 
-export function kbTool(open, { embedder = null } = {}) {
+export function kbTool(open, { embedder = null, requireCurrentLibrary } = {}) {
   return defineTool({
     name: 'learning_kb',
     description: 'Search and read the learner\'s imported knowledge base (PDFs, textbooks, Markdown, DOCX, OCR scans). '
@@ -156,6 +158,7 @@ export function kbTool(open, { embedder = null } = {}) {
       documentIds: args.documentIds,
       limit: args.limit ?? 6,
       embedder,
+      requireCurrentLibrary,
     });
   }
 }

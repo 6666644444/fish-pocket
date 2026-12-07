@@ -216,17 +216,18 @@ function listFiles(root, skip) {
 
 function plugin(home, config = {}) {
   const routes = new Map();
+  const tools = new Map();
   const ctx = {
     effect: (run) => run(), on: () => {},
     connection: { fetch: { register: (route) => { routes.set(route.path, route); return () => {}; } } },
-    tools: { register: () => () => {} },
+    tools: { register: (tool) => { tools.set(tool.name, tool); return () => {}; } },
   };
   const instance = new Learning(ctx, { file: path.join(home, 'learning', 'learning.db'), embedder: null, skillsDir: path.join(home, 'skills'), services: {}, ...config });
   const post = async (method, body) => {
     const response = await routes.get(`${ROUTE}/${method}`).fetch(new Request(`http://x${ROUTE}/${method}`, { method: 'POST', body: JSON.stringify(body ?? {}) }));
     return { status: response.status, body: await response.json() };
   };
-  return { instance, post };
+  return { instance, post, tools };
 }
 
 function fakeHome() {
@@ -312,6 +313,40 @@ test('restore refuses new writes and deletion while draining the live indexer', 
   assert.deepEqual((await post('notebooks.list')).body.result.map(n => n.title).sort(),
     ['backup original', 'write acknowledged before restore']);
   assert.equal((await post('notebooks.create', { title: 'write after restore' })).status, 200);
+});
+
+test('in-flight semantic searches return a conflict after the library they read is replaced', async () => {
+  const home = fakeHome();
+  const pending = [];
+  const model = 'apple-nl-sentence/en/r1';
+  const { post, tools } = plugin(home, { embedder: {
+    detect: async () => null,
+    embed: () => new Promise(resolve => pending.push(resolve)),
+  } });
+  await post('kb.documents.import', { title: 'Original', kind: 'txt', text: 'original archive' });
+  const backup = (await post('backup.create')).body.result;
+  const live = (await post('kb.documents.import', { title: 'Live only', kind: 'txt', text: 'retired library' })).body.result;
+  const [chunk] = (await post('kb.vectors.pending', { model, documentId: live.id })).body.result;
+  assert.ok(chunk);
+  assert.equal((await post('kb.vectors.put', { model, items: [{ chunkId: chunk.chunkId, vector: [1, 0, 0] }] })).status, 200);
+  await post('settings.update', { appleEmbedding: true });
+  const searches = ['kb.search', 'kb.smartSearch'].map(method => post(method, { query: 'retired library' }));
+  const kb = tools.get('learning_kb');
+  const toolSearch = kb.execute({ action: 'search', query: 'retired library' }).then(
+    result => ({ result }), error => ({ error }),
+  );
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(pending.length, 3, 'all three queries must be suspended in embedding');
+    assert.equal((await post('backup.restore', { name: backup.name })).status, 200);
+  } finally { for (const resume of pending) resume({ available: true, model, vectors: [[1, 0, 0]] }); }
+  for (const result of await Promise.all(searches)) {
+    assert.equal(result.status, 409);
+    assert.equal(result.body.error.kind, 'conflict');
+  }
+  assert.equal((await toolSearch).error?.kind, 'conflict');
+  assert.equal((await post('kb.search', { query: 'original archive' })).body.result.results[0].documentTitle, 'Original');
+  assert.equal((await kb.execute({ action: 'search', query: 'original archive' })).results[0].documentTitle, 'Original');
 });
 
 test('names: the phone\'s local time when the app sends it, UTC otherwise; a bad one is ignored', () => {

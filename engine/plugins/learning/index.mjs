@@ -165,9 +165,10 @@ export const METHODS = {
   'kb.documents.source': ({ store }, p) => new Response(store.documentPDF(p), {
     headers: { 'content-type': 'application/pdf', 'cache-control': 'no-store' },
   }),
-  'kb.documents.import': async ({ store, index }, p) => {
+  'kb.documents.import': async ({ store, index, requireCurrentLibrary }, p) => {
     const hasText = typeof p.text === 'string' && p.text.trim().length > 0;
     const pdf = p.kind === 'pdf' && !hasText && (p.data || p.base64) ? await parseKnowledgePDF(p) : null;
+    requireCurrentLibrary?.(store);
     const document = store.importDocument(pdf ? {
       ...p, kind: pdf.ocrPages ? 'ocr' : 'pdf', text: pdf.text,
     } : p);
@@ -183,15 +184,16 @@ export const METHODS = {
   'kb.vectors.clear': ({ store }, p) => store.clearVectors(p),
   // Embeds any chunk still lacking an Apple vector; answers at once, the work runs on.
   'kb.vectors.index': ({ embedder, index }) => ({ started: Boolean(embedder && index()) }),
-  'kb.smartSearch': ({ store, embedder }, p) => smartSearchKnowledge(store, { ...p, embedder }),
+  'kb.smartSearch': ({ store, embedder, requireCurrentLibrary }, p) => smartSearchKnowledge(store, { ...p, embedder, requireCurrentLibrary }),
   // With Apple's embedding on, the query is embedded for each Apple model that has vectors
   // and searched beside the keyword ranking; vectors the app sends (`queryVectors`, from an
   // OpenAI-compatible provider) join in. Without it, keyword search only.
-  'kb.search': async ({ store, embedder }, p) => {
+  'kb.search': async ({ store, embedder, requireCurrentLibrary }, p) => {
     let extra = [];
     if (embedder && store.getSettings().appleEmbedding && typeof p.query === 'string' && p.query.trim()) {
       try { extra = await appleQueryVectors(store, embedder, p.query); } catch { extra = []; }
     }
+    requireCurrentLibrary?.(store);
     const queryVectors = [...(Array.isArray(p.queryVectors) ? p.queryVectors : []), ...extra];
     return store.searchKnowledge({ ...p, queryVectors: queryVectors.length ? queryVectors : undefined });
   },
@@ -317,6 +319,7 @@ export function call(open, method, params, skills = () => new SkillFiles(skillsD
       credentials: kb.credentials,
       fetchImpl: kb.fetchImpl,
       get: kb.get,
+      requireCurrentLibrary: kb.requireCurrentLibrary,
       signal: kb.signal,
     };
     Object.defineProperty(where, 'store', { get: open });
@@ -453,6 +456,10 @@ export default class Learning {
     const requireLibraryAvailable = () => {
       if (replacingLibrary) throw new LearningError('conflict', 'the learning library is being replaced; try again when it finishes');
     };
+    const requireCurrentLibrary = (previous) => {
+      requireLibraryAvailable();
+      if (previous !== store) throw new LearningError('conflict', 'the learning library changed; try the operation again');
+    };
     const open = () => {
       requireLibraryAvailable();
       if (!store) {
@@ -567,7 +574,8 @@ export default class Learning {
         });
       },
     };
-    const kb = { embedder, index, runner, portable, team, companion, credentials: () => service('credentials'), fetchImpl: config.fetchImpl, get: service };
+    const kb = { embedder, index, runner, portable, team, companion, requireCurrentLibrary,
+      credentials: () => service('credentials'), fetchImpl: config.fetchImpl, get: service };
     for (const method of Object.keys(METHODS)) {
       ctx.effect(() => ctx.connection.fetch.register({
         path: `${ROUTE}/${method}`,
@@ -627,7 +635,7 @@ export default class Learning {
       };
       ctx.effect(() => ctx.tools.register(quizTool(open), { when: inLearning }), 'learning: quiz tool');
       const mainSession = ({ agent }) => agent?.session?.header?.origin !== 'subagent' && !companion.isHeartbeatEngineSession(agent);
-      ctx.effect(() => ctx.tools.register(kbTool(open, { embedder }), { when: mainSession }), 'learning: kb tool');
+      ctx.effect(() => ctx.tools.register(kbTool(open, { embedder, requireCurrentLibrary }), { when: mainSession }), 'learning: kb tool');
       ctx.effect(() => ctx.tools.register(notebookTool(open), { when: mainSession }), 'learning: notebook tool');
       ctx.effect(() => ctx.tools.register(memoryTool(open), { when: mainSession }), 'learning: memory tool');
       ctx.effect(() => ctx.tools.register(paperSearchTool({ fetchImpl: config.fetchImpl }), { when: mainSession }), 'learning: paper search tool');
