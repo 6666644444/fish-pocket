@@ -55,6 +55,17 @@ final class MiniAppFilesTests: XCTestCase {
     }
 
     @MainActor
+    func testLocationDeliveryRequiresCurrentSystemAuthorization() {
+        XCTAssertTrue(MiniAppLocation.canDeliver(.approximate, status: .authorizedWhenInUse, precision: .reducedAccuracy))
+        XCTAssertTrue(MiniAppLocation.canDeliver(.precise, status: .authorizedAlways, precision: .fullAccuracy))
+        XCTAssertFalse(MiniAppLocation.canDeliver(.precise, status: .authorizedWhenInUse, precision: .reducedAccuracy))
+        for status in [CLAuthorizationStatus.denied, .restricted, .notDetermined] {
+            XCTAssertFalse(MiniAppLocation.canDeliver(.approximate, status: status, precision: .fullAccuracy))
+            XCTAssertFalse(MiniAppLocation.canDeliver(.precise, status: status, precision: .fullAccuracy))
+        }
+    }
+
+    @MainActor
     func testApproximateLocationNeverReturnsRawCoordinatesOrAltitude() {
         let now = Date(timeIntervalSince1970: 60_000)
         let point = CLLocationCoordinate2D(latitude: 35.12345, longitude: -122.12345)

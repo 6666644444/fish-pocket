@@ -39,7 +39,9 @@ final class MiniAppLocation: NSObject, CLLocationManagerDelegate {
             requestedAuthorization = true
             manager.requestWhenInUseAuthorization()
         case .authorizedAlways, .authorizedWhenInUse:
-            guard accuracy != .precise || manager.accuracyAuthorization == .fullAccuracy else { finish(nil); return }
+            guard Self.canDeliver(accuracy, status: manager.authorizationStatus, precision: manager.accuracyAuthorization) else {
+                finish(nil); return
+            }
             guard !requestedLocation else { return }
             // Authorization can arrive just before the system sheet dismisses.
             guard isAllowed() else {
@@ -67,8 +69,10 @@ final class MiniAppLocation: NSObject, CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let full = self.manager.accuracyAuthorization == .fullAccuracy
-            guard self.isAllowed(), self.accuracy != .precise || full else { self.finish(nil); return }
+            guard self.isAllowed(), Self.canDeliver(self.accuracy, status: self.manager.authorizationStatus,
+                                                     precision: self.manager.accuracyAuthorization) else {
+                self.finish(nil); return
+            }
             let now = Date()
             let value = locations.reversed().lazy.compactMap { Self.payload(for: $0, accuracy: self.accuracy, now: now) }.first
             self.finish(value)
@@ -77,6 +81,11 @@ final class MiniAppLocation: NSObject, CLLocationManagerDelegate {
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         Task { @MainActor [weak self] in self?.finish(nil) }
+    }
+
+    static func canDeliver(_ accuracy: Accuracy, status: CLAuthorizationStatus, precision: CLAccuracyAuthorization) -> Bool {
+        (status == .authorizedAlways || status == .authorizedWhenInUse)
+            && (accuracy == .approximate || precision == .fullAccuracy)
     }
 
     static func payload(for fix: CLLocation, accuracy: Accuracy, now: Date) -> [String: Any]? {
