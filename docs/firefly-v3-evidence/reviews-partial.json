@@ -1,5 +1,5 @@
 {
-  "candidate": "ac4d538208098ebc663d8857c91d4bf59d16ea49",
+  "candidate": "0936507b5130700c894a4c041fb567356c95affd",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -137,6 +137,18 @@
       "disposition": "Retain the bounded idempotent pending path and leave truthful status and task quality open as separate model acceptance checks.",
       "remainingRisk": "Only two prompted replays of a small model; wider-menu wording still fails and native approval remains untested.",
       "evidenceFile": "review-skill-turn-and-withdrawal.md", "evidenceAnchor": "## Idempotent replay of a pending task draft"
+    },
+    {
+      "round": 12, "area": 28,
+      "baseline": "b2b4d384d4e40d0531d34fbae4677b2709b67d74", "target": "0936507b5130700c894a4c041fb567356c95affd",
+      "scope": "Independent IPA source match against copied engine directories",
+      "sourceTrace": "build-engine.sh raw copies, Xcode bundle folder resource, IPA pack step and pinned-source verifier.",
+      "challengedAssumption": "The hand-selected V3 file hashes exclude a mixed-revision engine bundle.",
+      "counterexample": "Leave all previously checked files intact and substitute stale bootstrap or skill authentication code, or inject an untracked bundled skill.",
+      "testResult": "All three versions passed the baseline check and were rejected by the new byte comparison; a link substitute also failed. Eight acceptance tests passed, and independent Git reads confirmed the 142-member source set.",
+      "disposition": "Check the entire tracked verbatim source set and reject extra files in raw copied directories.",
+      "remainingRisk": "Synthetic archive only; actual device archive, native compilation provenance, installed package versions, generated chat plugins and signing require separate evidence.",
+      "evidenceFile": "review-ipa-source-members.md", "evidenceAnchor": "## Entire verbatim engine source set"
     }
   ]
 }
