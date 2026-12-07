@@ -1,5 +1,5 @@
 {
-  "candidate": "7c7aa225cde2cc228267bd416fa58f8f3c358912",
+  "candidate": "11226551bb8ca89f93ac8cad712d4581254fc893",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -65,6 +65,18 @@
       "disposition": "Retain explicit fallback; do not count it as semantic retrieval.",
       "remainingRisk": "No installed Apple embeddings, longer multilingual corpus or retrieval quality comparison was exercised.",
       "evidenceFile": "review-engine-recheck.md", "evidenceAnchor": "## Retrieval without the native addon"
+    },
+    {
+      "round": 6, "area": 23,
+      "baseline": "53e74be88cdc77b17601032b9d883e4387791b25", "target": "11226551bb8ca89f93ac8cad712d4581254fc893",
+      "scope": "Mini App subscription cleanup without disturbing other logical streams",
+      "sourceTrace": "StreamMux.startStream, MiniAppAgentAdmission.observeReply, and the pinned gateway's RemoteStreamMuxConnection",
+      "challengedAssumption": "Cancelling the reply reader can reconnect to send its cancel, or rely on the stream ending when the reader returns early.",
+      "counterexample": "Leave a follower active and a sibling duplex attachment writable on the same socket; send duplicate cancels for the follower, followed by a sibling uplink item.",
+      "testResult": "The pinned gateway on a real local WebSocket aborted only the follower and echoed the sibling's uplink. Thirteen SDK contracts also passed.",
+      "disposition": "Scope native observation to its live grant and send cancellation only on the stream's original socket.",
+      "remainingRisk": "The native timing fixtures, quiet WebKit revocation, app lifecycle and on-device I/O cost still need iOS execution.",
+      "evidenceFile": "review-mini-app-session-ownership.md", "evidenceAnchor": "## Subscription cleanup and revocation without new frames"
     }
   ]
 }
