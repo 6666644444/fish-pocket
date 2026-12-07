@@ -596,20 +596,27 @@ export default class Learning {
 
     // Sessions whose current turn a background-job notice opened (set at each turn's first step).
     const backgroundTurns = new Set();
-    const learnerTurns = new WeakSet();
+    const learnerTurns = new WeakMap();
+    const sameModeOwner = (a, b) => a?.kind === b?.kind && a?.id === b?.id && a?.botId === b?.botId;
+    const modeOwner = (agent) => companion.isHeartbeatEngineSession(agent) ? undefined : switchOwner(team, agent);
     const proposals = skillProposalRoute({ team, companion, skills,
       taskEnd: config.taskEndSkillProposals ?? process.env.FIREFLY_TASK_END_SKILL_PROPOSALS === '1',
       warn: (kind) => ctx.logger?.warn?.(`learning: could not stage completed task skill (${kind})`),
     });
-    ctx.on('session/event', proposals.finish);
+    ctx.on('session/event', (session, event) => {
+      const learner = learnerTurns.get(session);
+      if (event.type === 'turn/end' && learner?.turn === event.data?.turn) learnerTurns.delete(session);
+      proposals.finish(session, event);
+    });
     this.backgroundTurns = backgroundTurns;
     if (ctx.tools?.register) {
       ctx.effect(() => ctx.tools.register(proposals.tool, { when: proposals.when }), 'learning: stage skill proposal');
       const modeTool = learningModeTool((mode, exec) => {
         const { agent, signal } = exec;
         signal?.throwIfAborted();
-        const owner = switchOwner(team, agent);
-        if (!owner || !learnerTurns.has(agent)) {
+        const owner = modeOwner(agent);
+        const learner = learnerTurns.get(agent?.session);
+        if (!owner || learner?.agent !== agent || learner.signal?.aborted || !sameModeOwner(owner, learner.owner)) {
           throw new LearningError('conflict', 'mode switching needs a current message from the learner in this chat');
         }
         const store = open();
@@ -626,7 +633,7 @@ export default class Learning {
         if (outcome.note) exec.deferContext(outcome.note);
         return { mode, changed: outcome.changed };
       });
-      ctx.effect(() => ctx.tools.register(modeTool, { when: ({ agent }) => Boolean(switchOwner(team, agent)) }), 'learning: mode tool');
+      ctx.effect(() => ctx.tools.register(modeTool, { when: ({ agent }) => Boolean(modeOwner(agent)) }), 'learning: mode tool');
       // M4: the model's way into the question bank, offered only in learning sessions.
       const inLearning = ({ agent }) => {
         const sessionId = agent?.session?.id;
@@ -652,14 +659,19 @@ export default class Learning {
     ctx.on('agent/pre-step', async ({ agent, messages, step, signal, turn }, next) => {
       const decision = await next();
       const admitted = decision.kind !== 'reject' && !signal?.aborted;
-      const claimed = messages ?? decision.messages ?? [];
       // Require both a genuine incoming learner message and its admission by the loop.
-      const admittedClaims = step === 1 && admitted ? (messages ?? []).filter((message) => decision.messages?.includes(message)) : [];
+      const admittedClaims = admitted ? (messages ?? []).filter((message) => decision.messages?.includes(message)) : [];
       proposals.observe({ agent, step, signal, turn }, step === 1 ? admittedClaims : (messages ?? []),
         admitted && (step !== 1 || admittedClaims.length === (messages?.length ?? 0)));
-      if (step === 1 && agent) learnerTurns.delete(agent);
-      if (agent && admitted) {
-        if (learnerCanSwitch(switchOwner(team, agent), claimed)) learnerTurns.add(agent);
+      if (agent?.session) {
+        const previous = learnerTurns.get(agent.session);
+        if (step === 1 || !admitted || (messages?.length ?? 0) > 0 || (previous && previous.turn !== turn)) {
+          learnerTurns.delete(agent.session);
+        }
+        const owner = modeOwner(agent);
+        if (admittedClaims.length && learnerCanSwitch(owner, admittedClaims)) {
+          learnerTurns.set(agent.session, { owner, agent, turn, signal });
+        }
       }
       if (decision.kind === 'reject' || signal?.aborted || step !== 1 || !decision.messages?.length) return decision;
       const sessionId = agent?.session?.id;

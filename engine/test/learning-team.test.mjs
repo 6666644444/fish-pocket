@@ -400,6 +400,35 @@ test('the Bot switches the same mode the app reads and receives a same-turn clos
   await assert.rejects(change('qa'), /needs a current message/);
 });
 
+test('mode changes require an admitted learner message and cannot replay after the turn ends', async (t) => {
+  const dir = home();
+  const p = plugin(dir);
+  t.after(() => { p.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const agent = { session: { id: 's-hei-2', header: {} } };
+  const change = () => p.modeTool.tool.execute({ mode: 'qa' }, { agent, deferContext() {} });
+  const current = user('开始上课');
+  const turn = (n) => ({ turn: n, signal: new AbortController().signal });
+  const discarded = turn(20);
+  await p.step(agent.session.id, [current], agent, 1, {
+    position: discarded, next: async () => ({ kind: 'proceed', messages: [reminder()] }),
+  });
+  await assert.rejects(change(), /needs a current message/);
+  const owner = { kind: 'bot', id: 'bot-hei' };
+  assert.equal((await p.post('owners.get', owner)).body.result.mode, null);
+
+  const admitted = turn(21);
+  await p.step(agent.session.id, [current], agent, 1, { position: admitted });
+  await p.step(agent.session.id, [], agent, 2, { position: admitted });
+  assert.deepEqual(await change(), { mode: 'qa', changed: true });
+  p.event(agent.session, { type: 'turn/end', data: { turn: admitted.turn } });
+  await assert.rejects(change(), /needs a current message/);
+
+  const steered = turn(22);
+  await p.step(agent.session.id, [current], agent, 1, { position: steered });
+  await p.step(agent.session.id, [reminder()], agent, 2, { position: steered });
+  await assert.rejects(change(), /needs a current message/);
+});
+
 test('the group admin switches learning on a new user round, while other agents and old context cannot', async () => {
   const p = plugin(home());
   const id = 's-g3-hei';
