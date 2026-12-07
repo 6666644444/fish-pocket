@@ -35,6 +35,17 @@ class IPAAcceptanceTests(unittest.TestCase):
         self.check()
         self.check(run={**self.run, "event": "workflow_dispatch"})
 
+    def test_resume_skips_blocked_work_without_passing_delivery(self):
+        checklist = {"gates": {name: {"state": "blocked", "next": name} for name in delivery["GATES"]}}
+        blocked = delivery["check"](checklist, self.commit)
+        self.assertIsNone(blocked["next"])
+        self.assertFalse(blocked["ready"])
+        checklist["gates"]["mini-app-sdk"]["state"] = "open"
+        resumed = delivery["check"](checklist, self.commit)
+        self.assertEqual(resumed["next"]["gate"], "mini-app-sdk")
+        self.assertIn("skill-review", [item["gate"] for item in resumed["pendingGates"]])
+        self.assertFalse(resumed["ready"])
+
     def test_rejects_other_commit_fork_workflow_event_or_state(self):
         for field, value in {"head_sha": "b" * 40, "id": 124, "head_repository": {"full_name": "fork/repo"},
                              "path": ".github/workflows/upstream-check.yml", "event": "pull_request",

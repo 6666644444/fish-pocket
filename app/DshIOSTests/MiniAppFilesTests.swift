@@ -42,6 +42,14 @@ final class MiniAppFilesTests: XCTestCase {
         XCTAssertNil(MiniAppServer.agentDraft(String(repeating: "😀", count: 251)))
     }
 
+    func testPermissionsReadOnlyTheRequestedDeclaration() {
+        let data = Data(#"{"permissions":{"agentDraft":"Review first","location":{"en":"Nearby"},"camera":true}}"#.utf8)
+        XCTAssertTrue(MiniAppServer.permitsAgentDraft(manifest: data))
+        XCTAssertNil(MiniAppServer.permissionReason("camera", in: data))
+        XCTAssertNil(MiniAppServer.permissionReason("location", in: data), "Localized device permissions are not implemented yet")
+        XCTAssertNil(MiniAppServer.permissionReason("microphone", in: data))
+    }
+
     func testAgentDraftRequiresPermissionInPublishedManifest() throws {
         try withFolder { folder in
             let declaration = Data(#"{"permissions":{"agentDraft":"Prepare a draft for review"}}"#.utf8)

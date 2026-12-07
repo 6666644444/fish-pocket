@@ -66,7 +66,9 @@ test('the checker reports draft permissions the native app would refuse', () => 
     'App.jsx': 'export default function App() { return null; }',
   }));
   assert.equal(verify({ agentDraft: '😀'.repeat(250) }).code, 0);
-  assert.match(verify({ agentDraft: true }).out, /permission names to text/);
+  assert.match(verify({ agentDraft: true }).out, /nonblank reason/);
+  assert.match(verify(['agentDraft']).out, /must be an object/);
+  assert.equal(verify({ agentDraft: 'Review first', location: { en: 'Nearby' } }).code, 0);
   assert.match(verify({ agentDraft: ' \n ' }).out, /nonblank reason/);
   assert.match(verify({ agentDraft: '😀'.repeat(251) }).out, /500 UTF-16/);
   assert.match(verify({ agentDraft: 'Review' }, { description: '鱼'.repeat(22_000) }).out, /64 KiB/);

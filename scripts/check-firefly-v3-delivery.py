@@ -82,7 +82,8 @@ def check(checklist, commit, receipt=None, run=None, jobs=None, ipa=None,
         digest = str((receipt or {}).get("sha256", ""))
         if commit not in text or not digest or digest not in text:
             errors.append("Final report must include this candidate commit and the IPA SHA-256.")
-    return {"ready": not pending and not errors, "commit": commit, "next": pending[0] if pending else None,
+    next_action = next((item for item in pending if item["state"] != "blocked"), None)
+    return {"ready": not pending and not errors, "commit": commit, "next": next_action,
             "pendingGates": pending, "missingOrInvalidEvidence": errors}
 
 

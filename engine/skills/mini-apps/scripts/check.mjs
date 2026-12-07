@@ -52,12 +52,11 @@ try {
   if (json.color !== undefined && !/^#[0-9a-fA-F]{6}$/.test(json.color)) problem(manifest, '"color" should be #RRGGBB');
   if (json.permissions !== undefined) {
     const permissions = json.permissions;
-    if (!permissions || typeof permissions !== 'object' || Array.isArray(permissions) ||
-        Object.values(permissions).some(value => typeof value !== 'string')) {
-      problem(manifest, '"permissions" must map permission names to text');
+    if (!permissions || typeof permissions !== 'object' || Array.isArray(permissions)) {
+      problem(manifest, '"permissions" must be an object');
     } else if (Object.hasOwn(permissions, 'agentDraft')) {
       const reason = permissions.agentDraft;
-      if (bytes.length > 64 * 1024 || !reason.trim() || reason.length > 500) {
+      if (typeof reason !== 'string' || bytes.length > 64 * 1024 || !reason.trim() || reason.length > 500) {
         problem(manifest, '"agentDraft" requires a nonblank reason of at most 500 UTF-16 code units and a manifest of at most 64 KiB');
       }
     }

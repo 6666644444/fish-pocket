@@ -55,11 +55,19 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
     }
 
     static func permitsAgentDraft(manifest: Data) -> Bool {
+        permissionReason("agentDraft", in: manifest) != nil
+    }
+
+    /// Read only the requested capability. Another capability's localized
+    /// declaration must not remove a valid Agent draft declaration.
+    static func permissionReason(_ permission: String, in manifest: Data) -> String? {
         guard manifest.count <= 64 * 1024,
               let root = (try? JSONSerialization.jsonObject(with: manifest)) as? [String: Any],
-              let permissions = root["permissions"] as? [String: String],
-              let reason = permissions["agentDraft"] else { return false }
-        return !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && reason.utf16.count <= 500
+              let permissions = root["permissions"] as? [String: Any],
+              let reason = permissions[permission] as? String,
+              !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              reason.utf16.count <= 500 else { return nil }
+        return reason
     }
 
     static func permitsAgentDraft(in folder: URL) -> Bool {
