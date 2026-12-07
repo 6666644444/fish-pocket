@@ -7,6 +7,7 @@ import sys
 REQUIRED_NATIVE_STEPS = (
     "Build and test (iOS simulator)",
     "Test summary",
+    "Verify Firefly native XCTest cases",
     "Learning SQLite on NodeMobile",
     "Python packages on NodeMobile",
     "Capture Office previews in Firefly",

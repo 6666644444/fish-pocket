@@ -308,6 +308,14 @@ jobs:
           fi
           [ "$total" -gt 0 ] || { echo "no unit tests ran" >&2; exit 1; }
 
+      - name: Verify Firefly native XCTest cases
+        if: github.ref == 'refs/heads/feat/firefly-v3' || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
+        run: |
+          set -o pipefail
+          xcrun xcresulttool get test-results tests --path app/build/TestResults.xcresult --compact \
+            | tee app/build/Firefly-native-tests.json \
+            | python3 scripts/check-v3-native-tests.py
+
       # The learning plugin's SQLite on the real NodeMobile in the simulator booted above:
       # node:sqlite, the trigram tokenizer and the store under /home/dsh (DECISIONS.md D1, D4).
       # A new script beside upstream's test-root-sim.sh, which stays untouched.
@@ -359,6 +367,7 @@ jobs:
           name: TestResults
           path: |
             app/build/TestResults.xcresult
+            app/build/Firefly-native-tests.json
             app/build/RuntimeUnavailable.xcresult
             app/build/xctest-*.log
             app/build/smoke/**

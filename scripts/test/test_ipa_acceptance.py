@@ -14,6 +14,7 @@ from pathlib import Path
 verify = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-ipa-acceptance.py"))["verify"]
 ipa_verifier = runpy.run_path(str(Path(__file__).resolve().parents[1] / "verify-freehand-ipa.py"))
 delivery = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-firefly-v3-delivery.py"))
+native_tests = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-v3-native-tests.py"))
 
 
 class IPAAcceptanceTests(unittest.TestCase):
@@ -28,7 +29,7 @@ class IPAAcceptanceTests(unittest.TestCase):
             "Verify pinned offline chat plugins", "Full engine regression suite",
         )]
         self.jobs["jobs"][1]["steps"] = [dict(name=name, status="completed", conclusion="success") for name in (
-            "Build and test (iOS simulator)", "Test summary", "Learning SQLite on NodeMobile",
+            "Build and test (iOS simulator)", "Test summary", "Verify Firefly native XCTest cases", "Learning SQLite on NodeMobile",
             "Python packages on NodeMobile", "Capture Office previews in Firefly",
             "Native engine and moved-container smoke test",
             "Engine and UI route smoke test",
@@ -41,6 +42,14 @@ class IPAAcceptanceTests(unittest.TestCase):
     def test_exact_success(self):
         self.check()
         self.check(run={**self.run, "event": "workflow_dispatch"})
+
+    def test_overall_success_without_required_xctest_step_cannot_authorize_packaging(self):
+        jobs = copy.deepcopy(self.jobs)
+        name = "Verify Firefly native XCTest cases"
+        job = jobs["jobs"][1]
+        job["steps"] = [step for step in job["steps"] if step["name"] != name]
+        with self.assertRaisesRegex(ValueError, name):
+            self.check(jobs=jobs)
 
     def test_resume_skips_blocked_work_without_passing_delivery(self):
         checklist = {"gates": {name: {"state": "blocked", "next": name} for name in delivery["GATES"]}}
@@ -113,6 +122,30 @@ class IPAAcceptanceTests(unittest.TestCase):
         for attempt in (None, 0, True, "2"):
             with self.subTest(attempt=attempt), self.assertRaisesRegex(ValueError, "attempt"):
                 self.check(run={**self.run, "run_attempt": attempt})
+
+
+class NativeXCTestEvidenceTests(unittest.TestCase):
+    def test_only_named_suite_passes_satisfy_the_native_gate(self):
+        suites = [dict(nodeType="Test Suite", name=suite, children=[
+            dict(nodeType="Test Case", name=f"{name}()", result="Passed") for name in names
+        ]) for suite, names in native_tests["REQUIRED"].items()]
+        root = {"testNodes": [dict(nodeType="Test Plan", children=[
+            dict(nodeType="Unit test bundle", name="DshIOSTests", children=suites)
+        ])]}
+        native_tests["verify"](root)
+        original = suites[0]["children"][0].copy()
+        for result in ("Skipped", "Failed", "Expected Failure", None):
+            suites[0]["children"][0]["result"] = result
+            with self.subTest(result=result), self.assertRaisesRegex(ValueError, original["name"][:-2]):
+                native_tests["verify"](root)
+        suites[0]["children"][0] = original
+        suites[0]["children"].append(original.copy())
+        with self.assertRaisesRegex(ValueError, original["name"][:-2]):
+            native_tests["verify"](root)
+        suites[0]["children"].pop()
+        suites[1]["children"].append(suites[0]["children"].pop(0))
+        with self.assertRaisesRegex(ValueError, original["name"][:-2]):
+            native_tests["verify"](root)
 
 
 class IPAArchiveTests(unittest.TestCase):
