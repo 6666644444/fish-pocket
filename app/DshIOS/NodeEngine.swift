@@ -126,6 +126,9 @@ final class NodeEngine: ObservableObject {
         setenv("DSH_IOS_DATA", EnginePaths.shared, 1)
         setenv("DSH_IOS_DOCUMENTS", EnginePaths.documents, 1)
         setenv("DSH_IOS_TIME_ZONE", TimeZone.autoupdatingCurrent.identifier, 1)
+        if let key = LearningSkillCandidateAuthority.bootstrapKey() {
+            setenv("DSH_IOS_SKILL_CANDIDATE_KEY", key, 1)
+        }
         // The gateway of the `fish-pocket` model route (engine/plugins/fish-pocket); unset hides the route.
         if let url = FishPocketAPI.baseURL { setenv("FISH_POCKET_API_URL", url.absoluteString, 1) }
         // Which app the route's requests name (`x-client-bundle`): the service offers each edition its own models.

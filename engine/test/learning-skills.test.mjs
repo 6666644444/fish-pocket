@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,7 @@ import { FileSystemSkillProvider } from '@deepseek-ai/dsh-skill-filesystem';
 import { parse as parseYaml } from 'yaml';
 import Learning, { ROUTE } from '../plugins/learning/index.mjs';
 import { MARK_KEY, MARK_VALUE, SKILL_LIMITS, SkillCandidates, SkillFiles, parseSkill, renderSkill, skillsDir } from '../plugins/learning/skills.mjs';
+import { createSkillCandidateAuthority } from '../runtime/skill-candidate-auth.mjs';
 
 const root = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-learning-skills-')), 'skills');
 
@@ -342,6 +344,30 @@ test('repeated task evidence preserves the first draft and does not consume anot
   assert.deepEqual(fs.readFileSync(file), original);
   assert.deepEqual(fs.readdirSync(first.dir), [`${digest}.json`]);
   assert.notEqual(reopened.stage({ ...sample, body: 'New version' }, provenance).digest, digest);
+});
+
+test('signed staging refuses to adopt unsigned drafts and rejects a new digest with a copied tag', (t) => {
+  const dir = root();
+  t.after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
+  const skills = new SkillFiles(dir);
+  const legacy = new SkillCandidates(skills).stage(sample);
+  const key = '12'.repeat(32);
+  const sealed = new SkillCandidates(skills, createSkillCandidateAuthority(key));
+  assert.throws(() => sealed.approve(legacy.digest), /origin is not verified/);
+  const admitted = sealed.stage(sample, { kind: 'learner-turn', turn: 1 });
+  assert.notEqual(admitted.digest, legacy.digest);
+  const record = JSON.parse(fs.readFileSync(path.join(sealed.dir, `${admitted.digest}.json`)));
+  assert.equal(new SkillCandidates(skills, createSkillCandidateAuthority(key)).stage(sample).digest, admitted.digest);
+  assert.throws(() => new SkillCandidates(skills, createSkillCandidateAuthority('34'.repeat(32))).approve(admitted.digest), /origin is not verified/);
+  const original = JSON.parse(Buffer.from(record.payload, 'base64'));
+  const modified = { ...original, skill: { ...original.skill, body: 'Different body' } };
+  const forged = JSON.stringify({ ...record, payload: Buffer.from(JSON.stringify(modified)).toString('base64') });
+  const forgedDigest = createHash('sha256').update(forged).digest('hex');
+  fs.writeFileSync(path.join(sealed.dir, `${forgedDigest}.json`), forged);
+  assert.throws(() => sealed.approve(forgedDigest), /origin is not verified/);
+  assert.throws(() => new SkillCandidates(skills, createSkillCandidateAuthority(undefined)).stage(sample), /signing is unavailable/);
+  assert.equal(fs.existsSync(dir), false);
+  assert.deepEqual(sealed.preview(admitted.digest).skill, admitted.skill);
 });
 
 test('candidate approval refuses stale bytes, rejected hashes and occupied names', (t) => {

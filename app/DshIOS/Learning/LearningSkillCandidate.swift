@@ -2,12 +2,58 @@ import CryptoKit
 import Darwin
 import Foundation
 
+enum LearningSkillCandidateAuthority {
+    private static let account = "skill-candidate-integrity-v2"
+    private static let domain = Data("firefly.skill-candidate.v2\0".utf8)
+
+    static var currentKey: String? { LearningKeychain.read(account) }
+
+    static func bootstrapKey() -> String? {
+        if let currentKey { return currentKey }
+        let proposed = SymmetricKey(size: .bits256).withUnsafeBytes { bytes in
+            bytes.map { String(format: "%02x", $0) }.joined()
+        }
+        LearningKeychain.add(account, proposed)
+        return currentKey
+    }
+
+    static func verifies(_ payload: Data, tag: String, encodedKey: String?) -> Bool {
+        func decode(_ hex: String) -> Data? {
+            let ascii = Array(hex.utf8)
+            guard ascii.count == 64 else { return nil }
+            func nibble(_ value: UInt8) -> UInt8? {
+                switch value {
+                case 48...57: return value - 48
+                case 97...102: return value - 87
+                default: return nil
+                }
+            }
+            var output = Data()
+            for i in stride(from: 0, to: ascii.count, by: 2) {
+                guard let high = nibble(ascii[i]), let low = nibble(ascii[i + 1]) else { return nil }
+                output.append(high << 4 | low)
+            }
+            return output
+        }
+        guard let encodedKey, let secret = decode(encodedKey), let mac = decode(tag) else { return false }
+        return HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: domain + payload,
+                                                        using: SymmetricKey(data: secret))
+    }
+}
+
 /// Native review of untrusted staged content. Approval writes the exact bytes
 /// shown in the review, through the existing user skill catalog.
 struct LearningSkillCandidate: Identifiable, Sendable {
     let id: String
     let name: String
     let preview: String
+    let verifiedOrigin: Bool
+
+    private struct Envelope: Decodable {
+        let version: Int
+        let payload: String
+        let tag: String
+    }
 
     private struct Record: Decodable {
         let version: Int
@@ -84,8 +130,8 @@ struct LearningSkillCandidate: Identifiable, Sendable {
 
     /// Remove discovery without deleting bytes. If the path changed during the
     /// move, restore it without replacing any file that appeared in the meantime.
-    func withdraw(from catalog: URL, source: URL) throws {
-        let current = try Self.read(source)
+    func withdraw(from catalog: URL, source: URL, encodedKey: String? = LearningSkillCandidateAuthority.currentKey) throws {
+        let current = try Self.read(source, encodedKey: encodedKey)
         guard current.id == id, current.preview.utf8.elementsEqual(preview.utf8) else { throw CocoaError(.fileReadCorruptFile) }
         let expected = try approvedPublication(from: source)
         let file = try installedFile(in: catalog)
@@ -108,7 +154,7 @@ struct LearningSkillCandidate: Identifiable, Sendable {
         _ = folder.path.withCString { rmdir($0) }
     }
 
-    static func read(_ url: URL) throws -> Self {
+    static func read(_ url: URL, encodedKey: String? = LearningSkillCandidateAuthority.currentKey) throws -> Self {
         let id = url.deletingPathExtension().lastPathComponent
         guard url.pathExtension == "json", id.utf8.count == 64,
               id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
@@ -131,7 +177,21 @@ struct LearningSkillCandidate: Identifiable, Sendable {
               SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == id else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        let record = try JSONDecoder().decode(Record.self, from: data)
+        let decoder = JSONDecoder()
+        let record: Record
+        let verifiedOrigin: Bool
+        if let envelope = try? decoder.decode(Envelope.self, from: data), envelope.version == 2 {
+            guard let payload = Data(base64Encoded: envelope.payload), payload.count <= 700 * 1024,
+                  payload.base64EncodedString() == envelope.payload,
+                  LearningSkillCandidateAuthority.verifies(payload, tag: envelope.tag, encodedKey: encodedKey) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            record = try decoder.decode(Record.self, from: payload)
+            verifiedOrigin = true
+        } else {
+            record = try decoder.decode(Record.self, from: data)
+            verifiedOrigin = false
+        }
         let skill = record.skill
         guard record.version == 1, LearningSkillRules.isValidName(skill.name),
               skill.name.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }),
@@ -151,7 +211,7 @@ struct LearningSkillCandidate: Identifiable, Sendable {
         // Ownership markers belong to the existing Learning editor. A reviewed
         // file is intentionally read-only there, just like other imported skills.
         lines += ["---", "", skill.body.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression), ""]
-        return Self(id: id, name: skill.name, preview: lines.joined(separator: "\n"))
+        return Self(id: id, name: skill.name, preview: lines.joined(separator: "\n"), verifiedOrigin: verifiedOrigin)
     }
 
     static func files(in directory: URL) throws -> [URL] {
@@ -162,9 +222,10 @@ struct LearningSkillCandidate: Identifiable, Sendable {
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
-    func publish(into catalog: URL, source: URL) throws {
-        let current = try Self.read(source)
-        guard current.id == id, current.preview.utf8.elementsEqual(preview.utf8) else { throw CocoaError(.fileReadCorruptFile) }
+    func publish(into catalog: URL, source: URL, encodedKey: String? = LearningSkillCandidateAuthority.currentKey) throws {
+        let current = try Self.read(source, encodedKey: encodedKey)
+        guard verifiedOrigin, current.verifiedOrigin, current.id == id,
+              current.preview.utf8.elementsEqual(preview.utf8) else { throw CocoaError(.fileReadCorruptFile) }
         let manager = FileManager.default
         try manager.createDirectory(at: catalog, withIntermediateDirectories: true)
         let values = try catalog.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])

@@ -5,7 +5,7 @@
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parentPort } from 'node:worker_threads';
+import { parentPort, workerData } from 'node:worker_threads';
 import { installChildProcess } from './runtime/child-process.mjs';
 import { useShellWorkers } from './runtime/shell-pool.mjs';
 import { installModuleRedirects } from './runtime/module-redirects.mjs';
@@ -13,6 +13,12 @@ import { installWorkerDefaults } from './runtime/worker-defaults.mjs';
 import { installSegmenter } from './runtime/intl-segmenter.mjs';
 import { installTextDecoder } from './runtime/text-decoder.mjs';
 import { answerStop } from './runtime/worker-stop.mjs';
+import { installSkillCandidateAuthority } from './runtime/skill-candidate-auth.mjs';
+
+if (process.env.DSH_IOS_HOME) {
+  installSkillCandidateAuthority(workerData?.skillCandidateKey);
+  if (workerData) delete workerData.skillCandidateKey;
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 

@@ -79,7 +79,7 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
       turn.used = true;
       return { status: 'waiting-for-successful-turn', name: input.name };
     }
-    const { digest, skill } = persist(input);
+    const { digest, skill } = persist(input, { kind: 'learner-turn', turn: turn.turn });
     turn.used = true;
     return { status: 'pending-review', digest, name: skill.name };
   }

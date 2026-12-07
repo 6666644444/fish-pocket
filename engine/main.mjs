@@ -27,6 +27,9 @@ const data = process.env.DSH_IOS_DATA;
 if (!data) throw new Error('DSH_IOS_DATA is not set');
 // Set by the iOS host. Without it (a desktop run) everything stays below `data`.
 const home = process.env.DSH_IOS_HOME;
+// Consume before making the environment inherited by the engine and commands.
+const skillCandidateKey = process.env.DSH_IOS_SKILL_CANDIDATE_KEY;
+delete process.env.DSH_IOS_SKILL_CANDIDATE_KEY;
 const dirs = home
   ? { DSH_HOME: path.join(home, '.dsh'), HOME: home, TMPDIR: '/tmp', workspace: path.join(home, 'workspace') }
   : { DSH_HOME: path.join(data, 'dsh'), HOME: path.join(data, 'home'), TMPDIR: path.join(data, 'tmp'), workspace: path.join(data, 'workspace') };
@@ -150,6 +153,7 @@ function start() {
   const startedAt = Date.now();
   engine = new Worker(new URL('./boot.mjs', import.meta.url), {
     env,
+    workerData: home ? { skillCandidateKey } : undefined,
     // Engine boot reads Node's module loader internals (see shims/).
     execArgv: [...PRELOAD, '--expose-internals'],
     trackUnmanagedFds: false,

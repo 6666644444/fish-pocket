@@ -1,6 +1,25 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "旧草稿，来源未验证" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : { "state" : "translated", "value" : "Older draft · Unverified source" }
+        },
+        "es" : {
+          "stringUnit" : { "state" : "translated", "value" : "Borrador anterior · Origen sin verificar" }
+        },
+        "ja" : {
+          "stringUnit" : { "state" : "translated", "value" : "以前の下書き・出所未確認" }
+        },
+        "ko" : {
+          "stringUnit" : { "state" : "translated", "value" : "이전 초안 · 출처 미확인" }
+        },
+        "zh-Hant" : {
+          "stringUnit" : { "state" : "translated", "value" : "舊草稿，來源未驗證" }
+        }
+      }
+    },
     "暂不启用" : {
       "localizations" : {
         "en" : {

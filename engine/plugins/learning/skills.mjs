@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto';
 import { isSkillName } from '@deepseek-ai/dsh-skill';
 import { isAlias, isScalar, parseDocument } from 'yaml';
 import { LearningError } from './store.mjs';
+import { skillCandidateAuthority } from '../../runtime/skill-candidate-auth.mjs';
 
 export const MARK_KEY = 'created-by';
 export const MARK_VALUE = 'dsh-learning';
@@ -127,8 +128,9 @@ const MAX_CANDIDATE_RECORDS = 128;
 // Internal host API. Do not register approval as a model tool or a general HTTP route.
 // Staging is outside the DSH skill catalog; only a reviewed exact version may enter it.
 export class SkillCandidates {
-  constructor(skills) {
+  constructor(skills, authority = skillCandidateAuthority()) {
     this.skills = skills;
+    this.authority = authority;
     this.dir = path.join(path.dirname(skills.dir), 'firefly-skill-candidates');
   }
 
@@ -142,7 +144,10 @@ export class SkillCandidates {
 
   stage(input, provenance) {
     const skill = skillInput(input);
-    const bytes = JSON.stringify({ version: 1, skill, ...(provenance ? { provenance } : {}) });
+    const payload = JSON.stringify({ version: 1, skill, ...(provenance ? { provenance } : {}) });
+    let bytes;
+    try { bytes = this.authority ? this.authority.seal(payload) : payload; }
+    catch { throw new LearningError('unavailable', 'skill candidate signing is unavailable'); }
     const digest = candidateHash(bytes);
     const file = this.#file(digest, true);
     if (entryAt(file)) return this.preview(digest);
@@ -185,6 +190,11 @@ export class SkillCandidates {
     if (candidateHash(bytes) !== digest) throw new LearningError('conflict', 'candidate changed after it was staged');
     let record;
     try { record = JSON.parse(bytes); } catch { throw new LearningError('invalid', 'invalid candidate record'); }
+    if (this.authority) {
+      const payload = this.authority.open(record);
+      if (!payload) throw new LearningError('conflict', 'skill candidate origin is not verified');
+      try { record = JSON.parse(payload); } catch { throw new LearningError('invalid', 'invalid signed skill candidate'); }
+    }
     if (record?.version !== 1 || !record.skill) throw new LearningError('invalid', 'unsupported candidate version');
     const skill = skillInput(record.skill);
     return { digest, skill, proposedFile: renderSkill(skill) };

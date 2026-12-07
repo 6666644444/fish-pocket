@@ -45,7 +45,15 @@ struct LearningSkillsPage: View {
             if !visibleCandidates.isEmpty || !dismissedCandidateIDs.isEmpty {
                 Section("待审核的 Skills") {
                     ForEach(visibleCandidates) { candidate in
-                        Button(candidate.name) { reviewing = candidate }
+                        Button { reviewing = candidate } label: {
+                            VStack(alignment: .leading) {
+                                Text(candidate.name)
+                                if !candidate.verifiedOrigin {
+                                    Text("旧草稿，来源未验证")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
                             .swipeActions(allowsFullSwipe: false) {
                                 Button("暂不启用") { dismissCandidate(candidate.id) }
                             }
@@ -124,8 +132,10 @@ struct LearningSkillsPage: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { reviewing = nil } }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("批准并启用") { Task { await publish(candidate) } }
-                            .disabled(changingPublication)
+                        if candidate.verifiedOrigin {
+                            Button("批准并启用") { Task { await publish(candidate) } }
+                                .disabled(changingPublication)
+                        }
                     }
                 }
             }
@@ -167,9 +177,10 @@ struct LearningSkillsPage: View {
         let state = await Task.detached(priority: .utility) {
             var pending: [LearningSkillCandidate] = []
             var installed: [String: LearningSkillCandidate] = [:]
+            let encodedKey = LearningSkillCandidateAuthority.currentKey
             let files = (try? LearningSkillCandidate.files(in: directory)) ?? []
             for source in files.prefix(128) {
-                guard let candidate = try? LearningSkillCandidate.read(source) else { continue }
+                guard let candidate = try? LearningSkillCandidate.read(source, encodedKey: encodedKey) else { continue }
                 if !existing.contains(candidate.name) {
                     pending.append(candidate)
                 } else if candidate.canWithdraw(from: catalog, source: source) {

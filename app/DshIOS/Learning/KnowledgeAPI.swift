@@ -604,6 +604,18 @@ enum LearningKeychain {
         return String(data: data, encoding: .utf8)
     }
 
+    /// Create without deleting an existing item, including one temporarily locked.
+    static func add(_ account: String, _ value: String) {
+        let attributes: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: Data(value.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        SecItemAdd(attributes as CFDictionary, nil)
+    }
+
     /// Store a value; nil removes it.
     static func write(_ account: String, _ value: String?) {
         let query: [String: Any] = [
