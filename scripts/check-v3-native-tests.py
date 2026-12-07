@@ -10,6 +10,10 @@ REQUIRED = {
         "testApprovalPublishesReviewedBytesWithoutReplacingExistingSkill",
         "testReviewRefusesLinkedCandidatesAndCaseEquivalentCatalogNames",
     ),
+    "PDFPageExportTests": (
+        "testSelectedPagesReopenInOrderAndOriginalRemainsUnchanged",
+        "testWholeDocumentExportPreservesOriginalBytes",
+    ),
     "MiniAppFilesTests": (
         "testNativeAgentRequestRejectsUntrustedRoutingFields",
         "testAgentReplyRefusesBatchedInputsFailureAndTextBeforeTools",

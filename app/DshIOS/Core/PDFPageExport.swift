@@ -62,6 +62,27 @@ enum PDFPageExport {
         guard version == selection.version else { throw Failure.changed }
         let source = try open(url)
         guard pages.lowerBound > 0, pages.upperBound <= source.pageCount else { throw Failure.range }
+        let manager = FileManager.default
+        let folder = temporaryDirectory.appendingPathComponent("pdf-pages-\(UUID().uuidString)", isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        var finished = false
+        defer { if !finished { try? manager.removeItem(at: folder) } }
+        let name = url.deletingPathExtension().lastPathComponent
+        let output = folder.appendingPathComponent("\(name.prefix(100))-\(pages.lowerBound)-\(pages.upperBound).pdf")
+        if pages.lowerBound == 1, pages.count == source.pageCount {
+            // A whole-document export needs no PDF writer. Copy the original
+            // bytes so font maps, widgets, outlines and signatures survive.
+            do { try manager.copyItem(at: url, to: output) }
+            catch { throw Failure.write }
+            guard (try? SourceVersion(url)) == version else { throw Failure.changed }
+            guard try SourceVersion(output).bytes == version.bytes,
+                  (try? open(output).pageCount) == source.pageCount else { throw Failure.write }
+            guard (try? SourceVersion(url)) == version else { throw Failure.changed }
+            try Task.checkCancellation()
+            finished = true
+            return output
+        }
+
         let result = PDFDocument()
         for pageNumber in pages {
             try Task.checkCancellation()
@@ -70,14 +91,6 @@ enum PDFPageExport {
                   let page = original.copy() as? PDFPage else { throw Failure.unavailable }
             result.insert(page, at: result.pageCount)
         }
-
-        let manager = FileManager.default
-        let folder = temporaryDirectory.appendingPathComponent("pdf-pages-\(UUID().uuidString)", isDirectory: true)
-        try manager.createDirectory(at: folder, withIntermediateDirectories: false)
-        var finished = false
-        defer { if !finished { try? manager.removeItem(at: folder) } }
-        let name = url.deletingPathExtension().lastPathComponent
-        let output = folder.appendingPathComponent("\(name.prefix(100))-\(pages.lowerBound)-\(pages.upperBound).pdf")
         guard result.write(to: output), let reopened = PDFDocument(url: output), reopened.pageCount == pages.count else {
             throw Failure.write
         }

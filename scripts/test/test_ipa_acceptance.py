@@ -133,6 +133,12 @@ class NativeXCTestEvidenceTests(unittest.TestCase):
             dict(nodeType="Unit test bundle", name="DshIOSTests", children=suites)
         ])]}
         native_tests["verify"](root)
+        pdf_cases = next(suite["children"] for suite in suites if suite["name"] == "PDFPageExportTests")
+        pdf_copy = next(case for case in pdf_cases if case["name"] == "testWholeDocumentExportPreservesOriginalBytes()")
+        pdf_cases.remove(pdf_copy)
+        with self.assertRaisesRegex(ValueError, "PDFPageExportTests/testWholeDocumentExportPreservesOriginalBytes"):
+            native_tests["verify"](root)
+        pdf_cases.append(pdf_copy)
         original = suites[0]["children"][0].copy()
         for result in ("Skipped", "Failed", "Expected Failure", None):
             suites[0]["children"][0]["result"] = result

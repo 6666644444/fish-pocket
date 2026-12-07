@@ -46,6 +46,27 @@ final class PDFPageExportTests: XCTestCase {
         XCTAssertEqual(try manager.contentsOfDirectory(atPath: root.path).count, 2)
     }
 
+    func testWholeDocumentExportPreservesOriginalBytes() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try manager.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: root) }
+        let source = root.appending(path: "原件.pdf")
+        try fixture(["中文原件", "Sign and share the complete document"], at: source)
+        let original = try Data(contentsOf: source)
+        let selection = try PDFPageExport.inspect(source)
+        let output = try PDFPageExport.copy(from: source, selection: selection, pages: 1...selection.count, into: root)
+        XCTAssertNotEqual(output, source)
+        XCTAssertEqual(try Data(contentsOf: output), original)
+        XCTAssertEqual(try Data(contentsOf: source), original)
+        XCTAssertEqual(PDFDocument(url: output)?.pageCount, 2)
+        try manager.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: source.path)
+        XCTAssertThrowsError(try PDFPageExport.copy(from: source, selection: selection, pages: 1...2, into: root)) {
+            XCTAssertEqual($0 as? PDFPageExport.Failure, .changed)
+        }
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: root.path).count, 2)
+    }
+
     func testChineseExportNeverDeliversChangedCopyableText() throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
