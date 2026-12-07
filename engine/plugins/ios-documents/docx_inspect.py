@@ -19,7 +19,7 @@ WORD_MAIN = 'application/vnd.openxmlformats-officedocument.wordprocessingml.docu
 def parse(archive, name, start, end=None, text=None):
     info = archive.getinfo(name)
     if info.file_size > MAX_PART or info.file_size > max(65536, info.compress_size * 240):
-        raise ValueError('Word XML exceeds the expansion limit.')
+        raise ValueError('Office XML exceeds the expansion limit.')
     parser = expat.ParserCreate(namespace_separator=' ')
     depth = nodes = 0
 
@@ -28,7 +28,7 @@ def parse(archive, name, start, end=None, text=None):
         depth += 1
         nodes += 1
         if depth > 64 or nodes > 160_000 or len(attrs) > 48:
-            raise ValueError('Word XML exceeds the structure limit.')
+            raise ValueError('Office XML exceeds the structure limit.')
         start(tag, attrs, parser.CurrentByteIndex)
 
     def finish(tag):
@@ -50,6 +50,22 @@ def parse(archive, name, start, end=None, text=None):
         parser.Parse(b'', True)
 
 
+def validate_parts(archive):
+    parts = archive.infolist()
+    if len(parts) > 512 or sum(p.file_size for p in parts) > 40 * 1024 * 1024:
+        raise ValueError('Office package exceeds the expansion limit.')
+    seen = set()
+    for item in parts:
+        name = item.filename
+        folded = name.casefold()
+        if (item.orig_filename != name or folded in seen or not re.fullmatch(r'[A-Za-z0-9_./\[\]-]+', name)
+                or any(segment in ('', '.', '..') for segment in name.split('/')) or item.flag_bits & 1
+                or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                or re.search(r'(?:^|/)(?:embeddings|activex|vbaproject[^/]*|afchunk[^/]*)(?:/|$)', folded)):
+            raise ValueError('Unsupported Office package part.')
+        seen.add(folded)
+
+
 def inspect(data, request, edit=None):
     offset = request.get('offset', 0)
     limit = request.get('limit', 4)
@@ -66,19 +82,7 @@ def inspect(data, request, edit=None):
     if len(data) > MAX_BYTES:
         raise ValueError('Word file exceeds the local size limit.')
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        parts = archive.infolist()
-        if len(parts) > 512 or sum(p.file_size for p in parts) > 40 * 1024 * 1024:
-            raise ValueError('Word package exceeds the expansion limit.')
-        seen = set()
-        for item in parts:
-            name = item.filename
-            folded = name.casefold()
-            if (item.orig_filename != name or folded in seen or not re.fullmatch(r'[A-Za-z0-9_./\[\]-]+', name)
-                    or any(segment in ('', '.', '..') for segment in name.split('/')) or item.flag_bits & 1
-                    or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
-                    or re.search(r'(?:^|/)(?:embeddings|activex|vbaproject[^/]*|afchunk[^/]*)(?:/|$)', folded)):
-                raise ValueError('Unsupported Word package part.')
-            seen.add(folded)
+        validate_parts(archive)
         main = []
 
         def content_type(tag, attrs, _position):

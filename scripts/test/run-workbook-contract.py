@@ -3,6 +3,7 @@ import sys
 import unittest
 
 import test_docx_inspection
+import test_pptx_inspection
 import test_workbook_publication
 import test_xlsx_inspection
 
@@ -10,7 +11,7 @@ import test_xlsx_inspection
 def main():
     loader = unittest.TestLoader()
     suite = unittest.TestSuite(loader.loadTestsFromModule(module) for module in (
-        test_workbook_publication, test_xlsx_inspection, test_docx_inspection,
+        test_workbook_publication, test_xlsx_inspection, test_docx_inspection, test_pptx_inspection,
     ))
     if loader.errors or suite.countTestCases() == 0:
         raise SystemExit('Workbook contracts could not be discovered.')

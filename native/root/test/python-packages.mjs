@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { inspectPptx } from './plugins/ios-documents/pptx.mjs';
 import { editDocx, inspectDocx } from './plugins/ios-documents/docx.mjs';
 import { editXlsx, inspectXlsx, publishXlsx } from './plugins/ios-documents/xlsx.mjs';
 import { planPython, startPython } from './runtime/python/index.mjs';
@@ -104,3 +105,7 @@ const wordReopened = await inspectDocx(await readFile(`${officeRoot}/workspace-c
 assert.equal(wordReopened.version, editedWord.version);
 assert.equal(wordReopened.paragraphs[0].text, '\u8424\u706b\u866b Word \u9a8c\u8bc1');
 assert.deepEqual(await readFile(`${officeRoot}/edited.docx`), wordFixture);
+
+const presentation = await inspectPptx(await readFile(`${officeRoot}/edited.pptx`), { address: 'slide:0' });
+assert.equal(presentation.total, 1);
+assert.equal(presentation.slides[0].text, '\u8424\u706b\u866b\u6587\u6863\u9a8c\u8bc1');
