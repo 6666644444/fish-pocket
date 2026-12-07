@@ -324,7 +324,8 @@ struct KnowledgeBasePage: View {
         guard !importing else { return }
         importing = true
         defer { importing = false }
-        var added = 0
+        let embeddingProvider = EmbeddingProvider.current
+        var added: Set<Int> = []
         var missingPages: [String] = []
         var localFallbacks: [String] = []
         for url in urls {
@@ -339,8 +340,9 @@ struct KnowledgeBasePage: View {
                         try await KnowledgePDFImport.parse(staged.source, token: staged.token, parser: parser, docling: docling)
                     }
                     let pdf = try await withTaskCancellationHandler { try await parse.value } onCancel: { parse.cancel() }
-                    _ = try await client.importPDF(title: title, kind: pdf.usedOCR ? "ocr" : "pdf", sections: pdf.sections,
+                    let document = try await client.importPDF(title: title, kind: pdf.usedOCR ? "ocr" : "pdf", sections: pdf.sections,
                                                    sourceName: sourceName, collectionId: targetCol, parser: parser.rawValue, sourceToken: staged.token)
+                    added.insert(document.id)
                     if staged.token == nil {
                         app.showToast(String(localized: "已导入识别内容。超过 64 MB 的 PDF 不随知识库保存原件。"), tone: .warning)
                     }
@@ -348,13 +350,14 @@ struct KnowledgeBasePage: View {
                     if !pdf.emptyPages.isEmpty { missingPages.append("\(sourceName) · \(pdf.emptyPages.map(String.init).joined(separator: ", "))") }
                 } else if parser == .docling, let docling {
                     let text = try await DoclingPDF.office(url, endpoint: docling)
-                    _ = try await client.importDocument(title: title, kind: "md", text: text, sourceName: sourceName, collectionId: targetCol)
+                    let document = try await client.importDocument(title: title, kind: "md", text: text, sourceName: sourceName, collectionId: targetCol)
+                    added.insert(document.id)
                 } else {
                     let task = Task.detached(priority: .userInitiated) { try KnowledgeFiles.read(url) }
                     let file = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
-                    _ = try await client.importDocument(title: file.title, kind: file.kind, text: file.text, sourceName: sourceName, collectionId: targetCol)
+                    let document = try await client.importDocument(title: file.title, kind: file.kind, text: file.text, sourceName: sourceName, collectionId: targetCol)
+                    added.insert(document.id)
                 }
-                added += 1
             } catch is CancellationError {
                 break
             } catch DoclingPDF.Failure.destinationChanged {
@@ -372,12 +375,14 @@ struct KnowledgeBasePage: View {
             let details = missingPages.joined(separator: "\n")
             app.showToast(String(localized: "以下 PDF 页面未提取到文字：\(details)"), tone: .warning)
         }
-        if added > 0 {
+        if !added.isEmpty {
             Haptics.select()
             await load()
             // Apple's vectors are made by the engine on its own; a provider set up here runs now.
-            if let provider = EmbeddingProvider.current {
-                do { try await provider.indexPending(client) } catch { app.showToast(error.localizedDescription, tone: .warning) }
+            if let provider = embeddingProvider, EmbeddingProvider.current == provider, !Task.isCancelled {
+                do {
+                    for id in added.sorted() { try await provider.indexPending(client, documentId: id) }
+                } catch is CancellationError {} catch { app.showToast(error.localizedDescription, tone: .warning) }
                 status = try? await client.knowledgeStatus()
             }
         }
@@ -401,7 +406,7 @@ struct KnowledgeSearchPage: View {
     var collectionId: Int? = nil
     @State private var query = ""
     @State private var result: KnowledgeSearchResult?
-    @State private var searching = false
+    @State private var activeSearch: UUID?
     @State private var opened: KnowledgeHit?
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -431,7 +436,7 @@ struct KnowledgeSearchPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: Text("关键词或一句话"))
         .onSubmit(of: .search) { Task { await search() } }
-        .overlay { if searching { ProgressView() } }
+        .overlay { if activeSearch != nil { ProgressView() } }
         .sheet(item: $opened) { hit in
             NavigationStack { KnowledgeChunkPage(hit: hit) }
         }
@@ -446,18 +451,24 @@ struct KnowledgeSearchPage: View {
     }
 
     private func search() async {
-        guard !trimmed.isEmpty else { return }
-        searching = true
-        defer { searching = false }
+        let submitted = trimmed
+        guard !submitted.isEmpty else { return }
+        let search = UUID()
+        activeSearch = search
+        defer { if activeSearch == search { activeSearch = nil } }
         let client = LearningClient(engine: app.client)
         var vectors: [(model: String, vector: [Float])] = []
-        if let provider = EmbeddingProvider.current, let vector = try? await provider.embed([trimmed]).first {
+        if let provider = EmbeddingProvider.current, let vector = try? await provider.embed([submitted]).first {
             vectors.append((provider.engineModel, vector))
         }
         do {
-            result = try await client.searchKnowledge(trimmed, queryVectors: vectors, collectionId: collectionId)
+            guard activeSearch == search, submitted == trimmed else { return }
+            let response = try await client.searchKnowledge(submitted, queryVectors: vectors, collectionId: collectionId)
+            if activeSearch == search, submitted == trimmed { result = response }
         } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
+            if activeSearch == search, submitted == trimmed {
+                app.showToast(error.localizedDescription, tone: .warning)
+            }
         }
     }
 }

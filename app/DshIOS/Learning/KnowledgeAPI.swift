@@ -1,4 +1,5 @@
 import Compression
+import CryptoKit
 import Foundation
 import PDFKit
 import UIKit
@@ -149,8 +150,10 @@ extension LearningClient {
         }
         return try await call("kb.search", params)
     }
-    func pendingVectors(model: String, limit: Int = 32) async throws -> [KnowledgePending] {
-        try await call("kb.vectors.pending", ["model": .string(model), "limit": .number(Double(limit))])
+    func pendingVectors(model: String, limit: Int = 32, documentId: Int? = nil) async throws -> [KnowledgePending] {
+        var params: [String: JSON] = ["model": .string(model), "limit": .number(Double(limit))]
+        if let documentId { params["documentId"] = .number(Double(documentId)) }
+        return try await call("kb.vectors.pending", params)
     }
     func putVectors(model: String, items: [(chunkId: Int, vector: [Float])]) async throws -> KnowledgeStored {
         try await call("kb.vectors.put", [
@@ -477,11 +480,13 @@ struct EmbeddingProvider: Equatable, Sendable {
         }
     }
 
-    /// The engine's name for this provider's vectors: host and model, so two providers or
-    /// two models never share (and never compare) vectors.
+    /// The v2 key isolates endpoints even if they use the same host and model name.
+    /// Legacy vectors remain on disk; their original endpoint cannot be recovered from the old key.
     var engineModel: String {
-        let host = URL(string: baseURL)?.host ?? baseURL
-        return "openai/\(host)/\(model)"
+        let location = endpoint?.absoluteString ?? baseURL
+        let parts = Data("\(location.utf8.count):\(location)\(model)".utf8)
+        let digest = SHA256.hash(data: parts).map { String(format: "%02x", $0) }.joined()
+        return "openai/v2/\(digest)"
     }
 
     var endpoint: URL? {
@@ -565,13 +570,14 @@ struct EmbeddingProvider: Equatable, Sendable {
 
     /// Embed every chunk that lacks this provider's vector, in batches.
     @discardableResult
-    func indexPending(_ client: LearningClient, batch: Int = 32) async throws -> Int {
+    func indexPending(_ client: LearningClient, batch: Int = 32, documentId: Int? = nil) async throws -> Int {
+        let vectorModel = engineModel
         var stored = 0
         while !Task.isCancelled {
-            let pending = try await client.pendingVectors(model: engineModel, limit: batch)
+            let pending = try await client.pendingVectors(model: vectorModel, limit: batch, documentId: documentId)
             if pending.isEmpty { break }
             let vectors = try await embed(pending.map(\.text))
-            stored += try await client.putVectors(model: engineModel, items: zip(pending, vectors).map { (chunkId: $0.chunkId, vector: $1) }).stored
+            stored += try await client.putVectors(model: vectorModel, items: zip(pending, vectors).map { (chunkId: $0.chunkId, vector: $1) }).stored
         }
         return stored
     }

@@ -247,7 +247,10 @@ final class KnowledgeAPITests: XCTestCase {
 
     func testProviderModelNameEndpointAndWireFormat() throws {
         let provider = EmbeddingProvider(baseURL: "https://api.example.com/v1", model: "text-embedding-3-small")
-        XCTAssertEqual(provider.engineModel, "openai/api.example.com/text-embedding-3-small")
+        XCTAssertTrue(provider.engineModel.hasPrefix("openai/v2/"))
+        XCTAssertEqual(provider.engineModel, EmbeddingProvider(baseURL: "https://api.example.com/v1/embeddings", model: provider.model).engineModel)
+        XCTAssertNotEqual(provider.engineModel, EmbeddingProvider(baseURL: "https://api.example.com:8443/v1", model: provider.model).engineModel)
+        XCTAssertNotEqual(provider.engineModel, EmbeddingProvider(baseURL: "https://api.example.com/v2", model: provider.model).engineModel)
         XCTAssertEqual(provider.endpoint?.absoluteString, "https://api.example.com/v1/embeddings")
         XCTAssertNil(EmbeddingProvider(baseURL: "http://insecure.example.com", model: "m").endpoint, "only https")
         XCTAssertNil(EmbeddingProvider(baseURL: "https://user@api.example.com/v1", model: "m").endpoint)

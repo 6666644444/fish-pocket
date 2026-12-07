@@ -330,6 +330,17 @@ test('routes: import and search over HTTP; PDFs without text or bytes answer 422
   assert.equal(imported.status, 200);
   const found = await post('kb.search', { query: '傅里叶变换' });
   assert.equal(found.body.result.results[0].documentId, imported.body.result.id);
+  const newlyImported = await post('kb.documents.import', { title: '新资料', kind: 'txt', text: '这次要索引的文档。' });
+  assert.equal(newlyImported.status, 200);
+  const model = 'external-embedding-test';
+  const scoped = await post('kb.vectors.pending', { model, documentId: newlyImported.body.result.id });
+  assert.equal(scoped.status, 200);
+  assert.deepEqual(scoped.body.result.map(({ text }) => text), ['这次要索引的文档。']);
+  await post('kb.vectors.put', { model, items: [{ chunkId: scoped.body.result[0].chunkId, vector: [1, 2] }] });
+  const remaining = await post('kb.vectors.pending', { model });
+  assert.equal(remaining.status, 200);
+  assert.ok(remaining.body.result.length > 0);
+  assert.ok(remaining.body.result.every(({ text }) => text.includes('傅里叶变换')));
   assert.equal((await post('kb.documents.import', { title: 'scan', kind: 'pdf', text: '' })).status, 422);
   const cloud = await post('kb.parse.cloud', { name: 'scan.pdf', data: '' });
   assert.equal(cloud.status, 422);
