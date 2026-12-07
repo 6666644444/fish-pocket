@@ -335,6 +335,9 @@ test('the log says when a worker starts and ends and what ran long, never the sc
   const lines = [];
   const pool = new ShellPool({ log: (line) => lines.push(line), slowMs: 200, abortGraceMs: 20 });
   try {
+    // Cold worker startup can by itself exceed slowMs on a loaded host. Check
+    // startup separately and measure the fast command on the already warm worker.
+    await pool.exec(undefined, ':', opts());
     await pool.exec(undefined, 'echo secret-token-1 >/dev/null', opts());
     await pool.exec(undefined, `${LOOP} >/dev/null; echo secret-token-2`, opts());
     const abort = new AbortController();
@@ -342,9 +345,9 @@ test('the log says when a worker starts and ends and what ran long, never the sc
     await pool.exec(undefined, `${LOOP}; ${LOOP}`, opts({ signal: abort.signal }));
     await new Promise((r) => setTimeout(r, 50));
     assert.match(lines[0], /^worker 1 ready in \d+ ms, heap \d+ MB \(1 workers, rss \d+ MB\)$/);
-    assert.ok(lines.some((l) => /^#1 i \d+ ms, exit 0 \(waited 0 ms, worker 1, heap \d+ MB\)$/.test(l)), lines.join('\n'));
-    assert.ok(!lines.some((l) => l.startsWith('#0')), 'a quick script is not logged');
-    assert.ok(lines.some((l) => /^#2 i still running 20 ms after stop: ending worker 1$/.test(l)), lines.join('\n'));
+    assert.ok(lines.some((l) => /^#2 i \d+ ms, exit 0 \(waited 0 ms, worker 1, heap \d+ MB\)$/.test(l)), lines.join('\n'));
+    assert.ok(!lines.some((l) => l.startsWith('#1 ')), 'a quick script on a warm worker is not logged');
+    assert.ok(lines.some((l) => /^#3 i still running 20 ms after stop: ending worker 1$/.test(l)), lines.join('\n'));
     assert.ok(lines.some((l) => /^worker 1 ended \(stopped mid-command; 0 left, rss \d+ MB\)$/.test(l)), lines.join('\n'));
     assert.ok(!lines.some((l) => l.includes('secret')), 'no script text');
   } finally {
