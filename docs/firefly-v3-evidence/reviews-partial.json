@@ -1,5 +1,5 @@
 {
-  "candidate": "730aa59e1bc3eff2e0d3d08c085a6f7aaa1f306b",
+  "candidate": "8fe7d32c9a385ff92beefb65ecfb81d0d7ea1665",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -161,6 +161,18 @@
       "disposition": "Validate and migrate the isolated copy and checkpoint its migrated pages before replacing the live file.",
       "remainingRisk": "No iOS SQLite or power-loss test. Optional FTS schema and all SQL semantics are not certified; concurrent work during library shutdown needs a separate review.",
       "evidenceFile": "review-learning-restore-schema.md", "evidenceAnchor": "## File integrity does not establish an openable library"
+    },
+    {
+      "round": 14, "area": 23,
+      "baseline": "ee361143a90ab8d2861960ec4edc18cdc91fd090", "target": "8fe7d32c9a385ff92beefb65ecfb81d0d7ea1665",
+      "scope": "Acknowledged database writes concurrent with library shutdown",
+      "sourceTrace": "Learning route dispatcher, live embedding promise, restore and delete exclusion, safety backup and SQLite replacement.",
+      "challengedAssumption": "The safety snapshot includes every write that returned success before live storage was replaced.",
+      "counterexample": "Suspend the fake embedder at an await, begin restore, then create a notebook and attempt both full and source-backup deletion.",
+      "testResult": "The baseline acknowledged the notebook mutation with HTTP 200. The revised route returns 409 for all three conflicting operations, allows writes after restoration and recovers the acknowledged pre-restore edit from its safety archive. Full engine 704 pass, 38 skips.",
+      "disposition": "Reject competing storage operations during in-process replacement and take the recovery snapshot after draining the indexer.",
+      "remainingRisk": "No native timing or external writer test; work already holding a store reference needs separate coverage.",
+      "evidenceFile": "review-learning-restore-schema.md", "evidenceAnchor": "## Concurrent mutation during indexer shutdown"
     }
   ]
 }
