@@ -1,5 +1,5 @@
 {
-  "candidate": "9dc8cd7cfb41c892e801f013e8ddb388df02d977",
+  "candidate": "ac4d538208098ebc663d8857c91d4bf59d16ea49",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -125,6 +125,18 @@
       "disposition": "Keep automatic proposal opt-in and score correct answer, durable staging and truthful status separately in future model trials.",
       "remainingRisk": "Small synthetic task, only one local 0.6B model, no production tool menu or stronger model and no native approval execution.",
       "evidenceFile": "review-skill-turn-and-withdrawal.md", "evidenceAnchor": "## Ordinary prompts against the full probe tool menu"
+    },
+    {
+      "round": 11, "area": 16,
+      "baseline": "7fa119a7a710f66f0e84be49ffcfd5abf48ff36a", "target": "ac4d538208098ebc663d8857c91d4bf59d16ea49",
+      "scope": "Task-end tool retries and immutable pending proposal state",
+      "sourceTrace": "Learning route's current turn state, skillInput normalization, private in-memory evidence and native review inbox.",
+      "challengedAssumption": "Rejecting the same valid tool replay as a conflict is harmless to the original task answer.",
+      "counterexample": "Replay the pending candidate with identical normalized text, then a changed body, a different trigger and an additional successful result.",
+      "testResult": "Baseline rejected the valid replay. The patched test got the same pending outcome, blocked both changed proposals and retained the initial evidence offsets. The full engine had 701 passes and 38 skips. The real narrow model run now answered 25; the wider run still mislabeled the draft.",
+      "disposition": "Retain the bounded idempotent pending path and leave truthful status and task quality open as separate model acceptance checks.",
+      "remainingRisk": "Only two prompted replays of a small model; wider-menu wording still fails and native approval remains untested.",
+      "evidenceFile": "review-skill-turn-and-withdrawal.md", "evidenceAnchor": "## Idempotent replay of a pending task draft"
     }
   ]
 }
