@@ -128,9 +128,9 @@ struct MiniAppScreen: View {
         .sheet(isPresented: $addingToHome) { AddToHomeScreenSheet(target: .miniApp(app)) }
         .alert("让 Agent 帮忙", isPresented: Binding(get: { agentDraft != nil }, set: { if !$0 { agentDraft = nil } }), presenting: agentDraft) { draft in
             Button("继续") {
-                guard MiniAppServer.agentDraftPublication(in: app.folder) == draft.publication else { return }
+                guard draft.permission.isCurrent() else { return }
                 MiniAppPresenter.askAgent(draft.text, whileAuthorized: {
-                    MiniAppServer.agentDraftPublication(in: app.folder) == draft.publication
+                    draft.permission.isCurrent()
                 })
             }
             Button("取消", role: .cancel) {}
@@ -206,7 +206,7 @@ final class MiniAppPage {
 /// and no way to the engine on this phone. It may use the network.
 struct MiniAppAgentDraft {
     let text: String
-    let publication: String
+    let permission: MiniAppServer.PermissionDeclaration
 }
 
 struct MiniAppWebView: UIViewRepresentable {
@@ -284,9 +284,9 @@ struct MiniAppWebView: UIViewRepresentable {
         var backdrop: NSKeyValueObservation?
 
         init(page: MiniAppPage, app: MiniApp, requestDraft: @escaping (MiniAppAgentDraft) -> Void) {
-            let publication = MiniAppServer.agentDraftPublication(in: app.folder)
-            draftAllowed = publication != nil
-            messages = Messages(page: page, app: app, publication: publication, requestDraft: requestDraft)
+            let permission = MiniAppServer.permissionDeclaration("agentDraft", in: app.folder)
+            draftAllowed = permission != nil
+            messages = Messages(page: page, app: app, permission: permission, requestDraft: requestDraft)
             storageMessages = StorageMessages(page: page, app: app)
             appId = app.id
         }
@@ -327,13 +327,13 @@ struct MiniAppWebView: UIViewRepresentable {
         final class Messages: NSObject, WKScriptMessageHandler {
             weak var page: MiniAppPage?
             private let app: MiniApp
-            private let publication: String?
+            private let permission: MiniAppServer.PermissionDeclaration?
             private let requestDraft: (MiniAppAgentDraft) -> Void
 
-            init(page: MiniAppPage, app: MiniApp, publication: String?, requestDraft: @escaping (MiniAppAgentDraft) -> Void) {
+            init(page: MiniAppPage, app: MiniApp, permission: MiniAppServer.PermissionDeclaration?, requestDraft: @escaping (MiniAppAgentDraft) -> Void) {
                 self.page = page
                 self.app = app
-                self.publication = publication
+                self.permission = permission
                 self.requestDraft = requestDraft
             }
 
@@ -346,9 +346,9 @@ struct MiniAppWebView: UIViewRepresentable {
                 MainActor.assumeIsolated {
                     guard let page, let activeView = page.webView, message.webView === activeView else { return }
                     if message.name == MiniAppServer.draftMessageName {
-                        if let publication, MiniAppServer.agentDraftPublication(in: app.folder) == publication,
+                        if let permission, permission.isCurrent(),
                            let draft = MiniAppServer.agentDraft(text) {
-                            requestDraft(MiniAppAgentDraft(text: draft, publication: publication))
+                            requestDraft(MiniAppAgentDraft(text: draft, permission: permission))
                         }
                     } else if message.name == MiniAppServer.messageName {
                         page.report(text)

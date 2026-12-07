@@ -153,6 +153,28 @@ final class MiniAppFilesTests: XCTestCase {
         }
     }
 
+    func testPendingPermissionCannotOutliveItsPublishedDeclaration() throws {
+        try withFolder { folder in
+            let current = folder.appending(path: MiniAppPublisher.buildFolder, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: current, withIntermediateDirectories: false)
+            try Data(#"{"publicationID":"fixture"}"#.utf8).write(to: current.appending(path: "build.json"))
+            let manifest = current.appending(path: "app.json")
+            try Data(#"{"permissions":{"agentDraft":"Prepare a draft","location":"Find nearby events"}}"#.utf8).write(to: manifest)
+            let draft = try XCTUnwrap(MiniAppServer.permissionDeclaration("agentDraft", in: folder))
+            let location = try XCTUnwrap(MiniAppServer.permissionDeclaration("location", in: folder))
+            XCTAssertNotEqual(draft, location)
+            XCTAssertEqual(location.reason, "Find nearby events")
+            XCTAssertTrue(location.isCurrent())
+
+            // This can occur while a native confirmation is on screen.
+            try Data(#"{"permissions":{"agentDraft":"Prepare a draft"}}"#.utf8).write(to: manifest, options: .atomic)
+            XCTAssertFalse(location.isCurrent())
+            XCTAssertFalse(draft.isCurrent(), "A manifest changed since the draft was offered")
+            XCTAssertNotNil(MiniAppServer.permissionDeclaration("agentDraft", in: folder))
+            XCTAssertNil(MiniAppServer.permissionDeclaration("location", in: folder))
+        }
+    }
+
     func testPageMessageRequiresTheOpenedMiniAppsMainFrame() {
         let checks: [(Bool, String, String, Bool)] = [
             (true, "fishapp", "fixture", true),

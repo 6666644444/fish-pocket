@@ -75,10 +75,33 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
     }
 
     static func agentDraftPublication(in folder: URL) -> String? {
-        publication(in: folder, requireAgentDraft: true)
+        permissionDeclaration("agentDraft", in: folder)?.publication
     }
 
-    static func publication(in folder: URL, requireAgentDraft: Bool = false) -> String? {
+    /// A declaration identifies the text the user is being asked to approve,
+    /// the capability and the exact app folder and published revision.
+    struct PermissionDeclaration: Equatable {
+        let capability: String
+        let reason: String
+        let folder: URL
+        let publication: String
+
+        func isCurrent() -> Bool {
+            MiniAppServer.permissionDeclaration(capability, in: folder) == self
+        }
+    }
+
+    static func permissionDeclaration(_ capability: String, in folder: URL) -> PermissionDeclaration? {
+        guard let snapshot = readPublication(in: folder, includingManifest: true),
+              let manifest = snapshot.manifest, let reason = permissionReason(capability, in: manifest) else { return nil }
+        return PermissionDeclaration(capability: capability, reason: reason, folder: folder, publication: snapshot.digest)
+    }
+
+    static func publication(in folder: URL) -> String? {
+        readPublication(in: folder, includingManifest: false)?.digest
+    }
+
+    private static func readPublication(in folder: URL, includingManifest: Bool) -> (digest: String, manifest: Data?)? {
         func boundedFile(_ name: String, in snapshot: URL, limit: Int) -> Data? {
             guard let file = MiniAppFiles.regularFile(name, in: snapshot),
                   let handle = try? FileHandle(forReadingFrom: file) else { return nil }
@@ -88,15 +111,15 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
         }
         guard let published = MiniAppPublisher.served(folder),
               let before = boundedFile("build.json", in: published, limit: 4096) else { return nil }
-        let manifest = requireAgentDraft ? boundedFile("app.json", in: published, limit: 64 * 1024) : nil
-        guard !requireAgentDraft || manifest.map({ permitsAgentDraft(manifest: $0) }) == true,
+        let manifest = includingManifest ? boundedFile("app.json", in: published, limit: 64 * 1024) : nil
+        guard !includingManifest || (manifest != nil && boundedFile("app.json", in: published, limit: 64 * 1024) == manifest),
               MiniAppPublisher.served(folder) == published,
               boundedFile("build.json", in: published, limit: 4096) == before else { return nil }
         var digest = SHA256()
         digest.update(data: before)
         digest.update(data: Data([0]))
         if let manifest { digest.update(data: manifest) }
-        return digest.finalize().map { String(format: "%02x", $0) }.joined()
+        return (digest.finalize().map { String(format: "%02x", $0) }.joined(), manifest)
     }
 
     static func acceptsPageMessage(appId: String, isMainFrame: Bool, scheme: String, host: String) -> Bool {
