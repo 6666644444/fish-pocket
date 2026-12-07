@@ -8,7 +8,7 @@ final class MiniAppFilesTests: XCTestCase {
         try withFolder { folder in
             try Data("<html></html>".utf8).write(to: folder.appending(path: "index.html"))
             let app = try XCTUnwrap(MiniApp.load(folder))
-            let server = MiniAppServer(anyApp: ())
+            let server = MiniAppServer()
             let url = try XCTUnwrap(URL(string: "fishapp://\(app.id)/data.json?module"))
             let context = try XCTUnwrap(JSContext())
             func load(_ json: String) throws -> JSValue? {
@@ -178,7 +178,7 @@ final class MiniAppFilesTests: XCTestCase {
             let user = MiniAppServer(app: app).respond(to: url, sourceFolder: { _ in folder })
             XCTAssertEqual(user.status, 404)
             XCTAssertFalse(String(decoding: user.body, as: UTF8.self).contains("unpublished draft"))
-            let preview = MiniAppServer(anyApp: ()).respond(to: url, sourceFolder: { _ in folder })
+            let preview = MiniAppServer().respond(to: url, sourceFolder: { _ in folder })
             XCTAssertEqual(preview.status, 200)
             XCTAssertTrue(String(decoding: preview.body, as: UTF8.self).contains("unpublished draft"))
         }

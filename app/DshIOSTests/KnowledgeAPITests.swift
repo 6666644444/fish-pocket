@@ -205,6 +205,19 @@ final class KnowledgeAPITests: XCTestCase {
         XCTAssertTrue(read.text.contains("特征值与特征向量"), read.text)
     }
 
+    func testStoredDocxWithInconsistentUncompressedSizeIsRejected() {
+        let entry = "word/document.xml"
+        let data = Data("<w:p><w:r><w:t>完整的文档</w:t></w:r></w:p>".utf8)
+        let original = makeStoredZip(name: entry, content: data)
+        XCTAssertEqual(KnowledgeFiles.extractZipEntry(original, named: entry), data)
+        let field = 30 + entry.utf8.count + data.count + 24
+        var incorrect = original
+        incorrect.replaceSubrange(field..<(field + 4), with: [0x01, 0, 0, 0])
+        XCTAssertNil(KnowledgeFiles.extractZipEntry(incorrect, named: entry))
+        incorrect.replaceSubrange(field..<(field + 4), with: [0x01, 0, 0, 0x02])
+        XCTAssertNil(KnowledgeFiles.extractZipEntry(incorrect, named: entry))
+    }
+
     private func makeStoredZip(name: String, content: Data) -> Data {
         func u16(_ v: UInt16) -> [UInt8] { [UInt8(v & 0xFF), UInt8(v >> 8)] }
         func u32(_ v: UInt32) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)] }

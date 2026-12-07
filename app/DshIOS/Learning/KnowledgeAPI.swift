@@ -194,6 +194,7 @@ enum KnowledgeFiles {
     /// What one import may hold, in characters; the engine allows more, but one request is
     /// a single JSON body and this keeps it modest.
     static let maxCharacters = 2_000_000
+    private static let maxDocumentXMLBytes = 32 * 1024 * 1024
 
     /// "txt", "md", "docx" or "pdf" for a file name, or nil.
     static func kind(of fileName: String) -> String? {
@@ -342,6 +343,7 @@ enum KnowledgeFiles {
             let entryName = String(bytes: bytes[(cursor + 46)..<(cursor + 46 + nameLen)], encoding: .utf8) ?? ""
             cursor += 46 + nameLen + extraLen + commentLen
             guard entryName == targetName else { continue }
+            guard uncompSize <= maxDocumentXMLBytes, compSize <= maxDocumentXMLBytes else { return nil }
             guard localOffset + 30 <= n,
                   bytes[localOffset] == 0x50, bytes[localOffset + 1] == 0x4B,
                   bytes[localOffset + 2] == 0x03, bytes[localOffset + 3] == 0x04 else { return nil }
@@ -351,7 +353,7 @@ enum KnowledgeFiles {
             let dataEnd = dataStart + compSize
             guard dataStart >= 0, dataEnd <= n, compSize >= 0 else { return nil }
             let slice = Data(bytes[dataStart..<dataEnd])
-            if method == 0 { return slice }
+            if method == 0 { return compSize == uncompSize ? slice : nil }
             if method == 8 { return inflateRawDeflate(slice, expectedSize: uncompSize) }
             return nil
         }
@@ -360,8 +362,10 @@ enum KnowledgeFiles {
 
     private static func inflateRawDeflate(_ compressed: Data, expectedSize: Int) -> Data? {
         guard !compressed.isEmpty else { return Data() }
-        // Guard against zip bombs (cap at 32 MB for a single document.xml).
-        let cap = min(max(expectedSize, compressed.count * 8, 65_536), 32 * 1024 * 1024)
+        guard expectedSize > 0, expectedSize <= maxDocumentXMLBytes else { return nil }
+        // Leave one sentinel byte so a decoder that fills the buffer cannot
+        // be mistaken for a file with exactly the declared uncompressed size.
+        let cap = expectedSize + 1
         var dst = Data(count: cap)
         let decoded = compressed.withUnsafeBytes { srcPtr -> Int in
             guard let srcBase = srcPtr.bindMemory(to: UInt8.self).baseAddress else { return 0 }
@@ -370,7 +374,7 @@ enum KnowledgeFiles {
                 return compression_decode_buffer(dstBase, cap, srcBase, compressed.count, nil, COMPRESSION_ZLIB)
             }
         }
-        guard decoded > 0 else { return nil }
+        guard decoded == expectedSize else { return nil }
         dst.count = decoded
         return dst
     }

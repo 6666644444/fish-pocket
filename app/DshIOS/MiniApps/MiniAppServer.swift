@@ -27,12 +27,12 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
         appId = app.id
     }
 
-    init(anyApp: Void) {
+    override init() {
         appId = nil
     }
 
     /// For the agent's browser: every app, each at its own address.
-    @MainActor static let preview = MiniAppServer(anyApp: ())
+    @MainActor static let preview = MiniAppServer()
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url else { return }
         let id = ObjectIdentifier(task)
