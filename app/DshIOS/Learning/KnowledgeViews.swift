@@ -22,11 +22,19 @@ struct KnowledgeBasePage: View {
     @State private var doclingKey = ""
     @State private var clearDoclingKey = false
     @State private var importing = false
+    @State private var pendingUpload: ExternalImport?
     @State private var deleting: KnowledgeDocument?
     @State private var creatingCollection = false
     @State private var newCollectionName = ""
 
     private var client: LearningClient { LearningClient(engine: app.client) }
+
+    private struct ExternalImport {
+        let files: [URL]
+        let parser: PDFImportParser
+        let destination: URL
+        let collection: Int?
+    }
     private static let types: [UTType] = [.plainText, .pdf] + [
         UTType(filenameExtension: "md"),
         UTType(filenameExtension: "markdown"),
@@ -94,11 +102,34 @@ struct KnowledgeBasePage: View {
             NavigationStack { doclingSettings }
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: importTypes, allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result {
-                let parser = importParser
-                let endpoint = DoclingPDF.endpoint(DoclingPDF.address)
-                Task { await importFiles(urls, parser: parser, docling: endpoint) }
+            if case .success(let urls) = result, !urls.isEmpty {
+                let collection = selectedCollectionId
+                switch importParser {
+                case .local, .vision:
+                    let parser = importParser
+                    Task { await importFiles(urls, parser: parser, docling: nil, collection: collection) }
+                case .mineru:
+                    pendingUpload = ExternalImport(files: urls, parser: .mineru, destination: MinerUPDF.api, collection: collection)
+                case .docling:
+                    guard let endpoint = DoclingPDF.endpoint(DoclingPDF.address) else {
+                        openDoclingSettings()
+                        return
+                    }
+                    pendingUpload = ExternalImport(files: urls, parser: .docling, destination: endpoint, collection: collection)
+                }
             }
+        }
+        .alert("上传文件", isPresented: Binding(get: { pendingUpload != nil }, set: { if !$0 { pendingUpload = nil } }),
+               presenting: pendingUpload) { upload in
+            Button("取消", role: .cancel) { pendingUpload = nil }
+            Button("上传文件") {
+                pendingUpload = nil
+                Task { await importFiles(upload.files, parser: upload.parser,
+                                         docling: upload.parser == .docling ? upload.destination : nil,
+                                         collection: upload.collection) }
+            }
+        } message: { upload in
+            Text("将把所选的 \(upload.files.count) 份文件发送到以下服务进行解析：\n\(upload.destination.absoluteString)")
         }
         .confirmationDialog(
             "删除这份资料？",
@@ -289,13 +320,13 @@ struct KnowledgeBasePage: View {
         }
     }
 
-    private func importFiles(_ urls: [URL], parser: PDFImportParser, docling: URL?) async {
+    private func importFiles(_ urls: [URL], parser: PDFImportParser, docling: URL?, collection targetCol: Int?) async {
+        guard !importing else { return }
         importing = true
         defer { importing = false }
         var added = 0
         var missingPages: [String] = []
         var localFallbacks: [String] = []
-        let targetCol = selectedCollectionId
         for url in urls {
             do {
                 let sourceName = url.lastPathComponent

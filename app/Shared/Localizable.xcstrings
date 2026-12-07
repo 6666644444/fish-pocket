@@ -130463,6 +130463,15 @@
         }
       }
     },
+    "将把所选的 %lld 份文件发送到以下服务进行解析：\n%@" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Selected files (%lld) will be sent to this service for processing:\n%@" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Los archivos seleccionados (%lld) se enviarán a este servicio para su procesamiento:\n%@" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "選択した %lld 件のファイルを次のサービスに送信して解析します：\n%@" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "선택한 파일 %lld개를 다음 서비스로 보내 분석합니다:\n%@" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "將所選的 %lld 份檔案傳送到以下服務進行解析：\n%@" } }
+      }
+    },
     "上传文件" : {
       "localizations" : {
         "en" : {

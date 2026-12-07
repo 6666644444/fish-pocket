@@ -3,7 +3,7 @@ import PDFKit
 
 /// Cloud formula recognition, called only from the explicit MinerU import action.
 enum MinerUPDF {
-    private static let api = URL(string: "https://mineru.net/api/v1/agent/parse")!
+    static let api = URL(string: "https://mineru.net/api/v1/agent/parse")!
     private static let uploadHosts: Set<String> = ["oss-mineru.openxlab.org.cn", "mineru.oss-cn-shanghai.aliyuncs.com"]
     private static let resultHosts: Set<String> = ["cdn-mineru.openxlab.org.cn"]
     private static let maxBytes = 10 * 1024 * 1024

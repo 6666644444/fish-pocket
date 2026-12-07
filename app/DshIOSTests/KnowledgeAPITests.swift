@@ -59,6 +59,18 @@ final class KnowledgeAPITests: XCTestCase {
         XCTAssertEqual(markdown, "# Worksheet\n\n$$x^2 = 4$$")
     }
 
+    func testDoclingRejectsAStaleUploadDestination() async throws {
+        let first = try XCTUnwrap(DoclingPDF.endpoint("https://reviewed.invalid"))
+        let other = try XCTUnwrap(DoclingPDF.endpoint("https://different.invalid"))
+        let stale = first == DoclingPDF.endpoint(DoclingPDF.address) ? other : first
+        do {
+            _ = try await DoclingPDF.sections(data("synthetic document"), endpoint: stale, start: 1, count: 1)
+            XCTFail("An unconfigured destination must not receive a document")
+        } catch {
+            XCTAssertEqual(error as? DoclingPDF.Failure, .destinationChanged)
+        }
+    }
+
     func testMinerURejectsAnUnexpectedUploadHost() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MinerUBadUploadFixture.self]

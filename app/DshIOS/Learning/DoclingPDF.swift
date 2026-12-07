@@ -57,6 +57,8 @@ enum DoclingPDF {
     }
 
     private static func markdown(_ data: Data, ext: String, endpoint: URL) async throws -> String {
+        guard endpoint == Self.endpoint(address) else { throw Failure.destinationChanged }
+        let key = LearningKeychain.read(secretKey)
         let options = ext == "pdf" ? [
             "from_formats": "pdf", "to_formats": "md", "do_ocr": "true",
             "do_table_structure": "true", "do_formula_enrichment": "true",
@@ -79,14 +81,14 @@ enum DoclingPDF {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        request.setValue(LearningKeychain.read(secretKey), forHTTPHeaderField: "X-Api-Key")
+        request.setValue(key, forHTTPHeaderField: "X-Api-Key")
         let (reply, response) = try await session.upload(for: request, from: body)
         guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status),
               let result = try? JSONDecoder().decode(Reply.self, from: reply),
               result.status == nil || result.status == "success",
-              let input = result.document?.md_content else { throw Failure() }
+              let input = result.document?.md_content else { throw Failure.service }
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { throw Failure() }
+        guard !text.isEmpty else { throw Failure.service }
         let count = text.unicodeScalars.count
         guard count <= KnowledgeFiles.maxCharacters else { throw KnowledgeImportError.tooLong(count) }
         return text
@@ -98,7 +100,8 @@ enum DoclingPDF {
         let status: String?
     }
 
-    private struct Failure: LocalizedError {
+    enum Failure: LocalizedError, Equatable {
+        case destinationChanged, service
         var errorDescription: String? { String(localized: "Docling 未能解析这份文件，请检查服务地址和 API 密钥。") }
     }
 
