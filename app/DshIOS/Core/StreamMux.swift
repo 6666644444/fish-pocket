@@ -6,7 +6,9 @@ import Foundation
 /// answers with `item` frames and finishes with `end` or `error`; the client
 /// may `cancel`. One socket per connection, reopened on demand.
 final class StreamMux: NSObject, @unchecked Sendable, URLSessionWebSocketDelegate {
-    private let client: EngineClient
+    typealias FrameSender = @Sendable (JSON) async throws -> Void
+    private let client: EngineClient?
+    private let connectFrames: (@Sendable () async throws -> FrameSender)?
     private var task: URLSessionWebSocketTask?
     private var opened = false
     private typealias SocketWaiter = CheckedContinuation<URLSessionWebSocketTask, Error>
@@ -16,39 +18,68 @@ final class StreamMux: NSObject, @unchecked Sendable, URLSessionWebSocketDelegat
 
     init(client: EngineClient) {
         self.client = client
+        self.connectFrames = nil
+    }
+
+    /// Allows controlled transport timing in regression tests.
+    init(connectFrames: @escaping @Sendable () async throws -> FrameSender) {
+        self.client = nil
+        self.connectFrames = connectFrames
     }
 
     /// Open one logical stream; the sequence ends with the engine's `end`, throws its `error`,
-    /// and cancels the stream on the engine when the consumer stops iterating.
+    /// and cancels on task cancellation. Use `openScoped` for early exits.
     func open(_ endpoint: String, _ args: JSON) -> AsyncThrowingStream<JSON, Error> {
         openDuplex(endpoint, args).items
     }
 
+    /// For readers that stop after a matching item, rather than waiting for `end`.
+    func openScoped(_ endpoint: String, _ args: JSON) -> (items: AsyncThrowingStream<JSON, Error>, cancel: @Sendable () -> Void) {
+        let stream = startStream(endpoint, args)
+        return (stream.items, stream.cancel)
+    }
+
     /// A stream that also carries the client's items up (e.g. terminal input):
     /// `send` delivers one `item` frame on the same logical stream.
-    func openDuplex(_ endpoint: String, _ args: JSON) -> (items: AsyncThrowingStream<JSON, Error>, send: @Sendable (JSON) async throws -> Void) {
+    func openDuplex(_ endpoint: String, _ args: JSON) -> (items: AsyncThrowingStream<JSON, Error>, send: FrameSender, cancel: @Sendable () -> Void) {
+        startStream(endpoint, args)
+    }
+
+    private func startStream(_ endpoint: String, _ args: JSON) -> (items: AsyncThrowingStream<JSON, Error>, send: FrameSender, cancel: @Sendable () -> Void) {
         let streamId = UUID().uuidString.lowercased()
-        let items = AsyncThrowingStream<JSON, Error> { continuation in
-            lock.withLock { streams[streamId] = continuation }
-            continuation.onTermination = { [weak self] reason in
-                guard let self else { return }
-                let wasOpen = self.lock.withLock { self.streams.removeValue(forKey: streamId) != nil }
-                if case .cancelled = reason, wasOpen {
-                    Task { try? await self.send(["type": "cancel", "streamId": .string(streamId)]) }
-                }
+        let (items, continuation) = AsyncThrowingStream<JSON, Error>.makeStream()
+        lock.withLock { streams[streamId] = continuation }
+        let opening = Task<FrameSender?, Error> { [weak self] in
+            do {
+                guard let self, self.lock.withLock({ self.streams[streamId] != nil }) else { return nil }
+                let send = try await self.frameSender()
+                guard self.lock.withLock({ self.streams[streamId] != nil }) else { return nil }
+                try await send(["type": "open", "streamId": .string(streamId), "endpoint": .string(endpoint), "payload": ["args": args]])
+                return send
+            } catch {
+                self?.finish(streamId, error)
+                throw error
             }
+        }
+        let close: @Sendable (Bool) -> Void = { [weak self] finishLocally in
+            guard let self, let local = self.lock.withLock({ self.streams.removeValue(forKey: streamId) }) else { return }
+            if finishLocally { local.finish() }
             Task {
-                do {
-                    try await self.send(["type": "open", "streamId": .string(streamId), "endpoint": .string(endpoint), "payload": ["args": args]])
-                } catch {
-                    self.finish(streamId, error)
-                }
+                // A cancellation can race opening. Send it after open and on
+                // that socket only; don't reconnect solely to close a stream.
+                guard let send = try? await opening.value else { return }
+                try? await send(["type": "cancel", "streamId": .string(streamId)])
             }
+        }
+        continuation.onTermination = { reason in
+            if case .cancelled = reason { close(false) }
         }
         let send: @Sendable (JSON) async throws -> Void = { [weak self] value in
-            try await self?.send(["type": "item", "streamId": .string(streamId), "value": value])
+            guard let self, let send = try await opening.value,
+                  self.lock.withLock({ self.streams[streamId] != nil }) else { throw CancellationError() }
+            try await send(["type": "item", "streamId": .string(streamId), "value": value])
         }
-        return (items, send)
+        return (items, send, { close(true) })
     }
 
     private func finish(_ streamId: String, _ error: Error?) {
@@ -56,7 +87,17 @@ final class StreamMux: NSObject, @unchecked Sendable, URLSessionWebSocketDelegat
         continuation?.finish(throwing: error)
     }
 
-    private func socket() async throws -> URLSessionWebSocketTask {
+    private func frameSender() async throws -> FrameSender {
+        if let connectFrames { return try await connectFrames() }
+        guard let client else { throw URLError(.notConnectedToInternet) }
+        let socket = try await socket(client: client)
+        return { frame in
+            let data = try JSONEncoder().encode(frame)
+            try await socket.send(.string(String(decoding: data, as: UTF8.self)))
+        }
+    }
+
+    private func socket(client: EngineClient) async throws -> URLSessionWebSocketTask {
         if let task = lock.withLock({ opened ? self.task : nil }) { return task }
         return try await withCheckedThrowingContinuation { continuation in
             let connecting = lock.withLock { () -> URLSessionWebSocketTask? in
@@ -80,12 +121,6 @@ final class StreamMux: NSObject, @unchecked Sendable, URLSessionWebSocketDelegat
                 receive(on: connecting)
             }
         }
-    }
-
-    private func send(_ frame: JSON) async throws {
-        let task = try await socket()
-        let data = try JSONEncoder().encode(frame)
-        try await task.send(.string(String(decoding: data, as: UTF8.self)))
     }
 
     private func receive(on task: URLSessionWebSocketTask) {

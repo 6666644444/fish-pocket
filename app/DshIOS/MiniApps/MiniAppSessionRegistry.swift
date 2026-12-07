@@ -97,9 +97,10 @@ final class MiniAppSessionRegistry {
         return current.id
     }
 
-    func permits(_ session: String, app: MiniApp, workspaceID: String, liveSessions: Set<String>) throws -> Bool {
+    func permits(_ session: String, app: MiniApp, workspaceID: String, liveSessions: Set<String>, installation: UUID? = nil) throws -> Bool {
         let state = try load()
-        guard let current = state.installations[app.id], identity(of: app) == current.directory else { return false }
+        guard let current = state.installations[app.id], installation == nil || installation == current.id,
+              identity(of: app) == current.directory else { return false }
         return state.ledger.permits(session, appID: app.id, workspaceID: workspaceID, installation: current.id, liveSessions: liveSessions)
     }
 

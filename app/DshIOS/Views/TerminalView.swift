@@ -196,6 +196,7 @@ final class TerminalConnection {
             try await retain()
             if Task.isCancelled { return }
             let duplex = mux.openDuplex("terminal/attach", ["agentId": .string(sessionId), "id": .string(terminalId)])
+            defer { duplex.cancel() }
             // One sender keeps the sequence numbers in order on the wire.
             let (outbox, continuation) = AsyncStream.makeStream(of: JSON.self)
             let attachment = Attachment(outbox: continuation)

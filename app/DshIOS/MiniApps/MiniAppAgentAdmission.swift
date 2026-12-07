@@ -77,7 +77,13 @@ struct MiniAppAgentAdmission {
         let reply = try await withThrowingTaskGroup(of: String.self) { group in
             group.addTask { try await observeReply(target, requestID: requestID) }
             group.addTask {
-                try await Task.sleep(for: .seconds(300))
+                let deadline = ContinuousClock.now + .seconds(300)
+                // Navigation and explicit revoke cancel the caller directly.
+                // Publication/installation changes may have no event on this stream.
+                while ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .seconds(1))
+                    try await validate(target)
+                }
                 throw Refused()
             }
             defer { group.cancelAll() }
@@ -98,16 +104,19 @@ struct MiniAppAgentAdmission {
         while !Task.isCancelled {
             var reply = MiniAppAgentReply(requestID: requestID)
             var cursor: Int?
-            let stream = target.engine.mux.open("session/follow", args)
             do {
-                for try await frame in stream {
+                let stream = target.engine.mux.openScoped("session/follow", args)
+                defer { stream.cancel() }
+                for try await frame in stream.items {
                     try Task.checkCancellation()
                     switch frame["type"].string {
                     case "snapshot":
+                        try validate(target)
                         guard var history = MiniAppAgentHistory(frame) else { throw Refused() }
                         // A long turn can push its opening out of the follow page.
                         // Find that boundary from the same immutable log cut.
                         for _ in 0..<2 where history.needsEarlierBoundary {
+                            try validate(target)
                             guard let start = history.events.first?["seq"].int else { throw Refused() }
                             let page = try await target.engine.client.call("session/page", ["request": [
                                 "address": args["request"]["address"],
@@ -155,10 +164,11 @@ struct MiniAppAgentAdmission {
 
     /// Used after the authorized page deliberately dismisses itself to open a chat.
     func validateOwnership(_ target: Target) throws {
-        try validateEngine(target.engine, installation: target.installation)
-        guard let workspace = liveWorkspace(target.workspaceID, sessionID: target.sessionID, engine: target.engine),
+        guard currentEngine() === target.engine, target.engine.connected,
+              let workspace = liveWorkspace(target.workspaceID, sessionID: target.sessionID, engine: target.engine),
               !target.engine.isArchived(target.sessionID),
-              try registry.permits(target.sessionID, app: app, workspaceID: workspace.id, liveSessions: Set(workspace.sessionIds)) else {
+              try registry.permits(target.sessionID, app: app, workspaceID: workspace.id,
+                                   liveSessions: [target.sessionID], installation: target.installation) else {
             throw Refused()
         }
     }
