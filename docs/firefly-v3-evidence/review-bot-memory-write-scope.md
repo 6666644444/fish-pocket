@@ -1,0 +1,9 @@
+# Bot memory writes stay in the current conversation's scope
+
+Baseline `65ab7f5`; V3 §17 area 14. The Qwen3-4B continuity trial chose `scope: team` to remember a private exchange. That trial invoked the tool directly. The new Windows test uses the installed DS Bot 0.4.6 memory definitions and pinned DSH native executor, with a synthetic main Bot and per-agent tool registration. Before the Firefly guard, the native tool returned `Saved to the team memory` even for the alternative spelling `「共享」`.
+
+DS Bot checks whether the Bot role has access to write a destination; that is distinct from user consent to share the source conversation. The Firefly tool guard runs after DSH's pre-execute policy, before the tool body. It allows the upstream default and canonical local scope (`own` in a private Bot chat, `group` in the current group); a model-supplied other destination is refused for both `bot_remember` and `bot_forget`. It does not silently re-route the write. The tool result tells the model that it can retry with the local default. Host memory-management endpoints, stored entries, and `bot_recall` are unchanged.
+
+The final scoped fixture verifies refusal, absence of the new entry in team recall, own-scope continuity across private parts, default and explicit group writes, refusal to delete private memory from a group, and successful deletion in the owning private chat. It does not test every DS Bot route: historical shared entries are not moved, broader recall and cross-channel relay authorization remain separate, and the local model still needs a real loop retest to see whether it retries correctly after denial.
+
+Windows Node 24.20.0 with staged chat plugins: 716 passed, 0 failed, 38 skipped at test concurrency 4. An earlier run at the default concurrency exited nonzero in `shell-pool.test.mjs` without an assertion diagnostic; its isolated rerun passed all 16 cases and the lower-concurrency full rerun passed. No iOS or live provider tests ran.

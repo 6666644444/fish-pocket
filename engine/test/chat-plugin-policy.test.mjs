@@ -5,6 +5,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
 import Tools, { defineTool } from '@deepseek-ai/dsh-tools';
 import * as Native from '@deepseek-ai/dsh-tool-executor-native';
 import SkillRegistry from '@deepseek-ai/dsh-skill';
+import { createScope } from '@deepseek-ai/dsh-scope';
 import { chatPluginPreferences, installChatPluginPolicies, setChatPluginPreference, setTonePreference, tonePreference } from '../plugins/learning/chat-plugin-policy.mjs';
 import { indexTeam } from '../plugins/learning/dsbot.mjs';
 import { LearningStore } from '../plugins/learning/store.mjs';
@@ -109,6 +110,70 @@ test('Fish Tone follows each Bot or group across their parts, and learning pause
   assert.ok(moodRuns > moodBeforeLearning);
   setTonePreference(store, { ...bot, enabled: false });
   assert.ok(!(await inspect('bird-now')).names.includes('fish_tone'));
+});
+
+test('the real Bot memory tool cannot write private chat content to team memory', async (t) => {
+  const { ctx, agent } = await setup(t);
+  installModuleRedirects();
+  const { install } = await import(new URL('../node_modules/ds-bot/src/host/memory.js', import.meta.url));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'firefly-memory-scope-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const bot = { id: 'bird', name: 'Bird' };
+  const room = { id: 'group', members: [bot.id], admin: bot.id };
+  const rt = {
+    ctx, home, config: { memoryReview: false }, state: { prefs: {}, bots: { bird: bot }, rooms: { group: room } }, teamTools: [],
+    botOf: () => bot, selfOf: () => bot.id, isMain: () => true, chatOf: () => 'bird-now',
+    chatOwners: new Map([['bird-now', bot.id], ['bird-old', bot.id]]),
+    groupOwners: new Map([['bird-group', { roomId: room.id, botId: bot.id }]]), pastOwners: new Map(),
+    roomOf: id => id === room.id ? room : undefined, load: async () => {}, readOnly: () => undefined, isPrivate: () => false,
+    clock: () => '20:00', partsOfThread: () => [], warn: (...args) => console.error(...args),
+  };
+  install(rt);
+  const definitions = rt.teamTools.filter(({ name }) => ['bot_remember', 'bot_recall', 'bot_forget'].includes(name));
+  const actors = new Map();
+  const mounted = ctx.plugin({ name: 'memory-tool-fixture', inject: ['tools'], apply(toolContext) {
+    for (const id of ['bird-now', 'bird-old', 'bird-group']) {
+      const actor = { ...agent(id), id };
+      const scope = createScope(toolContext, actor);
+      actor.ctx = scope.ctx;
+      for (const tool of definitions) actor.ctx.tools.register(tool);
+      actors.set(id, actor);
+    }
+  } });
+  await mounted;
+  t.after(() => mounted.dispose());
+  async function call(id, name, args) {
+    const actor = actors.get(id);
+    assert.ok(actor);
+    const signal = new AbortController().signal;
+    const toolSet = await actor.ctx.tools.resolve({ agent: actor, signal });
+    try {
+      const batch = await actor.ctx.tools.execute({ agent: actor, signal, toolSet,
+        calls: [{ type: 'tool-call', id: 'memory-fixture', name, arguments: JSON.stringify(args) }] });
+      return batch.results[0].result;
+    } finally { toolSet.dispose(); }
+  }
+  const text = 'Our selected photograph is called Early Rain.';
+  const reply = await call('bird-now', 'bot_remember', { text, scope: '「共享」' });
+  assert.equal(reply.isError, true, JSON.stringify(reply.content));
+  assert.match(reply.content.map(({ text }) => text).join(' '), /separate user action/i);
+  const shared = await call('bird-old', 'bot_recall', { query: 'Early Rain', scope: 'team' });
+  assert.doesNotMatch(shared.content.map(({ text }) => text).join(' '), /Our selected photograph/);
+  for (const scope of [undefined, 'own']) {
+    const own = await call('bird-now', 'bot_remember', { text, scope });
+    assert.equal(own.isError, false, JSON.stringify(own.content));
+  }
+  const recalled = await call('bird-old', 'bot_recall', { query: 'Early Rain', scope: 'own' });
+  assert.match(recalled.content.map(({ text }) => text).join(' '), /Our selected photograph/);
+  const crossChannel = await call('bird-group', 'bot_forget', { entry: 'Early Rain', scope: 'own' });
+  assert.equal(crossChannel.isError, true);
+  assert.match(crossChannel.content.map(({ text }) => text).join(' '), /separate user action/i);
+  for (const scope of [undefined, 'group']) {
+    const groupWrite = await call('bird-group', 'bot_remember', { text: 'The group exhibition opens in August.', scope });
+    assert.equal(groupWrite.isError, false, JSON.stringify(groupWrite.content));
+  }
+  const localDelete = await call('bird-old', 'bot_forget', { entry: 'Early Rain', scope: 'own' });
+  assert.equal(localDelete.isError, false, JSON.stringify(localDelete.content));
 });
 
 test('only the mood judge request receives the extra evidence rule', async (t) => {

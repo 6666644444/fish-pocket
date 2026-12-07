@@ -10,6 +10,7 @@ const BOT_TEAM_RULES = 'bot-team-rules';
 const PERSONA_PREFIX = 'deployment:persona-prefix';
 const MEME_LOOKUP = 'search_meme_wiki';
 const MEME_FEEDBACK = 'feedback_meme_wiki';
+const BOT_MEMORY_WRITES = new Set(['bot_remember', 'bot_forget']);
 const OPTIONS = ['memePrefetch', 'toneOriginal'];
 const OPTION_DEFAULTS = { memePrefetch: true, toneOriginal: true };
 
@@ -278,6 +279,18 @@ export function installChatPluginPolicies(ctx, open, team, companion = null) {
 
   ctx.effect(() => ctx.tools.guard((execution) => {
     const { name, agent } = execution;
+    if (BOT_MEMORY_WRITES.has(name)) {
+      const scope = execution.arguments?.scope;
+      if (scope != null && scope !== '') {
+        const owner = learningOwner(team, agent?.session?.id);
+        // The model cannot authorize a write outside this conversation's memory.
+        // Omit scope to use DS Bot's own channel routing. Explicit cross-channel
+        // changes belong to DS Bot's explicit memory-management operations.
+        if (!(owner.kind === 'bot' && scope === 'own') && !(owner.kind === 'room' && scope === 'group')) {
+          return 'This tool only changes the current conversation’s memory. Omit scope to retry within this conversation; cross-conversation memory changes require a separate user action.';
+        }
+      }
+    }
     if (name === MEME_FEEDBACK) return 'Firefly only uses MemeWiki for lookup.';
     if ((TONE_TOOLS.has(name) || (name === 'skill' && execution.arguments?.name === TONE_SKILL)) && !tone(agent)) {
       return 'Fish Tone is unavailable for this chat or paused during learning.';
