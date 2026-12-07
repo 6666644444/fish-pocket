@@ -2,7 +2,7 @@
 
 This is a map of available evidence to V3 §17. An entry records the part actually checked and the part still open. The 30 entries are requirements, not a claim that 30 complete reviews passed. See the [Windows follow-up evidence](firefly-v3-evidence/local-validation.md) for checked cases, negative model results and the limits of the test environment.
 
-The [partial packet](firefly-v3-evidence/reviews-partial.json) records 23 bounded rechecks in 17 distinct §17 areas. Its `candidate` identifies the latest source revision in that packet; each review names the baseline and target actually examined. The packet is historical input for a final manifest and does not meet the review gate.
+The [partial packet](firefly-v3-evidence/reviews-partial.json) records 24 bounded rechecks in 18 distinct §17 areas. Its `candidate` identifies the latest source revision in that packet; each review names the baseline and target actually examined. The packet is historical input for a final manifest and does not meet the review gate.
 
 The [baseline, turn and ownership recheck](firefly-v3-evidence/review-request-boundary.md) records two reproducible regressions, their failed assertions and the surrounding regression run for areas 1, 2, 11, 14 and 23. It supersedes the earlier assumption that checking only the cancellation signal or root JSON type is sufficient.
 

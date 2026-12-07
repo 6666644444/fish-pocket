@@ -1,5 +1,5 @@
 {
-  "candidate": "78b3df250f9f8d35361409ffffc511d418dee8d8",
+  "candidate": "09ecd740f24b1920cfd86d9078d3fa42e7f26757",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -287,6 +287,21 @@
       "remainingRisk": "Device latency, energy consumption, sustained load and large-library throughput remain unmeasured.",
       "evidenceFile": "review-knowledge-index-queue.md",
       "evidenceAnchor": "## An import during indexing earns a follow-up without repeated provider work"
+    },
+    {
+      "round": 24,
+      "area": 11,
+      "baseline": "a048e16e9ca9d72fd5e644a8b905cf7d5915ec9e",
+      "target": "09ecd740f24b1920cfd86d9078d3fa42e7f26757",
+      "scope": "Citation identity after replacing and restoring its original SQLite snapshot",
+      "sourceTrace": "SQLite backup inspection, staged migration and rename, saved source revision and chunk and PDF read.",
+      "challengedAssumption": "The deletion-only citation test already establishes that backup restoration preserves the right identity.",
+      "counterexample": "Replace the file with an independently created library sharing the PDF title and row IDs, then restore the original snapshot.",
+      "testResult": "The replacement returned conflicts for old text and PDF requests, while restoring the original accepted both and yielded the original PDF bytes. Windows portable: 20 passed, 0 failed.",
+      "disposition": "Retain the restore fixture alongside the existing migration and in-library ID reuse cases; no extra production change needed.",
+      "remainingRisk": "Legacy app upgrade and PDFKit rendering on iOS remain unverified.",
+      "evidenceFile": "review-knowledge-citation-identity.md",
+      "evidenceAnchor": "## A citation follows its database snapshot across restore"
     }
   ]
 }
