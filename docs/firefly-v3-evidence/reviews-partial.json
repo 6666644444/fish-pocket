@@ -1,5 +1,5 @@
 {
-  "candidate": "dfafdbcd6331acae742e5aa3a376dbcf785c3f04",
+  "candidate": "23fd91445ea5d6b6274ed2b499a9d16c1b77d4a6",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -557,6 +557,21 @@
         "baseline": "5e7b0ff94871195242885a20893d81350658518c",
         "target": "dfafdbcd6331acae742e5aa3a376dbcf785c3f04",
         "evidenceFile": "review-skill-turn-and-withdrawal.md"
+      },
+      {
+        "round": 42,
+        "area": 12,
+        "scope": "Actual model task output after bounded FreeHand projection",
+        "sourceTrace": "FreeHand context dispatch, prepared pi-ai adapter and loopback model usage",
+        "challengedAssumption": "Excerpts can preserve syntactic tool pairing but still lose the facts controlling a later response.",
+        "counterexample": "Interleave contradictory archived inventory rows around verified rows and compare the original result with retaining the exact evidence excerpt.",
+        "testResult": "Both arms returned the expected drawer, crate and total. The prepared adapter reported 1914 versus 632 prompt tokens with 30 output tokens each.",
+        "disposition": "Retain the observed benefit for this fixture only; no change to automatic defaults.",
+        "remainingRisk": "One hand-selected excerpt, fixed order, no production-provider cache or billing, no difficult-task quality result.",
+        "evidenceAnchor": "## Paired projection through a real local model and prepared adapter",
+        "baseline": "dfafdbcd6331acae742e5aa3a376dbcf785c3f04",
+        "target": "23fd91445ea5d6b6274ed2b499a9d16c1b77d4a6",
+        "evidenceFile": "review-engine-recheck.md"
       }
   ]
 }
