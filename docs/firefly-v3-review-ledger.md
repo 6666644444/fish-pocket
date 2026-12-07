@@ -20,6 +20,8 @@ The [Mini App browser geolocation review](firefly-v3-evidence/review-mini-app-br
 
 The [skill turn and withdrawal recheck](firefly-v3-evidence/review-skill-turn-and-withdrawal.md) reproduced a mixed-input admission failure and exercised the installed DSH provider's publication and withdrawal watcher on Windows. Source authentication and native execution remain open.
 
+The [delivery review gate counter-review](firefly-v3-evidence/review-delivery-review-gate.md) verifies that a nominal checklist flag no longer substitutes for 30 traceable evidence entries. It does not certify any real review as complete.
+
 The frozen source baseline is `f0bb03e`; the current local regression snapshot is `97e1869`. The Windows Node 26.13.0 targeted run at that snapshot has 297 passes, no failures, and one privilege-related skip. Use `node --test` with the named files under `engine/test/` to rerun the engine cases. The previous full Windows run and the named iOS runs are described in the [development record](firefly-v3-development.md).
 
 | V3 review | Evidence and adversarial check | Open evidence |

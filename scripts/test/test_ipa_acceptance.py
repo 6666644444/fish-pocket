@@ -1,5 +1,6 @@
 import copy
 import hashlib
+import json
 import plistlib
 import runpy
 import struct
@@ -164,13 +165,35 @@ class IPAArchiveTests(unittest.TestCase):
         receipt = {**verified, "acceptanceRunId": "123", "acceptanceRunAttempt": 2}
         report = ipa.with_suffix(".md")
         report.write_text(f"{commit}\n{receipt['sha256']}\n", encoding="utf-8")
+        reviews = ipa.with_suffix(".reviews.json")
+        rounds = [dict(round=i, area=i, baseline=commit, target=commit, scope=f"Test area {i}",
+                       sourceTrace=f"Trace {i}", challengedAssumption=f"Assumption {i}",
+                       counterexample=f"Case {i}", testResult=f"Result {i}", disposition="Fixture only",
+                       remainingRisk="Fixture only", evidenceFile="evidence.md", evidenceAnchor=f"## Case {i:02d}")
+                  for i in range(1, 31)]
+        (ipa.parent / "evidence.md").write_text("\n".join(item["evidenceAnchor"] for item in rounds), encoding="utf-8")
+        def write_reviews(records):
+            reviews.write_text(json.dumps(dict(candidate=commit, rounds=records)), encoding="utf-8")
+        write_reviews(rounds)
 
         def result(**overrides):
             return gate(**{**dict(checklist=checklist, commit=commit, receipt=receipt, run=run, jobs=ci.jobs, ipa=ipa,
                                  download="https://example.com/candidate", report=report,
-                                 verify_ci=verify, verify_ipa=ipa_verifier["verify"]), **overrides})
+                                 verify_ci=verify, verify_ipa=ipa_verifier["verify"], reviews=reviews,
+                                 verify_revisions=lambda baseline, target, candidate: baseline == target == candidate), **overrides})
 
         self.assertTrue(result()["ready"])
+        self.assertFalse(result(reviews=None)["ready"])
+        for missing_or_duplicate in (
+            rounds[:-1], rounds[:-1] + [{**rounds[-2], "round": 30, "area": 30}],
+            rounds[:-1] + [{**rounds[-1], "evidenceAnchor": "not present"}],
+            rounds[:-1] + [{**rounds[-1], "area": 29}],
+            rounds[:-1] + [{**rounds[-1], "evidenceFile": "../outside.md"}],
+            rounds[:-1] + [{**rounds[-1], "target": "b" * 40}],
+        ):
+            write_reviews(missing_or_duplicate)
+            self.assertTrue(any(error.startswith("Independent reviews:") for error in result()["missingOrInvalidEvidence"]))
+        write_reviews(rounds)
         for attempt in (None, 1, True, "2"):
             with self.subTest(receipt_attempt=attempt):
                 wrong = result(receipt={**receipt, "acceptanceRunAttempt": attempt})

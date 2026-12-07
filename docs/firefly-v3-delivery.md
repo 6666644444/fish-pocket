@@ -13,7 +13,9 @@ py -3.13 scripts/check-firefly-v3-delivery.py --candidate HEAD
 最终打包后，把 GitHub 上对应 iOS CI run 的 metadata 和同一次 attempt 的 jobs JSON、打包工作流的 IPA 与 `Firefly-ipa-verification.json` 下载到本地。用收据的 `acceptanceRunId` 和 `acceptanceRunAttempt` 定位证据；同一个 run 的另一次重跑不能代替打包时使用的 attempt。无需轮询 CI。然后运行：
 
 ```powershell
-py -3.13 scripts/check-firefly-v3-delivery.py --candidate <已验收完整SHA> --checklist <验收清单.json> --run <ci-run.json> --jobs <ci-attempt-jobs.json> --receipt <Firefly-ipa-verification.json> --ipa <Firefly.ipa> --download <HTTPS下载链接> --report <验收报告.md>
+py -3.13 scripts/check-firefly-v3-delivery.py --candidate <已验收完整SHA> --checklist <验收清单.json> --run <ci-run.json> --jobs <ci-attempt-jobs.json> --receipt <Firefly-ipa-verification.json> --ipa <Firefly.ipa> --download <HTTPS下载链接> --report <验收报告.md> --reviews <独立审查清单.json>
 ```
 
 检查复用仓库的 CI 与 IPA 验证器，重算下载文件的 SHA-256，并检查报告引用相同提交和哈希。离线脚本不认证本地 JSON 的来源、不请求下载地址，也不代替独立审查、模型对照或已签名安装后的验证。交付时人工确认输入来自对应的工作流、下载链接可访问，且报告明确记录已通过、未验证和任何签名限制。
+
+独立审查清单是 `{ "candidate": "完整 SHA", "rounds": [...] }`。每轮提供 `round`（唯一正整数）、`area`（V3 §17 编号）、`baseline`、`target`（测试所用的完整 SHA）、`scope`、`sourceTrace`、`challengedAssumption`、`counterexample`、`testResult`、`disposition`、`remainingRisk`、`evidenceFile`（清单目录内的相对位置）和 `evidenceAnchor`（该文件中的唯一标题或标记）。至少有 30 条，覆盖所有 30 个审查范围，且测试版本属于验收提交的历史。离线检查会拒绝缺项、重复反例及结果、证据标记重复、路径逃逸和无关提交；它无法代替逐轮验证证据内容、独立性和候选版上的回归。
