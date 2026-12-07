@@ -3,6 +3,7 @@ import hashlib
 import json
 import plistlib
 import runpy
+import stat
 import struct
 import tempfile
 import unittest
@@ -123,9 +124,13 @@ class IPAArchiveTests(unittest.TestCase):
             struct.pack_into("<I", binary, 12, 6)  # MH_DYLIB
             payload[root + target] = bytes(binary)
         candidate = root + "nodejs-project/plugins/learning/skills.mjs"
+        auth = root + "nodejs-project/runtime/skill-candidate-auth.mjs"
+        bootstrap = root + "nodejs-project/boot.mjs"
+        extra_skill = root + "nodejs-project/skills/untracked/SKILL.md"
         with tempfile.TemporaryDirectory() as directory:
             ipa = Path(directory) / "fixture.ipa"
-            for version in ("exact", "missing", "stale", "missing-binary", "bad-pointer", "simulator-binary", "missing-template"):
+            for version in ("exact", "missing", "stale", "missing-binary", "bad-pointer", "simulator-binary", "missing-template",
+                            "stale-auth", "stale-bootstrap", "linked-auth", "unexpected-skill"):
                 with self.subTest(version=version):
                     with zipfile.ZipFile(ipa, "w") as archive:
                         for key, data in payload.items():
@@ -141,7 +146,21 @@ class IPAArchiveTests(unittest.TestCase):
                                 binary = bytearray(data)
                                 struct.pack_into("<I", binary, 40, 7)  # PLATFORM_IOSSIMULATOR
                                 data = bytes(binary)
-                            archive.writestr(key, b"old" if key == candidate and version == "stale" else data)
+                            if (key, version) in ((candidate, "stale"), (auth, "stale-auth"), (bootstrap, "stale-bootstrap")):
+                                data = b"old"
+                            if key == auth and version == "linked-auth":
+                                linked = zipfile.ZipInfo(key)
+                                linked.create_system = 3
+                                linked.external_attr = (stat.S_IFLNK | 0o777) << 16
+                                archive.writestr(linked, data)
+                            else:
+                                archive.writestr(key, data)
+                        if version == "stale-auth" and auth not in payload:
+                            archive.writestr(auth, b"old")
+                        if version == "stale-bootstrap" and bootstrap not in payload:
+                            archive.writestr(bootstrap, b"old")
+                        if version == "unexpected-skill":
+                            archive.writestr(extra_skill, b"untracked bundled skill")
                     check = ipa_verifier["verify"]
                     if version == "exact":
                         result = check(ipa, bundle, commit, v3=True)
@@ -155,6 +174,12 @@ class IPAArchiveTests(unittest.TestCase):
                             check(ipa, bundle, commit, v3=True)
                     elif version == "missing-template":
                         with self.assertRaisesRegex(ValueError, "Missing or empty Office runtime file"):
+                            check(ipa, bundle, commit, v3=True)
+                    elif version in ("stale-auth", "stale-bootstrap", "linked-auth", "unexpected-skill"):
+                        with self.assertRaisesRegex(ValueError, {"stale-auth": "skill-candidate-auth.mjs",
+                                                                  "linked-auth": "skill-candidate-auth.mjs",
+                                                                  "stale-bootstrap": "boot.mjs",
+                                                                  "unexpected-skill": "untracked/SKILL.md"}[version]):
                             check(ipa, bundle, commit, v3=True)
                     else:
                         with self.assertRaisesRegex(ValueError, "PIL._imaging"):

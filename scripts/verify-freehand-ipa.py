@@ -1,9 +1,11 @@
 """Inspect a Firefly free-Apple-ID IPA without extracting or signing it."""
 import argparse
 import hashlib
+import io
 import json
 import plistlib
 import re
+import stat
 import struct
 import subprocess
 import zipfile
@@ -20,17 +22,10 @@ SOURCE_MEMBERS = (
     "runtime/freehand-route.mjs",
     "runtime/package-compatibility.mjs",
 )
-V3_SOURCE_MEMBERS = (
-    "runtime/freehand-observation.mjs",
-    "plugins/learning/index.mjs",
-    "plugins/learning/skills.mjs",
-    "plugins/learning/skill-proposal-tool.mjs",
-    "plugins/learning/companion-bridge.mjs",
-    "plugins/learning/companion-memory-shadow.mjs",
-    "plugins/learning/pdf.mjs",
-    "plugins/learning/research-tool.mjs",
-    "plugins/learning/webtext.mjs",
-)
+# scripts/build-engine.sh copies these paths verbatim before installing npm
+# packages. package-lock.json is excluded because npm may rewrite it in staging.
+V3_RAW_FILES = ("package.json", "main.mjs", "boot.mjs", "ios.patch.yml")
+V3_RAW_DIRS = ("plugins/", "shims/", "runtime/", "skills/")
 
 
 def source_blobs(source_ref: str, *, v3: bool = False) -> tuple[str, dict[str, bytes]]:
@@ -38,8 +33,35 @@ def source_blobs(source_ref: str, *, v3: bool = False) -> tuple[str, dict[str, b
     commit = subprocess.check_output(
         ["git", "rev-parse", "--verify", "--end-of-options", f"{source_ref}^{{commit}}"], cwd=repo,
     ).decode("ascii").strip()
-    return commit, {name: subprocess.check_output(["git", "show", f"{commit}:engine/{name}"], cwd=repo)
-                    for name in SOURCE_MEMBERS + (V3_SOURCE_MEMBERS if v3 else ())}
+    if not v3:
+        return commit, {name: subprocess.check_output(["git", "show", f"{commit}:engine/{name}"], cwd=repo)
+                        for name in SOURCE_MEMBERS}
+    tree = subprocess.check_output(["git", "ls-tree", "-rz", commit, "--",
+                                    *("engine/" + name for name in V3_RAW_FILES + V3_RAW_DIRS)], cwd=repo)
+    entries = {}
+    for record in tree.split(b"\0"):
+        if not record:
+            continue
+        header, name = record.split(b"\t", 1)
+        mode, kind, digest = header.split()
+        if mode not in (b"100644", b"100755") or kind != b"blob":
+            raise ValueError(f"Expected a tracked regular engine source: {name!r}")
+        entries[name.decode("utf-8").removeprefix("engine/")] = digest
+    if not set(V3_RAW_FILES).issubset(entries) or any(not any(name.startswith(prefix) for name in entries) for prefix in V3_RAW_DIRS):
+        raise ValueError("Pinned source is missing a required engine file or directory")
+    # Pass object IDs to one Git process, without filters or worktree conversion.
+    blobs = io.BytesIO(subprocess.check_output(["git", "cat-file", "--batch"], cwd=repo,
+                                               input=b"\n".join(entries.values()) + b"\n"))
+    sources = {}
+    for name, digest in entries.items():
+        blob_id, kind, size = blobs.readline().split()
+        if blob_id != digest or kind != b"blob":
+            raise ValueError(f"Could not read pinned engine source: {name}")
+        count = int(size)
+        sources[name] = blobs.read(count)
+        if len(sources[name]) != count or blobs.read(1) != b"\n":
+            raise ValueError(f"Truncated pinned engine source: {name}")
+    return commit, sources
 
 
 def verify_device_binary(archive: zipfile.ZipFile, path: str, expected_filetype: int) -> None:
@@ -162,8 +184,18 @@ def verify(ipa: Path, bundle_id: str, source_ref: str | None = None, app_group: 
             details["verifiedOfficeFiles"] = list(office_files)
         if source_ref:
             commit, sources = source_blobs(source_ref, v3=v3)
+            if v3:
+                extra = sorted(name.removeprefix(engine) for name in names
+                               if name.startswith(engine) and not name.endswith("/")
+                               and name.removeprefix(engine).startswith(V3_RAW_DIRS)
+                               and name.removeprefix(engine) not in sources)
+                if extra:
+                    raise ValueError("IPA contains untracked bundled engine files: " + ", ".join(extra))
             mismatched = [name for name, content in sources.items()
-                          if engine + name not in name_set or archive.read(engine + name) != content]
+                          if engine + name not in name_set
+                          or stat.S_ISLNK(archive.getinfo(engine + name).external_attr >> 16)
+                          or archive.getinfo(engine + name).file_size != len(content)
+                          or archive.read(engine + name) != content]
             if mismatched:
                 raise ValueError("IPA engine files differ from pinned source: " + ", ".join(mismatched))
             details["matchedSourceCommit"] = commit
@@ -182,7 +214,7 @@ if __name__ == "__main__":
     cli.add_argument("--app-group", help="Check the declared App Group in every bundle. Does not verify entitlements.")
     cli.add_argument("--acceptance-run", help="Record the CI run ID checked by the packaging workflow")
     cli.add_argument("--acceptance-attempt", type=int, help="Record the CI run attempt checked by the packaging workflow")
-    cli.add_argument("--v3", action="store_true", help="Also match V3 Learning and companion engine modules")
+    cli.add_argument("--v3", action="store_true", help="Match all verbatim engine sources staged from the V3 checkout")
     args = cli.parse_args()
     if bool(args.acceptance_run) != (args.acceptance_attempt is not None) or (args.acceptance_attempt is not None and args.acceptance_attempt < 1):
         cli.error("--acceptance-run and a positive --acceptance-attempt are required together")
