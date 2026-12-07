@@ -262,6 +262,21 @@ final class KnowledgeAPITests: XCTestCase {
         }
     }
 
+    func testEmbeddingRejectsMalformedIndicesAndVectorValues() throws {
+        for (count, reply) in [
+            (1, #"{"data":[{"index":1e40,"embedding":[1]}]}"#),
+            (1, #"{"data":[{"index":0.5,"embedding":[1]}]}"#),
+            (1, #"{"data":[{"index":"0","embedding":[1]}]}"#),
+            (2, #"{"data":[{"index":0,"embedding":[1]},{"index":0,"embedding":[2]}]}"#),
+            (2, #"{"data":[{"index":0,"embedding":[1]},{"index":1,"embedding":[2,3]}]}"#),
+            (1, #"{"data":[{"index":0,"embedding":[1,"bad"]}]}"#),
+            (1, #"{"data":[{"index":0,"embedding":[1e40]}]}"#),
+        ] {
+            XCTAssertThrowsError(try EmbeddingProvider.parse(data(reply), count: count))
+        }
+        XCTAssertEqual(try EmbeddingProvider.parse(data(#"{"data":[{"embedding":[1]}]}"#), count: 1), [[1]])
+    }
+
     /// Apple's sentence embedding, measured on the CI simulator (docs/PLAN.md §12 quotes these
     /// lines). Missing embeddings and a poor ranking are findings, not failures.
     func testEvaluateAppleSentenceEmbedding() {

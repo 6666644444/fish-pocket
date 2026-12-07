@@ -485,16 +485,33 @@ struct EmbeddingProvider: Equatable, Sendable {
     static func parse(_ data: Data, count: Int) throws -> [[Float]] {
         let reply = try JSON.parse(data)
         if let message = reply["error"]["message"].string { throw LearningError(kind: "transport", message: message, status: 0) }
+        let invalid = LearningError(kind: "transport", message: String(localized: "向量服务的返回内容不完整"), status: 0)
+        let rows = reply["data"].array
+        guard rows.count == count else { throw invalid }
         var out = [[Float]?](repeating: nil, count: count)
-        for (position, item) in reply["data"].array.enumerated() {
-            let index = item["index"].int ?? position
-            guard index >= 0, index < count else { continue }
-            out[index] = item["embedding"].array.compactMap { $0.double.map(Float.init) }
+        var dimensions: Int?
+        for (position, item) in rows.enumerated() {
+            let index: Int
+            if let supplied = item["index"].double {
+                guard let exact = Int(exactly: supplied) else { throw invalid }
+                index = exact
+            } else {
+                guard item["index"] == .null else { throw invalid }
+                index = position
+            }
+            guard index >= 0, index < count, out[index] == nil else { throw invalid }
+            let values = item["embedding"].array
+            guard (1...4096).contains(values.count), dimensions == nil || dimensions == values.count else { throw invalid }
+            let vector = try values.map { value -> Float in
+                guard let number = value.double else { throw invalid }
+                let float = Float(number)
+                guard float.isFinite else { throw invalid }
+                return float
+            }
+            dimensions = vector.count
+            out[index] = vector
         }
-        guard out.allSatisfy({ $0?.isEmpty == false }) else {
-            throw LearningError(kind: "transport", message: String(localized: "向量服务的返回内容不完整"), status: 0)
-        }
-        return out.map { $0 ?? [] }
+        return out.compactMap { $0 }
     }
 
     func embed(_ texts: [String]) async throws -> [[Float]] {
