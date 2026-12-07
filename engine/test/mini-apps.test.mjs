@@ -279,6 +279,64 @@ test('the injected storage listener pauses when hidden and stops when removed', 
   assert.deepEqual(methods, ['watch', 'changes']);
 });
 
+test('storage defers an in-flight hidden reply without replaying across subscriptions', async () => {
+  let timer, resolveChanges;
+  const methods = [], events = [], handlers = new Map();
+  const document = {
+    visibilityState: 'visible',
+    addEventListener(name, handler) { handlers.set(name, handler); },
+    removeEventListener(name) { handlers.delete(name); },
+  };
+  const window = { webkit: { messageHandlers: { fireflyAppStorage: { async postMessage({ method }) {
+    methods.push(method);
+    return method === 'changes' ? new Promise(resolve => { resolveChanges = resolve; }) : 'null';
+  } } } } };
+  vm.runInNewContext(sdkSource(), { window, document, console,
+    setTimeout(handler) { timer = handler; return 1; }, clearTimeout() { timer = undefined; } });
+  const visibility = state => {
+    document.visibilityState = state;
+    handlers.get('visibilitychange')?.();
+  };
+  const { storage } = window.fishpocket;
+  const stop = storage.onChange(({ key }) => events.push(key));
+  await new Promise(setImmediate);
+  const first = timer();
+  visibility('hidden');
+  resolveChanges('[{"key":"first"},{"key":"second"}]');
+  await first;
+  assert.deepEqual(events, []);
+  assert.equal(timer, undefined);
+  visibility('visible');
+  await new Promise(setImmediate);
+  assert.deepEqual(events, ['first', 'second']);
+  assert.deepEqual(methods, ['watch', 'changes']);
+
+  const obsolete = timer();
+  visibility('hidden');
+  stop();
+  const stopReplacement = storage.onChange(({ key }) => events.push(`replacement:${key}`));
+  resolveChanges('[{"key":"obsolete"}]');
+  await obsolete;
+  visibility('visible');
+  const fresh = timer();
+  resolveChanges('[{"key":"fresh"}]');
+  await fresh;
+  assert.deepEqual(events, ['first', 'second', 'replacement:fresh']);
+
+  const buffered = timer();
+  visibility('hidden');
+  resolveChanges('[{"key":"discarded"}]');
+  await buffered;
+  stopReplacement();
+  const stopFinal = storage.onChange(({ key }) => events.push(`final:${key}`));
+  visibility('visible');
+  await new Promise(setImmediate);
+  assert.deepEqual(events, ['first', 'second', 'replacement:fresh']);
+  stopFinal();
+  assert.equal(timer, undefined);
+  assert.equal(handlers.size, 0);
+});
+
 function app(files) {
   const folder = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mini-apps-')), 'sample');
   for (const [name, text] of Object.entries(files)) {

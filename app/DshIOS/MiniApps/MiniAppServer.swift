@@ -92,6 +92,7 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
         };
         const listeners = new Set();
         let timer, running = false, generation = 0;
+        let pendingChanges = [];
         const visible = () => listeners.size > 0 && document.visibilityState === 'visible';
         const schedule = () => {
             clearTimeout(timer);
@@ -102,8 +103,14 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
             const version = generation;
             running = true;
             try {
-                for (const change of await call('changes')) {
-                    if (version !== generation || !listeners.size) break;
+                if (!pendingChanges.length) {
+                    const changes = await call('changes');
+                    if (version !== generation) return;
+                    // Native has advanced its cursor. Keep this bounded batch until visible.
+                    pendingChanges = changes;
+                }
+                while (version === generation && visible() && pendingChanges.length) {
+                    const change = pendingChanges.shift();
                     for (const listen of [...listeners]) {
                         if (!listeners.has(listen)) continue;
                         try { listen(change); } catch (error) { console.error(error); }
@@ -112,25 +119,30 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
             } catch (error) {
                 if (version === generation && String(error).includes('Storage unavailable for this page')) {
                     listeners.clear();
-                    document.removeEventListener('visibilitychange', schedule);
+                    document.removeEventListener('visibilitychange', visibilityChanged);
                 }
             }
             finally { running = false; schedule(); }
+        };
+        const visibilityChanged = () => {
+            if (visible() && pendingChanges.length) void poll();
+            else schedule();
         };
         const onChange = fn => {
             if (typeof fn !== 'function') throw new TypeError('Expected a storage listener');
             const listen = change => fn(change);
             listeners.add(listen);
             if (listeners.size === 1) {
-                document.addEventListener('visibilitychange', schedule);
+                document.addEventListener('visibilitychange', visibilityChanged);
                 call('watch').then(schedule, () => {});
             }
             return () => {
                 listeners.delete(listen);
                 if (!listeners.size) {
                     generation++;
+                    pendingChanges = [];
                     clearTimeout(timer);
-                    document.removeEventListener('visibilitychange', schedule);
+                    document.removeEventListener('visibilitychange', visibilityChanged);
                 }
             };
         };
