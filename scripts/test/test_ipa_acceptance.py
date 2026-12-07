@@ -80,6 +80,11 @@ class IPAArchiveTests(unittest.TestCase):
             payload[directory + "Test"] = device
         for package in ("PIL", "lxml"):
             payload[root + f"python/native-packages/{package}/__init__.py"] = b"fixture"
+        office_files = ("docx/__init__.py", "docx/templates/default.docx", "openpyxl/__init__.py",
+                        "pptx/__init__.py", "pptx/templates/default.pptx", "et_xmlfile/__init__.py",
+                        "xlsxwriter/__init__.py", "typing_extensions.py")
+        for name in office_files:
+            payload[root + "python/native-packages/" + name] = b"fixture"
         for package, module in (("PIL", "_imaging"), ("lxml", "etree"), ("lxml", "objectify")):
             name = f"{package}.{module}"
             target = f"Frameworks/{name}.framework/{name}"
@@ -90,13 +95,15 @@ class IPAArchiveTests(unittest.TestCase):
         candidate = root + "nodejs-project/plugins/learning/skills.mjs"
         with tempfile.TemporaryDirectory() as directory:
             ipa = Path(directory) / "fixture.ipa"
-            for version in ("exact", "missing", "stale", "missing-binary", "bad-pointer", "simulator-binary"):
+            for version in ("exact", "missing", "stale", "missing-binary", "bad-pointer", "simulator-binary", "missing-template"):
                 with self.subTest(version=version):
                     with zipfile.ZipFile(ipa, "w") as archive:
                         for key, data in payload.items():
                             if key == candidate and version == "missing":
                                 continue
                             if key.endswith("/PIL._imaging") and version == "missing-binary":
+                                continue
+                            if key.endswith("/pptx/templates/default.pptx") and version == "missing-template":
                                 continue
                             if key.endswith("/PIL/_imaging.fwork") and version == "bad-pointer":
                                 data = b"../other/framework\n"
@@ -111,8 +118,12 @@ class IPAArchiveTests(unittest.TestCase):
                         self.assertEqual(result["matchedSourceFiles"], len(sources))
                         self.assertEqual(result["sha256"], hashlib.sha256(ipa.read_bytes()).hexdigest())
                         self.assertEqual(result["verifiedPythonModules"], ["PIL._imaging", "lxml.etree", "lxml.objectify"])
+                        self.assertEqual(result["verifiedOfficeFiles"], list(office_files))
                     elif version in ("missing", "stale"):
                         with self.assertRaisesRegex(ValueError, "plugins/learning/skills.mjs"):
+                            check(ipa, bundle, commit, v3=True)
+                    elif version == "missing-template":
+                        with self.assertRaisesRegex(ValueError, "Missing or empty Office runtime file"):
                             check(ipa, bundle, commit, v3=True)
                     else:
                         with self.assertRaisesRegex(ValueError, "PIL._imaging"):

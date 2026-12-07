@@ -53,9 +53,9 @@
 # (scripts/build-engine.sh prunes them), so Office rendering, conversion and
 # recalculation are off, in the web UI's preview and for the model: the presets'
 # office_* tools need this service and stay unregistered without it. The Office
-# skills go with it: they turn those tools on and write files with python-docx
-# and python-pptx, which need lxml, a compiled extension pip cannot install
-# here (skills/ios-environment says so). 0.2.2-rc.3 renamed `office-to-pdf` to `office-kit`; a patch for an id
+# skills go with it: they expect the same unavailable converter. The native
+# Python Office libraries can write editable files but cannot replace it.
+# 0.2.2-rc.3 renamed `office-to-pdf` to `office-kit`; a patch for an id
 # that no longer exists is skipped without a word at run time, so
 # test/ios-patch.test.mjs checks every id here against the composed profile.
 - id: office-kit

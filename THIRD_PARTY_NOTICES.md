@@ -65,6 +65,8 @@ libgit2 的完整许可证见其仓库的 [COPYING](https://github.com/libgit2/l
 
 上游自带的许可证文件会随包一起打进 App。准确清单以 `engine/package-lock.json` 为准，个别包不带单独的许可证文件，以其 `package.json` 的声明为准。
 
+iOS 原生 Python 另打包 `python-docx 1.2.0`、`openpyxl 3.1.5`、`python-pptx 1.0.2`、`et-xmlfile 2.0.0`（MIT），`XlsxWriter 3.2.9`（BSD-2-Clause）以及 `typing-extensions 4.15.0`（PSF-2.0）。保留 wheel 的 `.dist-info` 和原许可证，版本及文件 SHA-256 固定在 `scripts/build-python-packages.sh`。
+
 需要单独留意的几项：
 
 - **`@deepseek-ai/libreoffice-kit`（MPL-2.0）：** 只保留了很小的 JS 外壳，平台二进制、静态库和 wasm 在打包时已删除，`office-kit` 和 Office 技能也已禁用（`engine/ios.patch.yml`）。

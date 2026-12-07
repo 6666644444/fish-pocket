@@ -18,6 +18,7 @@ xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -D_DARWI
   -framework DshRoot -framework NodeMobile -framework Python -Wl,-rpath,@executable_path/Frameworks \
   -o "$app/python-smoke"
 cp "$root/native/root/test/python-packages.mjs" "$app/nodejs-project/"
+cp "$root/docs/firefly-v3-evidence/office-fixture.py" "$app/nodejs-project/"
 SIMCTL_CHILD_DSH_TEST_ROOT="$out/container/root" SIMCTL_CHILD_DSH_TEST_BUNDLE="$app" SIMCTL_CHILD_DSH_TEST_CONTAINER="$out/container" \
   xcrun simctl spawn "$SIM_DEVICE" "$app/python-smoke" \
     --import=file:///opt/dsh/nodejs-project/runtime/real-paths.mjs /opt/dsh/nodejs-project/python-packages.mjs

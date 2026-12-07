@@ -26,6 +26,17 @@ tar xzf "$lxml" -C "$work"
 tar xf "$xml2" -C "$work"
 tar xf "$xslt" -C "$work"
 
+# These wheels contain portable Python and document templates. Their native
+# dependencies are the Pillow and lxml frameworks built below, not host wheels.
+office=(
+  "$(fetch https://files.pythonhosted.org/packages/d0/00/1e03a4989fa5795da308cd774f05b704ace555a70f9bf9d3be057b680bcf/python_docx-1.2.0-py3-none-any.whl 3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7)"
+  "$(fetch https://files.pythonhosted.org/packages/c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl 5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2)"
+  "$(fetch https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl 160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba)"
+  "$(fetch https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl 7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa)"
+  "$(fetch https://files.pythonhosted.org/packages/3a/0c/3662f4a66880196a590b202f0db82d919dd2f89e99a27fadef91c4a33d41/xlsxwriter-3.2.9-py3-none-any.whl 9a5db42bc5dff014806c58a20b9eae7322a134abb6fce3c92c181bfb275ec5b3)"
+  "$(fetch https://files.pythonhosted.org/packages/18/67/36e9267722cc04a6b9f15c7f3441c2363321a3ea07da7ae0c0707beb2a9c/typing_extensions-4.15.0-py3-none-any.whl f0fa19c6845758ab08074a0cfa8b7aecb71c999ca73d62883bc25cc018c4e548)"
+)
+
 if command -v cmake >/dev/null; then cmake=(cmake); else cmake=(uvx --from cmake==3.31.6 cmake); fi
 for sdk in iphoneos iphonesimulator; do
   if [ "$sdk" = iphoneos ]; then
@@ -42,6 +53,7 @@ for sdk in iphoneos iphonesimulator; do
   out="$slice_dir/native-packages-arm64"
   mkdir -p "$out"
   unzip -q "$wheel" -d "$out"
+  for wheel in "${office[@]}"; do unzip -q -n "$wheel" -d "$out"; done
 
   deps="$work/$sdk"
   sysroot="$(xcrun --sdk "$sdk" --show-sdk-path)"

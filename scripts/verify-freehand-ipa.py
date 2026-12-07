@@ -152,6 +152,14 @@ def verify(ipa: Path, bundle_id: str, source_ref: str | None = None, app_group: 
                    "signingVerified": False}
         if v3:
             details["verifiedPythonModules"] = verify_python_modules(archive, root, name_set)
+            office_files = ("docx/__init__.py", "docx/templates/default.docx", "openpyxl/__init__.py",
+                            "pptx/__init__.py", "pptx/templates/default.pptx", "et_xmlfile/__init__.py",
+                            "xlsxwriter/__init__.py", "typing_extensions.py")
+            for name in office_files:
+                member = native_packages + name
+                if member not in name_set or archive.getinfo(member).file_size < 1:
+                    raise ValueError(f"Missing or empty Office runtime file: {name}")
+            details["verifiedOfficeFiles"] = list(office_files)
         if source_ref:
             commit, sources = source_blobs(source_ref, v3=v3)
             mismatched = [name for name, content in sources.items()
