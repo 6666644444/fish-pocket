@@ -1,5 +1,5 @@
 {
-  "candidate": "146e999ee3b39b53b97e1b54f9eda6f28c4f1828",
+  "candidate": "28520998389615f23c91d875aec3ef0bb842f67f",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -101,6 +101,18 @@
       "disposition": "Require explicit trigger and applicability condition in the opt-in schema; keep task-end drafting in memory until successful completion.",
       "remainingRisk": "The successful trial used a directive prompt and a narrowed tool menu. Wrong valid trigger selection, natural model initiative, stronger models and installed iOS remain unproven.",
       "evidenceFile": "review-skill-turn-and-withdrawal.md", "evidenceAnchor": "## Real Qwen turn with a completion-gated draft"
+    },
+    {
+      "round": 9, "area": 17,
+      "baseline": "b7c3025c90298b4ed3570a408a5d8caa4b549a74", "target": "28520998389615f23c91d875aec3ef0bb842f67f",
+      "scope": "Office preview evidence linked to specific editable bytes",
+      "sourceTrace": "Python simulator fixture output, pinned workspaceFiles/stat, FilePreviewSheet and QuickLookView, then same-attempt IPA acceptance.",
+      "challengedAssumption": "Successful Python editing and generic iOS route smoke together demonstrate that Firefly opened each edited document.",
+      "counterexample": "Pass the generic smoke with the Office screen step skipped; separately remove the PPTX hash entry or alter the PPTX bytes.",
+      "testResult": "The local acceptance suite rejected the skipped step. The shell comparison accepted the exact three files and rejected both incomplete and changed fixture inputs. Three local fresh edit/read-back checks and all eight acceptance tests passed.",
+      "disposition": "Collect preview mounts and screenshots from the exact same Python run and require that simulator step for IPA packaging.",
+      "remainingRisk": "Swift/UIKit compilation and simulator behavior, visual layout fidelity, system share, and reopened exported documents still require macOS or native evidence.",
+      "evidenceFile": "review-native-admission-and-office.md", "evidenceAnchor": "## Bind native preview evidence to the editable files"
     }
   ]
 }
