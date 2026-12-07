@@ -2,6 +2,7 @@ import AudioToolbox
 import CoreFoundation
 import EventKit
 import Foundation
+import Photos
 import UIKit
 import WebKit
 
@@ -10,6 +11,7 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
     enum Request: Equatable {
         case short(String), long, screen(Bool), scanCode, location(MiniAppLocation.Accuracy)
         case calendarRead(Date, Date), calendarAdd(MiniAppCalendar.Draft)
+        case savePhoto(MiniAppPhotoSave.Payload)
 
         init?(_ body: Any) {
             guard let fields = body as? [String: Any], let method = fields["method"] as? String else { return nil }
@@ -40,6 +42,9 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
             case "calendar.addEvent":
                 guard let draft = MiniAppCalendar.Draft(fields) else { return nil }
                 self = .calendarAdd(draft)
+            case "photos.save":
+                guard let payload = MiniAppPhotoSave.Payload(fields) else { return nil }
+                self = .savePhoto(payload)
             default: return nil
             }
         }
@@ -53,6 +58,10 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
     private let location: MiniAppServer.PermissionDeclaration?
     private let preciseLocation: MiniAppServer.PermissionDeclaration?
     private let calendar: MiniAppServer.PermissionDeclaration?
+    private let photos: MiniAppServer.PermissionDeclaration?
+    private var photoTask: Task<Void, Never>?
+    private var withdrawPhotoConfirmation: (() -> Void)?
+    private static var photoSaveInFlight = false
     private var calendarTask: Task<Void, Never>?
     private var editorOwner: UUID?
     private var lastCalendarRead: ContinuousClock.Instant?
@@ -74,11 +83,12 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
         location = MiniAppServer.permissionDeclaration("location", in: app.folder)
         preciseLocation = MiniAppServer.permissionDeclaration("locationPrecise", in: app.folder)
         calendar = MiniAppServer.permissionDeclaration("calendar", in: app.folder)
+        photos = MiniAppServer.permissionDeclaration("photos", in: app.folder)
     }
 
     var registered: Bool { !capabilities.isEmpty }
     var capabilities: [String] {
-        [vibration, screen, MiniAppCodeScanner.supported ? camera : nil, location, preciseLocation, calendar].compactMap { $0?.capability }
+        [vibration, screen, MiniAppCodeScanner.supported ? camera : nil, location, preciseLocation, calendar, photos].compactMap { $0?.capability }
     }
 
     func navigationChanged(committed: Bool) {
@@ -87,6 +97,76 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
         cancelScan()
         cancelLocation()
         cancelCalendar()
+        cancelPhotoSave()
+    }
+
+    func cancelPhotoSave() {
+        photoTask?.cancel()
+        withdrawPhotoConfirmation?()
+    }
+
+    private func savePhoto(_ payload: MiniAppPhotoSave.Payload, from view: WKWebView,
+                           reply: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        let error = "Photo saving unavailable"
+        let allowed: @MainActor () -> Bool = { [weak self, weak view] in
+            guard let self, let view, !Task.isCancelled else { return false }
+            return self.allows(view, self.photos) && self.page?.mediaGrants?.isAllowed(.photos) == true
+                && DshNativeWritePolicyFor("photos") != .blocked
+        }
+        guard !Self.photoSaveInFlight, allowed() else { reply(nil, error); return }
+        Self.photoSaveInFlight = true
+        photoTask = Task { [weak self, weak view, appID] in
+            defer {
+                Self.photoSaveInFlight = false
+                self?.photoTask = nil
+            }
+            guard allowed(), let asset = await MiniAppPhotoSave.Decoder.shared.prepare(payload) else {
+                reply(nil, error); return
+            }
+            defer { asset.removeTemporaryFile() }
+            guard allowed(), let view, let presenter = self?.presenter(for: view), let self else { reply(nil, error); return }
+            let confirmed = await self.confirmPhotoSave(from: presenter)
+            guard allowed() else { reply(nil, error); return }
+            guard confirmed else { reply(NSNull(), nil); return }
+            var status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+            if status == .notDetermined { status = await PHPhotoLibrary.requestAuthorization(for: .addOnly) }
+            guard status == .authorized || status == .limited, allowed() else { reply(nil, error); return }
+            do {
+                try await asset.save()
+                DshNativeAuditRecord("photos", "save", "miniapp:\(appID)", "")
+                if allowed() { reply(["saved": true], nil) }
+                else { reply(nil, error) }
+            } catch { reply(nil, error) }
+        }
+    }
+
+    private func confirmPhotoSave(from presenter: UIViewController) async -> Bool {
+        await withCheckedContinuation { continuation in
+            let alert = UIAlertController(title: String(localized: "把这个文件存进相册？"), message: nil, preferredStyle: .alert)
+            var watchdog: Task<Void, Never>?
+            var settled = false
+            let settle: @MainActor (Bool) -> Void = { [weak self] value in
+                guard !settled else { return }
+                settled = true
+                self?.withdrawPhotoConfirmation = nil
+                watchdog?.cancel()
+                watchdog = nil
+                continuation.resume(returning: value)
+            }
+            withdrawPhotoConfirmation = { [weak alert] in
+                alert?.dismiss(animated: false)
+                settle(false)
+            }
+            alert.addAction(UIAlertAction(title: String(localized: "取消"), style: .cancel) { _ in settle(false) })
+            alert.addAction(UIAlertAction(title: String(localized: "保存"), style: .default) { _ in settle(true) })
+            presenter.present(alert, animated: true)
+            watchdog = Task { [weak alert] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    if alert?.presentingViewController == nil { settle(false); return }
+                }
+            }
+        }
     }
 
     func cancelCalendar() {
@@ -286,6 +366,9 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
                                                    scheme: origin.protocol, host: origin.host),
                   let request = Request(message.body) else { replyHandler(nil, "Invalid device request"); return }
             switch request {
+            case .savePhoto(let payload):
+                savePhoto(payload, from: view, reply: replyHandler)
+                return
             case .calendarRead, .calendarAdd:
                 handleCalendar(request, view: view, reply: replyHandler)
                 return
@@ -308,7 +391,7 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
                         let feedback: UIImpactFeedbackGenerator.FeedbackStyle = style == "light" ? .light : style == "heavy" ? .heavy : .medium
                         UIImpactFeedbackGenerator(style: feedback).impactOccurred()
                     case .long: AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
-                    case .screen, .scanCode, .location, .calendarRead, .calendarAdd: break
+                    case .screen, .scanCode, .location, .calendarRead, .calendarAdd, .savePhoto: break
                     }
                 }
             }

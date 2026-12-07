@@ -43,6 +43,18 @@ final class MiniAppFilesTests: XCTestCase {
     }
 
     @MainActor
+    func testPhotoSaveRejectsClaimedMediaThatIsNotDecodable() async throws {
+        let malformed = try XCTUnwrap(MiniAppPhotoSave.Payload(["method": "photos.save", "data": "..", "type": "image/png"]))
+        let forged = try XCTUnwrap(MiniAppPhotoSave.Payload(["method": "photos.save", "data": "AQID", "type": "video/mp4"]))
+        let invalidBase64 = await MiniAppPhotoSave.Decoder.shared.prepare(malformed)
+        let invalidMovie = await MiniAppPhotoSave.Decoder.shared.prepare(forged)
+        XCTAssertNil(invalidBase64)
+        XCTAssertNil(invalidMovie)
+        XCTAssertNil(MiniAppDeviceMessages.Request(["method": "photos.save", "data": "", "type": "image/png"]))
+        XCTAssertNil(MiniAppDeviceMessages.Request(["method": "photos.save", "url": "file:///outside.png", "type": "image/png"]))
+    }
+
+    @MainActor
     func testApproximateLocationNeverReturnsRawCoordinatesOrAltitude() {
         let now = Date(timeIntervalSince1970: 60_000)
         let point = CLLocationCoordinate2D(latitude: 35.12345, longitude: -122.12345)

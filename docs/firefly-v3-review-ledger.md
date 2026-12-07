@@ -14,6 +14,8 @@ The [Mini App WebKit storage recheck](firefly-v3-evidence/review-mini-app-webkit
 
 The [Mini App calendar review](firefly-v3-evidence/review-mini-app-calendar.md) rechecks areas 16, 22 and 23 against an existing Agent grant, a forged direct-write request, concurrent editors and late callbacks. The Node SDK contract ran locally; WebKit and EventKit integration remain pending.
 
+The [Mini App Photos review](firefly-v3-evidence/review-mini-app-photos.md) rechecks byte limits, write grants, cancellation and format validation. The URL size and overlapping save contracts ran locally; PhotoKit writes and peak iOS memory remain pending.
+
 The frozen source baseline is `f0bb03e`; the current local regression snapshot is `97e1869`. The Windows Node 26.13.0 targeted run at that snapshot has 297 passes, no failures, and one privilege-related skip. Use `node --test` with the named files under `engine/test/` to rerun the engine cases. The previous full Windows run and the named iOS runs are described in the [development record](firefly-v3-development.md).
 
 | V3 review | Evidence and adversarial check | Open evidence |

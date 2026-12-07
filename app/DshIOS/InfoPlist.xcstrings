@@ -596,37 +596,37 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Saves share posters and the community group's QR code to your photo library."
+            "value" : "Saves share posters and the community group's QR code to your photo library. Mini Apps you authorize can also save photos and videos you confirm."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "把分享海报和交流群二维码保存到相册。"
+            "value" : "把分享海报和交流群二维码保存到相册。你授权的 Mini App 也可以在你确认后保存照片和视频。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "把分享海報和交流群 QR Code 儲存到照片。"
+            "value" : "把分享海報和交流群 QR Code 儲存到照片。你授權的 Mini App 也可以在你確認後儲存照片和影片。"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Guarda en tu fototeca los pósteres para compartir y el código QR del grupo de la comunidad."
+            "value" : "Guarda en tu fototeca los pósteres para compartir y el código QR del grupo de la comunidad. Las Mini Apps que autorices también pueden guardar las fotos y los vídeos que confirmes."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "共有用ポスターとコミュニティグループのQRコードを写真ライブラリに保存します。"
+            "value" : "共有用ポスターとコミュニティグループのQRコードを写真ライブラリに保存します。許可した Mini App も、確認した写真や動画を保存できます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "공유 포스터와 커뮤니티 그룹 QR 코드를 사진 보관함에 저장해요."
+            "value" : "공유 포스터와 커뮤니티 그룹 QR 코드를 사진 보관함에 저장해요.권한을 허용한 Mini App도 사용자가 확인한 사진과 동영상을 저장할 수 있어요."
           }
         }
       }

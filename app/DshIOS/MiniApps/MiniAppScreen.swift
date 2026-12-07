@@ -203,6 +203,7 @@ struct MiniAppScreen: View {
         case .location: String(localized: "miniapp.location.approximate")
         case .locationPrecise: String(localized: "miniapp.location.precise")
         case .calendar: String(localized: "日历")
+        case .photos: String(localized: "照片")
         }
     }
 
@@ -290,6 +291,7 @@ final class MiniAppPage {
         deviceMessages?.cancelScan()
         deviceMessages?.cancelLocation()
         deviceMessages?.cancelCalendar()
+        deviceMessages?.cancelPhotoSave()
         webView?.setCameraCaptureState(.none) {}
         webView?.setMicrophoneCaptureState(.none) {}
     }

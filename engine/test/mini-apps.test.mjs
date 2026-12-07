@@ -114,6 +114,39 @@ test('calendar SDK bounds reads and passes a draft without granting a silent wri
   ]);
 });
 
+test('photo SDK bounds streaming intake and allows only one pending save', async () => {
+  class FileReader {
+    async readAsDataURL(blob) {
+      this.result = 'data:' + blob.type + ';base64,' + Buffer.from(await blob.arrayBuffer()).toString('base64');
+      this.onload();
+    }
+  }
+  const calls = [];
+  let cancelStream = false, reply;
+  const fetch = async () => ({ ok: true, body: { getReader: () => ({
+    read: async () => ({ done: false, value: { byteLength: 51 * 1024 * 1024 } }),
+    cancel: async () => { cancelStream = true; }, releaseLock() {},
+  }) } });
+  const window = { webkit: { messageHandlers: { fireflyAppDevice: { postMessage(body) {
+    calls.push(JSON.parse(JSON.stringify(body)));
+    return new Promise(resolve => { reply = resolve; });
+  } } } } };
+  vm.runInNewContext(sdkSource([]), { window });
+  assert.equal(window.fishpocket.photos, undefined);
+  vm.runInNewContext(sdkSource(['photos']), { window, Blob, FileReader, fetch, AbortSignal });
+  const { photos } = window.fishpocket;
+  await assert.rejects(photos.save('example.mp4'), /50 MiB/);
+  assert.equal(cancelStream, true);
+  await assert.rejects(photos.save(new Blob()), /50 MiB/);
+  assert.deepEqual(calls, []);
+  const picture = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
+  const saving = photos.save(picture);
+  await assert.rejects(photos.save(picture), /already in progress/);
+  assert.deepEqual(calls, [{ method: 'photos.save', data: 'AQID', type: 'image/png' }]);
+  reply(null);
+  assert.equal(await saving, null);
+});
+
 test('Agent SDK leaves absent bridges unavailable and sends only supported fields', async () => {
   const source = sdkSource();
   const handlers = {};
@@ -250,6 +283,7 @@ test('the checker reports draft permissions the native app would refuse', () => 
   assert.match(verify({ location: { en: 'Nearby' } }).out, /"location" requires a nonblank reason/);
   assert.match(verify({ locationPrecise: ' ' }).out, /"locationPrecise" requires a nonblank reason/);
   assert.match(verify({ calendar: ' ' }).out, /"calendar" requires a nonblank reason/);
+  assert.match(verify({ photos: ' ' }).out, /"photos" requires a nonblank reason/);
   assert.match(verify({ agentDraft: ' \n ' }).out, /nonblank reason/);
   assert.match(verify({ agentDraft: '😀'.repeat(251) }).out, /500 UTF-16/);
   assert.match(verify({ agentDraft: 'Review' }, { description: '鱼'.repeat(22_000) }).out, /64 KiB/);

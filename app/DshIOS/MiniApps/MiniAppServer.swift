@@ -21,7 +21,7 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
     static let agentMessageName = "fireflyAppAgent"
     static let deviceMessageName = "fireflyAppDevice"
     static func sdkSource(deviceCapabilities: [String]) -> String {
-        let names = deviceCapabilities.filter { ["vibrate", "screen", "camera", "location", "locationPrecise", "calendar"].contains($0) }
+        let names = deviceCapabilities.filter { ["vibrate", "screen", "camera", "location", "locationPrecise", "calendar", "photos"].contains($0) }
         let literals = names.map { "'\($0)'" }.joined(separator: ",")
         return storageAPI.replacingOccurrences(of: "/* device-capabilities */", with: literals)
     }
@@ -165,6 +165,51 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
                     body[key] = value;
                 }
                 return device.postMessage(body);
+            } });
+        }
+        if (device && capabilities.includes('photos')) {
+            const limit = 50 * 1024 * 1024;
+            let saving = false;
+            const fetchBlob = async url => {
+                const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
+                if (!response.ok || !response.body) throw new Error('Could not read photo source');
+                const reader = response.body.getReader(), chunks = [];
+                let length = 0;
+                try {
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        length += value.byteLength;
+                        if (length > limit) throw new RangeError('Photo source exceeds 50 MiB');
+                        chunks.push(value);
+                    }
+                } finally {
+                    try { await reader.cancel(); } catch { /* original fetch error remains */ }
+                    reader.releaseLock();
+                }
+                return new Blob(chunks, { type: response.headers.get('Content-Type') ?? '' });
+            };
+            sdk.photos = Object.freeze({ save: async source => {
+                if (saving) throw new Error('A photo save is already in progress');
+                saving = true;
+                try {
+                    let blob;
+                    if (source instanceof Blob) blob = source;
+                    else if (typeof HTMLCanvasElement !== 'undefined' && source instanceof HTMLCanvasElement) {
+                        if (source.width * source.height > 16000000) throw new RangeError('Canvas exceeds 16 megapixels');
+                        blob = await new Promise(resolve => source.toBlob(resolve, 'image/png'));
+                    } else if (typeof source === 'string' && source) blob = await fetchBlob(source);
+                    else throw new TypeError('Expected a Blob, File, canvas, or URL');
+                    if (!blob?.size || blob.size > limit) throw new RangeError('Expected a photo source of at most 50 MiB');
+                    const dataURL = await new Promise((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onload = () => resolve(reader.result);
+                        reader.onerror = reader.onabort = () => reject(new Error('Could not read photo source'));
+                        reader.readAsDataURL(blob);
+                    });
+                    return await device.postMessage({ method: 'photos.save', data: dataURL.slice(dataURL.indexOf(',') + 1),
+                        type: blob.type.split(';', 1)[0] });
+                } finally { saving = false; }
             } });
         }
         window.fishpocket = Object.freeze(sdk);

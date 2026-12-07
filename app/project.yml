@@ -232,7 +232,7 @@ targetTemplates:
         NSCalendarsWriteOnlyAccessUsageDescription: Mini App 可以打开系统日历编辑器，由你确认添加日程。
         # 本机能力「提醒」。同样的理由：第二句是产品选择，不是硬性要求。
         NSRemindersFullAccessUsageDescription: 让智能体按你的要求查看和创建提醒。为回答你的问题，相关提醒内容会随对话发送给你选择的模型服务商。
-        NSPhotoLibraryAddUsageDescription: 把分享海报和交流群二维码保存到相册。
+        NSPhotoLibraryAddUsageDescription: 把分享海报和交流群二维码保存到相册。你授权的 Mini App 也可以在你确认后保存照片和视频。
         # 本机能力「位置」。只要 when-in-use，不做任何后台或持续定位，所以第一句
         # 就说清楚是「用到的时候问一次」，免得用户以为我们在跟着他。
         NSLocationWhenInUseUsageDescription: 智能体或你授权的 Mini App 可在使用相关功能时读取一次当前位置，不会持续追踪。智能体回答位置相关问题时，位置会随对话发送给你选择的模型服务商。
