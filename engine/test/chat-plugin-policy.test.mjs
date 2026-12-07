@@ -41,7 +41,7 @@ async function setup(t, promptConfig) {
   await new Promise(setImmediate);
   const agent = (id, origin) => ({ session: { id, header: { origin } } });
   const admit = (agent) => ctx.tools.resolve({ agent, signal: new AbortController().signal });
-  return { ctx, store, agent, admit };
+  return { ctx, store, agent, admit, indexed };
 }
 
 test('Fish Tone follows each Bot or group across their parts, and learning pauses it', async (t) => {
@@ -291,11 +291,45 @@ test('refresh restores a one-shot mood only within its original live turn and sc
   try { assert.equal(mood(withinTurn), ''); } finally { unsuppress(); }
   const subagent = agent('bird-now', 'subagent');
   assert.equal(mood({ ...withinTurn, agent: subagent, scope: subagent }), '');
+  assert.equal(mood(withinTurn), 'private mood note', 'an unrelated refresh cannot revoke the valid request');
   store.setOwnerMode({ kind: 'bot', id: 'bird', mode: 'qa' });
   assert.equal(mood(withinTurn), '');
   store.setOwnerMode({ kind: 'bot', id: 'bird', mode: null });
   turn.abort();
   assert.equal(mood(withinTurn), '');
+});
+
+test('a live Bot session cannot reuse its accepted mood after reassignment or a learning pause', async (t) => {
+  const { ctx, store, agent, indexed } = await setup(t);
+  const active = agent('bird-now');
+  const context = { agent: active, scope: active, signal: new AbortController().signal };
+  let pending;
+  ctx.systemPrompt.context({ name: 'feiyu-mood', order: 900, text: () => {
+    const text = pending;
+    pending = '';
+    return text;
+  } });
+  const assemble = async (text) => {
+    pending = text;
+    return ctx.systemPrompt.assemble(context);
+  };
+  const refresh = (assembly) => ctx.systemPrompt.refreshContext(assembly, context).contexts
+    .find(({ name }) => name === 'feiyu-mood')?.text ?? '';
+  const original = await assemble('original owner mood');
+  assert.equal(refresh(original), 'original owner mood');
+  const saved = indexed.sessions.get(active.session.id);
+  indexed.sessions.set(active.session.id, { ...saved, botId: 'fresh' });
+  assert.equal(refresh(original), '');
+  indexed.sessions.set(active.session.id, saved);
+  assert.equal(refresh(original), '', 'the old accepted mood remains revoked');
+
+  const next = await assemble('newly accepted mood');
+  assert.equal(refresh(next), 'newly accepted mood');
+  store.setOwnerMode({ kind: 'bot', id: 'bird', mode: 'qa' });
+  assert.equal(refresh(next), '');
+  store.setOwnerMode({ kind: 'bot', id: 'bird', mode: null });
+  assert.equal(refresh(next), '', 'resuming normal chat does not revive the pre-pause mood');
+  assert.equal(refresh(await assemble('later mood')), 'later mood');
 });
 
 test('the pinned DS Bot assembly softens stock office tone without rewriting the user’s instructions', async (t) => {

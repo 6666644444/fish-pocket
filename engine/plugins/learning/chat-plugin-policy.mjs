@@ -105,6 +105,12 @@ export function installChatPluginPolicies(ctx, open, team, companion = null) {
     try { return pausedForLearning(open(), team, learningOwner(team, sessionId)); } catch { return false; }
   };
   const moodBlocked = (sessionId, agent) => delegated(agent) || learning(sessionId) || isHeartbeatEngine(agent ?? sessionId) || isStandaloneFish(sessionId);
+  const moodOwner = (sessionId) => {
+    try {
+      const { kind, id, botId } = learningOwner(team, sessionId);
+      return JSON.stringify([kind, id, botId]);
+    } catch { return undefined; }
+  };
   const tone = (agent) => {
     const sessionId = agent?.session?.id;
     if (!sessionId || delegated(agent)) return false;
@@ -172,12 +178,14 @@ export function installChatPluginPolicies(ctx, open, team, companion = null) {
       sections.push(...toneSections, { name: 'firefly:chat-voice-priority', text: VOICE_PRIORITY_PROMPT, interpolate: false });
     }
     if (meme && !inLearning && !delegated(agent) && !isHeartbeatEngine(agent)) sections.push({ name: 'firefly:memewiki', text: MEME_PROMPT, interpolate: false });
-    const pauseMood = moodContext && moodBlocked(agent?.session?.id, agent);
+    const sessionId = agent?.session?.id;
+    const liveMoodOwner = moodContext && sessionId ? moodOwner(sessionId) : undefined;
+    const pauseMood = moodContext && (!liveMoodOwner || moodBlocked(sessionId, agent));
     const contexts = accepted.contexts.filter((entry) => (entry.name !== 'memewiki:prefetch' || memePrefetch(agent))
       && !(pauseMood && entry.name === 'feiyu-mood'));
     const mood = contexts.find((entry) => entry.name === 'feiyu-mood' && entry.text?.trim());
-    if (mood && agent?.session?.id) {
-      moodScopes.set(mood, { agent, sessionId: agent.session.id, scope: context.scope, signal: context.signal });
+    if (mood && liveMoodOwner) {
+      moodScopes.set(mood, { agent, sessionId, recipient: liveMoodOwner, scope: context.scope, signal: context.signal });
     }
     return { ...accepted, sections, contexts };
   });
@@ -198,7 +206,8 @@ export function installChatPluginPolicies(ctx, open, team, companion = null) {
         const source = entry.text;
         return original.call(this, { ...entry, text: function (context) {
           const allowed = entry.name === 'feiyu-mood'
-            ? Boolean(context.agent?.session?.id && !context.signal?.aborted && !moodBlocked(context.agent.session.id, context.agent))
+            ? Boolean(context.agent?.session?.id && !context.signal?.aborted && moodOwner(context.agent.session.id)
+              && !moodBlocked(context.agent.session.id, context.agent))
             : memePrefetch(context.agent);
           if (!allowed) return '';
           return typeof source === 'function' ? source.call(this, context) : source;
@@ -210,9 +219,16 @@ export function installChatPluginPolicies(ctx, open, team, companion = null) {
           if (!prevMood) return originalRefresh.call(this, assembly, context);
           const owner = moodScopes.get(prevMood);
           const agent = context.agent;
+          const withoutMood = () => originalRefresh.call(this, {
+            ...assembly, contexts: assembly.contexts.filter((entry) => entry.name !== 'feiyu-mood'),
+          }, context);
           if (!owner || owner.agent !== agent || owner.sessionId !== agent?.session?.id || owner.scope !== context.scope
-            || owner.signal !== context.signal || context.signal?.aborted || moodBlocked(owner.sessionId, agent)) {
-            return originalRefresh.call(this, { ...assembly, contexts: assembly.contexts.filter((entry) => entry.name !== 'feiyu-mood') }, context);
+            || owner.signal !== context.signal) return withoutMood();
+          if (context.signal?.aborted || moodOwner(owner.sessionId) !== owner.recipient || moodBlocked(owner.sessionId, agent)) {
+            // Once the live request observes a different recipient or a pause, the
+            // old one-shot value cannot return when the previous settings return.
+            moodScopes.delete(prevMood);
+            return withoutMood();
           }
           const refreshed = originalRefresh.call(this, assembly, context);
           // A missing slot means the host suppressed runtime context. Restore only an empty slot.
