@@ -4,6 +4,20 @@ import XCTest
 @testable import DshIOS
 
 final class MiniAppFilesTests: XCTestCase {
+    func testPageMessageRequiresTheOpenedMiniAppsMainFrame() {
+        let checks: [(Bool, String, String, Bool)] = [
+            (true, "fishapp", "fixture", true),
+            (false, "fishapp", "fixture", false),
+            (true, "https", "fixture", false),
+            (true, "fishapp", "different-app", false),
+            (true, "data", "", false),
+        ]
+        for (mainFrame, scheme, host, allowed) in checks {
+            XCTAssertEqual(MiniAppServer.acceptsPageMessage(appId: "fixture", isMainFrame: mainFrame,
+                                                            scheme: scheme, host: host), allowed)
+        }
+    }
+
     func testJSONModulePreservesLiteralKeysAndRejectsInvalidJSON() throws {
         try withFolder { folder in
             try Data("<html></html>".utf8).write(to: folder.appending(path: "index.html"))

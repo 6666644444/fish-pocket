@@ -221,17 +221,26 @@ private struct MiniAppWebView: UIViewRepresentable {
         var backdrop: NSKeyValueObservation?
 
         init(page: MiniAppPage, appId: String) {
-            messages = Messages(page: page)
+            messages = Messages(page: page, appId: appId)
             self.appId = appId
         }
 
         /// The content controller keeps its handlers: this one holds the page weakly.
         final class Messages: NSObject, WKScriptMessageHandler {
             weak var page: MiniAppPage?
-            init(page: MiniAppPage) { self.page = page }
+            private let appId: String
+
+            init(page: MiniAppPage, appId: String) {
+                self.page = page
+                self.appId = appId
+            }
 
             func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-                guard let text = message.body as? String else { return }
+                let frame = message.frameInfo
+                let origin = frame.securityOrigin
+                guard MiniAppServer.acceptsPageMessage(appId: appId, isMainFrame: frame.isMainFrame,
+                                                        scheme: origin.protocol, host: origin.host),
+                      let text = message.body as? String, !text.isEmpty, text.utf16.count <= 2_000 else { return }
                 MainActor.assumeIsolated { page?.report(text) }
             }
         }

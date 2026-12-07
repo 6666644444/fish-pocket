@@ -17,6 +17,10 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
     /// The message handler the page's error script posts to.
     static let messageName = "fishapp"
 
+    static func acceptsPageMessage(appId: String, isMainFrame: Bool, scheme: String, host: String) -> Bool {
+        isMainFrame && scheme == Self.scheme && host == appId && MiniApp.validId(appId)
+    }
+
     /// The one app this server is for; nil in the agent's browser, which may open any.
     let appId: String?
     private let queue = DispatchQueue(label: "fishapp.server", qos: .userInitiated)
