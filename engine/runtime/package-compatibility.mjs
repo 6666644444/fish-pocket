@@ -323,9 +323,70 @@ function patchCarryPreparedRoute(source) {
     'let dispatched = false;\n\t\t\treturn carryFreehandRoute(Object.freeze({'), closing, closing.slice(0, -2) + '), adapterCall);');
 }
 
+// Use a new action kind so an old host rejects the request before mutating
+// anything. Additional fields on the old edit action may be stripped by Zod.
+function patchQueueSchemas(source) {
+  for (const object of ['object', 'strictObject']) {
+    const remove = `}), z.${object}({\n  'kind': z.literal("remove").readonly(),\n}), z.${object}({\n  'kind': z.literal("steer").readonly(),`;
+    source = replace(source, remove, [
+      `}), z.${object}({`,
+      `  'kind': z.literal("edit-if-current").readonly(),`,
+      `  'expectedLane': z.enum(["next-turn", "next-step"]).readonly(),`,
+      `  'expectedText': z.array(z.string()).min(1).readonly(),`,
+      `  'content': z.array(z.${object}({ 'type': z.literal("text"), 'text': z.string() })).readonly(),`,
+      remove,
+    ].join('\n'));
+  }
+  const start = source.indexOf("    'session/updateQueue': {");
+  const end = source.indexOf("    'session/wait': {", start);
+  if (start < 0 || end < start) throw new Error('queue schema metadata missing');
+  let count = 0;
+  const entry = source.slice(start, end).replace(/^( +jsonSchema: )(\{[^\n]+\}),$/gm, (line, prefix, json) => {
+    const schema = JSON.parse(json);
+    const union = schema.properties?.action?.oneOf;
+    if (!union) return line;
+    const original = union[0];
+    if (original?.properties?.kind?.const !== 'edit') throw new Error('queue edit metadata mismatch');
+    union.splice(1, 0, {
+      ...original,
+      properties: {
+        ...original.properties,
+        kind: { type: 'string', const: 'edit-if-current' },
+        expectedLane: { type: 'string', enum: ['next-turn', 'next-step'] },
+        expectedText: { type: 'array', items: { type: 'string' }, minItems: 1 },
+      },
+      required: [...original.required, 'expectedLane', 'expectedText'],
+    });
+    count++;
+    return prefix + JSON.stringify(schema) + ',';
+  });
+  if (count !== 2) throw new Error('expected both queue request metadata variants');
+  return source.slice(0, start) + entry + source.slice(end);
+}
+
+function patchQueueController(source) {
+  source = replace(source, 'async updateQueue(request) {\n\t\tif (request.action.kind === "edit") {',
+    'async updateQueue(request) {\n\t\tif (request.action.kind === "edit" || request.action.kind === "edit-if-current") {');
+  return replace(source, 'case "edit":\n\t\t\t\tagent.inbox.replace(request.itemId, freezeMessage({', [
+    'case "edit-if-current": {',
+    '\t\t\t\tconst { expectedLane, expectedText } = request.action;',
+    '\t\t\t\tif (target !== expectedLane || message.source?.kind !== "user" ||',
+    '\t\t\t\t\t!Array.isArray(expectedText) || message.content.length !== expectedText.length ||',
+    '\t\t\t\t\tmessage.content.some((block, i) => block.type !== "text" || block.text !== expectedText[i])) {',
+    '\t\t\t\t\tthrow new RemoteError("session/queue-item-changed", "the queued text changed before saving", { itemId: request.itemId });',
+    '\t\t\t\t}',
+    '\t\t\t}',
+    '\t\t\t// Fall through to reuse the existing synchronous Inbox mutation.',
+    '\t\t\tcase "edit":',
+    '\t\t\t\tagent.inbox.replace(request.itemId, freezeMessage({',
+  ].join('\n'));
+}
+
 // Match the exact upstream files or the bytes produced by chat-plugin-repairs.mjs.
 // The load hook only modifies the in-memory source and skips other versions.
 const patches = {
+  '@deepseek-ai/dsh-api-session-controller/lib/index.js': [['c6ce8f8014d943c8f2dceaf7a9b184a56b2de757de6097938646549d2d2a9087'], patchQueueController],
+  '@deepseek-ai/dsh-api-session-controller/lib/typert.host.js': [['16074047e84df9f0e54be62316b35a3d3f35fc53e8ab6b755699b10fa1aed436'], patchQueueSchemas],
   '@deepseek-ai/dsh-agent-loop/lib/index.js': [['f09f60814d4e96a880f41b9fc3832f33c56a28f954f48810d8439ce83ad6ffa8'], patchAgentContext],
   'dsh-feiyu-mood/lib/index.js': [[
     '45324807c2df31da3c8d68144c2123b594ddaf3b4b37bb222b0ac486f9b6d42e',

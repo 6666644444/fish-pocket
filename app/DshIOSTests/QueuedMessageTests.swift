@@ -23,11 +23,12 @@ final class QueuedMessageTests: XCTestCase {
         XCTAssertEqual(model.composer.steerRows.map(\.id), ["steered"])
         let queued = try XCTUnwrap(rows.first)
         XCTAssertEqual(queued.requestId, "local-echo")
-        XCTAssertEqual(queued.editAction(" first\nsecond "), ["kind": "edit", "content": [["type": "text", "text": " first\nsecond "]]])
+        XCTAssertEqual(queued.editAction(" first\nsecond "), ["kind": "edit-if-current", "expectedLane": "next-turn",
+                                                               "expectedText": ["before"], "content": [["type": "text", "text": " first\nsecond "]]])
         XCTAssertNil(queued.editAction("\n "))
         XCTAssertNil(queued.editAction("before"))
         XCTAssertNil(rows.first { $0.id == "image" }?.editAction("must keep the image"))
         XCTAssertNil(rows.first { $0.id == "host" }?.editAction("not the user's message"))
-        XCTAssertTrue(model.composer.steerRows.first?.canEdit == true)
+        XCTAssertEqual(model.composer.steerRows.first?.editAction("new")?["expectedLane"], "next-step")
     }
 }

@@ -170,13 +170,16 @@ struct QueueRow: Identifiable, Equatable {
     var preview: String
     var attachments: [String]
     let isUserMessage: Bool
+    let lane: String
+    let textBlocks: [String]
 
     /// The pinned DSH edit operation replaces all blocks. Leave mixed content intact.
     var canEdit: Bool { isUserMessage && attachments.isEmpty && !text.isEmpty }
 
     func editAction(_ draft: String) -> JSON? {
         guard canEdit, draft != text, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return ["kind": "edit", "content": [["type": "text", "text": .string(draft)]]]
+        return ["kind": "edit-if-current", "expectedLane": .string(lane),
+                "expectedText": .array(textBlocks.map(JSON.string)), "content": [["type": "text", "text": .string(draft)]]]
     }
 }
 
@@ -393,7 +396,9 @@ final class ComposerModel {
                 requestId: item["source"]["rpcId"].string,
                 preview: MessageQuotes.preview(joined),
                 attachments: attachments,
-                isUserMessage: kind == "user"
+                isUserMessage: kind == "user",
+                lane: lane,
+                textBlocks: texts
             )
         }
     }
@@ -758,7 +763,7 @@ final class ComposerModel {
     func editQueued(_ row: QueueRow, text: String) async throws {
         guard let session, let action = row.editAction(text) else { throw CancellationError() }
         guard let current = (queueRows + steerRows).first(where: { $0.id == row.id }),
-              current.canEdit, current.text == row.text else {
+              current.canEdit, current.lane == row.lane, current.textBlocks == row.textBlocks else {
             throw EngineError(code: "session/queue-item-changed", message: String(localized: "暂时不可用，请重新打开菜单重试"), detail: [:])
         }
         try await session.updateQueue(row.id, action: action)
