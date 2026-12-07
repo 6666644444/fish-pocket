@@ -20,7 +20,7 @@ const example = `{
 }\n`;
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
-async function fixture(t, readWorkbook, writeWorkbook, publishWorkbook) {
+async function fixture(t, readWorkbook, writeWorkbook, publishWorkbook, readWord) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'firefly-notebook-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const cwd = path.join(dir, 'workspace');
@@ -33,7 +33,7 @@ async function fixture(t, readWorkbook, writeWorkbook, publishWorkbook) {
   services.reflect.provide('sandboxPolicy', sandboxPolicy);
   const fs = new SandboxedFileSystem(services, { cwd, diffBasisMaxBytes: 4096 });
   const ctx = { fs, get: () => sandboxPolicy, emit: (...args) => state.observations.push(args) };
-  const tool = documentTool(ctx, () => state.allowed, readWorkbook, writeWorkbook, publishWorkbook);
+  const tool = documentTool(ctx, () => state.allowed, readWorkbook, writeWorkbook, publishWorkbook, readWord);
   const session = { id: 'workspace-test', header: { cwd } };
   const inspect = (args, signal) => tool.execute({ action: 'inspect', path: 'demo.ipynb', ...args }, { agent: { session }, signal });
   const edit = (args, signal) => tool.execute({ action: 'edit_copy', path: 'demo.ipynb', output: 'copy.ipynb',
@@ -234,4 +234,22 @@ test('XLSX copy publication rechecks source, session policy, cancellation and de
   assert.deepEqual(await edit(args), { path: await realpath(copy), version: sha(payload), address: 'A1', recalculated: false, formulaCachesMayBeStale: true });
   assert.deepEqual(await readFile(file), source);
   assert.deepEqual(await readFile(copy), payload);
+});
+
+
+test('Word inspection is read-only and drops results when workspace scope is revoked', async (t) => {
+  let revoke = false;
+  const bytes = Buffer.from('Word parser input');
+  const { cwd, state, inspect, edit } = await fixture(t, undefined, undefined, undefined, async (source, args) => {
+    assert.deepEqual(Buffer.from(source), bytes);
+    assert.equal(args.address, 'p:0');
+    if (revoke) state.allowed = false;
+    return { paragraphs: [{ address: 'p:0', text: 'fixture' }] };
+  });
+  await writeFile(path.join(cwd, 'sample.DOCX'), bytes);
+  const args = { path: 'sample.DOCX', address: 'p:0' };
+  assert.equal((await inspect(args)).paragraphs[0].text, 'fixture');
+  await assert.rejects(edit(args), /inspection only/);
+  revoke = true;
+  await assert.rejects(inspect(args), /ordinary workspace conversation/);
 });

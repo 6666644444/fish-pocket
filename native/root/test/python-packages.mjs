@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { inspectDocx } from './plugins/ios-documents/docx.mjs';
 import { editXlsx, inspectXlsx, publishXlsx } from './plugins/ios-documents/xlsx.mjs';
 import { planPython, startPython } from './runtime/python/index.mjs';
 import { collect } from './runtime/native-process.mjs';
@@ -89,3 +90,9 @@ const cached = await inspectXlsx(sharedEdit.payload, { sheet: 'Primary', address
 assert.equal(cached.recalculated, false);
 assert.equal(cached.cells[0].value, '=1+1');
 assert.deepEqual(cached.cells[0].cachedResult, { state: 'stored_unverified', type: 'n', value: 99, truncated: false });
+
+const wordFixture = await readFile(`${officeRoot}/edited.docx`);
+const word = await inspectDocx(wordFixture, { limit: 4 });
+assert.equal(word.paragraphs[0].text, '\u8424\u706b\u866b\u6587\u6863\u9a8c\u8bc1');
+assert.deepEqual(word.paragraphs.filter(({ inTable }) => inTable).map(({ text }) => text), ['A', 'B']);
+console.log('The workspace Word reader sees text and table cells from the generated document');

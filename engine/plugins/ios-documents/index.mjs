@@ -4,6 +4,8 @@ import { TeamIndex, teamFile } from '../../runtime/bot-compatibility.mjs';
 import { editNotebook, inspectNotebook, MAX_NOTEBOOK_BYTES } from './notebook.mjs';
 import { editXlsx, inspectXlsx, publishXlsx, MAX_XLSX_BYTES } from './xlsx.mjs';
 
+import { inspectDocx, MAX_DOCX_BYTES } from './docx.mjs';
+
 const refuse = (message) => { throw new Error(`Document: ${message}`); };
 
 // Reject aliases before resolving and check canonical containment afterwards.
@@ -27,19 +29,19 @@ async function targetInWorkspace(fs, root, relative, opts, extension, create = f
   return target;
 }
 
-export function documentTool(ctx, allowed, readWorkbook = inspectXlsx, writeWorkbook = editXlsx, publishWorkbook = publishXlsx) {
+export function documentTool(ctx, allowed, readWorkbook = inspectXlsx, writeWorkbook = editXlsx, publishWorkbook = publishXlsx, readWord = inspectDocx) {
   return defineTool({
     name: 'workspace_document',
     deferLoading: true,
-    description: 'Inspect a Jupyter .ipynb by cell address or page, or edit one cell source into a new .ipynb copy. Inspect an .xlsx by listing worksheets or reading up to 32 cells by exact sheet name and A1 range, or edit one existing literal cell into a new .xlsx copy. Formula caches, when present, are stored values of unknown freshness. Formulas are never recalculated. Uses workspace-relative file paths. Does not execute cells, open links, or expose stored outputs or attachments. A code edit clears that cell’s old execution count and outputs.',
+    description: 'Inspect a Jupyter .ipynb by cell address or page, or edit one cell source into a new .ipynb copy. Inspect an .xlsx by listing worksheets or reading up to 32 cells by exact sheet name and A1 range, or edit one existing literal cell into a new .xlsx copy. Formula caches, when present, are stored values of unknown freshness. Formulas are never recalculated. Inspect Word .docx body paragraphs by page or p:index. Uses workspace-relative file paths. Does not execute cells, open links, or expose stored outputs or attachments. A code edit clears that cell’s old execution count and outputs.',
     parameters: {
       action: { type: 'string', enum: ['inspect', 'edit_copy'], required: true },
-      path: { type: 'string', required: true, description: 'Source .ipynb or .xlsx, relative to the session workspace.' },
-      offset: { type: 'number', description: 'Inspect: zero-based first cell in a page.' },
+      path: { type: 'string', required: true, description: 'Source .ipynb, .xlsx or .docx, relative to the session workspace.' },
+      offset: { type: 'number', description: 'Inspect: zero-based first cell or Word paragraph in a page.' },
       limit: { type: 'number', description: 'Inspect: page size (1–8, default 4).' },
       address: { type: 'string', description: 'Inspect a single cell, read an XLSX A1 range, or edit this exact cell address from inspect.' },
       sheet: { type: 'string', description: 'XLSX only: exact worksheet name, used together with an A1 address for read or edit.' },
-      sourceOffset: { type: 'number', description: 'Inspect a single cell: continue from its previous nextSourceOffset.' },
+      sourceOffset: { type: 'number', description: 'Inspect a single cell: continue from its previous nextSourceOffset (Notebook or Word).' },
       version: { type: 'string', description: 'Edit: source SHA-256 from inspect.' },
       source: { type: 'string', description: 'Edit: full replacement text for this cell.' },
       textValue: { type: 'string', description: 'XLSX edit only: literal replacement text, even if it starts with =.' },
@@ -61,11 +63,13 @@ export function documentTool(ctx, allowed, readWorkbook = inspectXlsx, writeWork
       const opts = { cwd, signal };
       const root = await fs.resolve(cwd, { signal });
       const xlsx = typeof args.path === 'string' && /\.xlsx$/i.test(args.path);
-      const extension = xlsx ? '.xlsx' : '.ipynb';
+      const docx = typeof args.path === 'string' && /\.docx$/i.test(args.path);
+      if (docx && args.action !== 'inspect') refuse('Word currently supports inspection only.');
+      const extension = xlsx ? '.xlsx' : docx ? '.docx' : '.ipynb';
       const source = await targetInWorkspace(fs, root, args.path, opts, extension);
       const before = await fs.stat(source, signal);
       if (before?.type !== 'file') refuse('the source is no longer a regular file.');
-      const bytes = await fs.readBytes(source, signal, xlsx ? MAX_XLSX_BYTES : MAX_NOTEBOOK_BYTES);
+      const bytes = await fs.readBytes(source, signal, xlsx ? MAX_XLSX_BYTES : docx ? MAX_DOCX_BYTES : MAX_NOTEBOOK_BYTES);
       const checkSource = async () => {
         const current = await targetInWorkspace(fs, root, args.path, opts, extension);
         if (current.targetKey !== source.targetKey || (await fs.stat(source, signal))?.version !== before.version) {
@@ -74,8 +78,8 @@ export function documentTool(ctx, allowed, readWorkbook = inspectXlsx, writeWork
       };
       await checkSource();
       ensureAllowed();
-      if (xlsx && args.action === 'inspect') {
-        const result = await readWorkbook(bytes, args, signal);
+      if ((xlsx || docx) && args.action === 'inspect') {
+        const result = await (docx ? readWord : readWorkbook)(bytes, args, signal);
         ensureAllowed();
         await checkSource();
         ensureAllowed();
