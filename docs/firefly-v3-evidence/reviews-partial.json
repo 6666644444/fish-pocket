@@ -1,5 +1,5 @@
 {
-  "candidate": "55670d7ba5e50deaaf98e423a89a2e72ff2dd3cb",
+  "candidate": "930a0e0bbde57d0e99cf256e5406296d958a7d25",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -233,6 +233,18 @@
       "disposition": "Retire the active wake on exact-session disposal and constrain subsequent events to the live instance that opened it.",
       "remainingRisk": "The native scheduler was simulated; actual iOS delivery, cross-plugin quiet hours and background model-call costs are not established.",
       "evidenceFile": "review-proactive-session-lifetime.md", "evidenceAnchor": "## Disposing a session releases its wake without consuming a reopened session's reply"
+    },
+    {
+      "round": 20, "area": 13,
+      "baseline": "c1567209c90462baa75000b19837ff2d372dd71a", "target": "930a0e0bbde57d0e99cf256e5406296d958a7d25",
+      "scope": "Corrected and deleted topic facts already shown in an open conversation",
+      "sourceTrace": "DS Bot 0.4.6 panel edit, stable fact ID, topic recall snapshot, journal watermark, update assembly and explicit lookup.",
+      "challengedAssumption": "A correct explicit lookup after an edit proves that a conversation which already saw the old topic fact has been notified.",
+      "counterexample": "Recall the closing time from a topic, edit its text without changing its ID, then ask again in the same part and delete the revised entry. Compare against a separate part without the original recall.",
+      "testResult": "Baseline emitted no update after the edit. The real pinned fixture now receives the correction and deletion, explicit recall returns the revised fact, and the part without the old recall gets no unrelated update. Windows engine: 708 pass, 0 fail, 38 skip.",
+      "disposition": "Use scoped provenance from the previously shown fact and the existing DS Bot update path; preserve the resident prefix and original memory store.",
+      "remainingRisk": "Actual model reasoning about stale history, unjournaled edits and broader move, batch and compaction scenarios remain unverified.",
+      "evidenceFile": "review-topic-memory-corrections.md", "evidenceAnchor": "## An open conversation learns that a recalled topic fact changed"
     }
   ]
 }
