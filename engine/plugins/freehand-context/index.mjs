@@ -63,6 +63,12 @@ export default class FreehandContext {
       const { known, owner } = team.resolveOwner(agent.session.id);
       return known && !owner;
     };
+    const stillOwnedBy = (session, owner) => {
+      const current = team.resolveOwner(session.id);
+      if (!current.known) return false;
+      if (!owner) return !current.owner;
+      return current.owner?.kind === owner.kind && current.owner.botId === owner.botId && current.owner.roomId === owner.roomId;
+    };
     ctx.on('session/event', (session, event) => {
       if (event.type === 'workspace/changes' && ownsLiveWorkspaceTurn(session, event.data?.turn)
         && ordinary({ agent: { session } })) observeWorkspaceChanges(session, event);
@@ -72,7 +78,7 @@ export default class FreehandContext {
         const active = observationTurns.get(session);
         if (active && active.turn === event.data?.turn) {
           observationTurns.delete(session);
-          if (meter) observation.finish(active.epoch, meter);
+          if (meter) observation.finish(active.epoch, active.kind, meter);
         }
       } else if (meter && config.logMetrics === true) {
         const owner = team.ownerOf(session.id);
@@ -84,14 +90,16 @@ export default class FreehandContext {
     ctx.on('agent/pre-step', ({ agent, messages, signal, turn, step }, next) => {
       if (step === 1) {
         if (!development) {
-          const epoch = observation.admission();
-          if (epoch === undefined) return next();
+          const admission = observation.admission();
+          if (!admission) return next();
           forgetContextTurn(agent.session);
           observationTurns.delete(agent.session);
-          if (ordinary({ agent }) && freehandTurnMode(agent.session, undefined, messages, { contextEdits: false }) === 'meter') {
+          const { known, owner } = team.resolveOwner(agent.session.id);
+          const mode = known && freehandTurnMode(agent.session, owner, messages, { contextEdits: false, measureBot: admission.includeBots });
+          if (mode === 'meter') {
             admitContextTurn(agent.session, signal, turn, 'meter', undefined,
-              () => observation.valid(epoch) && ordinary({ agent }));
-            observationTurns.set(agent.session, { turn, epoch });
+              () => observation.valid(admission.epoch) && stillOwnedBy(agent.session, owner));
+            observationTurns.set(agent.session, { turn, epoch: admission.epoch, kind: owner ? 'bot' : 'conversation' });
           }
           return next();
         }
@@ -101,9 +109,7 @@ export default class FreehandContext {
         const mode = known ? freehandTurnMode(agent.session, owner, messages, measurement) : undefined;
         if (mode) admitContextTurn(agent.session, signal, turn, mode, config.rates, () => {
           if (!owner) return ordinary({ agent });
-          const current = team.resolveOwner(agent.session.id);
-          return current.known && current.owner?.kind === owner.kind &&
-            current.owner.botId === owner.botId && current.owner.roomId === owner.roomId;
+          return stillOwnedBy(agent.session, owner);
         }, !owner ? controls : undefined);
       } else {
         recheckContextTurnOwner(agent.session);
