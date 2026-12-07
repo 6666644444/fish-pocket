@@ -146,8 +146,14 @@ export function installChatPluginPolicies(ctx, open, team, companion = null) {
   ctx.on('agent/inbox/claimed', ({ agent, message, turn } = {}) => {
     recordClaimedTurnMessage(agent?.session?.id ?? agent?.id, message, turn);
   });
-  ctx.on('agent/turn-stopping', ({ agent } = {}) => {
-    clearClaimedTurnMessage(agent?.session?.id ?? agent?.id);
+  ctx.on('agent/turn-stopping', ({ agent, turn } = {}) => {
+    clearClaimedTurnMessage(agent?.session?.id ?? agent?.id, turn);
+  });
+  // Aborted and failed turns can bypass agent/turn-stopping entirely.
+  ctx.on('session/event', (session, event) => {
+    if (event.type === 'turn/end' && Number.isSafeInteger(event.data?.turn)) {
+      clearClaimedTurnMessage(session.id, event.data.turn);
+    }
   });
   ctx.on('agent/disposed', ({ agent } = {}) => {
     clearClaimedTurnMessage(agent?.session?.id ?? agent?.id);

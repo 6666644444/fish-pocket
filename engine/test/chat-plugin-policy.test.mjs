@@ -255,6 +255,16 @@ test('claimed turn messages feed MemeWiki prefetch before session log append and
 
   ctx.emit('agent/turn-stopping', { agent: owner });
   assert.equal(currentTurnUserText('bird-now'), '');
+
+  const message = (text) => ({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] });
+  ctx.emit('agent/inbox/claimed', { agent: owner, turn: 4, message: message('这轮会中止') });
+  ctx.emit('session/event', owner.session, { type: 'turn/end', data: { turn: 4, reason: { kind: 'aborted' } } });
+  assert.equal(currentTurnUserText('bird-now'), '', 'aborted turns do not pass through turn-stopping');
+  ctx.emit('agent/inbox/claimed', { agent: owner, turn: 5, message: message('当前的查询') });
+  ctx.emit('session/event', owner.session, { type: 'turn/end', data: { turn: 4, reason: { kind: 'aborted' } } });
+  assert.equal(currentTurnUserText('bird-now'), '当前的查询', 'an old event cannot clear the next turn');
+  ctx.emit('session/event', owner.session, { type: 'turn/end', data: { turn: 5, reason: { kind: 'error' } } });
+  assert.equal(currentTurnUserText('bird-now'), '');
 });
 
 test('refresh restores a one-shot mood only within its original live turn and scope', async (t) => {

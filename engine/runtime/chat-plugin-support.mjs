@@ -45,8 +45,10 @@ export function recordClaimedTurnMessage(sessionId, message, turn) {
   if (text) claimedTurnText.set(sessionId, { turn, text });
 }
 
-export function clearClaimedTurnMessage(sessionId) {
-  if (sessionId) claimedTurnText.delete(sessionId);
+export function clearClaimedTurnMessage(sessionId, turn) {
+  if (sessionId && (turn === undefined || claimedTurnText.get(sessionId)?.turn === turn)) {
+    claimedTurnText.delete(sessionId);
+  }
 }
 
 export function currentTurnUserText(sessionId) {
