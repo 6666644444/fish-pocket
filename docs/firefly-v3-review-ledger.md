@@ -6,6 +6,8 @@ The [baseline, turn and ownership recheck](firefly-v3-evidence/review-request-bo
 
 The [native admission and Office rechecks](firefly-v3-evidence/review-native-admission-and-office.md) cover areas 2, 5, 16, 17 and 20–23 at `edceffc`, including staged proposals, binding Mini App drafts to a publication and editable Office fixtures. The full Windows rerun at that target was 635 passed, 30 failed and 7 skipped; read the recheck for the distinct failures, platform limits and remaining evidence.
 
+The [publication and acceptance-attempt recheck](firefly-v3-evidence/review-mini-app-and-ipa-attempt.md) revisits areas 22, 23, 28 and 30: it traces a Mini App draft through dismissal and reproduces the offline acceptance check consuming jobs from the wrong attempt.
+
 The frozen source baseline is `f0bb03e`; the current local regression snapshot is `97e1869`. The Windows Node 26.13.0 targeted run at that snapshot has 297 passes, no failures, and one privilege-related skip. Use `node --test` with the named files under `engine/test/` to rerun the engine cases. The previous full Windows run and the named iOS runs are described in the [development record](firefly-v3-development.md).
 
 | V3 review | Evidence and adversarial check | Open evidence |

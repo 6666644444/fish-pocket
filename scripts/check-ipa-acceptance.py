@@ -26,11 +26,16 @@ def verify(run, jobs, repository, commit, run_id):
     )
     if not all(criteria):
         raise ValueError("Acceptance must be a successful standalone iOS CI run from the same repository and commit")
+    attempt = run.get("run_attempt")
+    if type(attempt) is not int or attempt < 1:
+        raise ValueError("Acceptance must name a valid run attempt")
     for name in ("engine-tests", "build-and-test"):
         matching = [job for job in jobs["jobs"] if job.get("name") == name]
         if len(matching) != 1:
             raise ValueError(f"Expected exactly one acceptance job: {name}")
         job = matching[0]
+        if type(job.get("run_attempt")) is not int or job["run_attempt"] != attempt:
+            raise ValueError(f"Acceptance job is from a different run attempt: {name}")
         if (job.get("run_id"), job.get("head_sha"), job.get("status"), job.get("conclusion")) != (
             run["id"], commit, "completed", "success"
         ):

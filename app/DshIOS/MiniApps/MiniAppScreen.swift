@@ -36,8 +36,11 @@ enum MiniAppPresenter {
     }
 
     /// Close the app and start a new conversation with `draft` in the composer.
-    static func askAgent(_ draft: String) {
-        close { LinkInbox.shared.request = LinkRequest(link: .new(draft: draft)) }
+    static func askAgent(_ draft: String, whileAuthorized: @escaping () -> Bool = { true }) {
+        close {
+            guard whileAuthorized() else { return }
+            LinkInbox.shared.request = LinkRequest(link: .new(draft: draft))
+        }
     }
 
     private static func topController() -> UIViewController? {
@@ -126,7 +129,9 @@ struct MiniAppScreen: View {
         .alert("让 Agent 帮忙", isPresented: Binding(get: { agentDraft != nil }, set: { if !$0 { agentDraft = nil } }), presenting: agentDraft) { draft in
             Button("继续") {
                 guard MiniAppServer.agentDraftPublication(in: app.folder) == draft.publication else { return }
-                MiniAppPresenter.askAgent(draft.text)
+                MiniAppPresenter.askAgent(draft.text, whileAuthorized: {
+                    MiniAppServer.agentDraftPublication(in: app.folder) == draft.publication
+                })
             }
             Button("取消", role: .cancel) {}
         } message: { draft in
@@ -250,6 +255,8 @@ private struct MiniAppWebView: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {}
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        // Invalidate this exact view before any delayed load or bridge callback can use it.
+        if let page = coordinator.messages.page, page.webView === view { page.webView = nil }
         view.navigationDelegate = nil
         view.uiDelegate = nil
         view.stopLoading()

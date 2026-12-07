@@ -17,9 +17,9 @@ delivery = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-firef
 class IPAAcceptanceTests(unittest.TestCase):
     def setUp(self):
         self.commit = "a" * 40
-        self.run = dict(id=123, head_sha=self.commit, head_repository={"full_name": "owner/repo"},
+        self.run = dict(id=123, run_attempt=2, head_sha=self.commit, head_repository={"full_name": "owner/repo"},
                         path=".github/workflows/ios-ci.yml", event="push", status="completed", conclusion="success")
-        self.jobs = {"jobs": [dict(name=name, run_id=123, head_sha=self.commit, status="completed", conclusion="success")
+        self.jobs = {"jobs": [dict(name=name, run_id=123, run_attempt=2, head_sha=self.commit, status="completed", conclusion="success")
                               for name in ("engine-tests", "build-and-test")]}
         self.jobs["jobs"][1]["steps"] = [dict(name=name, status="completed", conclusion="success") for name in (
             "Build and test (iOS simulator)", "Test summary", "Learning SQLite on NodeMobile",
@@ -75,6 +75,15 @@ class IPAAcceptanceTests(unittest.TestCase):
                 steps.append(steps[-1])
             with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "Engine and UI route smoke test"):
                 self.check(jobs=jobs)
+
+    def test_success_from_a_different_run_attempt_cannot_authorize_packaging(self):
+        jobs = copy.deepcopy(self.jobs)
+        jobs["jobs"][1]["run_attempt"] = 1
+        with self.assertRaisesRegex(ValueError, "attempt"):
+            self.check(jobs=jobs)
+        for attempt in (None, 0, True, "2"):
+            with self.subTest(attempt=attempt), self.assertRaisesRegex(ValueError, "attempt"):
+                self.check(run={**self.run, "run_attempt": attempt})
 
 
 class IPAArchiveTests(unittest.TestCase):
