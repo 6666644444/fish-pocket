@@ -40,6 +40,7 @@ export function admitContextTurn(session, signal, turn, mode = 'edit', rates, st
     toolTimeouts: controls.toolTimeouts ?? mode === 'edit', workspacePreview: controls.workspacePreview ?? mode === 'edit' };
   metersBySession.set(session, { signal, turn, mode, rates, stillOwned, capabilities,
     experimentalRoutes: controls.experimentalRoutes, cost: new Map(), pricedAttempts: 0,
+    observeRoute: controls.observeRoute,
     started: performance.now(), attempts: 0, retries: 0,
     finished: 0, failed: 0, cancelled: 0, modelElapsedMs: 0, lastPosition: undefined,
     toolBatches: 0, toolCallsRequested: 0, toolBatchElapsedMs: 0,
@@ -516,6 +517,12 @@ async function* streamContextRequest(session, request, stream, position) {
     return;
   }
   const route = position?.route;
+  if (meter?.observeRoute && !meter.observeRoute(route, request)) {
+    // Revoking observation does not retry the request or affect provider selection.
+    forgetContextTurn(session);
+    yield* stream(request);
+    return;
+  }
   // Production dispatch supplies null for an adapter whose binding is unknown.
   // Do not let that adapter apply or inherit a deadline from a previous call.
   if (meter && route !== undefined) {

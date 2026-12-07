@@ -7,6 +7,7 @@ import FreehandContext from '../plugins/freehand-context/index.mjs';
 import { teamFile } from '../runtime/bot-compatibility.mjs';
 import { dispatchContextRequest, markContextDispatchAvailable } from '../runtime/freehand-context.mjs';
 import { OBSERVATION_ROUTE } from '../runtime/freehand-observation.mjs';
+import { bindFreehandRoute, preparedFreehandRoute } from '../runtime/freehand-route.mjs';
 
 test('local observation is opt-in, preserves model input, and discards revoked samples', async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'firefly-observation-'));
@@ -60,14 +61,23 @@ test('local observation is opt-in, preserves model input, and discards revoked s
       signal, step: 1, turn }, () => {});
     return signal;
   };
-  const run = async (turn, signal, chat = session, tokens = 42) => {
+  const attempt = async (turn, signal, chat = session, tokens = 42, route = null) => {
     const request = { signal, provider: 'synthetic', model: 'synthetic', messages: [{ role: 'user', privateFixture: 'not exported' }] };
+    let attempts = 0;
     for await (const _ of dispatchContextRequest(chat, request, async function* (sent) {
+      attempts++;
       assert.equal(sent, request);
       yield { type: 'usage', usage: { inputTokens: tokens, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 3 } };
       yield { type: 'finish', reason: { kind: 'stop' } };
-    }, { turn, step: 1, route: null })) { /* drain */ }
+    }, { turn, step: 1, route })) { /* drain */ }
+    assert.equal(attempts, 1, 'the settings cannot skip or repeat provider dispatch');
+  };
+  const end = (turn, chat) => {
     hooks.get('session/event')(chat, { type: 'turn/end', data: { turn, reason: { kind: 'completed' } } });
+  };
+  const run = async (turn, signal, chat = session, tokens = 42, route = null) => {
+    await attempt(turn, signal, chat, tokens, route);
+    end(turn, chat);
   };
   await run(1, begin(1));
   assert.equal((await status()).latest, null);
@@ -123,4 +133,44 @@ test('local observation is opt-in, preserves model input, and discards revoked s
   assert.equal((await status()).latest, null, 'excluding the sampled conversation clears its sample');
   fs.writeFileSync(teamFile(home), JSON.stringify({ bots: { fish: { sessionId: session.id } } }));
   assert.equal((await visit(undefined, session.id)).status, 409, 'Bot ownership excludes ordinary preference API');
+
+  const binding = (baseUrl) => preparedFreehandRoute(bindFreehandRoute({}, {}, {
+    provider: 'synthetic', id: 'synthetic', api: 'openai-responses', baseUrl,
+  }, 'fixture-1'));
+  const alpha = binding('https://alpha.invalid/v1');
+  const beta = binding('https://beta.invalid/v1');
+  await run(8, begin(8, other), other, 84, alpha);
+  const first = (await status()).latest;
+  assert.deepEqual(first.route, { id: first.route.id, provider: 'synthetic', model: 'synthetic' });
+  assert.equal(JSON.stringify(first).includes(alpha.digest), false);
+  const submitted = begin(9, other);
+  await attempt(9, submitted, other, 85, alpha);
+  assert.equal((await visit({ excludeRoute: first.route.id })).status, 200);
+  end(9, other);
+  assert.equal((await status()).latest, null, 'exclusion also revokes the in-flight sample');
+  assert.deepEqual((await status()).excludedRoutes, [first.route]);
+
+  await run(10, begin(10, other), other, 86, alpha);
+  await run(11, begin(11, other), other, 87);
+  assert.equal((await status()).latest, null, 'excluded and unidentifiable routes both stay unobserved');
+  await run(12, begin(12, other), other, 88, beta);
+  const sample = (await status()).latest;
+  assert.equal(sample.promptTokens, 88, 'same model at a different endpoint still follows the global preference');
+  assert.equal((await visit({ excludeRoute: first.route.id })).status, 409, 'an outdated selection cannot exclude a new route');
+  const combined = begin(13, other);
+  await attempt(13, combined, other, 89, beta);
+  await attempt(13, combined, other, 90, alpha);
+  end(13, other);
+  assert.equal((await status()).latest.promptTokens, 88, 'a mixed turn cannot publish a partial sample');
+  mount();
+  assert.deepEqual((await status()).excludedRoutes, [first.route]);
+  assert.equal((await visit({ includeRoute: first.route.id })).status, 200);
+  await run(14, begin(14, other), other, 91, alpha);
+  assert.equal((await status()).latest.promptTokens, 91);
+  const reconfigured = begin(15, other);
+  await attempt(15, reconfigured, other, 92, alpha);
+  await attempt(15, reconfigured, other, 93, binding('https://alpha.invalid/v1'));
+  end(15, other);
+  assert.equal((await status()).latest.attempts, 2);
+  assert.equal((await status()).latest.route, undefined, 'a turn spanning two adapter snapshots does not offer a route selection');
 });

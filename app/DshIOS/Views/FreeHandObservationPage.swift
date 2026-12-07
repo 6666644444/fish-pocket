@@ -10,17 +10,24 @@ struct FreeHandObservationPage: View {
     private var busy: Bool { busyGeneration == app.generation }
 
     private struct Snapshot: Decodable {
+        struct Route: Decodable, Identifiable {
+            let id: String
+            let provider: String
+            let model: String
+        }
         struct Sample: Decodable {
             let kind: String?
             let attempts: Int
             let elapsedMs: Int
             let promptTokens: Int?
+            let route: Route?
         }
         let available: Bool
         let enabled: Bool
         let includeBots: Bool?
         let latest: Sample?
         let excluded: Bool?
+        let excludedRoutes: [Route]?
     }
 
     var body: some View {
@@ -63,6 +70,26 @@ struct FreeHandObservationPage: View {
                     LabeledContent("模型请求次数", value: latest.attempts.formatted())
                     LabeledContent("模型耗时", value: Duration.milliseconds(latest.elapsedMs).formatted(.units(allowed: [.seconds, .milliseconds], maximumUnitCount: 2)))
                     LabeledContent("最后一次请求的输入 Token", value: latest.promptTokens?.formatted() ?? String(localized: "未知"))
+                    if let route = latest.route {
+                        LabeledContent("模型", value: "\(route.model) · \(route.provider)")
+                        Button("排除此模型线路") { Task { await update(["excludeRoute": .string(route.id)]) } }
+                            .disabled(busy)
+                    }
+                }
+            }
+            if let routes = snapshot?.excludedRoutes, !routes.isEmpty {
+                Section {
+                    ForEach(routes) { route in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(verbatim: "\(route.model) · \(route.provider)")
+                            Button("恢复观测") { Task { await update(["includeRoute": .string(route.id)]) } }
+                                .disabled(busy)
+                        }
+                    }
+                } header: {
+                    Text("已排除的模型线路")
+                } footer: {
+                    Text("按实际调用的模型和连接设置区分线路。开启全局观测后，恢复的线路才会被记录。")
                 }
             }
             if failed {

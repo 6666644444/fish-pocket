@@ -46708,6 +46708,42 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "在這台裝置記錄你發起的對話輪次的模型用量和耗時。變更開關會清除最近一輪的統計。" } }
       }
     },
+    "排除此模型线路" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Exclude this model route" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Excluir esta ruta del modelo" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "このモデルの接続先を計測対象から外す" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "이 모델 연결을 측정에서 제외" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "排除此模型線路" } }
+      }
+    },
+    "恢复观测" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Resume monitoring" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Reanudar el seguimiento" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "計測対象に戻す" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "측정 다시 시작" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "恢復觀測" } }
+      }
+    },
+    "已排除的模型线路" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Excluded model routes" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Rutas de modelos excluidas" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "計測対象外のモデル接続先" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "측정에서 제외된 모델 연결" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "已排除的模型線路" } }
+      }
+    },
+    "按实际调用的模型和连接设置区分线路。开启全局观测后，恢复的线路才会被记录。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Routes are distinguished by the model and connection used. Restored routes are monitored only when monitoring is on in Settings." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Las rutas se distinguen por el modelo y la conexión que se usan. Solo se registran las rutas restauradas si el seguimiento está activado en Ajustes." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "実際に使われたモデルと接続設定で区別します。戻した接続先は、設定で計測がオンの場合のみ計測されます。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "실제로 사용한 모델과 연결 설정으로 구분합니다. 설정에서 측정을 켜야 복원한 연결의 사용량이 기록됩니다." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "依實際使用的模型和連線設定區分線路。在設定中開啟觀測後，才會記錄已恢復的線路。" } }
+      }
+    },
     "排除此会话" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Exclude this conversation" } },

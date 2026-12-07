@@ -108,7 +108,8 @@ export default class FreehandContext {
               return next();
             }
             admitContextTurn(agent.session, signal, turn, 'meter', undefined,
-              () => observation.valid(admission) && stillOwnedBy(agent.session, owner));
+              () => observation.valid(admission) && stillOwnedBy(agent.session, owner),
+              { observeRoute: (route, request) => observation.observeRoute(admission, route, request) });
             observationTurns.set(agent.session, { turn, admission, kind: owner ? 'bot' : 'conversation' });
           }
           return next();
