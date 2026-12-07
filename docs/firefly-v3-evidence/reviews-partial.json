@@ -1,5 +1,5 @@
 {
-  "candidate": "bd4598651046bb8ed40be9403e8047fcf6e97189",
+  "candidate": "30ea943d3eed7d1f2e2fdf6bfa2f18c72c6973b4",
   "rounds": [
     {
       "round": 1, "area": 3,
@@ -185,6 +185,18 @@
       "disposition": "Check the store identity after asynchronous work before searching or importing; never retry against a different library implicitly.",
       "remainingRisk": "Native OCR timing, the iOS retry experience and external writers were not tested.",
       "evidenceFile": "review-learning-restore-schema.md", "evidenceAnchor": "## Queries resuming against a retired library"
+    },
+    {
+      "round": 16, "area": 6,
+      "baseline": "8d29e1a8ff48ab0c0fc2dcec91e3638bfa2ded82", "target": "30ea943d3eed7d1f2e2fdf6bfa2f18c72c6973b4",
+      "scope": "Preservation of original Bot voice and real Tone/Flavor tool admission",
+      "sourceTrace": "Digest-pinned bundle staging, the original Fish Tone and Flavor entry points, Firefly module compatibility hook, Cordis prompt sections and DS Bot owner-based tool admission.",
+      "challengedAssumption": "Synthetic tone sections and mock tools establish that the actual packaged plugins preserve the stock voice.",
+      "counterexample": "Load the actual packaged code and compare the private-chat prompt byte for byte against the unmodified upstream entry; make learning, owner selection and the simplified voice toggle disagree across scopes and parts.",
+      "testResult": "The original section matched exactly, high-density Flavor used patched text and all five real tools appeared only in the allowed scope. Pause removed them; resume and switching back restored the original settings. Windows full engine 706 pass, 0 fail, 38 skip.",
+      "disposition": "Keep the original and simplified voice routes and retain a runnable staged-plugin regression in place of relying solely on substitute strings.",
+      "remainingRisk": "This does not score actual conversation quality, iOS settings behavior or professional answers with the original combined prompt.",
+      "evidenceFile": "review-packaged-chat-voice.md", "evidenceAnchor": "## Original voice through real plugin admission"
     }
   ]
 }
