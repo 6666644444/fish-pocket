@@ -134,6 +134,10 @@ export function canDecodeGbk() {
   return legacyDecoder('gbk') !== null;
 }
 
+export class LegacyPageLimit extends Error {
+  constructor(maxBytes) { super(`Legacy page exceeds ${maxBytes} byte limit`); }
+}
+
 /**
  * Read `url` again and decode it as `charset`. Returns the decoded body and the final URL,
  * or null when this Node cannot decode it, the page moved to another origin, or it is not
@@ -168,19 +172,27 @@ export async function fetchLegacy(url, charset, { signal, fetchImpl = globalThis
     }
     const chunks = [];
     let size = 0;
-    const reader = response.body?.getReader?.();
-    if (reader) {
+    const reader = response.body?.getReader();
+    if (!reader) return null;
+    const cancel = () => { void reader.cancel().catch(() => {}); };
+    let complete = false;
+    combined.addEventListener('abort', cancel, { once: true });
+    try {
+      combined.throwIfAborted();
       for (;;) {
         const { done, value } = await reader.read();
-        if (done) break;
+        combined.throwIfAborted();
+        if (done) { complete = true; break; }
         size += value.byteLength;
-        if (size > maxBytes) { await reader.cancel(); break; }
+        if (size > maxBytes) throw new LegacyPageLimit(maxBytes);
         chunks.push(value);
       }
-    } else {
-      chunks.push(new Uint8Array(await response.arrayBuffer()));
+    } finally {
+      combined.removeEventListener('abort', cancel);
+      if (!complete) cancel();
+      reader.releaseLock();
     }
-    const bytes = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
+    const bytes = new Uint8Array(size);
     let at = 0;
     for (const c of chunks) { bytes.set(c, at); at += c.byteLength; }
     return { url: current.href, html: !type.startsWith('text/plain'), content: decoder.decode(bytes) };

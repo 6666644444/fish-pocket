@@ -34,7 +34,7 @@ import { extractPdfBuffer, isPdfBytes, isPdfUrl, MAX_PDF_BYTES, parsePageRange, 
 import { LearningError, RESEARCH_MODES } from './store.mjs';
 import { estimateResearchCostCny, estimateTokens, readResearchConfig, resolveResearchRuntime } from './research-config.mjs';
 import { plain } from './wire.mjs';
-import { fetchLegacy, htmlTitle, htmlToText, legacyCharset, metaCharset, refusedCharset } from './webtext.mjs';
+import { fetchLegacy, htmlTitle, htmlToText, legacyCharset, LegacyPageLimit, metaCharset, refusedCharset } from './webtext.mjs';
 
 export const TOOL = 'deep_research';
 
@@ -271,7 +271,11 @@ export async function fetchPage(web, url, signal, { fetchImpl, pageRange, query,
   const named = html ? legacyCharset(metaCharset(body)) : undefined;
   // Named only in <meta>: DSH decoded it as UTF-8, so the Chinese came out as U+FFFD.
   if (named && (body.match(/\uFFFD/g)?.length ?? 0) > 20) {
-    const again = await fetchLegacy(result?.url ?? url, named, { signal, ...(fetchImpl ? { fetchImpl } : {}) }).catch(() => null);
+    const again = await fetchLegacy(result?.url ?? url, named, { signal, ...(fetchImpl ? { fetchImpl } : {}) }).catch((error) => {
+      signal?.throwIfAborted();
+      if (error instanceof LegacyPageLimit) throw error;
+      return null;
+    });
     if (again) return page(again.url, again.content, again.html);
   }
   return page(result?.url ?? url, body, html);

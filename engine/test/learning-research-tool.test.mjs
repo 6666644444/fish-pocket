@@ -8,7 +8,7 @@ import { isRemoteJsonValue } from '@deepseek-ai/dsh-typert-protocol';
 import Learning, { ROUTE, pausedResearchNote } from '../plugins/learning/index.mjs';
 import { TOOL, backgroundOnly, callModel, fetchPage, finalLine, jobOutcome, researchTools, sessionTarget } from '../plugins/learning/research-tool.mjs';
 import { LearningStore } from '../plugins/learning/store.mjs';
-import { canDecodeGbk, decodeGbk, htmlTitle, htmlToText, legacyCharset, metaCharset, nativeGbk, refusedCharset } from '../plugins/learning/webtext.mjs';
+import { canDecodeGbk, decodeGbk, fetchLegacy, htmlTitle, htmlToText, legacyCharset, metaCharset, nativeGbk, refusedCharset } from '../plugins/learning/webtext.mjs';
 
 // A canned model good enough for a full quick run (same shapes as learning-research's fake).
 async function cannedModel(_llm, target, { system, user }) {
@@ -275,6 +275,32 @@ const gbkPage = () => {
   return Uint8Array.from([...head, ...text, ...tail]);
 };
 const respond = (bytes, { status = 200, headers = { 'content-type': 'text/html; charset=gbk' } } = {}) => new Response(bytes, { status, headers });
+
+test('a partial legacy page cannot be presented as a complete source', async () => {
+  let cancelled = false;
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array([65, 66, 67]));
+      controller.enqueue(new Uint8Array([68, 69]));
+    },
+    cancel() { cancelled = true; },
+  });
+  await assert.rejects(fetchLegacy('https://example.test/citation', 'gbk', {
+    maxBytes: 4, fetchImpl: async () => respond(body),
+  }), /page exceeds.*byte limit/i);
+  assert.equal(cancelled, true);
+});
+
+test('the garbled-page retry preserves cancellation and size errors at the research boundary', { timeout: 1500 }, async () => {
+  const web = { fetch: async ({ url }) => ({ url, body: { kind: 'html', content: `<meta charset="gbk">${'\uFFFD'.repeat(40)}` } }) };
+  const url = 'https://example.test/citation';
+  await assert.rejects(fetchPage(web, url, undefined, {
+    fetchImpl: async () => respond(new Uint8Array(3_000_001)),
+  }), /page exceeds.*byte limit/i);
+  const abort = new AbortController();
+  const body = new ReadableStream({ pull() { abort.abort(new Error('legacy page cancelled')); } }, { highWaterMark: 0 });
+  await assert.rejects(fetchPage(web, url, abort.signal, { fetchImpl: async () => respond(body) }), /legacy page cancelled/);
+});
 
 test('a GBK page DSH refuses is read again and decoded', { skip: !canDecodeGbk() && 'this Node has no GBK decoder' }, async () => {
   const asked = [];
