@@ -10,7 +10,7 @@ import {
   EXPORT_FORMAT, BEFORE_RESTORE, backupLibrary, documentText, dumpLibrary, exportLibrary, importExport, importLibrary, inspectBackup,
   isEmpty, listBackups, restoreLibrary, safeName, stamp,
 } from '../plugins/learning/portable.mjs';
-import { LearningStore, SCHEMA_VERSION } from '../plugins/learning/store.mjs';
+import { APPLICATION_ID, LearningStore, MIGRATIONS, SCHEMA_VERSION } from '../plugins/learning/store.mjs';
 
 const temp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 
@@ -25,6 +25,54 @@ test('a failed backup copy leaves the live learning database intact', (t) => {
   t.mock.method(fs, 'copyFileSync', () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); });
   assert.throws(() => restoreLibrary(file, backup.path, () => null), { code: 'ENOSPC' });
   assert.deepEqual(fs.readFileSync(file), before);
+});
+
+test('restore rejects structurally incomplete SQLite backups before replacing live data', (t) => {
+  const dir = temp('learning-restore-schema-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'learning.db');
+  const live = new LearningStore(file);
+  live.createMemory({ content: 'retain this live memory' });
+  const backup = backupLibrary(live, dir);
+  live.close();
+  const before = fs.readFileSync(file);
+  for (const corrupt of ['DROP TABLE memories', 'ALTER TABLE memories DROP COLUMN content',
+                        'DROP TABLE meta; PRAGMA user_version=1']) {
+    const broken = path.join(dir, 'broken.db');
+    fs.copyFileSync(backup.path, broken);
+    const db = new DatabaseSync(broken);
+    db.exec(corrupt);
+    assert.equal(db.prepare('PRAGMA quick_check').get().quick_check, 'ok');
+    db.close();
+    assert.throws(() => restoreLibrary(file, broken, () => assert.fail('do not replace a live library with an unusable copy')),
+      { kind: 'invalid' });
+    assert.deepEqual(fs.readFileSync(file), before);
+  }
+});
+
+test('restore upgrades a genuine v1 backup without changing the original or losing migrated pages', (t) => {
+  const dir = temp('learning-restore-v1-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'learning.db');
+  const source = path.join(dir, 'v1.db');
+  const live = new LearningStore(file);
+  live.createNotebook({ title: 'replaced by restore' });
+  live.close();
+  const old = new DatabaseSync(source);
+  MIGRATIONS[0](old, {});
+  old.exec(`PRAGMA application_id = ${APPLICATION_ID}; PRAGMA user_version = 1`);
+  old.exec("INSERT INTO notebooks(id, title, created_at, updated_at) VALUES (1, '旧本', 1, 1)");
+  old.exec("INSERT INTO notes(notebook_id,title,body,created_at,updated_at) VALUES (1,'旧笔记','牛顿第二定律',1,1)");
+  old.close();
+  const before = fs.readFileSync(source);
+  assert.equal(restoreLibrary(file, source, () => null, { fts: false }).schemaVersion, 1);
+  assert.deepEqual(fs.readFileSync(source), before);
+  assert.equal(inspectBackup(file).schemaVersion, SCHEMA_VERSION, 'migration was already checkpointed before reopening');
+  const restored = new LearningStore(file);
+  try {
+    assert.equal(restored.fts, 'none');
+    assert.deepEqual(restored.searchNotes({ query: '第二定律' }).results.map(n => n.title), ['旧笔记']);
+  } finally { restored.close(); }
 });
 
 /** A library with something in every part. */

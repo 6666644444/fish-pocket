@@ -538,7 +538,7 @@ export default class Learning {
         try {
           const safety = backupLibrary(open(), learningDir(), Date.now(), { local: p?.local, tag: BEFORE_RESTORE });
           await closeLibrary();
-          const result = restoreLibrary(libraryPath(), found.path, () => safety);
+          const result = restoreLibrary(libraryPath(), found.path, () => safety, config.storeOptions);
           open();
           return result;
         } finally {

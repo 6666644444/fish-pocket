@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { APPLICATION_ID, LearningError, SCHEMA_VERSION } from './store.mjs';
+import { APPLICATION_ID, LearningError, LearningStore, SCHEMA_VERSION } from './store.mjs';
 
 export const EXPORT_FORMAT = 'dsh-learning-export';
 export const EXPORT_VERSION = 1;
@@ -350,13 +350,13 @@ export function inspectBackup(file) {
 }
 
 /**
- * Replace the library with a backup. The caller closes the open library first and reopens it
- * after (which migrates an older backup up). The current library is backed up first.
+ * Replace the library with a backup only after its staged copy can be opened and migrated.
+ * The caller closes the live library before replacement and reopens it afterward.
  * @param {string} libraryFile - the library's path.
  * @param {string} backupFile - a file under backups/ (or anywhere the engine can read).
  * @param {() => object} snapshot - backs the current library up; returns its info.
  */
-export function restoreLibrary(libraryFile, backupFile, snapshot) {
+export function restoreLibrary(libraryFile, backupFile, snapshot, storeOptions) {
   const staging = fs.mkdtempSync(path.join(path.dirname(libraryFile), '.restore-'));
   const copy = path.join(staging, 'learning.db');
   try {
@@ -368,6 +368,35 @@ export function restoreLibrary(libraryFile, backupFile, snapshot) {
         throw new LearningError('invalid', 'the learning library backup is damaged');
       }
     } finally { db.close(); }
+    let candidate, canonical;
+    try {
+      candidate = new LearningStore(copy, storeOptions);
+      // A correct application ID/user_version and quick_check are not a schema check.
+      // Derive required ordinary tables and columns from the same migrations. Optional
+      // FTS shadow tables and their indexes can vary with the SQLite build.
+      canonical = new LearningStore(':memory:', { fts: false });
+      const columns = (database) => database.prepare(`
+        SELECT t.name AS tbl, c.name AS col, c.type AS type FROM pragma_table_list AS t
+        JOIN pragma_table_xinfo(t.name, t.schema) AS c
+        WHERE t.schema = 'main' AND t.type = 'table' AND t.name NOT LIKE 'sqlite_%'
+      `).all();
+      const actual = new Set(columns(candidate.db).map(({ tbl, col, type }) => JSON.stringify([tbl, col, type])));
+      if (columns(canonical.db).some(({ tbl, col, type }) => !actual.has(JSON.stringify([tbl, col, type])))
+          || candidate.db.prepare('PRAGMA foreign_key_check').get()) {
+        throw new LearningError('invalid', 'the learning library backup has an incomplete or inconsistent schema');
+      }
+      // Move one standalone file only: switch out of WAL after migration so its
+      // committed pages cannot be left behind in the temporary directory.
+      if (candidate.db.prepare('PRAGMA journal_mode = DELETE').get()?.journal_mode !== 'delete') {
+        throw new LearningError('invalid', 'the learning library backup could not be prepared for restore');
+      }
+    } catch (error) {
+      if (error instanceof LearningError && error.kind === 'invalid') throw error;
+      throw new LearningError('invalid', 'the learning library backup could not be opened or migrated');
+    } finally {
+      canonical?.close();
+      candidate?.close();
+    }
     const safety = snapshot();
     // The caller has closed the last connection, checkpointing its WAL.
     for (const suffix of ['-wal', '-shm']) fs.rmSync(`${libraryFile}${suffix}`, { force: true });
