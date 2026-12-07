@@ -311,6 +311,58 @@ test('an interrupted approval keeps its rollback receipt once the skill is visib
   assert.equal(fs.existsSync(published), false);
 });
 
+test('a failed approval before publication releases its reservation and can retry', (t) => {
+  const dir = root();
+  t.after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
+  const fault = new Error('publish aborted before file rename');
+  class FailedSkillFiles extends SkillFiles {
+    create(input, { beforePublish, afterAbortedPublication }) {
+      return super.create(input, {
+        beforePublish(entry) {
+          beforePublish(entry);
+          throw fault;
+        },
+        afterAbortedPublication,
+      });
+    }
+  }
+  const candidates = new SkillCandidates(new FailedSkillFiles(dir));
+  const { digest, proposedFile } = candidates.stage(sample);
+  assert.throws(() => candidates.approve(digest), fault);
+  assert.equal(fs.existsSync(path.join(dir, sample.name)), false);
+  assert.equal(new SkillCandidates(new SkillFiles(dir)).list().items[0].status, 'pending');
+
+  const reopened = new SkillCandidates(new SkillFiles(dir));
+  reopened.approve(digest);
+  assert.equal(fs.readFileSync(path.join(dir, sample.name, 'SKILL.md'), 'utf8'), proposedFile);
+  reopened.rollback(digest);
+});
+
+test('failed publication leaves a racing external file and the reviewed draft intact', (t) => {
+  const dir = root();
+  t.after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
+  const external = path.join(dir, sample.name, 'notes.txt');
+  const fault = new Error('publish aborted after an external writer added a file');
+  class RacingSkillFiles extends SkillFiles {
+    create(input, { beforePublish, afterAbortedPublication }) {
+      return super.create(input, {
+        beforePublish(entry) {
+          beforePublish(entry);
+          fs.writeFileSync(external, 'leave this file intact');
+          throw fault;
+        },
+        afterAbortedPublication,
+      });
+    }
+  }
+  const candidates = new SkillCandidates(new RacingSkillFiles(dir));
+  const staged = candidates.stage(sample);
+  assert.throws(() => candidates.approve(staged.digest), fault);
+  assert.equal(fs.readFileSync(external, 'utf8'), 'leave this file intact');
+  assert.equal(candidates.list().items[0].status, 'needs-attention');
+  assert.deepEqual(candidates.preview(staged.digest), staged);
+});
+
 test('candidate review pages do not hide corrupt drafts or report edited skills as published', (t) => {
   const dir = root();
   t.after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));

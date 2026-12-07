@@ -219,7 +219,18 @@ export class SkillCandidates {
     if (entryAt(receipt)) throw new LearningError('conflict', 'this candidate already has a publication receipt');
     // Record the identity of the prepared file before it becomes visible to DSH.
     // An interruption before rename cannot authorize rollback of a different file.
-    const published = this.skills.create(skill, (entry) => writeWhole(receipt, fileIdentity(entry)));
+    let preparedIdentity;
+    const published = this.skills.create(skill, {
+      beforePublish(entry) {
+        preparedIdentity = fileIdentity(entry);
+        writeWhole(receipt, preparedIdentity);
+      },
+      afterAbortedPublication() {
+        const entry = entryAt(receipt);
+        if (preparedIdentity && entry?.isFile() && entry.size <= 256 &&
+          fs.readFileSync(receipt, 'utf8') === preparedIdentity) fs.unlinkSync(receipt);
+      },
+    });
     return { digest, published };
   }
 
@@ -318,14 +329,28 @@ export class SkillFiles {
     return { ...this.#summary(name, at.kind, at.file), body: parseSkill(text)?.body ?? text };
   }
 
-  create(input, beforePublish) {
+  create(input, { beforePublish, afterAbortedPublication } = {}) {
     const skill = skillInput(input);
     const { name } = skill;
     if (this.#locate(name)) throw new LearningError('conflict', `a skill or file named ${name} already exists`);
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const folder = path.join(this.dir, name);
     fs.mkdirSync(folder, { mode: 0o700 });
-    writeWhole(path.join(folder, 'SKILL.md'), renderSkill(skill), beforePublish);
+    const reservation = fileIdentity(fs.lstatSync(folder));
+    try {
+      writeWhole(path.join(folder, 'SKILL.md'), renderSkill(skill), beforePublish);
+    } catch (error) {
+      // Release only this empty reservation. If any file became visible or the
+      // directory was replaced, leave both the directory and receipt alone.
+      try {
+        const current = entryAt(folder);
+        if (current?.isDirectory() && fileIdentity(current) === reservation) {
+          fs.rmdirSync(folder);
+          afterAbortedPublication?.();
+        }
+      } catch { /* A second filesystem error must not obscure the publication failure. */ }
+      throw error;
+    }
     return this.get({ name });
   }
 
