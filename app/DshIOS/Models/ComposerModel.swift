@@ -102,10 +102,12 @@ struct PickedMovie: Transferable, Sendable {
     }
 }
 
-/// Files another app shared, in the folder the app took them into (`ShareInbox.take`).
-struct SharedFiles: Hashable {
-    var urls: [URL]
-    var folder: URL
+/// One delivery waiting for the target composer to copy it into the draft.
+struct SharedDraft {
+    let id: String
+    let text: String?
+    let files: [URL]
+    let folder: URL
 }
 
 /// One `/` command of the session's catalog (`commands/list`).
@@ -889,6 +891,19 @@ final class ComposerModel {
     }
 
     var remainingImageSlots: Int { max(0, imageLimits.maxImagesPerMessage - attachments.filter(\.isImage).count) }
+
+    func addSharedDraft(_ share: SharedDraft) {
+        if let sharedText = share.text, !sharedText.isEmpty {
+            if sharedText.utf16.count > Self.longTextLimit {
+                addLongText(sharedText)
+            } else {
+                text = text.isEmpty ? sharedText : text + "\n\n" + sharedText
+            }
+            voice.mode = false
+        }
+        addFiles(share.files)
+        try? FileManager.default.removeItem(at: share.folder)
+    }
 
     /// Files from the Files app: images join as images, everything else uploads now.
     func addFiles(_ urls: [URL]) {

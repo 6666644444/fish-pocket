@@ -3,6 +3,32 @@ import XCTest
 @testable import DshIOS
 
 final class ShareInboxTests: XCTestCase {
+    @MainActor
+    func testTwoSharesWaitInOrderAndAreConsumedOnce() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: root) }
+        let target = "share-fixture"
+        let app = AppModel(launchURL: try XCTUnwrap(URL(string: "http://127.0.0.1:1")))
+        let composer = SessionModel(sessionId: target, app: app).composer
+        composer.text = "Existing draft"
+
+        for text in ["First share", "Second share"] {
+            let id = UUID().uuidString
+            let folder = root.appending(path: id, directoryHint: .isDirectory)
+            try files.createDirectory(at: folder, withIntermediateDirectories: false)
+            app.enqueueShare(SharedDraft(id: id, text: text, files: [], folder: folder), for: target)
+        }
+        XCTAssertEqual(app.takeShares(for: "another-session").count, 0)
+        let pending = app.takeShares(for: target)
+        XCTAssertEqual(pending.compactMap(\.text), ["First share", "Second share"])
+        XCTAssertTrue(app.takeShares(for: target).isEmpty)
+        for share in pending { composer.addSharedDraft(share) }
+        XCTAssertEqual(composer.text, "Existing draft\n\nFirst share\n\nSecond share")
+        XCTAssertTrue(pending.allSatisfy { !files.fileExists(atPath: $0.folder.path) })
+    }
+
     func testStreamedAttachmentMatchesTheDeclaredSizeAndLeavesNoPartialFile() throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -50,5 +76,9 @@ final class ShareInboxTests: XCTestCase {
         XCTAssertEqual(taken.files.map(\.lastPathComponent), ["report.pdf"])
         XCTAssertNil(ShareInbox.take(id, from: inbox, into: staging))
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(taken.files.first)), contents)
+        try ShareInbox.returnDelivery(taken.id, from: taken.folder, into: inbox)
+        let retried = try XCTUnwrap(ShareInbox.take(id, from: inbox, into: staging))
+        XCTAssertNotEqual(retried.folder, taken.folder)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(retried.files.first)), contents)
     }
 }

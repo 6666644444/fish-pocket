@@ -1644,8 +1644,7 @@ struct MainView: View {
     /// What another app shared (the share extension): into the composer of the Bot, the group or
     /// the new conversation picked there, keyboard up, nothing sent.
     private func receive(_ shared: ShareInbox.Taken) async {
-        let files = shared.files.isEmpty ? nil : SharedFiles(urls: shared.files, folder: shared.folder)
-        if files == nil { try? FileManager.default.removeItem(at: shared.folder) }
+        let draft = SharedDraft(id: shared.id, text: shared.text, files: shared.files, folder: shared.folder)
         if case .session(let id) = shared.target {
             // A conversation already there (D51). A cold launch: the list arrives a moment after the engine.
             let deadline = ContinuousClock.now + .seconds(10)
@@ -1653,7 +1652,7 @@ struct MainView: View {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             if app.sessions[id] != nil, !app.isArchived(id) {
-                deliver(text: shared.text, files: files, to: id)
+                deliver(draft, to: id)
                 launchedUnderBot = false
                 botOpen = false
                 selection = id
@@ -1669,7 +1668,7 @@ struct MainView: View {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             if let bot = app.botTeam.bot(botId), !bot.sessionId.isEmpty {
-                deliver(text: shared.text, files: files, to: bot.sessionId)
+                deliver(draft, to: bot.sessionId)
                 app.botTeam.openRequest = BotOpenRequest(route: .bot(botId))
                 return
             }
@@ -1681,26 +1680,30 @@ struct MainView: View {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             if let room = app.botTeam.room(roomId), !room.sessionId.isEmpty {
-                deliver(text: shared.text, files: files, to: room.sessionId)
+                deliver(draft, to: room.sessionId)
                 app.botTeam.openRequest = BotOpenRequest(route: .room(roomId))
                 return
             }
             app.showToast(String(localized: "找不到这个群聊了，内容放进了新对话"), tone: .warning)
         }
         guard await engineReady() else {
-            if let files { try? FileManager.default.removeItem(at: files.folder) }
+            returnShare(draft)
             return
         }
         launchedUnderBot = false
         botOpen = false
-        newConversation(in: workspace, draft: shared.text, files: files, focus: true)
+        newConversation(in: workspace, share: draft, focus: true)
     }
 
     /// Text and files waiting for a session's composer, which takes them when it shows.
-    private func deliver(text: String?, files: SharedFiles?, to id: String) {
-        if let text { app.pendingDrafts[id] = text }
-        if let files { app.pendingFiles[id] = files }
+    private func deliver(_ share: SharedDraft, to id: String) {
+        app.enqueueShare(share, for: id)
         app.pendingFocus.insert(id)
+    }
+
+    private func returnShare(_ share: SharedDraft) {
+        do { try ShareInbox.returnDelivery(share.id, from: share.folder) }
+        catch { app.showToast(error.localizedDescription, tone: .warning) }
     }
 
     /// Until the engine is up to make a conversation: its workspaces known. One asked for as the
@@ -1718,14 +1721,17 @@ struct MainView: View {
 
     /// Open a blank conversation in `workspace` (the engine reuses a blank one there).
     /// `quietly`: one the app makes by itself (at launch), which a failure leaves unsaid.
-    private func newConversation(in workspace: Workspace?, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false, quietly: Bool = false) {
-        guard let workspace else { return }
+    private func newConversation(in workspace: Workspace?, agentPreset: String? = nil, draft: String? = nil, share: SharedDraft? = nil, prompt: String? = nil, focus: Bool = false, quietly: Bool = false) {
+        guard let workspace else {
+            if let share { returnShare(share) }
+            return
+        }
         // One the app makes by itself never takes the place of one the person asked for.
         let mark = quietly ? navigationMark : beginNavigation()
         Task {
             app.sessionStarts += 1
             defer { app.sessionStarts -= 1 }
-            await startConversation(in: workspace, mark: mark, agentPreset: agentPreset, draft: draft, files: files, prompt: prompt, focus: focus, quietly: quietly)
+            await startConversation(in: workspace, mark: mark, agentPreset: agentPreset, draft: draft, share: share, prompt: prompt, focus: focus, quietly: quietly)
         }
     }
 
@@ -1737,20 +1743,19 @@ struct MainView: View {
     }
 
     /// `mark`: the navigation this conversation is for (`beginNavigation`).
-    private func startConversation(in workspace: Workspace, mark: Int, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false, quietly: Bool = false) async {
+    private func startConversation(in workspace: Workspace, mark: Int, agentPreset: String? = nil, draft: String? = nil, share: SharedDraft? = nil, prompt: String? = nil, focus: Bool = false, quietly: Bool = false) async {
         do {
             // A second ask for the same workspace and preset while one is out joins it
             // (`createSession`): both get the same conversation, and the newer one shows it.
             let id = try await app.createSession(in: workspace, agentPreset: agentPreset)
+            if let share { app.enqueueShare(share, for: id) }
             // Gone somewhere else meanwhile, or a newer new conversation asked for: that stands.
             // The session is made all the same (blank, out of the list), and the next 新会话
             // there hands it back.
             guard navigationMark == mark || selection == id else {
-                if let files { try? FileManager.default.removeItem(at: files.folder) }
                 return
             }
             if let draft { app.pendingDrafts[id] = draft }
-            if let files { app.pendingFiles[id] = files }
             if let prompt { app.pendingPrompts[id] = prompt }
             if focus { app.pendingFocus.insert(id) }
             // iOS 17 drops a push made in the update that brings the new blank conversation into
@@ -1762,7 +1767,7 @@ struct MainView: View {
             if usesTabs { showInTabs(id) }
         }
         catch {
-            if let files { try? FileManager.default.removeItem(at: files.folder) }
+            if let share { returnShare(share) }
             // Somewhere else by now, or a newer one asked for: this one is no longer what they want.
             guard navigationMark == mark, !quietly else { return }
             app.showToast(String(localized: "新建会话失败：\(error.localizedDescription)"), tone: .warning, duration: 6)

@@ -315,8 +315,8 @@ struct ConversationView: View {
                     ComposerView(
                         model: model, context: context, pendingDraft: app.pendingDrafts[sessionId],
                         consumeDraft: { app.pendingDrafts[sessionId] = nil },
-                        pendingFiles: app.pendingFiles[sessionId],
-                        consumeFiles: { app.pendingFiles[sessionId] = nil },
+                        pendingShareFolder: app.pendingShares[sessionId]?.last?.folder,
+                        takeShares: { app.takeShares(for: sessionId) },
                         pendingPrompt: app.pendingPrompts[sessionId],
                         consumePrompt: { app.pendingPrompts[sessionId] = nil },
                         focusOnAppear: app.pendingFocus.contains(sessionId),

@@ -52,6 +52,7 @@ enum ShareInbox {
 
     /// A delivery the app took: its folder now belongs to the app, and goes once the composer has the files.
     struct Taken {
+        var id: String
         var target: Target
         var text: String?
         var files: [URL]
@@ -161,7 +162,21 @@ enum ShareInbox {
             guard let values = try? $0.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey]) else { return false }
             return values.isSymbolicLink == false && (values.isRegularFile == true || values.isDirectory == true)
         }
-        return Taken(target: delivery.target, text: delivery.text, files: files, folder: folder)
+        return Taken(id: id, target: delivery.target, text: delivery.text, files: files, folder: folder)
+    }
+
+    /// Retain a share whose destination could not be opened. The existing manifest
+    /// allows normal foreground delivery to try again.
+    static func returnDelivery(_ id: String, from folder: URL) throws {
+        guard let inbox else { throw CocoaError(.fileNoSuchFile) }
+        try returnDelivery(id, from: folder, into: inbox)
+    }
+
+    static func returnDelivery(_ id: String, from folder: URL, into inbox: URL) throws {
+        guard UUID(uuidString: id) != nil else { throw CocoaError(.fileNoSuchFile) }
+        try claimLock.withLock {
+            try FileManager.default.moveItem(at: folder, to: inbox.appending(path: id, directoryHint: .isDirectory))
+        }
     }
 
     /// Sealed deliveries still waiting, newest first; stale ones and folders never sealed are cleared away.
