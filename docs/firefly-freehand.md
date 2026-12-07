@@ -22,7 +22,7 @@ Linux 基线的 30 个跳过项已逐组核对。5 项依赖 macOS libgit2 测�
 
 中段摘录的可复现实验：`node --expose-gc engine/test/freehand-benchmark.mjs`。120 对合成工具调用和结果中选择 16 份，保留其中各一条原文证据。12 组交替采样显示序列化请求由 7,970,900 字节降到 6,933,348 字节（13.0%）；本机这一轮的序列化加投影耗时中位数由 7.45 ms 变为 6.90 ms，不作为手机性能承诺。客观断言核对所有保留证据、消息身份和未选消息。Fish Pocket 实际适配器对本地模拟网关的专项测试核对了模型请求中的工具配对 ID、用户消息和其他选项。两项均未访问真实账户。
 
-开发验收可在实验插件的配置中独立开启 `measureBot`、`measureGroup` 和 `logMetrics`。前两项只扩大计量范围；不会让 Bot 或群聊获得上下文编辑权限。最后一项把已经结束的轮次输出为 `freehand-turn` 日志，仅包含会话类别和数值，无会话 ID、消息内容或凭据。价格可通过同一配置的 `rates` 指定，每个条目包含 `provider`、`model`、三字母 `currency` 和按 `minPromptTokens` 升序排列的 `tiers`。每档填写每百万 Token 的 `input`、`cacheRead`、`cacheWrite`、`output` 单价。只有实际返回的四项用量齐全且能匹配唯一配置时才估算；货币分别汇总，部分覆盖有明确标记。此配置尚无 App 设置界面，也不等同供应商账单。
+开发验收可在实验插件的配置中独立开启 `measureBot`、`measureGroup` 和 `logMetrics`。前两项只扩大计量范围；不会让 Bot 或群聊获得上下文编辑权限。最后一项把已经结束的轮次输出为 `freehand-turn` 日志，仅包含会话类别和数值，无会话 ID、消息内容或凭据。价格可通过同一配置的 `rates` 指定，每个条目包含 `provider`、`model`、`routeDigest`、三字母 `currency` 和按 `minPromptTokens` 升序排列的 `tiers`。`routeDigest` 为 `freehand-route.mjs` 对 `[provider, model, api, baseUrl, adapterRevision]` 的 JSON 字符串计算的 SHA-256（UTF-8）；使用实际 adapter 准备好的值。同名模型的其他端点、未识别的 adapter 和没有摘要的旧配置不估价。每档填写每百万 Token 的 `input`、`cacheRead`、`cacheWrite`、`output` 单价。只有实际返回的四项用量齐全且能匹配唯一配置时才估算；货币分别汇总，部分覆盖有明确标记。此配置尚无 App 设置界面。摘要不能区分同端点上的账户或合同，账户价格变更后需更新配置；估算不等同供应商账单。
 
 ## 接入能力初步取舍
 

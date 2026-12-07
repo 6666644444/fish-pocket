@@ -805,20 +805,27 @@ test('estimates use explicit route and long-prompt prices, with incomplete attem
   const { session, request } = fixture();
   const signal = new AbortController().signal;
   const tier = { minPromptTokens: 0, input: 1, cacheRead: 1, cacheWrite: 1, output: 1 };
-  const rates = [{ provider: 'test', model: 'test', currency: 'USD', tiers: [tier,
+  const snapshot = {};
+  const binding = (baseUrl) => preparedFreehandRoute(bindFreehandRoute({}, snapshot,
+    { provider: 'test', id: 'test', api: 'openai-responses', baseUrl }, 'fixture'));
+  const intended = binding('https://example.invalid/v1');
+  const otherEndpoint = binding('https://another.invalid/v1');
+  const rates = [{ provider: 'test', model: 'test', routeDigest: intended.digest, currency: 'USD', tiers: [tier,
     { ...tier, minPromptTokens: 5_000, cacheRead: 2, output: 4 }] }];
   admitContextTurn(session, signal, 1, 'edit', rates);
   const usage = { inputTokens: 0, cacheReadTokens: 5_000, cacheWriteTokens: 0, outputTokens: 5_000, reasoningTokens: 1_000 };
-  async function dispatch(route, counters) {
+  async function dispatch(route, counters, prepared = intended) {
     for await (const _ of dispatchContextRequest(session, { ...request(), signal, ...route }, async function* () {
       yield { type: 'usage', usage: counters };
       yield { type: 'finish', reason: { kind: 'stop' } };
-    }, { turn: 1, step: 1 })) { /* Drain. */ }
+    }, { turn: 1, step: 1, route: prepared })) { /* Drain. */ }
   }
   await dispatch({}, usage);
   session.requestContext = () => ({ provider: 'test', model: 'test', contextWindow: 65_536 });
   await dispatch({ model: 'other' }, usage);
   assert.equal(contextTurnMeter(session).lastAdvertisedContextWindow, null);
   await dispatch({}, { ...usage, cacheWriteTokens: undefined });
+  await dispatch({}, usage, otherEndpoint);
+  await dispatch({}, usage, null);
   assert.deepEqual(contextTurnMeter(session).estimatedCost, { pricedAttempts: 1, complete: false, totals: { USD: 0.03 } });
 });

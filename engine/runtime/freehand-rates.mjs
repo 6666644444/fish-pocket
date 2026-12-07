@@ -15,9 +15,9 @@ export function observedPromptTokens(usage) {
   return prompt >= known && (!complete || prompt === known) ? prompt : null;
 }
 
-export function estimateRequestCost(rates, { provider, model }, usage) {
-  if (!Array.isArray(rates) || !usage) return null;
-  const matches = rates.filter((rate) => rate?.provider === provider && rate.model === model);
+export function estimateRequestCost(rates, { provider, model }, usage, route) {
+  if (!Array.isArray(rates) || !usage || !route?.digest) return null;
+  const matches = rates.filter((rate) => rate?.provider === provider && rate.model === model && rate.routeDigest === route.digest);
   if (matches.length !== 1) return null;
   const { currency, tiers } = matches[0];
   if (typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency) || !Array.isArray(tiers) || !tiers.length) return null;

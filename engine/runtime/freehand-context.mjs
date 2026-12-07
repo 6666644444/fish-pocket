@@ -587,7 +587,7 @@ async function* streamContextRequest(session, request, stream, position) {
         meter.usage[field].total += value;
         meter.usage[field].reported++;
       }
-      const cost = estimateRequestCost(meter.rates, request, usage);
+      const cost = estimateRequestCost(meter.rates, request, usage, route);
       if (cost) {
         const total = (meter.cost.get(cost.currency) ?? 0) + cost.amount;
         if (Number.isFinite(total)) {
