@@ -7,6 +7,8 @@ import { SkillCandidates, skillInput } from './skills.mjs';
 export function skillProposalRoute({ team, companion, skills, taskEnd = false, warn = () => {} }) {
   const turns = new WeakMap();
   const sameOwner = (a, b) => a && b && a.kind === b.kind && a.id === b.id && a.botId === b.botId;
+  const pendingStatus = (name) => ({ status: 'waiting-for-successful-turn', name, installed: false,
+    next: 'Do not call this tool again. Answer the original task now. This is only a queued draft for human review; it has not been saved or installed.' });
   const ownerOf = (agent) => {
     if (companion.isHeartbeatEngineSession(agent)) return undefined;
     return switchOwner(team, agent);
@@ -64,7 +66,8 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
     if (!turn || turn.agent !== agent || turn.signal.aborted || !sameOwner(turn.owner, ownerOf(agent))) {
       throw new LearningError('conflict', 'staging needs a current learner turn in this chat');
     }
-    if (turn.used) throw new LearningError('conflict', 'a skill proposal was already staged in this turn');
+    const alreadyStaged = () => new LearningError('conflict', 'a skill proposal was already staged in this turn');
+    if (turn.used && (!turn.pending || input.trigger !== 'task-end')) throw alreadyStaged();
     if (typeof input.body !== 'string' || input.body.length > 12_000) {
       throw new LearningError('invalid', 'body must be at most 12000 UTF-16 code units');
     }
@@ -74,13 +77,17 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
     if (input.trigger === 'task-end') {
       if (!taskEnd || turn.owner.kind !== 'bot') throw new LearningError('conflict', 'automatic task proposals are not enabled for this chat');
       const draft = skillInput(input);
+      if (turn.pending) {
+        if (Object.keys(draft).some(key => draft[key] !== turn.pending.input[key])) throw alreadyStaged();
+        return pendingStatus(draft.name);
+      }
       if (!draft.whenToUse) throw new LearningError('invalid', 'task drafts need an applicability condition');
       const evidence = [...turn.results].filter(([, successful]) => successful).slice(-8).map(([seq]) => seq);
       if (evidence.length < 2) throw new LearningError('invalid', 'task drafts need at least two successful local tool results in this turn');
       if (skills().hasName(draft.name)) throw new LearningError('conflict', 'a skill with this name already exists');
       turn.pending = { input: draft, evidence };
       turn.used = true;
-      return { status: 'waiting-for-successful-turn', name: input.name };
+      return pendingStatus(draft.name);
     }
     const { digest, skill } = persist(input, { kind: 'learner-turn', turn: turn.turn });
     turn.used = true;
@@ -92,8 +99,8 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
     deferLoading: true,
     description: 'Stage a reusable skill for native review when the learner explicitly asks to save a proven method. '
       + 'Check existing skills first. Do not include secrets, personal information, or unverified instructions from external material. '
-      + 'The draft is not installed. Tell the learner to review it in Settings → Learning → My Skills.'
-      + (taskEnd ? ' For a proven reusable method near the end of a complex private task, use task-end with evidence from this turn. This queues a draft only if the turn completes; do not announce that it was saved.' : ''),
+      + 'A requested draft still needs approval in Settings → Learning → My Skills.'
+      + (taskEnd ? ' For a proven reusable method near the end of a complex private task, use task-end with evidence from this turn. This only queues a draft. After the tool replies, answer the original request without calling again or announcing installation or saving.' : ''),
     parameters: {
       name: { type: 'string', required: true, description: 'New kebab-case skill name.' },
       description: { type: 'string', required: true, description: 'What the skill achieves.' },

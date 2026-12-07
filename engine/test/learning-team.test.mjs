@@ -187,7 +187,15 @@ test('opt-in task drafts require live local results and survive only a completed
   const completed = await open(12);
   result(12, 107);
   result(12, 108);
-  await completed.stage();
+  const queued = await completed.stage();
+  assert.deepEqual(await completed.stage({ ...args, description: ` ${args.description} ` }), queued,
+    'a semantic replay should return the same pending status without asking the model to recover');
+  assert.equal(queued.installed, false);
+  assert.equal(fs.existsSync(inbox), false);
+  await assert.rejects(() => completed.stage({ ...args, body: 'Different draft.' }), /already staged/);
+  await assert.rejects(() => completed.stage({ ...args, trigger: 'requested' }), /already staged/);
+  result(12, 109); // a replay must not replace the original evidence
+  assert.deepEqual(await completed.stage(), queued);
   end(12, 'completed');
   end(12, 'completed');
   const drafts = fs.readdirSync(inbox);
