@@ -73,15 +73,51 @@ test('location SDK defaults to approximate and cannot silently upgrade the reque
   vm.runInNewContext(sdkSource([]), { window });
   assert.equal(window.fishpocket.location, undefined);
   vm.runInNewContext(sdkSource(['location']), { window });
-  await assert.rejects(window.fishpocket.location.getCurrent({ accuracy: 'precise' }), /unavailable/);
+  await assert.rejects(window.fishpocket.location.getCurrent({ accuracy: 'precise' }), /permission denied/);
   await assert.rejects(window.fishpocket.location.getCurrent({ accuracy: 'unknown' }), /Invalid/);
   assert.equal((await window.fishpocket.location.getCurrent()).altitude, null);
   vm.runInNewContext(sdkSource(['locationPrecise']), { window });
-  await assert.rejects(window.fishpocket.location.getCurrent(), /unavailable/);
+  await assert.rejects(window.fishpocket.location.getCurrent(), /permission denied/);
   await window.fishpocket.location.getCurrent({ accuracy: 'precise' });
   assert.deepEqual(calls, [
     { method: 'location.getCurrent', accuracy: 'approximate' }, { method: 'location.getCurrent', accuracy: 'precise' },
   ]);
+});
+
+test('browser geolocation remains one-shot and respects declared access, frames, timeout and clearWatch', async () => {
+  const swift = fs.readFileSync(new URL('../../app/DshIOS/MiniApps/MiniAppServer.swift', import.meta.url), 'utf8');
+  const source = swift.split('static let geolocationAPI = """')[1].split('"""')[0];
+  const calls = [];
+  const fix = { latitude: 1.23, longitude: 4.56, accuracy: 1000, altitude: null, timestamp: 100 };
+  let complete;
+  const location = { getCurrent({ accuracy }) {
+    calls.push(accuracy);
+    return accuracy === 'precise' ? Promise.reject(new Error('Location permission denied'))
+      : new Promise(resolve => { complete = resolve; });
+  } };
+  function install(top) {
+    const window = { fishpocket: { location } };
+    window.top = top ? window : {};
+    const navigator = {};
+    vm.runInNewContext(source, { window, navigator, queueMicrotask, clearTimeout, setTimeout });
+    return navigator.geolocation;
+  }
+  const geo = install(true);
+  const failure = (api, options) => new Promise((resolve, reject) => api.getCurrentPosition(reject, resolve, options));
+  assert.equal((await failure(install(false))).code, 1);
+  assert.equal((await failure(geo, { timeout: 0 })).code, 3);
+  assert.deepEqual(calls, []);
+  assert.equal((await failure(geo, { enableHighAccuracy: true })).code, 1);
+  let called = false;
+  const watch = geo.watchPosition(() => { called = true; });
+  geo.clearWatch(watch);
+  complete(fix);
+  await Promise.resolve();
+  assert.equal(called, false);
+  const result = new Promise((resolve, reject) => geo.getCurrentPosition(resolve, reject));
+  complete(fix);
+  assert.equal((await result).coords.altitude, null);
+  assert.deepEqual(calls, ['precise', 'approximate', 'approximate']);
 });
 
 test('calendar SDK bounds reads and passes a draft without granting a silent write', async () => {

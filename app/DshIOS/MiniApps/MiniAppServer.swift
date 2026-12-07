@@ -20,6 +20,55 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
     static let storageMessageName = "fireflyAppStorage"
     static let agentMessageName = "fireflyAppAgent"
     static let deviceMessageName = "fireflyAppDevice"
+    // Installed before page code in every frame. Only the published top-level
+    // document can call the native bridge; an embedded frame always gets denial.
+    static let geolocationAPI = """
+    (() => {
+        const topLevel = window === window.top;
+        const watches = new Map();
+        let nextWatch = 0;
+        const error = (code, message) => Object.freeze({code, message, PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3});
+        const start = (success, failure, options, cleanup = () => {}) => {
+            if (typeof success !== 'function') throw new TypeError('Expected a geolocation success callback');
+            const timeout = options?.timeout == null ? 4294967295 : Math.max(0, Math.min(4294967295, Number(options.timeout) || 0));
+            let finished = false, timer;
+            const stop = () => {
+                if (finished) return false;
+                finished = true;
+                clearTimeout(timer);
+                cleanup();
+                return true;
+            };
+            const fail = (code, message) => { if (stop() && typeof failure === 'function') failure(error(code, message)); };
+            const location = topLevel ? window.fishpocket?.location : null;
+            const accuracy = options?.enableHighAccuracy ? 'precise' : 'approximate';
+            if (!location) queueMicrotask(() => fail(1, 'Location permission denied'));
+            else if (timeout === 0) queueMicrotask(() => fail(3, 'Location request timed out'));
+            else {
+                if (timeout < 2147483647) timer = setTimeout(() => fail(3, 'Location request timed out'), timeout);
+                location.getCurrent({accuracy}).then(position => {
+                    if (!stop()) return;
+                    const {latitude, longitude, accuracy, altitude, timestamp} = position;
+                    success({coords: {latitude, longitude, accuracy, altitude, altitudeAccuracy: null, heading: null, speed: null}, timestamp});
+                }, reason => {
+                    const denied = String(reason?.message ?? reason).includes('Location permission denied');
+                    fail(denied ? 1 : 2, denied ? 'Location permission denied' : 'Position unavailable');
+                });
+            }
+            return stop;
+        };
+        const api = Object.freeze({
+            getCurrentPosition(success, failure, options) { start(success, failure, options); },
+            watchPosition(success, failure, options) {
+                const id = ++nextWatch;
+                watches.set(id, start(success, failure, options, () => watches.delete(id)));
+                return id;
+            },
+            clearWatch(id) { watches.get(id)?.(); }
+        });
+        Object.defineProperty(navigator, 'geolocation', { value: api, configurable: false });
+    })();
+    """
     static func sdkSource(deviceCapabilities: [String]) -> String {
         let names = deviceCapabilities.filter { ["vibrate", "screen", "camera", "location", "locationPrecise", "calendar", "photos"].contains($0) }
         let literals = names.map { "'\($0)'" }.joined(separator: ",")
@@ -130,7 +179,7 @@ final class MiniAppServer: NSObject, WKURLSchemeHandler {
                 const accuracy = options?.accuracy ?? 'approximate';
                 if (accuracy !== 'approximate' && accuracy !== 'precise') throw new TypeError('Invalid location accuracy');
                 const permission = accuracy === 'precise' ? 'locationPrecise' : 'location';
-                if (!capabilities.includes(permission)) throw new Error('Location access unavailable');
+                if (!capabilities.includes(permission)) throw new Error('Location permission denied');
                 return device.postMessage({ method: 'location.getCurrent', accuracy });
             } });
         }

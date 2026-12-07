@@ -252,10 +252,12 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
             guard let self, let view else { return false }
             return self.allows(view, declaration) && self.page?.mediaGrants?.isAllowed(capability) == true
         }
-        guard locationRead == nil, allowed() else { reply(nil, "Location access unavailable"); return }
+        guard allowed() else { reply(nil, "Location permission denied"); return }
+        guard locationRead == nil else { reply(nil, "Location access unavailable"); return }
         let request = MiniAppLocation(accuracy: accuracy, isAllowed: allowed) { [weak self] value in
             self?.locationRead = nil
-            guard let value, allowed() else { reply(nil, "Location access unavailable"); return }
+            guard allowed() else { reply(nil, "Location permission denied"); return }
+            guard let value else { reply(nil, "Location access unavailable"); return }
             reply(value, nil)
         }
         locationRead = request

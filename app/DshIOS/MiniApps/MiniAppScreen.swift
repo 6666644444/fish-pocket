@@ -351,6 +351,8 @@ struct MiniAppWebView: UIViewRepresentable {
         }
         configuration.userContentController.addUserScript(WKUserScript(source: MiniAppServer.sdkSource(deviceCapabilities: coordinator.deviceMessages.capabilities),
                                                                          injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        configuration.userContentController.addUserScript(WKUserScript(source: MiniAppServer.geolocationAPI,
+                                                                         injectionTime: .atDocumentStart, forMainFrameOnly: false))
         if coordinator.agentMessages.registered {
             configuration.userContentController.addScriptMessageHandler(coordinator.agentMessages, contentWorld: .page,
                                                                         name: MiniAppServer.agentMessageName)

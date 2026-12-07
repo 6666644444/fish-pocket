@@ -16,6 +16,8 @@ The [Mini App calendar review](firefly-v3-evidence/review-mini-app-calendar.md) 
 
 The [Mini App Photos review](firefly-v3-evidence/review-mini-app-photos.md) rechecks byte limits, write grants, cancellation and format validation. The URL size and overlapping save contracts ran locally; PhotoKit writes and peak iOS memory remain pending.
 
+The [Mini App browser geolocation review](firefly-v3-evidence/review-mini-app-browser-geolocation.md) exercises the script against iframe calls, an expired watch, zero timeout and a refused accuracy upgrade. Installed WebKit injection remains pending.
+
 The frozen source baseline is `f0bb03e`; the current local regression snapshot is `97e1869`. The Windows Node 26.13.0 targeted run at that snapshot has 297 passes, no failures, and one privilege-related skip. Use `node --test` with the named files under `engine/test/` to rerun the engine cases. The previous full Windows run and the named iOS runs are described in the [development record](firefly-v3-development.md).
 
 | V3 review | Evidence and adversarial check | Open evidence |

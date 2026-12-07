@@ -330,6 +330,8 @@ final class MiniAppFilesTests: XCTestCase {
         XCTAssertTrue(offscreen?.contains("Screen access unavailable") == true)
         let camera = try await script("return typeof fishpocket.camera;", in: initial)
         XCTAssertEqual(camera, MiniAppCodeScanner.supported ? "object" : "undefined")
+        let geoDenied = try await script("return await new Promise(resolve => navigator.geolocation.getCurrentPosition(() => resolve('accepted'), error => resolve(String(error.code))));", in: initial)
+        XCTAssertEqual(geoDenied, "1", "An installed app without a location declaration cannot reach browser location")
         let scanDenied = try await script("try { await webkit.messageHandlers.fireflyAppDevice.postMessage({method: 'camera.scanCode'}); return 'accepted'; } catch (e) { return String(e); }", in: initial)
         XCTAssertTrue(scanDenied?.contains("Camera access unavailable") == true)
         let calendarDenied = try await script("try { await fishpocket.calendar.getEvents({from: 0, to: 1000}); return 'accepted'; } catch (e) { return String(e); }", in: initial)
