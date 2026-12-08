@@ -24,6 +24,9 @@ struct MainView: View {
     @AppStorage("dsh.currentWorkspace") private var workspaceId = ""
     @State private var selection: String?
     @State private var sheet: Sheet?
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var officePreviewSession: String?
+    #endif
     /// In regular width the plugin store takes the conversation's place beside the sidebar.
     @State private var storeOpen = false
     @State private var webOpen = false
@@ -685,6 +688,14 @@ struct MainView: View {
         case "miniapps": openMiniApps()
         case "todo": if usesTabs { tab = .todo } else { sheet = .todo }
         case "miniapp": MiniAppPresenter.open(UserDefaults.standard.string(forKey: "dshApp") ?? "")
+        #if targetEnvironment(simulator)
+        case "officepreview":
+            guard OfficePreviewCheck.path != nil else { return }
+            Task {
+                guard await engineReady(), let workspace else { return }
+                officePreviewSession = try? await app.createSession(in: workspace)
+            }
+        #endif
         // The call screen over whatever is open, without a conversation behind it (`call` is a real one).
         case "callscreen":
             Task {
@@ -741,6 +752,13 @@ struct MainView: View {
 
     var body: some View {
         shell
+        #if DEBUG && targetEnvironment(simulator)
+        .sheet(isPresented: Binding(get: { officePreviewSession != nil }, set: { if !$0 { officePreviewSession = nil } })) {
+            if let sessionId = officePreviewSession, let path = OfficePreviewCheck.path {
+                FilePreviewSheet(scope: FileLinkScope(sessionId: sessionId, root: nil), path: path)
+            }
+        }
+        #endif
         .sheet(item: $sheet) { page(of: $0).sheetNotices() }
         .sheet(item: $onboarding, onDismiss: onboardingDismissed) { step in
             switch step {
