@@ -143,6 +143,52 @@ struct ComposerView: View {
     private var voice: VoiceInput { composer.voice }
 
     var body: some View {
+        presentedComposer
+            .onChange(of: showTray) { _, open in trayChanged(open) }
+            .onChange(of: showTray || showEditor || browsing != nil) { _, open in
+                if open { sheetUp.wrappedValue = true }
+            }
+            .onChange(of: composer.focusRequest) { focused = true }
+            .onChange(of: focused) { _, now in
+                if now { voice.mode = false; warmCommands() }
+                focusChanged(now)
+            }
+            // A call or the app leaving the foreground ends the hold without a touch-up.
+            .onChange(of: scenePhase) { _, phase in if phase != .active { voice.cancel() } }
+            .onDisappear { voice.cancel() }
+            .onChange(of: pickerUp) { _, open in pickerChanged(open) }
+            // Read the commands on demand, then keep the catalog and preferences current.
+            .onChange(of: app.commandsRevision) { if context.commandsLoaded { Task { await context.loadCommands(model, app: app) } } }
+            .onChange(of: app.revision("permission-presets/catalog-changed")) { Task { await context.loadPermissions(app: app) } }
+            .onChange(of: app.settingsRevision) { Task { await context.loadSettings(app: app) } }
+    }
+
+    private var presentedComposer: some View {
+        attachingSheets(to: attachmentPickers)
+    }
+
+    private var attachmentPickers: some View {
+        composerContent
+        // The library's own identifiers (`photoLibrary`), so the ＋ tray's photo row shows these ticked.
+        .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: max(1, composer.remainingImageSlots), matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared())
+        .onChange(of: photos) { _, items in
+            Task { await loadPhotos(items) }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { image in
+                if let refusal = composer.addImage(image) { app.showToast(refusal) }
+            }
+            .ignoresSafeArea()
+        }
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            let folders = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            if !folders.isEmpty { app.showToast(String(localized: "只有桌面端支持添加文件夹，请添加单个文件")) }
+            composer.addFiles(urls.filter { !folders.contains($0) })
+        }
+    }
+
+    private var composerContent: some View {
         let trigger = activeTrigger
         VStack(alignment: .leading, spacing: 8) {
             if let trigger {
@@ -195,24 +241,10 @@ struct ComposerView: View {
             focused = true
             consumeFocus()
         }
-        // The library's own identifiers (`photoLibrary`), so the ＋ tray's photo row shows these ticked.
-        .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: max(1, composer.remainingImageSlots), matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared())
-        .onChange(of: photos) { _, items in
-            Task { await loadPhotos(items) }
-        }
-        .fullScreenCover(isPresented: $showCamera) {
-            CameraPicker { image in
-                if let refusal = composer.addImage(image) { app.showToast(refusal) }
-            }
-            .ignoresSafeArea()
-        }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            let folders = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
-            if !folders.isEmpty { app.showToast(String(localized: "只有桌面端支持添加文件夹，请添加单个文件")) }
-            composer.addFiles(urls.filter { !folders.contains($0) })
-        }
-        .sheet(isPresented: $showModels) { ModelSearchSheet(model: model, context: context) }
+    }
+
+    private func attachingSheets(to content: some View) -> some View {
+        content.sheet(isPresented: $showModels) { ModelSearchSheet(model: model, context: context) }
         .sheet(isPresented: $voiceSetup) {
             NavigationStack {
                 VoiceInputSettingsPage { voiceSetup = false }
@@ -267,43 +299,26 @@ struct ComposerView: View {
             }
         }
         .permissionConfirmation($confirmingPermission, confirm: applyPermission)
-        // A popover has no `onDismiss`. A picker presented before its dismissal ends never shows.
-        .onChange(of: showTray) { _, open in
-            if open { warmCommands() }
-            guard !open, sizeClass == .regular else { return }
-            Task {
-                try? await Task.sleep(for: .milliseconds(450))
-                sheetClosed()
-            }
+    }
+
+    // A popover has no `onDismiss`, and cannot present a picker until it closes.
+    private func trayChanged(_ open: Bool) {
+        if open { warmCommands() }
+        guard !open, sizeClass == .regular else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            sheetClosed()
         }
-        .onChange(of: showTray || showEditor || browsing != nil) { _, open in
-            if open { sheetUp.wrappedValue = true }
+    }
+
+    // A picker closing gives the keyboard back when it was up before the picker opened.
+    private func pickerChanged(_ open: Bool) {
+        if open {
+            refocus = refocus || focused
+        } else {
+            if refocus { focused = true }
+            refocus = false
         }
-        .onChange(of: composer.focusRequest) { focused = true }
-        .onChange(of: focused) { _, now in
-            // Anything that brings the keyboard back (a prompt placed, a tray choice) shows the text.
-            if now { voice.mode = false }
-            if now { warmCommands() }
-            focusChanged(now)
-        }
-        // A call or the app leaving the foreground ends the hold without a touch-up: throw it away.
-        .onChange(of: scenePhase) { _, phase in if phase != .active { voice.cancel() } }
-        .onDisappear { voice.cancel() }
-        // A picker closing gives the keyboard back when it was up before: typed into
-        // (`/model`, `/file`) or reached from the tray while it was up.
-        .onChange(of: pickerUp) { _, open in
-            if open {
-                refocus = refocus || focused
-            } else {
-                if refocus { focused = true }
-                refocus = false
-            }
-        }
-        // C-99 / C-110 / C-141: catalogs and the preference follow their engine events.
-        // Once read, the `/` catalog follows its events; before that it waits to be wanted.
-        .onChange(of: app.commandsRevision) { if context.commandsLoaded { Task { await context.loadCommands(model, app: app) } } }
-        .onChange(of: app.revision("permission-presets/catalog-changed")) { Task { await context.loadPermissions(app: app) } }
-        .onChange(of: app.settingsRevision) { Task { await context.loadSettings(app: app) } }
     }
 
     /// The `/` or `@` token being typed. It needs the keyboard: hiding it folds the panel.

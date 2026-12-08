@@ -355,11 +355,15 @@ extension View {
     /// Applies to the navigation item of the page it is on: put it on the page inside the
     /// `NavigationStack`, not on the sheet (it does nothing there); a pushed page needs its own.
     @ViewBuilder func steadyBar() -> some View {
+        #if canImport(SwiftUI, _version: 8.0)
         if #available(iOS 27.0, *) {
             toolbarMinimizationBehavior(.never, for: .navigationBar)
         } else {
             self
         }
+        #else
+        self
+        #endif
     }
 
     /// Row fill (and no separators: rows group by space) for lists styled with
