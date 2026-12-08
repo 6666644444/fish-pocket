@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -13,7 +15,7 @@ R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 BASE = 'application/vnd.openxmlformats-officedocument.presentationml.'
 
 
-def build(first='first', target='slides/slide2.xml', external=False, duplicate=False):
+def build(first='first', target='slides/slide2.xml', external=False, duplicate=False, extra=None):
     parts = {
         '[Content_Types].xml': ('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                                 f'<Override PartName="/ppt/presentation.xml" ContentType="{BASE}presentation.main+xml"/>'
@@ -25,6 +27,7 @@ def build(first='first', target='slides/slide2.xml', external=False, duplicate=F
                                           f'<Relationship Id="r2" Type="{R}/slide" Target="{target}" TargetMode="{"External" if external else "Internal"}"/>'
                                           f'<Relationship Id="r1" Type="{R}/slide" Target="slides/slide{2 if duplicate else 1}.xml"/>'
                                           '</Relationships>'),
+        'ppt/notesSlides/notesSlide2.xml': '<notes>first</notes>',
     }
     for i, text in ((1, 'second'), (2, first)):
         parts[f'ppt/slides/slide{i}.xml'] = (f'<p:sld xmlns:p="{P}" xmlns:a="{A}" show="{int(i==1)}"><p:cSld><p:spTree>'
@@ -34,7 +37,7 @@ def build(first='first', target='slides/slide2.xml', external=False, duplicate=F
                                            '</a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>')
     out = io.BytesIO()
     with ZipFile(out, 'w') as zip:
-        for name, value in parts.items():
+        for name, value in (parts | (extra or {})).items():
             zip.writestr(name, value)
     return out.getvalue()
 
@@ -64,3 +67,35 @@ class PowerPointInspection(unittest.TestCase):
     def test_refuses_external_traversal_and_duplicate_targets(self):
         for data in (build(external=True), build(target='../slides/slide2.xml'), build(duplicate=True), b'invalid'):
             self.assertFalse(self.inspect(data)['ok'])
+
+    def edit(self, data, old, new, **kwargs):
+        return self.inspect(data, **(dict(action='edit_copy', address='slide:0',
+                            version=hashlib.sha256(data).hexdigest(), expectedText=old, source=new) | kwargs))
+
+    def test_edit_crosses_runs_and_only_changes_the_target_slide_part(self):
+        data = build(first='前ab</a:t></a:r><a:r><a:rPr b="1"/><a:t>c&amp;d后')
+        result = self.edit(data, 'bc&d', ' 中文<& ')['result']
+        edited = base64.b64decode(result['content'], validate=True)
+        self.assertEqual(result['version'], hashlib.sha256(edited).hexdigest())
+        self.assertEqual(self.inspect(edited, address='slide:0')['result']['slides'][0]['text'], '前a 中文<& 后\ntable')
+        with ZipFile(io.BytesIO(data)) as before, ZipFile(io.BytesIO(edited)) as after:
+            self.assertEqual(before.namelist(), after.namelist())
+            self.assertEqual([name for name in before.namelist() if before.read(name) != after.read(name)],
+                             ['ppt/slides/slide2.xml'])
+            self.assertIn(b'<a:rPr b="1"/>', after.read('ppt/slides/slide2.xml'))
+        result = self.edit(edited, 'table', '')['result']
+        edited = base64.b64decode(result['content'])
+        self.assertEqual(self.inspect(edited, address='slide:0')['result']['slides'][0]['text'], '前a 中文<& 后\n')
+
+    def test_refuses_stale_ambiguous_complex_missing_and_signed_edits(self):
+        for data, old, overrides in (
+            (build(), 'first', {'version': '0'*64}),
+            (build(first='table'), 'table', {}),
+            (build(first='aaa'), 'aa', {}),
+            (build(), 'firsttable', {}),
+            (build(first='first</a:t></a:r><a:fld id="a"><a:t>more</a:t></a:fld><a:r><a:t>'), 'first', {}),
+            (build(first='</a:t></a:r><a:r><a:rPr><a:hlinkClick/></a:rPr><a:t>first'), 'first', {}),
+            (build(extra={'_xmlsignatures/sig1.xml': '<sign/>'}), 'first', {}),
+        ):
+            with self.subTest(old=old, overrides=overrides):
+                self.assertFalse(self.edit(data, old, 'replacement', **overrides)['ok'])

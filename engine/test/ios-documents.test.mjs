@@ -20,7 +20,7 @@ const example = `{
 }\n`;
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
-async function fixture(t, readWorkbook, writeWorkbook, publishWorkbook, readWord) {
+async function fixture(t, readWorkbook, writeWorkbook, publishWorkbook, readWord, writeSlides) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'firefly-notebook-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const cwd = path.join(dir, 'workspace');
@@ -33,7 +33,7 @@ async function fixture(t, readWorkbook, writeWorkbook, publishWorkbook, readWord
   services.reflect.provide('sandboxPolicy', sandboxPolicy);
   const fs = new SandboxedFileSystem(services, { cwd, diffBasisMaxBytes: 4096 });
   const ctx = { fs, get: () => sandboxPolicy, emit: (...args) => state.observations.push(args) };
-  const tool = documentTool(ctx, () => state.allowed, readWorkbook, writeWorkbook, publishWorkbook, readWord);
+  const tool = documentTool(ctx, () => state.allowed, readWorkbook, writeWorkbook, publishWorkbook, readWord, undefined, undefined, writeSlides);
   const session = { id: 'workspace-test', header: { cwd } };
   const inspect = (args, signal) => tool.execute({ action: 'inspect', path: 'demo.ipynb', ...args }, { agent: { session }, signal });
   const edit = (args, signal) => tool.execute({ action: 'edit_copy', path: 'demo.ipynb', output: 'copy.ipynb',
@@ -251,4 +251,34 @@ test('Word inspection drops results when workspace scope is revoked', async (t) 
   assert.equal((await inspect(args)).paragraphs[0].text, 'fixture');
   revoke = true;
   await assert.rejects(inspect(args), /ordinary workspace conversation/);
+});
+
+test('PowerPoint edits use create-only publication and cannot cross workspace policy', async (t) => {
+  const source = Buffer.from('slide source');
+  const payload = Buffer.from('slide copy');
+  let afterEdit = () => {};
+  const { cwd, state, edit } = await fixture(t, undefined, undefined, async (root, dest, result, validate) => {
+    await validate();
+    await writeFile(path.join(root, dest), result.payload, { flag: 'wx' });
+  }, undefined, async (bytes, args) => {
+    assert.deepEqual(Buffer.from(bytes), source);
+    assert.equal(args.address, 'slide:1');
+    assert.equal(args.expectedText, 'old');
+    assert.equal(args.source, 'new');
+    afterEdit();
+    return { payload, version: sha(payload) };
+  });
+  const args = { path: 'source.PPTX', output: 'copy.pptx', address: 'slide:1', expectedText: 'old', source: 'new', version: sha(source) };
+  const copy = path.join(cwd, args.output);
+  await writeFile(path.join(cwd, args.path), source);
+  await assert.rejects(edit({ ...args, output: 'copy.xlsx' }), /\.pptx/);
+  afterEdit = () => { state.mode = 'read-only'; };
+  await assert.rejects(edit(args), /file policy/);
+  await assert.rejects(readFile(copy), { code: 'ENOENT' });
+  state.mode = 'workspace-write';
+  afterEdit = () => {};
+  assert.deepEqual(await edit(args), { path: await realpath(copy), version: sha(payload), address: 'slide:1' });
+  await assert.rejects(edit(args), /new name/);
+  assert.deepEqual(await readFile(path.join(cwd, args.path)), source);
+  assert.deepEqual(await readFile(copy), payload);
 });

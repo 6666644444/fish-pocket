@@ -24,17 +24,16 @@ SIMCTL_CHILD_DSH_TEST_ROOT="$out/container/root" SIMCTL_CHILD_DSH_TEST_BUNDLE="$
     --import=file:///opt/dsh/nodejs-project/runtime/real-paths.mjs /opt/dsh/nodejs-project/python-packages.mjs
 
 # Preserve the actual editable documents produced by bundled Python for review.
-# Use the workspace-published XLSX as the preview input; retain its separate source.
+# Use the workspace-published copies as preview inputs and retain the sources.
 fixtures="$out/container/root/home/dsh/office-smoke"
-for name in edited.docx edited.xlsx edited.pptx workspace-copy.xlsx workspace-copy.docx; do test -s "$fixtures/$name"; done
+for ext in docx xlsx pptx; do test -s "$fixtures/edited.$ext" && test -s "$fixtures/workspace-copy.$ext" || exit 1; done
 evidence_root="$root/app/build/office-smoke"
 mkdir -p "$evidence_root"
 evidence="$(mktemp -d "$evidence_root/run.XXXXXX")"
-cp "$fixtures/edited.pptx" "$evidence/"
-cp "$fixtures/edited.docx" "$evidence/source.docx"
-cp "$fixtures/workspace-copy.docx" "$evidence/edited.docx"
-cp "$fixtures/edited.xlsx" "$evidence/source.xlsx"
-cp "$fixtures/workspace-copy.xlsx" "$evidence/edited.xlsx"
+for ext in docx xlsx pptx; do
+  cp "$fixtures/edited.$ext" "$evidence/source.$ext"
+  cp "$fixtures/workspace-copy.$ext" "$evidence/edited.$ext"
+done
 (cd "$evidence" && shasum -a 256 source.xlsx > SOURCE-XLSX-SHA256)
 (cd "$evidence" && shasum -a 256 edited.docx edited.xlsx edited.pptx > SHA256SUMS)
 printf 'Office documents for preview and share verification: %s\n' "$evidence"

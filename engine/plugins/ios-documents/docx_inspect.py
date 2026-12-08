@@ -170,6 +170,9 @@ def inspect(data, request, edit=None):
 class ParagraphEdit:
     """Recording XML byte offsets and decoded text for an exact, unique match."""
 
+    format_name = 'Word'
+    force_preserve_space = True
+
     def __init__(self):
         self.depth = None
         self.unsupported = False
@@ -214,9 +217,9 @@ class ParagraphEdit:
         try:
             raw.decode('utf-8-sig')
         except UnicodeError as error:
-            raise ValueError('Word editing requires UTF-8 document XML.') from error
+            raise ValueError(f'{self.format_name} editing requires UTF-8 document XML.') from error
         if b'\x00' in raw or re.search(br'<\?xml[^?]*\bencoding\s*=\s*[\'"](?!utf-8[\'"])', raw[:256], re.I):
-            raise ValueError('Word editing requires UTF-8 document XML.')
+            raise ValueError(f'{self.format_name} editing requires UTF-8 document XML.')
         values = [''.join(run[2]) for run in self.runs]
         whole = ''.join(values)
         start = whole.find(old)
@@ -235,8 +238,11 @@ class ParagraphEdit:
                 if offset <= start < end:
                     replaced += new
                 replaced += text[max(0, finish-offset):]
-                name = head[1].decode('ascii')
-                result.extend((raw[cursor:first], f'<{name} xml:space="preserve">{escape(replaced)}</{name}>'.encode()))
+                if self.force_preserve_space:
+                    opening = b'<' + head[1] + b' xml:space="preserve">'
+                else:
+                    opening = head[0]
+                result.extend((raw[cursor:first], opening, escape(replaced).encode(), closing[0]))
                 cursor = last + len(closing[0])
             offset = end
         result.append(raw[cursor:])

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { inspectPptx } from './plugins/ios-documents/pptx.mjs';
+import { editPptx, inspectPptx } from './plugins/ios-documents/pptx.mjs';
 import { editDocx, inspectDocx } from './plugins/ios-documents/docx.mjs';
 import { editXlsx, inspectXlsx, publishXlsx } from './plugins/ios-documents/xlsx.mjs';
 import { planPython, startPython } from './runtime/python/index.mjs';
@@ -106,6 +106,14 @@ assert.equal(wordReopened.version, editedWord.version);
 assert.equal(wordReopened.paragraphs[0].text, '\u8424\u706b\u866b Word \u9a8c\u8bc1');
 assert.deepEqual(await readFile(`${officeRoot}/edited.docx`), wordFixture);
 
-const presentation = await inspectPptx(await readFile(`${officeRoot}/edited.pptx`), { address: 'slide:0' });
+const slideFixture = await readFile(`${officeRoot}/edited.pptx`);
+const presentation = await inspectPptx(slideFixture, { address: 'slide:0' });
 assert.equal(presentation.total, 1);
 assert.equal(presentation.slides[0].text, '\u8424\u706b\u866b\u6587\u6863\u9a8c\u8bc1');
+const editedSlides = await editPptx(slideFixture, { address: 'slide:0', version: presentation.version,
+  expectedText: '\u6587\u6863', source: ' PPT ' });
+await publishXlsx(officeRoot, 'workspace-copy.pptx', editedSlides, async () => {});
+const slidesReopened = await inspectPptx(await readFile(`${officeRoot}/workspace-copy.pptx`), { address: 'slide:0' });
+assert.equal(slidesReopened.version, editedSlides.version);
+assert.equal(slidesReopened.slides[0].text, '\u8424\u706b\u866b PPT \u9a8c\u8bc1');
+assert.deepEqual(await readFile(`${officeRoot}/edited.pptx`), slideFixture);
