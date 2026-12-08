@@ -217,6 +217,7 @@ final class MiniAppFilesTests: XCTestCase {
                 return try XCTUnwrap(MiniApp.load(folder))
             }
             let registryFile = fixture.appending(path: "native-registry.json")
+            @MainActor
             func registry() -> MiniAppSessionRegistry {
                 MiniAppSessionRegistry(file: registryFile) { $0 == "notes" && files.fileExists(atPath: folder.path) ? folder : nil }
             }
