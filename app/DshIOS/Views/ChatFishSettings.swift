@@ -336,6 +336,10 @@ private struct FishDetailListPage: View {
     @State private var items: [String] = []
     @State private var noteText: String?
     @State private var loading = true
+    @State private var growthRows: [JSON] = []
+    @State private var reviewBusy = false
+    @State private var pendingReview: JSON?
+    @State private var reviewError: String?
 
     private var title: String {
         switch kind {
@@ -359,10 +363,77 @@ private struct FishDetailListPage: View {
                     Text(verbatim: line).font(.subheadline).textSelection(.enabled)
                 }
             }
+            if kind == .beliefs && !growthRows.isEmpty {
+                Section("近期成长记录") {
+                    ForEach(Array(growthRows.enumerated()), id: \.offset) { _, row in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(verbatim: row["text"].string ?? "")
+                            if let date = row["at"].string {
+                                Text(verbatim: date).font(.caption).foregroundStyle(.secondary)
+                            }
+                            let basis = row["basis"].array.compactMap { growthBasisLabel($0.string) }
+                            if !basis.isEmpty {
+                                Text(verbatim: basis.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                            }
+                            if !row["withdrawals"].array.isEmpty {
+                                Button("恢复成长记录") { pendingReview = row }.disabled(reviewBusy)
+                            } else if row["canWithdraw"].bool == true {
+                                Button("撤销成长记录", role: .destructive) { pendingReview = row }.disabled(reviewBusy)
+                            } else {
+                                Text("后续修订引用了这条记录。").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            if let reviewError {
+                Text(verbatim: reviewError).font(.footnote).foregroundStyle(.secondary)
+            }
         }
         .groupedList()
         .navigationTitle(title)
         .task { await load() }
+        .confirmationDialog("更改成长记录", isPresented: Binding(
+            get: { pendingReview != nil }, set: { if !$0 { pendingReview = nil } }
+        )) {
+            if let row = pendingReview {
+                if row["withdrawals"].array.isEmpty {
+                    Button("撤销成长记录", role: .destructive) { Task { await review(row, restoring: false) } }
+                } else {
+                    Button("恢复成长记录") { Task { await review(row, restoring: true) } }
+                }
+            }
+        } message: {
+            Text("原始记录会保留。撤销后，这条记录不再参与推导信念。")
+        }
+    }
+
+    private func growthBasisLabel(_ basis: String?) -> String? {
+        switch basis {
+        case "told": String(localized: "亲耳听到")
+        case "relayed": String(localized: "他人转述")
+        case "work": String(localized: "书籍或作品")
+        case "crowd": String(localized: "公开留言或群聊")
+        default: nil
+        }
+    }
+
+    private func review(_ row: JSON, restoring: Bool) async {
+        guard !reviewBusy, let id = row["id"].string else { return }
+        reviewBusy = true
+        reviewError = nil
+        defer { reviewBusy = false }
+        var body: [String: JSON] = ["id": .string(id), "action": .string(restoring ? "restore" : "withdraw")]
+        if restoring, let marker = row["withdrawals"].array.first?.string { body["withdrawal"] = .string(marker) }
+        do {
+            let result = try await app.client.fishRequest("firefly-growth-review", body: .object(body), requireOK: true)
+            if result["identityRefreshed"].bool == false {
+                reviewError = String(localized: "已保存，但未能刷新人格资料。")
+            }
+        } catch {
+            reviewError = error.localizedDescription
+        }
+        await load()
     }
 
     private func load() async {
@@ -371,6 +442,7 @@ private struct FishDetailListPage: View {
             switch kind {
             case .beliefs:
                 let res = try await app.client.fishRequest("beliefs")
+                growthRows = (try? await app.client.fishRequest("firefly-growth-review"))?["rows"].array ?? []
                 let active = res["active"].array.compactMap { $0["text"].string ?? $0.string }
                 let refusals = res["refusals"].array.compactMap {
                     let t = $0["text"].string ?? $0.string ?? ""

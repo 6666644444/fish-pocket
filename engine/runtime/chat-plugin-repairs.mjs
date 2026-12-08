@@ -7,6 +7,7 @@ const versions = new Map([
   ['@kanadego/dsh-heartbeat', '2.3.0'],
   ['dsh-feiyu-mood', '0.9.6'],
 ]);
+const fishGrowthReview = "'./firefly-growth-review.mjs'";
 
 async function repairFile(dir, relative, edits) {
   const file = path.join(dir, relative);
@@ -64,6 +65,43 @@ export async function repairChatPlugin(name, dir) {
   if (manifest.version !== versions.get(name)) return;
 
   if (name === '@ssamurias/dsh-fish') {
+    const growthModule = await readFile(new URL('./fish-growth-review.mjs', import.meta.url), 'utf8');
+    await writeFileAtomic(path.join(dir, 'lib', 'firefly-growth-review.mjs'), growthModule, {});
+    await repairFile(dir, 'lib/derive.js', [
+      ["import { peopleOf, PEOPLE_MAX } from './people.js'", `import { peopleOf, PEOPLE_MAX } from './people.js'\nimport { applyGrowthReview } from ${fishGrowthReview}`],
+      ['function visibleEvents(ordered = []) {', 'function visibleEvents(ordered = []) {\n  ordered = applyGrowthReview(ordered)'],
+    ]);
+    await repairFile(dir, 'lib/recall.js', [
+      ["import { rootDir, readEvents, listDiary, readDaily, DAILY_JOIN } from './store.js'", `import { rootDir, readEvents, listDiary, readDaily, DAILY_JOIN } from './store.js'\nimport { recallGrowthEvents } from ${fishGrowthReview}`],
+      ['const { events } = await readEvents(root)', 'const events = recallGrowthEvents((await readEvents(root)).events)'],
+    ]);
+    await repairFile(dir, 'lib/observe-state.js', [
+      ["import { readEvents, paths, readDaily, listDiary, diaryDatesWritten } from './store.js'", `import { readEvents, paths, readDaily, listDiary, diaryDatesWritten, appendEvent } from './store.js'\nimport { growthReviewMarker, growthReviewRows, serializeGrowthReview } from ${fishGrowthReview}`],
+      ["import { selfDocStatus } from './selfdoc.js'", "import { selfDocStatus, refreshSelfDoc } from './selfdoc.js'"],
+      ["    ['/beliefs', async (_req, res) => {", `    ['/firefly-growth-review', async (req, res) => {
+      if (new URL(req.url ?? '/', 'http://localhost').pathname !== '/dsh-fish/firefly-growth-review') return send(res, 404, { ok: false })
+      if (req.method === 'GET') {
+        const { events } = await readEvents(root)
+        const { config } = await loadConfig(root)
+        const model = deriveSelf(events, { growthDays: config.growthDays, owner: config.owner })
+        return send(res, 200, { ok: true, rows: growthReviewRows(events, model.beliefsHistory) })
+      }
+      if (req.method !== 'POST') return send(res, 405, { ok: false })
+      if (!/^application\\/json(?:\\s*;|$)/i.test(req.headers?.['content-type'] ?? '')) return send(res, 415, { ok: false })
+      let body
+      try { body = JSON.parse(await readBody(req, 2048)) } catch { return send(res, 400, { ok: false }) }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return send(res, 400, { ok: false })
+      return serializeGrowthReview(root, async () => {
+        const { events } = await readEvents(root)
+        const result = growthReviewMarker(events, body)
+        if (result.status !== 200) return send(res, result.status, { ok: false })
+        const marker = await appendEvent({ type: 'meta', text: result.text }, { source: 'system' }, root)
+        const doc = await refreshSelfDoc(root, { tenant: deps?.tenancy?.tenant })
+        return send(res, 200, { ok: true, id: marker.id, identityRefreshed: doc.ok === true })
+      })
+    }],
+    ['/beliefs', async (_req, res) => {`],
+    ]);
     for (const tool of ['look', 'sub', 'watch']) {
       await repairFile(dir, `lib/${tool}.js`, [
         ['ctx: tenancy.ctx }', 'ctx: tenancy.ctx, isHerSession: tenancy.isHerSession }'],

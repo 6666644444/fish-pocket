@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { access, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { Readable } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -52,6 +53,64 @@ try {
     const unknown = { format: 'module', source: installed.toString() + '\n// different package contents' };
     assert.ok(patchInstalledModule(url, unknown) === unknown, `${name} ${entry}: unknown package changed`);
   }
+  const fish = await realpath(path.join(profile, 'node_modules', '@ssamurias', 'dsh-fish', 'lib'));
+  const load = (name) => import(pathToFileURL(path.join(fish, `${name}.js`)).href);
+  const [{ appendEvent, readEvents }, { deriveSelf }, { buildStateRoutes }, { makeGuarded }, { registerRecall }] =
+    await Promise.all(['store', 'derive', 'observe-state', 'observe-http', 'recall'].map(load));
+  const root = path.join(home, 'isolated-fish');
+  await seedChatPlugins({ home, source, installAnchor }); // startup repair is idempotent
+  const text = 'I prefer to verify assumptions before suggesting a change.';
+  const original = await appendEvent({ type: 'utterance', text, basis: ['work'] }, { source: 'tool' }, root);
+  const other = await appendEvent({ type: 'utterance', text: 'A separate belief should remain available.' }, { source: 'tool' }, root);
+  let recall;
+  registerRecall({ tools: { register(spec) { recall = spec.execute; } } }, { root });
+  const handler = makeGuarded({ get(name) {
+    assert.equal(name, 'connection');
+    return { requestRejection: (req) => req.headers.authorization === 'fixture' ? null : 401 };
+  } }, root)(new Map(buildStateRoutes({ root })).get('/firefly-growth-review'));
+  async function request(method, body, authorized = true, suffix = '') {
+    const req = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
+    Object.assign(req, { method, url: `/dsh-fish/firefly-growth-review${suffix}`,
+      headers: { 'content-type': 'application/json', authorization: authorized ? 'fixture' : '' } });
+    const response = {};
+    await handler(req, {
+      writeHead(status) { response.status = status; },
+      end(data) { response.body = JSON.parse(data); },
+    });
+    return response;
+  }
+  const withdraw = { action: 'withdraw', id: original.id };
+  assert.equal((await request('POST', withdraw, false)).status, 401);
+  assert.equal((await request('POST', withdraw, true, '/extra')).status, 404);
+  assert.equal((await recall({ id: original.id })).found, true);
+  assert.deepEqual((await request('GET')).body.rows.find((row) => row.id === original.id).basis, ['work']);
+  const attempts = await Promise.all([request('POST', withdraw), request('POST', withdraw)]);
+  assert.deepEqual(attempts.map(({ status }) => status).sort(), [200, 409]);
+  const first = attempts.find(({ status }) => status === 200).body.id;
+  assert.equal(attempts.find(({ status }) => status === 200).body.identityRefreshed, true);
+  const beliefs = async () => deriveSelf((await readEvents(root)).events).beliefsHistory.map(({ id }) => id);
+  assert.deepEqual(await beliefs(), [other.id]);
+  assert.equal((await recall({ id: original.id })).found, false);
+  assert.equal((await recall({ query: 'verify assumptions', kind: 'utterance' })).found, false);
+  assert.equal((await recall({ id: other.id })).found, true);
+  const markerText = (await readEvents(root)).events.find(({ id }) => id === first).text;
+  await assert.rejects(appendEvent({ type: 'meta', text: markerText }, { source: 'tool' }, root), { code: 'NOT_HER_TYPE' });
+  const restore = { action: 'restore', id: original.id, withdrawal: first };
+  assert.equal((await request('POST', restore)).body.identityRefreshed, true);
+  assert.equal((await recall({ id: original.id })).found, true);
+  assert.ok((await beliefs()).includes(original.id));
+  assert.equal((await request('POST', withdraw)).status, 200);
+  assert.equal((await request('POST', restore)).status, 409);
+  assert.ok(!(await beliefs()).includes(original.id));
+  assert.equal((await readEvents(root)).events.find(({ id }) => id === original.id).text, text);
+  const revised = await appendEvent({ type: 'revise', text: 'I check important assumptions first.',
+    verdict: 'refined', refs: [other.id], basis: ['told'] }, { source: 'tool' }, root);
+  assert.equal((await request('POST', { ...withdraw, id: other.id })).status, 409);
+  assert.deepEqual((await request('GET')).body.rows.find(({ id }) => id === revised.id).references, [other.id]);
+  assert.equal((await request('POST', { ...withdraw, id: revised.id })).status, 200);
+  assert.equal((await recall({ id: revised.id })).found, false);
+  assert.equal((await recall({ id: other.id })).found, true);
+  console.log('Verified pinned Fish review authentication, writes, duplicate requests, derivation, recall and restoration.');
   console.log('Verified six bundled chat plugins and seven compatibility modules before and after installation.');
 } finally {
   await rm(home, { force: true, recursive: true });
