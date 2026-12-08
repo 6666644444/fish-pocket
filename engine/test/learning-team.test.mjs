@@ -191,6 +191,29 @@ test('opt-in task drafts require live local results and survive only a completed
   end(13, 'max-tokens');
   assert.equal(fs.existsSync(inbox), false, 'a model reaching the output limit must not leave a reviewable draft');
 
+  const failedAfterDraft = await open(14);
+  result(14, 107);
+  result(14, 108);
+  await failedAfterDraft.stage();
+  result(14, 109, true);
+  end(14, 'completed');
+  assert.equal(fs.existsSync(inbox), false, 'a normal turn ending cannot vouch for a method that failed after staging');
+
+  session.header.delegationDepth = 1;
+  const delegated = await open(15);
+  await assert.rejects(delegated.stage, /current learner turn/);
+  delete session.header.delegationDepth;
+
+  const restoredOwner = await open(16);
+  result(16, 107);
+  result(16, 108);
+  await restoredOwner.stage();
+  session.header.delegationDepth = 1;
+  result(16, 109);
+  delete session.header.delegationDepth;
+  end(16, 'completed');
+  assert.equal(fs.existsSync(inbox), false, 'a later return to the original owner must not revive a draft');
+
   const completed = await open(12);
   result(12, 107);
   result(12, 108);

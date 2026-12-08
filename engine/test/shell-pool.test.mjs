@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { threadId } from 'node:worker_threads';
+import { once } from 'node:events';
+import { threadId, Worker } from 'node:worker_threads';
 import { defineCommand } from 'just-bash';
 import { ShellPool } from '../runtime/shell-pool.mjs';
 import { currentActionCaller, withActionCaller } from '../runtime/action-command.mjs';
@@ -122,17 +123,34 @@ test('a computing script holds neither this thread nor another script', async ()
   }
 });
 
-test('stopping a computing script ends its worker; the next script gets a fresh one', async () => {
+test('stopping a computing script ends its worker; the next script gets a fresh one', { timeout: 5000 }, async () => {
   const pool = new ShellPool({ abortGraceMs: 20 });
+  // Use a worker that is demonstrably stuck, rather than timing cancellation
+  // against the speed of a Bash loop on the current CI host.
+  const worker = new Worker(`
+    const { parentPort } = require('node:worker_threads');
+    parentPort.once('message', () => {
+      parentPort.postMessage('computing');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+    });
+  `, { eval: true });
+  worker.n = 'blocked-fixture';
+  pool.workers.add(worker);
+  pool.idle.push(worker);
+  worker.on('exit', () => pool.lost(worker));
   try {
-    await pool.exec(undefined, 'true', opts());
     const abort = new AbortController();
-    setTimeout(() => abort.abort(), 50);
+    const computing = once(worker, 'message', { signal: AbortSignal.timeout(2000) });
+    const running = pool.exec(undefined, LOOP, opts({ signal: abort.signal }));
+    assert.deepEqual(await computing, ['computing']);
+    const exited = once(worker, 'exit', { signal: AbortSignal.timeout(2000) });
+    void exited.catch(() => {});
     const started = performance.now();
-    const result = await pool.exec(undefined, `${LOOP}; ${LOOP}; ${LOOP}`, opts({ signal: abort.signal }));
+    abort.abort();
+    const result = await running;
     assert.deepEqual(result, { stdout: '', stderr: 'bash: execution aborted\n', exitCode: 124 });
     assert.ok(performance.now() - started < 250, 'stopped without waiting for the loops');
-    await new Promise((r) => setTimeout(r, 50));
+    await exited;
     assert.equal(pool.workers.size, 0, 'its worker was ended');
     assert.equal((await pool.exec(undefined, 'echo next', opts())).stdout, 'next\n');
   } finally {

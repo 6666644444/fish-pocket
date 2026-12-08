@@ -2,6 +2,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools';
 import { learnerCanSwitch, switchOwner } from './mode-tool.mjs';
 import { LearningError } from './store.mjs';
 import { SkillCandidates, skillInput } from './skills.mjs';
+import { isBotContext } from '../../runtime/bot-compatibility.mjs';
 
 /** A candidate is durable, but never enters DSH discovery from this tool. */
 export function skillProposalRoute({ team, companion, skills, taskEnd = false, warn = () => {} }) {
@@ -10,7 +11,7 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
   const pendingStatus = (name) => ({ status: 'waiting-for-successful-turn', name, installed: false,
     next: 'Do not call this tool again. Answer the original task now. This is only a queued draft for human review; it has not been saved or installed.' });
   const ownerOf = (agent) => {
-    if (companion.isHeartbeatEngineSession(agent)) return undefined;
+    if (agent?.session?.header?.delegationDepth > 0 || companion.isHeartbeatEngineSession(agent)) return undefined;
     return switchOwner(team, agent);
   };
 
@@ -24,7 +25,8 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
     }
     if (step !== 1 || !admitted || signal.aborted) return;
     const owner = ownerOf(agent);
-    if (claimed.length > 0 && claimed.every(message => message.source && learnerCanSwitch(owner, [message]))) {
+    if (claimed.length > 0 && claimed.every(message => message.source && !isBotContext(message.source)
+      && learnerCanSwitch(owner, [message]))) {
       if (!existing || existing.turn !== turn || existing.signal !== signal) {
         turns.set(session, { agent, owner, turn, signal, used: false, results: new Map() });
       } else if (sameOwner(existing.owner, owner) && existing.agent === agent) {
@@ -35,18 +37,26 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
 
   function finish(session, event) {
     const current = turns.get(session);
-    if (!current || current.turn !== event.data?.turn) return;
+    if (!current) return;
+    if (!sameOwner(current.owner, ownerOf(current.agent))) {
+      turns.delete(session);
+      return;
+    }
+    if (current.turn !== event.data?.turn) return;
     if (taskEnd && current.owner.kind === 'bot' && event.type === 'tool/result'
-      && Number.isSafeInteger(event.seq) && session.isOwnSeq?.(event.seq) && current.results.size < 64) {
-      current.results.set(event.seq, event.data.message?.isError === false && !event.data.error);
+      && Number.isSafeInteger(event.seq) && session.isOwnSeq?.(event.seq)) {
+      const succeeded = event.data.message?.isError === false && !event.data.error;
+      // A completed model turn can still follow a failed tool. After a draft
+      // claims the method worked, any such failure invalidates that claim.
+      if (current.pending && !succeeded) current.failedAfterDraft = true;
+      if (current.results.size < 64) current.results.set(event.seq, succeeded);
     }
     if (event.type !== 'turn/end') return;
     turns.delete(session);
     const pending = current.pending;
-    if (!pending || current.signal.aborted || event.data.reason?.kind !== 'completed'
+    if (!pending || current.failedAfterDraft || current.signal.aborted || event.data.reason?.kind !== 'completed'
       || !session.isOwnSeq?.(event.seq)) return;
     try {
-      if (!sameOwner(current.owner, ownerOf(current.agent))) return;
       persist(pending.input, { kind: 'completed-task', turn: current.turn, toolResultEvents: pending.evidence });
     } catch (error) {
       // Do not prevent the finished turn or expose model-provided content in logs.
