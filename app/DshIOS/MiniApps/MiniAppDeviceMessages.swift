@@ -107,13 +107,13 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
 
     private func savePhoto(_ payload: MiniAppPhotoSave.Payload, from view: WKWebView,
                            reply: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
-        let error = "Photo saving unavailable"
+        let unavailable = "Photo saving unavailable"
         let allowed: @MainActor () -> Bool = { [weak self, weak view] in
             guard let self, let view, !Task.isCancelled else { return false }
             return self.allows(view, self.photos) && self.page?.mediaGrants?.isAllowed(.photos) == true
                 && DshNativeWritePolicyFor("photos") != .blocked
         }
-        guard !Self.photoSaveInFlight, allowed() else { reply(nil, error); return }
+        guard !Self.photoSaveInFlight, allowed() else { reply(nil, unavailable); return }
         Self.photoSaveInFlight = true
         photoTask = Task { [weak self, weak view, appID] in
             defer {
@@ -121,22 +121,22 @@ final class MiniAppDeviceMessages: NSObject, WKScriptMessageHandlerWithReply {
                 self?.photoTask = nil
             }
             guard allowed(), let asset = await MiniAppPhotoSave.Decoder.shared.prepare(payload) else {
-                reply(nil, error); return
+                reply(nil, unavailable); return
             }
             defer { asset.removeTemporaryFile() }
-            guard allowed(), let view, let presenter = self?.presenter(for: view), let self else { reply(nil, error); return }
+            guard allowed(), let view, let presenter = self?.presenter(for: view), let self else { reply(nil, unavailable); return }
             let confirmed = await self.confirmPhotoSave(from: presenter)
-            guard allowed() else { reply(nil, error); return }
+            guard allowed() else { reply(nil, unavailable); return }
             guard confirmed else { reply(NSNull(), nil); return }
             var status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
             if status == .notDetermined { status = await PHPhotoLibrary.requestAuthorization(for: .addOnly) }
-            guard status == .authorized || status == .limited, allowed() else { reply(nil, error); return }
+            guard status == .authorized || status == .limited, allowed() else { reply(nil, unavailable); return }
             do {
                 try await asset.save()
                 DshNativeAuditRecord("photos", "save", "miniapp:\(appID)", "")
                 if allowed() { reply(["saved": true], nil) }
-                else { reply(nil, error) }
-            } catch { reply(nil, error) }
+                else { reply(nil, unavailable) }
+            } catch { reply(nil, unavailable) }
         }
     }
 
