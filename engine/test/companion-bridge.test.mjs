@@ -17,7 +17,9 @@ test('fish binding preserves all files if a binding input is unreadable as an ob
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'firefly-fish-bind-invalid-'));
   const old = process.env.DSH_FISH_HOME;
   process.env.DSH_FISH_HOME = root;
-  const bridge = createCompanionBridge(new Context(), {});
+  const bridge = createCompanionBridge(new Context(), {
+    team: { ownerOf: (id) => id === 'bot-main' ? { kind: 'bot', botId: 'main' } : undefined },
+  });
   t.after(async () => {
     bridge.dispose();
     if (old === undefined) delete process.env.DSH_FISH_HOME; else process.env.DSH_FISH_HOME = old;
@@ -27,6 +29,11 @@ test('fish binding preserves all files if a binding input is unreadable as an ob
   const config = path.join(root, 'config.json');
   const prior = '{"sessionId":"standalone","custom":true}';
   await fs.writeFile(home, prior);
+  await assert.rejects(bridge.bindFishBot({ botId: 'other', sessionId: 'bot-main' }), /does not belong/);
+  await assert.rejects(bridge.bindFishBot({ botId: 'main', sessionId: 'standalone' }), /does not belong/);
+  await assert.rejects(bridge.bindFishBot({ botId: 'main' }), /both Bot and session/);
+  assert.deepEqual(await fs.readdir(root), ['home.json']);
+  assert.equal(await fs.readFile(home, 'utf8'), prior);
   for (const invalid of ['{truncated', 'null', '[]']) {
     await fs.writeFile(config, invalid);
     await assert.rejects(bridge.bindFishBot({ botId: 'main', sessionId: 'bot-main' }), /Cannot bind fish: config\.json/);
@@ -384,4 +391,6 @@ test('binding dsh-fish to a Bot updates home/config, hides standalone room, and 
   assert.deepEqual(bridge.meta().hiddenFishSessionIds, []);
   const homeRestored = JSON.parse(await fs.readFile(path.join(fishHome, 'home.json'), 'utf8'));
   assert.equal(homeRestored.sessionId, 'session-fish-standalone');
+  assert.equal(homeRestored.boundBotId, undefined);
+  assert.equal(homeRestored.boundBotName, undefined);
 });

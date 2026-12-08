@@ -210,14 +210,21 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
   }
 
   async function bindFishBot({ botId = '', sessionId = '', botName = '', previousSessionIds = [] } = {}) {
+    const cleanBotId = typeof botId === 'string' ? botId.trim() : '';
+    const cleanSid = typeof sessionId === 'string' ? sessionId.trim() : '';
+    const cleanName = typeof botName === 'string' ? botName.trim() : '';
+    if (Boolean(cleanBotId) !== Boolean(cleanSid)) throw new Error('Cannot bind fish: both Bot and session are required.');
+    if (cleanBotId) {
+      const owner = team?.ownerOf?.(cleanSid);
+      if (owner?.kind !== 'bot' || owner.botId !== cleanBotId) {
+        throw new Error('Cannot bind fish: the session does not belong to the selected Bot.');
+      }
+    }
     const root = fishRootDir();
     fs.mkdirSync(root, { recursive: true });
     const homeFile = path.join(root, 'home.json');
     const cfgFile = path.join(root, 'config.json');
     const bindingFile = path.join(root, FISH_BINDING_FILE);
-    const cleanBotId = typeof botId === 'string' ? botId.trim() : '';
-    const cleanSid = typeof sessionId === 'string' ? sessionId.trim() : '';
-    const cleanName = typeof botName === 'string' ? botName.trim() : '';
     // Read every file this operation can replace before the first write. Missing
     // files are valid on first use; malformed or inaccessible files are not.
     const home = readBindingInput(homeFile) ?? {};
@@ -250,7 +257,10 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
       };
       writeJsonAtomic(bindingFile, nextBinding);
       if (standaloneSessionId) {
-        writeJsonAtomic(homeFile, { ...home, sessionId: standaloneSessionId });
+        const restoredHome = { ...home, sessionId: standaloneSessionId };
+        delete restoredHome.boundBotId;
+        delete restoredHome.boundBotName;
+        writeJsonAtomic(homeFile, restoredHome);
       }
       await syncLiveFishModules({ addSessionId: standaloneSessionId || '', removeSessionIds: toRemove });
       invalidateFishCache();
