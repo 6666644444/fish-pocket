@@ -53,7 +53,10 @@ final class MiniAppSessionRegistry {
             }
             return try JSONDecoder().decode(State.self, from: data)
         }
-        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return State() }
+        // Foundation's FileHandle initializer can report either Cocoa missing-file code.
+        catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            return State()
+        }
     }
 
     private func save(_ state: State) throws {

@@ -256,15 +256,35 @@ jobs:
         env:
           FIRST_DEVICE: ${{ steps.sim.outputs.udid }}
         run: |
-          set -o pipefail
+          set -euo pipefail
+          build_settings=(
+            -project DshIOS.xcodeproj -scheme DshIOS
+            -derivedDataPath build/DerivedData -skipPackagePluginValidation
+          )
+          xcodebuild "${build_settings[@]}" -destination "platform=iOS Simulator,id=$FIRST_DEVICE" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+            build-for-testing -quiet 2>&1 | tee build/xctest-build.log
+          # A hosted test exercises the real Keychain. The unsigned simulator build
+          # has no application identity, so give only the test host a local identity.
+          host=build/DerivedData/Build/Products/Debug-iphonesimulator/DshIOS.app
+          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$host/Info.plist")
+          cat > build/xctest-host.entitlements <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+          <key>application-identifier</key><string>FIREFLYCI.$bundle_id</string>
+          <key>keychain-access-groups</key><array><string>FIREFLYCI.$bundle_id</string></array>
+          <key>get-task-allow</key><true/>
+          </dict></plist>
+          EOF
+          codesign --force --sign - --entitlements build/xctest-host.entitlements "$host"
+          codesign --verify "$host"
           run_tests() {
-            xcodebuild -project DshIOS.xcodeproj -scheme DshIOS \
+            xcodebuild "${build_settings[@]}" \
               -destination "platform=iOS Simulator,id=$1" \
-              -derivedDataPath build/DerivedData -skipPackagePluginValidation \
               -resultBundlePath build/TestResults.xcresult \
               -parallel-testing-enabled NO \
               ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
-              test -quiet 2>&1 | tee "build/xctest-$2.log"
+              test-without-building -quiet 2>&1 | tee "build/xctest-$2.log"
           }
           if run_tests "$FIRST_DEVICE" first; then
             echo "udid=$FIRST_DEVICE" >> "$GITHUB_OUTPUT"

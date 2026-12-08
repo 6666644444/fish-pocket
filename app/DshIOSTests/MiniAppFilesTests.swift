@@ -365,7 +365,9 @@ final class MiniAppFilesTests: XCTestCase {
             view.load(URLRequest(url: url))
             await fulfillment(of: [didFinish], timeout: 10)
             withExtendedLifetime(observer) {}
-            XCTAssertEqual(view.title, title)
+            // WKWebView.title is updated separately from the navigation callback.
+            let documentTitle = try await view.callAsyncJavaScript("return document.title;", arguments: [:], contentWorld: .page)
+            XCTAssertEqual(documentTitle as? String, title)
             return (view, page, coordinator)
         }
 
