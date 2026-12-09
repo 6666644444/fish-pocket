@@ -582,12 +582,15 @@ final class MiniAppCompiler: @unchecked Sendable {
     private var context: JSContext?
     private var cache: [String: String] = [:]
 
-    /// Loads Sucrase ahead of the first app: parsing it takes a moment the user would see.
+    /// Initialize JavaScriptCore before Node starts. Its first initialization enumerates
+    /// the process environment; doing it on the worker races with the engine's setenv calls.
+    /// Keep the slower Sucrase parsing on the worker.
     func warmUp() {
-        DispatchQueue.global(qos: .utility).async { [self] in
+        let preparedContext = JSContext()
+        DispatchQueue.global(qos: .utility).async { [self, preparedContext] in
             lock.lock()
             defer { lock.unlock() }
-            if context == nil { _ = load() }
+            if context == nil { _ = load(preparedContext) }
         }
     }
 
@@ -642,9 +645,10 @@ final class MiniAppCompiler: @unchecked Sendable {
     /// are compiled starts the cache over and publishes every app again.
     static let version = "sucrase-3.35.1-1\u{0}"
 
-    private func load() -> JSContext? {
+    private func load(_ preparedContext: JSContext? = nil) -> JSContext? {
         guard let url = Bundle.main.url(forResource: "miniapp-sucrase", withExtension: "js"),
-              let script = try? String(contentsOf: url, encoding: .utf8), let context = JSContext() else { return nil }
+              let script = try? String(contentsOf: url, encoding: .utf8),
+              let context = preparedContext ?? JSContext() else { return nil }
         context.evaluateScript(script)
         guard context.exception == nil else { return nil }
         self.context = context

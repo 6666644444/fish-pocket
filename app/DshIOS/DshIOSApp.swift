@@ -10,6 +10,9 @@ struct DshIOSApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        // JavaScriptCore reads the process environment on first use. Initialize it before
+        // the engine starts and writes its launch environment; parse Sucrase in the background.
+        MiniAppCompiler.shared.warmUp()
         WhatsNew.noteLaunch()
         // Siri, Shortcuts and the Control Center button: the window in front follows the link.
         DshIntentBridge.open = { LinkInbox.shared.request = LinkRequest(link: $0) }
@@ -17,8 +20,6 @@ struct DshIOSApp: App {
         DshShortcuts.updateAppShortcutParameters()
         WatchLink.shared.activate()
         CompanionNotificationDelegate.shared.install()
-        // 我的应用: the compiler is ready before the first app opens.
-        MiniAppCompiler.shared.warmUp()
         // Remove notifications scheduled by an older version of Firefly.
         Task {
             let center = UNUserNotificationCenter.current()

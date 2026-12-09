@@ -7,6 +7,17 @@ import XCTest
 @testable import DshIOS
 
 final class MiniAppFilesTests: XCTestCase {
+    func testMiniAppCompilerStillTransformsTypeScriptAndJSXAfterLaunch() throws {
+        let code = try MiniAppCompiler.shared.compile(
+            "const title: string = 'hello'; export default <div>{title}</div>;",
+            file: "LaunchCompilerCheck.tsx"
+        ).get()
+        XCTAssertTrue(code.contains("react/jsx-runtime"))
+        XCTAssertTrue(code.contains("hello"))
+        XCTAssertFalse(code.contains(": string"))
+        XCTAssertFalse(code.contains("<div>"))
+    }
+
     @MainActor
     func testDeviceRequestsRejectUnknownValuesAndNumericBooleans() {
         typealias Request = MiniAppDeviceMessages.Request
