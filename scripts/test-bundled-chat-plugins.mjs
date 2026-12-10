@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { access, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { Readable } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { seedChatPlugins } from '../engine/runtime/chat-plugin-install.mjs';
 import { patchInstalledModule } from '../engine/runtime/package-compatibility.mjs';
+import { createCompanionBridge } from '../engine/plugins/learning/companion-bridge.mjs';
 
 const source = process.argv[2];
 assert.ok(source, 'Pass the directory staged by bundle-chat-plugins.py');
 const installAnchor = fileURLToPath(new URL('../engine/node_modules/@deepseek-ai/dsh/package.json', import.meta.url));
+const engineRequire = createRequire(new URL('../engine/package.json', import.meta.url));
 const home = await mkdtemp(path.join(os.tmpdir(), 'firefly-real-chat-plugins-'));
 const cases = [
   ['dsh-feiyu-mood', 'lib/index.js', 'function readSummaryStore()', 'function* streamMoodJudgment'],
@@ -21,6 +24,107 @@ const cases = [
   ['@kanadego/dsh-heartbeat', 'dist/chunk-ABFO4QII.js', '.startsWith("ds-bot-")', 'if (leftover) fs5.rmSync'],
   ['@kanadego/dsh-heartbeat', 'dist/index.js', 'const hasHostTime'],
 ];
+
+async function checkFishBotTools(fish) {
+  const requireModule = (name) => import(pathToFileURL(engineRequire.resolve(name)).href);
+  const [{ Context }, { default: SystemPrompt }, { default: Tools, defineTool }, { createScope }, restrict] = await Promise.all([
+    requireModule('@deepseek-ai/cordis'),
+    requireModule('@deepseek-ai/dsh-system-prompt'),
+    requireModule('@deepseek-ai/dsh-tools'),
+    requireModule('@deepseek-ai/dsh-scope'),
+    import(pathToFileURL(path.join(fish, 'restrict.js')).href),
+  ]);
+  const root = path.join(home, 'fish-tool-scope');
+  const herDir = path.join(root, 'home');
+  await mkdir(herDir, { recursive: true });
+  await writeFile(path.join(root, 'home.json'), JSON.stringify({ sessionId: 'fish-standalone' }));
+  const priorHome = process.env.DSH_FISH_HOME;
+  const priorPackage = process.env.DSH_FISH_PKG_DIR;
+  process.env.DSH_FISH_HOME = root;
+  process.env.DSH_FISH_PKG_DIR = path.dirname(fish);
+  const ctx = new Context();
+  const prompts = ctx.plugin(SystemPrompt);
+  const tools = ctx.plugin(Tools);
+  await new Promise(setImmediate);
+  let toolContext;
+  const fixture = ctx.plugin({ name: 'fish-tool-fixture', inject: ['tools'], apply(scope) { toolContext = scope; } });
+  const scopes = [];
+  const fishLogs = [];
+  let created;
+  let stop;
+  const bridge = createCompanionBridge(ctx, {
+    team: { ownerOf: (sid) => sid.startsWith('bot-') ? { kind: 'bot', botId: 'main' } : null },
+  });
+  function bootFish() {
+    return restrict.registerToolRestrict({
+      on(event, callback) {
+        assert.equal(event, 'agent/created');
+        created = callback;
+        return () => { created = undefined; };
+      },
+    }, { root, herDir, enabled: true, log: (message) => fishLogs.push(message) });
+  }
+  function agentFor(id) {
+    const agent = { session: { header: { id, cwd: herDir } } };
+    const scope = createScope(toolContext, agent);
+    scopes.push(scope);
+    agent.ctx = scope.ctx;
+    created({ agent });
+    return agent;
+  }
+  const denial = (agent, name) => ctx.tools.checkGuards({ agent, name })?.reason;
+  const sees = (agent, name) => ctx.tools.view(agent).visible.has(name);
+  const tool = (name) => defineTool({
+    name, description: name, parameters: {}, output: { schema: { type: 'string' } }, execute: () => name,
+  });
+  try {
+    await new Promise(setImmediate);
+    for (const name of [...new Set([...restrict.herToolsNow(), 'show_view', 'mcp__github__get_repository'])]) {
+      ctx.tools.register(tool(name));
+    }
+    stop = bootFish();
+    restrict.rememberHerSession('fish-standalone', herDir);
+    const standalone = agentFor('fish-standalone');
+    assert.equal(sees(standalone, 'show_view'), false, fishLogs.join('\n'));
+    assert.match(denial(standalone, 'show_view'), /我手上没有这样东西/);
+
+    // Simulate a warm Bot already using the Fish filter before the binding is saved.
+    restrict.rememberHerSession('bot-current', herDir);
+    const bot = agentFor('bot-current');
+    bot.ctx.tools.register(tool('list_connectors'));
+    bot.ctx.tools.guard(({ name }) => name === 'mcp__github__get_repository' ? 'GitHub is turned off for this Bot.' : undefined);
+    assert.match(denial(bot, 'list_connectors'), /我手上没有这样东西/);
+    assert.equal(sees(bot, 'show_view'), false);
+    assert.equal((await bridge.bindFishBot({ botId: 'main', sessionId: 'bot-current' })).bound, true);
+    assert.equal(sees(bot, 'show_view'), true);
+    assert.equal(denial(bot, 'list_connectors'), undefined);
+    assert.equal(denial(bot, 'mcp__github__get_repository'), 'GitHub is turned off for this Bot.');
+    assert.equal(restrict.toolSurfaceFor(bot, { herDir }), '');
+    assert.ok(restrict.visibleAllowTools('bot-current').includes('show_view'));
+    restrict.refreshToolRestrict({ extra: [] });
+    assert.equal(sees(bot, 'show_view'), true);
+
+    // Both a newly created segment and an engine restart use the saved Bot policy.
+    assert.equal((await bridge.bindFishBot({ botId: 'main', sessionId: 'bot-next', previousSessionIds: ['bot-current'] })).bound, true);
+    assert.equal(sees(agentFor('bot-next'), 'show_view'), true);
+    stop();
+    stop = bootFish();
+    assert.equal(sees(agentFor('bot-next'), 'show_view'), true);
+    assert.equal(sees(agentFor('unrelated'), 'show_view'), true);
+
+    await bridge.bindFishBot({});
+    assert.equal(sees(agentFor('fish-standalone'), 'show_view'), false);
+  } finally {
+    stop?.();
+    bridge.dispose();
+    for (const scope of scopes.reverse()) await scope.dispose();
+    await fixture.dispose();
+    await tools.dispose();
+    await prompts.dispose();
+    if (priorHome === undefined) delete process.env.DSH_FISH_HOME; else process.env.DSH_FISH_HOME = priorHome;
+    if (priorPackage === undefined) delete process.env.DSH_FISH_PKG_DIR; else process.env.DSH_FISH_PKG_DIR = priorPackage;
+  }
+}
 
 try {
   await seedChatPlugins({ home, source, installAnchor });
@@ -54,6 +158,8 @@ try {
     assert.ok(patchInstalledModule(url, unknown) === unknown, `${name} ${entry}: unknown package changed`);
   }
   const fish = await realpath(path.join(profile, 'node_modules', '@ssamurias', 'dsh-fish', 'lib'));
+  await checkFishBotTools(fish);
+  console.log('Verified live Fish binding, host tool permissions, segment rotation, restart and standalone scope.');
   const load = (name) => import(pathToFileURL(path.join(fish, `${name}.js`)).href);
   const [{ appendEvent, readEvents }, { deriveSelf }, { buildStateRoutes }, { makeGuarded }, { registerRecall }] =
     await Promise.all(['store', 'derive', 'observe-state', 'observe-http', 'recall'].map(load));

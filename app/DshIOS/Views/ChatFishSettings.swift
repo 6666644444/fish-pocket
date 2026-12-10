@@ -15,6 +15,7 @@ struct ChatFishSettings: View {
     @State private var error: String?
     @State private var webSheet: WebTarget?
     @State private var showingBiliQR = false
+    @State private var showingBotSettings = false
 
     // Editable environment settings (`/dsh-fish/config`)
     @State private var wakesPerDay = 1
@@ -68,6 +69,11 @@ struct ChatFishSettings: View {
         .sheet(isPresented: $showingBiliQR, onDismiss: { Task { await load() } }) {
             NavigationStack { FishBiliQRSheet() }
         }
+        .sheet(isPresented: $showingBotSettings) {
+            if let bot = boundBot {
+                BotDetailView(botId: bot.id)
+            }
+        }
     }
 
     private var visibleBots: [BotInfo] {
@@ -106,6 +112,9 @@ struct ChatFishSettings: View {
                 } label: {
                     Label("打开「\(bot.name)」私聊", systemImage: "bubble.left.and.bubble.right.fill")
                         .fontWeight(.medium)
+                }
+                Button { showingBotSettings = true } label: {
+                    Label("Bot 工具权限", systemImage: "lock.shield")
                 }
             } else {
                 Text("请先在上方选择一个 Bot，大肥鱼的自主生长会直接绑定到该 Bot。")
@@ -281,10 +290,6 @@ struct ChatFishSettings: View {
             } else if !allowMemeTool {
                 allow.removeAll { $0 == "search_meme_wiki" }
             }
-            var toolsPatch: [String: JSON] = ["allow": .array(allow.map(JSON.string))]
-            if app.fishBindings.boundBotId != nil {
-                toolsPatch["restrict"] = .bool(false)
-            }
             var patch: [String: JSON] = [
                 "wakesPerDay": .number(Double(wakesPerDay)),
                 "windows": .array([.array([.string(windowStart), .string(windowEnd)])]),
@@ -296,7 +301,7 @@ struct ChatFishSettings: View {
                 "diary": ["visible": .bool(diaryVisible)],
                 "browse": ["enabled": .bool(browseEnabled)],
                 "video": ["enabled": .bool(videoEnabled)],
-                "tools": .object(toolsPatch),
+                "tools": ["allow": .array(allow.map(JSON.string))],
             ]
             if app.fishBindings.boundBotId != nil {
                 patch["chat"] = ["rotateAfter": .number(0)]

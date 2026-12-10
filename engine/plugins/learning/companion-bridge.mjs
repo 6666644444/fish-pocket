@@ -185,13 +185,15 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
   async function syncLiveFishModules({ addSessionId = '', removeSessionIds = [] } = {}) {
     const pkgDir = findFishPackageDir();
     if (!pkgDir) return { loaded: false, equipped: false };
-    const herDir = path.join(fishRootDir(), 'home');
+    const root = fishRootDir();
+    const herDir = path.join(root, 'home');
     try {
       const [restrictMod, claimMod, identityMod] = await Promise.all([
         import(pathToFileURL(path.join(pkgDir, 'lib', 'restrict.js')).href),
         import(pathToFileURL(path.join(pkgDir, 'lib', 'claim.js')).href),
         import(pathToFileURL(path.join(pkgDir, 'lib', 'identity.js')).href),
       ]);
+      restrictMod.syncFireflyBotToolScope?.(root);
       for (const oldId of removeSessionIds) {
         if (!oldId || oldId === addSessionId) continue;
         try { restrictMod.forgetHerSession?.(oldId, herDir); } catch { /* ignore */ }
@@ -270,8 +272,8 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     // Bind dsh-fish directly to the selected Bot's live session:
     // - Preserve `title: '跟大肥鱼说话'` in home.json so upstream ensureTalkSessionOnce does
     //   not attempt to rename the Bot's underlying DSH session on boot.
-    // - Disable upstream tool-surface restriction (`tools.restrict = false`) so the Bot keeps
-    //   all of its Firefly tools alongside dsh-fish's growth/recall/B站 tools.
+    // - Synchronize the Fish tool scope for this Bot without changing the stored
+    //   standalone whitelist settings.
     // - Disable upstream 40-turn room rotation (`chat.rotateAfter = 0`) because ds-bot manages
     //   Bot segment rotation and FishBotBindings follows every new segment automatically.
     const nextHome = {
@@ -286,10 +288,9 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     delete nextHome.archivedAt;
     writeJsonAtomic(homeFile, nextHome);
 
-    if (cfg?.tools?.restrict !== false || cfg?.chat?.rotateAfter !== 0) {
+    if (cfg?.chat?.rotateAfter !== 0) {
       const nextCfg = {
         ...cfg,
-        tools: { ...(cfg.tools && typeof cfg.tools === 'object' ? cfg.tools : {}), restrict: false },
         chat: { ...(cfg.chat && typeof cfg.chat === 'object' ? cfg.chat : {}), rotateAfter: 0 },
       };
       writeJsonAtomic(cfgFile, nextCfg);

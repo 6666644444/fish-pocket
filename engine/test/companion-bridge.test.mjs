@@ -309,6 +309,9 @@ test('binding dsh-fish to a Bot updates home/config, hides standalone room, and 
     sessionId: 'session-fish-standalone',
     turns: 3,
   }));
+  await fs.writeFile(path.join(fishHome, 'config.json'), JSON.stringify({
+    tools: { restrict: true, allow: ['search_meme_wiki'] },
+  }));
 
   const store = new LearningStore(':memory:');
   const indexed = indexTeam({
@@ -362,7 +365,7 @@ test('binding dsh-fish to a Bot updates home/config, hides standalone room, and 
   assert.equal(homeAfter.boundBotName, '阿鱼');
 
   const cfgAfter = JSON.parse(await fs.readFile(path.join(fishHome, 'config.json'), 'utf8'));
-  assert.equal(cfgAfter.tools.restrict, false);
+  assert.deepEqual(cfgAfter.tools, { restrict: true, allow: ['search_meme_wiki'] });
   assert.equal(cfgAfter.chat.rotateAfter, 0);
 
   const meta = bridge.meta();

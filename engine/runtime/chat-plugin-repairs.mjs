@@ -9,6 +9,34 @@ const versions = new Map([
 ]);
 const fishGrowthReview = "'./firefly-growth-review.mjs'";
 
+// A bound conversation uses the host's Bot permissions. Standalone Fish
+// conversations still use the upstream Fish whitelist.
+const fishBotToolScope = `let fireflyBotSession = ''
+
+function usesFireflyBotTools(agent) {
+  return Boolean(fireflyBotSession && agentSessionId(agent) === fireflyBotSession)
+}
+
+export function syncFireflyBotToolScope(root) {
+  let binding
+  try { binding = JSON.parse(readFileSync(join(root, 'firefly-bot-binding.json'), 'utf8')) } catch {}
+  fireflyBotSession = typeof binding?.botId === 'string' && binding.botId &&
+    typeof binding.sessionId === 'string' ? sidKey(binding.sessionId) : ''
+  if (!fireflyBotSession) return
+
+  const agent = herFor(fireflyBotSession)
+  const runtime = agent && agentRuntime.get(agent)
+  if (!runtime) return
+  // Cancel pending retries and dispose only the scopes installed by Fish.
+  runtime.gen++
+  runtime.disposeRestrict?.()
+  runtime.disposeGuard?.()
+  runtime.disposeRestrict = null
+  runtime.disposeGuard = null
+  agentRuntime.delete(agent)
+}
+`;
+
 async function repairFile(dir, relative, edits) {
   const file = path.join(dir, relative);
   const original = await readFile(file, 'utf8');
@@ -65,6 +93,33 @@ export async function repairChatPlugin(name, dir) {
   if (manifest.version !== versions.get(name)) return;
 
   if (name === '@ssamurias/dsh-fish') {
+    await repairFile(dir, 'lib/restrict.js', [
+      ['function agentSessionId(agent) {', fishBotToolScope + '\nfunction agentSessionId(agent) {'],
+      ["  const her = herFor(sessionId, agent)\n  if (!her) return null\n  const seen = visibleToolsOf(her)\n  if (!seen) return null",
+        "  const her = herFor(sessionId, agent)\n  if (!her || usesFireflyBotTools(her)) return null\n  const seen = visibleToolsOf(her)\n  if (!seen) return null"],
+      ["export function configuredAllowTools() {", "export function configuredAllowTools(sessionId = '') {\n  if (fireflyBotSession && sidKey(sessionId) === fireflyBotSession) return null"],
+      ["export function currentToolSurface() {", "export function currentToolSurface() {\n  if (fireflyBotSession) return ''"],
+      ["export function toolSurfaceFor(agent, { herDir = '' } = {}) {", "export function toolSurfaceFor(agent, { herDir = '' } = {}) {\n  if (usesFireflyBotTools(agent)) return ''"],
+      ["  const say = log ?? (() => {})\n  if (!enabled) {", "  const say = log ?? (() => {})\n  syncFireflyBotToolScope(root || rootDir())\n  if (!enabled) {"],
+      ['      rememberHer(agent)\n      const scopedTools', '      rememberHer(agent)\n      if (usesFireflyBotTools(agent)) return\n      const scopedTools'],
+      ['      const rt = { allowSet: new Set(allow), disposeRestrict: null, gen: 0 }',
+        '      const rt = { allowSet: new Set(allow), disposeRestrict: null, disposeGuard: null, gen: 0 }'],
+      ['            agent.ctx.effect?.(() => disposeGuard)', '            rt.disposeGuard = disposeGuard\n            agent.ctx.effect?.(() => () => rt.disposeGuard?.())'],
+      ["            if (String(exec?.name ?? '') !== 'schedule_edit') return next()",
+        "            if (agentRuntime.get(agent) !== rt || String(exec?.name ?? '') !== 'schedule_edit') return next()"],
+      ["            if (String(exec?.name ?? '') !== 'schedule_create' || result?.isError) return",
+        "            if (agentRuntime.get(agent) !== rt || String(exec?.name ?? '') !== 'schedule_create' || result?.isError) return"],
+      ["  if (!names || !names.length) return currentToolSurface()", "  if (!names || !names.length) return surfaceNow"],
+      ["  if (!allow || !allow.length) return currentToolSurface()", "  if (!allow || !allow.length) return surfaceNow"],
+      ["  if (!truth.length) return currentToolSurface()", "  if (!truth.length) return surfaceNow"],
+    ]);
+    await repairFile(dir, 'lib/scheduler.js', [
+      ['unverified ? configuredAllowTools() : null', 'unverified ? configuredAllowTools(sessionId) : null'],
+    ]);
+    await repairFile(dir, 'lib/ask.js', [
+      ["        '不需要解释你在用哪个工具，也不用道谢。',",
+        "        '请求文件或工具的答复只会记录同意，实际权限由用户在设置里调整。' +\n        '不需要解释你在用哪个工具，也不用道谢。',"],
+    ]);
     const growthModule = await readFile(new URL('./fish-growth-review.mjs', import.meta.url), 'utf8');
     await writeFileAtomic(path.join(dir, 'lib', 'firefly-growth-review.mjs'), growthModule, {});
     await repairFile(dir, 'lib/derive.js', [
