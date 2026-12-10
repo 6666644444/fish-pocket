@@ -23,6 +23,9 @@ final class LiveActivityController {
 
     private weak var app: AppModel?
     private var activity: Activity<DshActivityAttributes>?
+    private var activitiesEnding = 0
+    /// Keep the existing background grace until ActivityKit has received the final state.
+    var needsBackgroundGrace: Bool { activity != nil || activitiesEnding > 0 }
     private var last: State?
     private var focusedTurn: (session: String, turn: Int)?
     private var cleaned = false
@@ -70,12 +73,15 @@ final class LiveActivityController {
 
     func scenePhaseChanged(to phase: ScenePhase) {
         onScreen = phase == .active
-        if onScreen {
-            dismissFinished()
-            apply(wanted)
-        } else if wanted != nil, activity?.activityState != .active {
-            start()
+        if onScreen { dismissFinished() }
+        if let app {
+            // The scheduled observation may still be waiting when the scene leaves the screen.
+            apply(currentState(in: app, held: held))
         }
+    }
+
+    private func currentState(in app: AppModel, held: SessionModel?) -> State? {
+        CallCenter.shared.active ? nil : Self.state(of: app, held: held)
     }
 
     /// Re-derive on every change of what the state reads (sessions, approvals, projections, and
@@ -88,8 +94,12 @@ final class LiveActivityController {
         let held = held
         // A voice call has its own activity (`CallActivity`): the agent's waits until it ends.
         let next = withObservationTracking {
-            let state = CallCenter.shared.active ? nil : Self.state(of: app, held: held)
-            if let state { _ = app.control(state.sessionId, "fireflyTurnOutcome") }
+            let state = currentState(in: app, held: held)
+            // The turn end can arrive after idle on a separate stream. Keep following it
+            // while the previous activity is still awaiting its final state.
+            if let session = state?.sessionId ?? last?.sessionId {
+                _ = app.control(session, "fireflyTurnOutcome")
+            }
             return state
         } onChange: { [weak self] in
             // Not at once: what it reads changes with every piece of a reply as it streams, and
@@ -131,8 +141,17 @@ final class LiveActivityController {
             pendingStart?.cancel()
             pendingStart = nil
             runStartedAt = nil
-            guard activity != nil, pendingFinish == nil else { return }
+            guard activity != nil else { return }
             let idleAt = Date.now
+            if let session = last?.sessionId,
+               Self.canFinishImmediately(session: session, tracked: focusedTurn,
+                                         outcome: BackgroundKeeper.shared.turnOutcome(session: session)) {
+                pendingFinish?.cancel()
+                pendingFinish = nil
+                finish(at: idleAt)
+                return
+            }
+            guard pendingFinish == nil else { return }
             pendingFinish = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(6))
                 guard !Task.isCancelled else { return }
@@ -206,6 +225,11 @@ final class LiveActivityController {
         }
     }
 
+    static func canFinishImmediately(session: String, tracked: (session: String, turn: Int)?, outcome: TurnOutcome?) -> Bool {
+        guard let tracked, let outcome else { return false }
+        return tracked.session == session && tracked.turn == outcome.turn && outcome.phase != .running
+    }
+
     /// Leave a completion on the lock screen only after a confirmed successful local turn.
     private func finish(at endedAt: Date) {
         guard let activity, var state = last else { return }
@@ -217,15 +241,15 @@ final class LiveActivityController {
         if let tracked, tracked.session == state.sessionId {
             guard outcome?.turn == tracked.turn, outcome?.phase == .completed,
                   !BackgroundKeeper.shared.showedSystemCompletion(session: tracked.session, turn: tracked.turn) else {
-                Task { await activity.end(nil, dismissalPolicy: .immediate) }
+                end(activity, content: nil, policy: .immediate)
                 return
             }
         } else if let outcome, outcome.phase == .failed || outcome.phase == .cancelled {
-            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+            end(activity, content: nil, policy: .immediate)
             return
         } else if RemoteStore.sessionId(of: state.sessionId) == nil {
             // An idle local list alone cannot confirm the activity's turn.
-            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+            end(activity, content: nil, policy: .immediate)
             return
         }
         state.phase = .done
@@ -237,7 +261,16 @@ final class LiveActivityController {
         state.endedAt = endedAt
         let policy: ActivityUIDismissalPolicy = onScreen ? .immediate : .after(.now.addingTimeInterval(5 * 60))
         if !onScreen { finished = activity }
-        Task { await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: policy) }
+        end(activity, content: ActivityContent(state: state, staleDate: nil), policy: policy)
+    }
+
+    private func end(_ activity: Activity<DshActivityAttributes>, content: ActivityContent<State>?, policy: ActivityUIDismissalPolicy) {
+        activitiesEnding += 1
+        Task {
+            await activity.end(content, dismissalPolicy: policy)
+            activitiesEnding -= 1
+            BackgroundKeeper.shared.releaseIdleGrace()
+        }
     }
 
     private func dismissFinished() {

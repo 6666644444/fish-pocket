@@ -125,7 +125,7 @@ final class BackgroundKeeper {
         }
         guard inBackground else { return }
         if !enabled {
-            if titles.isEmpty { endGrace() }
+            releaseIdleGrace()
         } else if wanted {
             lingerTask?.cancel()
             lingerTask = nil
@@ -262,6 +262,12 @@ final class BackgroundKeeper {
     }
 
     // MARK: Grace period
+
+    func releaseIdleGrace() {
+        guard inBackground, !enabled, running.isEmpty,
+              !LiveActivityController.shared.needsBackgroundGrace else { return }
+        endGrace()
+    }
 
     private func beginGrace() {
         guard grace == .invalid else { return }

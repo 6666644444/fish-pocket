@@ -6,6 +6,25 @@ final class ContinuedTurnLeaseTests: XCTestCase {
         TurnOutcome(["turn": .number(Double(turn)), "phase": .string(phase)])
     }
 
+    @MainActor
+    func testIdleLiveActivityCanFinishImmediatelyOnlyForItsOwnEndedTurn() {
+        let current = (session: "bot", turn: 5)
+        for phase in ["completed", "cancelled", "failed"] {
+            XCTAssertTrue(LiveActivityController.canFinishImmediately(
+                session: "bot", tracked: current, outcome: outcome(5, phase)))
+        }
+        XCTAssertFalse(LiveActivityController.canFinishImmediately(
+            session: "bot", tracked: current, outcome: outcome(5, "running")))
+        XCTAssertFalse(LiveActivityController.canFinishImmediately(
+            session: "bot", tracked: current, outcome: outcome(4, "completed")))
+        XCTAssertFalse(LiveActivityController.canFinishImmediately(
+            session: "other", tracked: current, outcome: outcome(5, "completed")))
+        XCTAssertFalse(LiveActivityController.canFinishImmediately(
+            session: "bot", tracked: nil, outcome: outcome(5, "completed")))
+        XCTAssertFalse(LiveActivityController.canFinishImmediately(
+            session: "bot", tracked: current, outcome: nil))
+    }
+
     func testOlderCompletionCannotFinishAnUnidentifiedRunningTurn() {
         var lease = ContinuedTurnLease(running: ["bot"], outcomes: ["bot": outcome(4, "completed")!])
         lease.observe(session: "bot", outcome: outcome(4, "completed"), isRunning: false)
