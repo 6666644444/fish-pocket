@@ -127,6 +127,7 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
   const notificationStatus = () => ({ ...notificationCounts, delivered: null, read: null });
   let appState = 'foreground';
   let fishCache = { at: 0, homeId: '', wsId: '', ids: new Set(), binding: null };
+  let pendingFishBinding = Promise.resolve();
 
   function decodeFishBinding(raw) {
     if (!raw || typeof raw !== 'object') return null;
@@ -193,7 +194,7 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
         import(pathToFileURL(path.join(pkgDir, 'lib', 'claim.js')).href),
         import(pathToFileURL(path.join(pkgDir, 'lib', 'identity.js')).href),
       ]);
-      restrictMod.syncFireflyBotToolScope?.(root);
+      const scopeChanged = restrictMod.syncFireflyBotToolScope?.(root);
       for (const oldId of removeSessionIds) {
         if (!oldId || oldId === addSessionId) continue;
         try { restrictMod.forgetHerSession?.(oldId, herDir); } catch { /* ignore */ }
@@ -204,6 +205,13 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
         try { restrictMod.rememberHerSession?.(addSessionId, herDir); } catch { /* ignore */ }
         try { equipped = Boolean(claimMod.equipClaimed?.(addSessionId)); } catch { /* ignore */ }
       }
+      if (scopeChanged) {
+        // The next turn also reads the derived identity from disk. Regenerate it
+        // when binding/unbinding, so the old tool list cannot contradict the host.
+        const { refreshSelfDoc } = await import(pathToFileURL(path.join(pkgDir, 'lib', 'selfdoc.js')).href);
+        const doc = await refreshSelfDoc(root);
+        if (!doc.ok) logger?.debug?.('companion-bridge: dsh-fish identity refresh skipped', doc.why);
+      }
       return { loaded: true, equipped };
     } catch (err) {
       logger?.debug?.(`companion-bridge: live dsh-fish sync skipped: ${err?.message ?? err}`);
@@ -211,7 +219,13 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     }
   }
 
-  async function bindFishBot({ botId = '', sessionId = '', botName = '', previousSessionIds = [] } = {}) {
+  function bindFishBot(input) {
+    const binding = pendingFishBinding.then(() => applyFishBinding(input));
+    pendingFishBinding = binding.catch(() => {});
+    return binding;
+  }
+
+  async function applyFishBinding({ botId = '', sessionId = '', botName = '', previousSessionIds = [] } = {}) {
     const cleanBotId = typeof botId === 'string' ? botId.trim() : '';
     const cleanSid = typeof sessionId === 'string' ? sessionId.trim() : '';
     const cleanName = typeof botName === 'string' ? botName.trim() : '';

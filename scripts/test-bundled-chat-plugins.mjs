@@ -27,12 +27,13 @@ const cases = [
 
 async function checkFishBotTools(fish) {
   const requireModule = (name) => import(pathToFileURL(engineRequire.resolve(name)).href);
-  const [{ Context }, { default: SystemPrompt }, { default: Tools, defineTool }, { createScope }, restrict] = await Promise.all([
+  const [{ Context }, { default: SystemPrompt }, { default: Tools, defineTool }, { createScope }, restrict, selfdoc] = await Promise.all([
     requireModule('@deepseek-ai/cordis'),
     requireModule('@deepseek-ai/dsh-system-prompt'),
     requireModule('@deepseek-ai/dsh-tools'),
     requireModule('@deepseek-ai/dsh-scope'),
     import(pathToFileURL(path.join(fish, 'restrict.js')).href),
+    import(pathToFileURL(path.join(fish, 'selfdoc.js')).href),
   ]);
   const root = path.join(home, 'fish-tool-scope');
   const herDir = path.join(root, 'home');
@@ -87,6 +88,10 @@ async function checkFishBotTools(fish) {
     const standalone = agentFor('fish-standalone');
     assert.equal(sees(standalone, 'show_view'), false, fishLogs.join('\n'));
     assert.match(denial(standalone, 'show_view'), /我手上没有这样东西/);
+    assert.equal((await selfdoc.refreshSelfDoc(root)).ok, true);
+    const readIdentity = () => readFile(selfdoc.selfDocPath(root), 'utf8');
+    const restrictiveIdentity = /在自己屋里，眼下能碰到的就是这些/;
+    assert.match(await readIdentity(), restrictiveIdentity);
 
     // Simulate a warm Bot already using the Fish filter before the binding is saved.
     restrict.rememberHerSession('bot-current', herDir);
@@ -100,12 +105,18 @@ async function checkFishBotTools(fish) {
     assert.equal(denial(bot, 'list_connectors'), undefined);
     assert.equal(denial(bot, 'mcp__github__get_repository'), 'GitHub is turned off for this Bot.');
     assert.equal(restrict.toolSurfaceFor(bot, { herDir }), '');
+    assert.equal(restrictiveIdentity.test(await readIdentity()), false, 'the derived identity still claims the old whitelist');
     assert.ok(restrict.visibleAllowTools('bot-current').includes('show_view'));
     restrict.refreshToolRestrict({ extra: [] });
     assert.equal(sees(bot, 'show_view'), true);
 
     // Both a newly created segment and an engine restart use the saved Bot policy.
-    assert.equal((await bridge.bindFishBot({ botId: 'main', sessionId: 'bot-next', previousSessionIds: ['bot-current'] })).bound, true);
+    const [wrongOwner, rotated] = await Promise.allSettled([
+      bridge.bindFishBot({ botId: 'other', sessionId: 'bot-next' }),
+      bridge.bindFishBot({ botId: 'main', sessionId: 'bot-next', previousSessionIds: ['bot-current'] }),
+    ]);
+    assert.equal(wrongOwner.status, 'rejected');
+    assert.equal(rotated.value?.bound, true);
     assert.equal(sees(agentFor('bot-next'), 'show_view'), true);
     stop();
     stop = bootFish();
@@ -114,6 +125,7 @@ async function checkFishBotTools(fish) {
 
     await bridge.bindFishBot({});
     assert.equal(sees(agentFor('fish-standalone'), 'show_view'), false);
+    assert.match(await readIdentity(), restrictiveIdentity);
   } finally {
     stop?.();
     bridge.dispose();

@@ -18,15 +18,17 @@ function usesFireflyBotTools(agent) {
 }
 
 export function syncFireflyBotToolScope(root) {
+  const wasBound = Boolean(fireflyBotSession)
   let binding
   try { binding = JSON.parse(readFileSync(join(root, 'firefly-bot-binding.json'), 'utf8')) } catch {}
   fireflyBotSession = typeof binding?.botId === 'string' && binding.botId &&
     typeof binding.sessionId === 'string' ? sidKey(binding.sessionId) : ''
-  if (!fireflyBotSession) return
+  const changed = wasBound !== Boolean(fireflyBotSession)
+  if (!fireflyBotSession) return changed
 
   const agent = herFor(fireflyBotSession)
   const runtime = agent && agentRuntime.get(agent)
-  if (!runtime) return
+  if (!runtime) return changed
   // Cancel pending retries and dispose only the scopes installed by Fish.
   runtime.gen++
   runtime.disposeRestrict?.()
@@ -34,6 +36,7 @@ export function syncFireflyBotToolScope(root) {
   runtime.disposeRestrict = null
   runtime.disposeGuard = null
   agentRuntime.delete(agent)
+  return changed
 }
 `;
 
