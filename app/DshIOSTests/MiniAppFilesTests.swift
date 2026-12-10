@@ -374,7 +374,8 @@ final class MiniAppFilesTests: XCTestCase {
             let observer = MiniAppTestNavigation(didFinish)
             view.navigationDelegate = observer
             view.load(URLRequest(url: url))
-            await fulfillment(of: [didFinish], timeout: 10)
+            // Starting the first WebKit process can take longer on a busy simulator.
+            await fulfillment(of: [didFinish], timeout: 30)
             withExtendedLifetime(observer) {}
             // WKWebView.title is updated separately from the navigation callback.
             let documentTitle = try await view.callAsyncJavaScript("return document.title;", arguments: [:], contentWorld: .page)
@@ -753,10 +754,34 @@ final class MiniAppFilesTests: XCTestCase {
 
 private final class MiniAppTestNavigation: NSObject, WKNavigationDelegate {
     let finished: XCTestExpectation
+    private var settled = false
 
     init(_ finished: XCTestExpectation) { self.finished = finished }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        complete()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        fail("Mini App navigation did not start: \(error)")
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        fail("Mini App navigation failed: \(error)")
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        fail("Mini App web content process terminated during navigation")
+    }
+
+    private func fail(_ message: String) {
+        XCTFail(message)
+        complete()
+    }
+
+    private func complete() {
+        guard !settled else { return }
+        settled = true
         finished.fulfill()
     }
 }
