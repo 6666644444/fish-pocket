@@ -7,22 +7,27 @@ final class ContinuedTurnLeaseTests: XCTestCase {
     }
 
     @MainActor
-    func testIdleLiveActivityCanFinishImmediatelyOnlyForItsOwnEndedTurn() {
-        let current = (session: "bot", turn: 5)
-        for phase in ["completed", "cancelled", "failed"] {
-            XCTAssertTrue(LiveActivityController.canFinishImmediately(
-                session: "bot", tracked: current, outcome: outcome(5, phase)))
+    func testLiveActivityKeepsBackgroundGraceUntilEveryEndReturns() async {
+        let controller = LiveActivityController()
+        let (firstRelease, firstContinuation) = AsyncStream<Void>.makeStream()
+        let (secondRelease, secondContinuation) = AsyncStream<Void>.makeStream()
+        XCTAssertFalse(controller.needsBackgroundGrace)
+
+        let first = controller.finishActivity {
+            for await _ in firstRelease { break }
         }
-        XCTAssertFalse(LiveActivityController.canFinishImmediately(
-            session: "bot", tracked: current, outcome: outcome(5, "running")))
-        XCTAssertFalse(LiveActivityController.canFinishImmediately(
-            session: "bot", tracked: current, outcome: outcome(4, "completed")))
-        XCTAssertFalse(LiveActivityController.canFinishImmediately(
-            session: "other", tracked: current, outcome: outcome(5, "completed")))
-        XCTAssertFalse(LiveActivityController.canFinishImmediately(
-            session: "bot", tracked: nil, outcome: outcome(5, "completed")))
-        XCTAssertFalse(LiveActivityController.canFinishImmediately(
-            session: "bot", tracked: current, outcome: nil))
+        let second = controller.finishActivity {
+            for await _ in secondRelease { break }
+        }
+        XCTAssertTrue(controller.needsBackgroundGrace)
+
+        firstContinuation.finish()
+        await first.value
+        XCTAssertTrue(controller.needsBackgroundGrace)
+
+        secondContinuation.finish()
+        await second.value
+        XCTAssertFalse(controller.needsBackgroundGrace)
     }
 
     func testOlderCompletionCannotFinishAnUnidentifiedRunningTurn() {

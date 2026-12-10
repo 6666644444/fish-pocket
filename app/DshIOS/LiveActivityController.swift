@@ -48,7 +48,7 @@ final class LiveActivityController {
     /// ActivityKit budgets updates: a turn of dozens of tool calls must not send one per call.
     private static let stepInterval: TimeInterval = 1.5
 
-    private init() {}
+    init() {}
 
     func attach(_ app: AppModel) {
         self.app = app
@@ -95,11 +95,7 @@ final class LiveActivityController {
         // A voice call has its own activity (`CallActivity`): the agent's waits until it ends.
         let next = withObservationTracking {
             let state = currentState(in: app, held: held)
-            // The turn end can arrive after idle on a separate stream. Keep following it
-            // while the previous activity is still awaiting its final state.
-            if let session = state?.sessionId ?? last?.sessionId {
-                _ = app.control(session, "fireflyTurnOutcome")
-            }
+            if let state { _ = app.control(state.sessionId, "fireflyTurnOutcome") }
             return state
         } onChange: { [weak self] in
             // Not at once: what it reads changes with every piece of a reply as it streams, and
@@ -141,17 +137,8 @@ final class LiveActivityController {
             pendingStart?.cancel()
             pendingStart = nil
             runStartedAt = nil
-            guard activity != nil else { return }
+            guard activity != nil, pendingFinish == nil else { return }
             let idleAt = Date.now
-            if let session = last?.sessionId,
-               Self.canFinishImmediately(session: session, tracked: focusedTurn,
-                                         outcome: BackgroundKeeper.shared.turnOutcome(session: session)) {
-                pendingFinish?.cancel()
-                pendingFinish = nil
-                finish(at: idleAt)
-                return
-            }
-            guard pendingFinish == nil else { return }
             pendingFinish = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(6))
                 guard !Task.isCancelled else { return }
@@ -225,11 +212,6 @@ final class LiveActivityController {
         }
     }
 
-    static func canFinishImmediately(session: String, tracked: (session: String, turn: Int)?, outcome: TurnOutcome?) -> Bool {
-        guard let tracked, let outcome else { return false }
-        return tracked.session == session && tracked.turn == outcome.turn && outcome.phase != .running
-    }
-
     /// Leave a completion on the lock screen only after a confirmed successful local turn.
     private func finish(at endedAt: Date) {
         guard let activity, var state = last else { return }
@@ -265,9 +247,16 @@ final class LiveActivityController {
     }
 
     private func end(_ activity: Activity<DshActivityAttributes>, content: ActivityContent<State>?, policy: ActivityUIDismissalPolicy) {
+        finishActivity { await activity.end(content, dismissalPolicy: policy) }
+    }
+
+    /// Count in-flight ends as well as the activity still shown so a delayed ActivityKit
+    /// write or a new activity starting during that write cannot release the grace early.
+    @discardableResult
+    func finishActivity(_ submitEnd: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         activitiesEnding += 1
-        Task {
-            await activity.end(content, dismissalPolicy: policy)
+        return Task {
+            await submitEnd()
             activitiesEnding -= 1
             BackgroundKeeper.shared.releaseIdleGrace()
         }
