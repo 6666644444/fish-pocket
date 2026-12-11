@@ -102,6 +102,35 @@ function stamped(text) {
   return out;
 }
 let published = false;
+let waitingForFish = false;
+let readinessTimer;
+let pendingUrl;
+
+// DSH prints its URL while Fish can still be registering tools. Gate only
+// publication to the app, leaving the worker free to finish initialization.
+function publishEndpoint(url) {
+  if (published || restarting) return;
+  published = true;
+  relaunching = false;
+  pluginRestart = false;
+  fs.writeFileSync(`${urlFile}.tmp`, url, { mode: 0o600 });
+  fs.renameSync(`${urlFile}.tmp`, urlFile);
+  // The settings it came up with are the ones a failing launch can go back to.
+  phase = 'running';
+  void saveCheckpoint(dirs.DSH_HOME, checkpointDir)
+    .catch((error) => console.error('[dsh-ios] settings not kept', error))
+    .finally(publishState);
+}
+
+function releaseEndpoint() {
+  clearTimeout(readinessTimer);
+  readinessTimer = undefined;
+  waitingForFish = false;
+  const url = pendingUrl;
+  pendingUrl = undefined;
+  if (url) publishEndpoint(url);
+}
+
 // Worker output reaches the process through these streams, so the tee sees both.
 for (const name of ['stdout', 'stderr']) {
   const stream = process[name];
@@ -111,16 +140,13 @@ for (const name of ['stdout', 'stderr']) {
     if (text) log.write(stamped(redact(text)));
     const match = !published && /dsh web: (http:\/\/\S+)/.exec(text);
     if (match) {
-      published = true;
-      relaunching = false;
-      pluginRestart = false;
-      fs.writeFileSync(`${urlFile}.tmp`, match[1], { mode: 0o600 });
-      fs.renameSync(`${urlFile}.tmp`, urlFile);
-      // The settings it came up with are the ones a failing launch can go back to.
-      phase = 'running';
-      void saveCheckpoint(dirs.DSH_HOME, checkpointDir)
-        .catch((error) => console.error('[dsh-ios] settings not kept', error))
-        .finally(publishState);
+      if (waitingForFish) {
+        pendingUrl = match[1];
+        readinessTimer ??= setTimeout(() => {
+          console.warn('[firefly-chat] Publishing engine with Fish tools still pending');
+          releaseEndpoint();
+        }, 5000);
+      } else publishEndpoint(match[1]);
     }
     return write(redact(text), ...rest);
   };
@@ -146,6 +172,10 @@ function start() {
   // held it, and would keep every next one from starting (runtime/own-locks.mjs).
   const leftover = removeOwnLocks(dirs.DSH_HOME);
   if (leftover.length > 0) console.log(`[dsh-ios] removed locks a stopped engine left: ${leftover.map(shown).join(', ')}`);
+  clearTimeout(readinessTimer);
+  readinessTimer = undefined;
+  pendingUrl = undefined;
+  waitingForFish = false;
   published = false;
   phase = 'starting';
   thirdPartyStarting = false;
@@ -158,7 +188,11 @@ function start() {
     execArgv: [...PRELOAD, '--expose-internals'],
     trackUnmanagedFds: false,
   });
+  const current = engine;
   engine.on('message', (message) => {
+    if (current !== engine) return;
+    if (message?.type === 'dsh-ios/fish-starting') waitingForFish = true;
+    if (message?.type === 'dsh-ios/fish-ready') releaseEndpoint();
     if (message?.type === 'dsh-ios/restart') void restart(message.reason, { startup: message.startup === true, plugins: true });
     // plugins/ios-host/startup.mjs: what is left of start-up is the user's own plugins.
     if (message?.type === 'dsh-ios/plugins-starting' && phase === 'starting' && !published) {
@@ -169,6 +203,9 @@ function start() {
   });
   engine.on('error', (error) => console.error('[dsh-ios] engine error', error));
   engine.on('exit', (code) => {
+    if (current !== engine) return;
+    clearTimeout(readinessTimer);
+    pendingUrl = undefined;
     if (restarting) return;
     // Unexpected exit: back off while it keeps failing early, then try again.
     crashes = Date.now() - startedAt > 60_000 ? 1 : crashes + 1;

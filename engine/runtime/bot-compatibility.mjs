@@ -102,6 +102,11 @@ export class TeamIndex {
       // a syntactically readable file is not proof that a chat has no owner.
       this.readable = hasReadableOwnerTables(state);
       this.index = this.readable ? indexTeam(state) : EMPTY;
+      if (this.readable) {
+        this.index.workspaceId = typeof state.workspaceId === 'string' ? state.workspaceId : undefined;
+        this.index.currentSessions = new Map(Object.entries(state.bots ?? {}).map(([key, bot]) =>
+          [sessionIdOf(bot.id) ?? key, sessionIdOf(bot.sessionId)]));
+      }
     } catch {
       this.index = EMPTY;
       this.readable = false;
@@ -121,6 +126,8 @@ export class TeamIndex {
     return { known: typeof sessionId === 'string' && this.readable, owner };
   }
 
+  currentBotSession(id) { return this.current().currentSessions?.get(id); }
+  get workspaceId() { return this.current().workspaceId; }
   bot(botId) { return this.current().bots.get(botId); }
   room(roomId) { return this.current().rooms.get(roomId); }
 }

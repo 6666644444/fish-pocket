@@ -248,96 +248,158 @@ final class FishBotBindings {
         return raw?.isEmpty == false ? raw : nil
     }()
 
+    enum SyncState: Equatable {
+        case idle, saving, pending, active, degraded, failed
+    }
+
+    private(set) var state: SyncState = .idle
+    private(set) var requestedBotId: String?
     @ObservationIgnored private var lastSynced: SyncSnapshot?
-    @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var syncTask: Task<Void, Error>?
+    @ObservationIgnored private var revision = 0
+    @ObservationIgnored private var latestBots: [BotInfo] = []
+    @ObservationIgnored private var inspectedBinding = false
+    @ObservationIgnored private var retired = false
+
+    // Every AppModel belongs to a single EngineConnection generation.
+    func invalidate() {
+        retired = true
+        revision += 1
+        syncTask?.cancel()
+        syncTask = nil
+        lastSynced = nil
+    }
+
+    static func receiptState(_ reply: JSON, botId: String?, sessionId: String?) -> SyncState {
+        guard reply["ok"].bool == true, reply["persisted"].bool == true,
+              reply["bound"].bool == (botId != nil), reply["botId"].string == botId,
+              reply["sessionId"].string == sessionId else { return .failed }
+        if reply["runtimeState"].string == "degraded" { return .degraded }
+        // equipClaimed returns zero on an already equipped or still cold agent.
+        guard reply["runtimeState"].string == "active", reply["liveLoaded"].bool == true,
+              reply["identityReady"].bool == true, reply["scopeReady"].bool == true else { return .pending }
+        return .active
+    }
 
     func setBoundBot(_ botId: String?, bots: [BotInfo], engine: EngineClient, companionMeta: HeartbeatBotBindings? = nil) async throws {
-        let cleaned = botId?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let targetId = cleaned?.isEmpty == false ? cleaned : nil
-        UserDefaults.standard.set(true, forKey: Self.configuredKey)
-
-        let previousParts = boundBotId
-            .flatMap { oldId in bots.first(where: { $0.id == oldId })?.chatSessions } ?? []
-
-        if let targetId, let bot = bots.first(where: { $0.id == targetId }), !bot.sessionId.isEmpty {
-            let payload: [String: JSON] = [
-                "botId": .string(bot.id),
-                "sessionId": .string(bot.sessionId),
-                "botName": .string(bot.name),
-                "previousSessionIds": .array(previousParts.map(JSON.string)),
-            ]
-            let _: JSON = try await LearningClient(engine: engine).call("companion.fishBind", payload)
-            boundBotId = bot.id
-            lastSynced = SyncSnapshot(botId: bot.id, sessionId: bot.sessionId, botName: bot.name)
-            UserDefaults.standard.set(bot.id, forKey: Self.storageKey)
-        } else {
-            let payload: [String: JSON] = [
-                "botId": .string(""),
-                "sessionId": .string(""),
-                "botName": .string(""),
-                "previousSessionIds": .array(previousParts.map(JSON.string)),
-            ]
-            let _: JSON = try await LearningClient(engine: engine).call("companion.fishBind", payload)
-            boundBotId = nil
-            lastSynced = nil
-            UserDefaults.standard.removeObject(forKey: Self.storageKey)
+        guard !retired else { throw CancellationError() }
+        let target = botId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let target, target.isEmpty || !bots.contains(where: { $0.id == target && !$0.sessionId.isEmpty }) {
+            throw URLError(.resourceUnavailable)
         }
-        companionMeta?.refreshCompanionMeta(engine: engine)
+        latestBots = bots
+        try await enqueue(target, manual: true, engine: engine, companionMeta: companionMeta).value
     }
 
     func synchronize(_ team: [BotInfo], engine: EngineClient, companionMeta: HeartbeatBotBindings? = nil) {
+        guard !retired else { return }
+        latestBots = team
         guard syncTask == nil, !team.isEmpty else { return }
-        syncTask = Task {
-            defer { syncTask = nil }
-            await autoBindMainIfNeeded(team, engine: engine, companionMeta: companionMeta)
-            guard let targetId = boundBotId,
-                  let bot = team.first(where: { $0.id == targetId }),
-                  !bot.sessionId.isEmpty else { return }
-            let desired = SyncSnapshot(botId: bot.id, sessionId: bot.sessionId, botName: bot.name)
-            guard desired != lastSynced else { return }
-            do {
-                let oldParts = bot.parts.filter { $0 != bot.sessionId }
-                let _: JSON = try await LearningClient(engine: engine).call("companion.fishBind", [
-                    "botId": .string(bot.id),
-                    "sessionId": .string(bot.sessionId),
-                    "botName": .string(bot.name),
-                    "previousSessionIds": .array(oldParts.map(JSON.string)),
-                ])
-                lastSynced = desired
-                companionMeta?.refreshCompanionMeta(engine: engine)
-            } catch {
-                // Learning/fish plugin may still be starting; next team refresh retries.
-            }
-        }
-    }
-
-    private func autoBindMainIfNeeded(_ team: [BotInfo], engine: EngineClient, companionMeta: HeartbeatBotBindings?) async {
-        guard !UserDefaults.standard.bool(forKey: Self.configuredKey), boundBotId == nil else { return }
-        guard let mainBot = team.first(where: { !$0.hidden && !$0.sessionId.isEmpty }) else { return }
-        do {
-            let current: JSON = try await LearningClient(engine: engine).call("companion.fishBinding")
-            if let existingBotId = current["botId"].string, !existingBotId.isEmpty,
-               team.contains(where: { $0.id == existingBotId }) {
-                boundBotId = existingBotId
-                UserDefaults.standard.set(existingBotId, forKey: Self.storageKey)
-                UserDefaults.standard.set(true, forKey: Self.configuredKey)
+        if inspectedBinding {
+            guard let target = boundBotId else {
+                if state == .pending || state == .degraded {
+                    enqueue(nil, manual: false, engine: engine, companionMeta: companionMeta)
+                }
                 return
             }
-            let _: JSON = try await LearningClient(engine: engine).call("companion.fishBind", [
-                "botId": .string(mainBot.id),
-                "sessionId": .string(mainBot.sessionId),
-                "botName": .string(mainBot.name),
-                "previousSessionIds": .array([]),
-            ])
-            boundBotId = mainBot.id
-            lastSynced = SyncSnapshot(botId: mainBot.id, sessionId: mainBot.sessionId, botName: mainBot.name)
-            UserDefaults.standard.set(mainBot.id, forKey: Self.storageKey)
-            UserDefaults.standard.set(true, forKey: Self.configuredKey)
-            companionMeta?.refreshCompanionMeta(engine: engine)
-        } catch {
-            // Engine not ready yet; next sync retries.
+            guard let bot = team.first(where: { $0.id == target }), !bot.sessionId.isEmpty else {
+                state = .pending
+                lastSynced = nil
+                return
+            }
+            guard lastSynced != snapshot(bot) else { return }
         }
+        enqueue(boundBotId, manual: false, engine: engine, companionMeta: companionMeta)
     }
+
+    private func snapshot(_ bot: BotInfo) -> SyncSnapshot {
+        SyncSnapshot(botId: bot.id, sessionId: bot.sessionId, botName: bot.name)
+    }
+
+    @discardableResult
+    private func enqueue(_ requested: String?, manual: Bool, engine: EngineClient, companionMeta: HeartbeatBotBindings?) -> Task<Void, Error> {
+        let previous = syncTask
+        revision += 1
+        let token = revision
+        requestedBotId = requested
+        state = .saving
+        lastSynced = nil
+        let task = Task<Void, Error> { @MainActor in
+            // Wait out any request already on the wire. Stale retries and replies
+            // cannot publish state or submit another binding after a new choice.
+            _ = try? await previous?.value
+            defer { if token == revision { syncTask = nil } }
+            let client = LearningClient(engine: engine)
+            var target = requested
+            var persisted = false
+            for delay in [0, 300, 1200] {
+                if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
+                guard token == revision, !Task.isCancelled else { throw CancellationError() }
+                do {
+                    if !manual && !inspectedBinding {
+                        let current: JSON = try await client.call("companion.fishBinding")
+                        guard token == revision else { throw CancellationError() }
+                        if current["persisted"].bool == true {
+                            target = current["botId"].string
+                            boundBotId = target
+                        } else if !UserDefaults.standard.bool(forKey: Self.configuredKey), target == nil {
+                            guard let first = latestBots.first(where: { !$0.hidden && !$0.sessionId.isEmpty }) else {
+                                state = .pending
+                                return
+                            }
+                            target = first.id
+                        } else if target == nil {
+                            inspectedBinding = true
+                            state = .idle
+                            return
+                        }
+                        requestedBotId = target
+                    }
+                    let bot = latestBots.first { $0.id == target }
+                    if target != nil && (bot?.sessionId.isEmpty ?? true) {
+                        state = .pending
+                        if manual { throw URLError(.resourceUnavailable) }
+                        return
+                    }
+                    let old = latestBots.first { $0.id == boundBotId }?.chatSessions ?? []
+                    let prior = Set(old + (bot?.parts ?? [])).filter { $0 != bot?.sessionId }
+                    let reply: JSON = try await client.call("companion.fishBind", [
+                        "botId": .string(target ?? ""), "sessionId": .string(bot?.sessionId ?? ""),
+                        "botName": .string(bot?.name ?? ""), "previousSessionIds": .array(prior.map(JSON.string)),
+                    ])
+                    guard token == revision else { throw CancellationError() }
+                    let outcome = Self.receiptState(reply, botId: target, sessionId: bot?.sessionId)
+                    guard outcome != .failed else { throw URLError(.badServerResponse) }
+                    persisted = true
+                    inspectedBinding = true
+                    boundBotId = target
+                    UserDefaults.standard.set(target, forKey: Self.storageKey)
+                    UserDefaults.standard.set(true, forKey: Self.configuredKey)
+                    companionMeta?.refreshCompanionMeta(engine: engine)
+                    let latest = latestBots.first { $0.id == target }
+                    if bot.map(snapshot) != latest.map(snapshot) {
+                        state = .pending
+                        continue
+                    }
+                    state = outcome
+                    if outcome == .active {
+                        lastSynced = bot.map(snapshot)
+                        return
+                    }
+                    if ["disabled", "removed", "user-version", "repair-failed"].contains(reply["reason"].string ?? "") {
+                        return
+                    }
+                } catch {
+                    guard token == revision, !Task.isCancelled else { throw CancellationError() }
+                    state = persisted ? .degraded : .failed
+                    if delay == 1200 { throw error }
+                }
+            }
+        }
+        syncTask = task
+        return task
+    }
+
 }
 
 /// Reports foreground/background state to the engine companion bridge so proactive

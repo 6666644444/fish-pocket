@@ -429,31 +429,14 @@ extension BrowserPage {
     /// 按 2 倍出图：3 倍的原图一张一两 MB，模型那头反正要缩；1 倍的小字又糊。JPEG 是因为
     /// 网页截图多是照片和渐变，PNG 要大好几倍。存进附件、按模型缩放是引擎的事。
     func agentScreenshot() async throws -> [String: Any] {
-        attachIfDetached()
-        guard webView.url != nil else {
-            throw BrowserAgentError("No page is open in this tab yet. Use `open` with a URL first.")
-        }
-        guard webView.bounds.width > 0, webView.bounds.height > 0 else {
-            throw BrowserAgentError("The browser has no size yet, so there is nothing to capture. Try again in a moment.")
-        }
-        let configuration = WKSnapshotConfiguration()
-        configuration.afterScreenUpdates = true
-        let once = Once()
-        let snapshot: UIImage = try await withCheckedThrowingContinuation { continuation in
-            webView.takeSnapshot(with: configuration) { image, error in
-                guard once.claim() else { return }
-                if let image {
-                    continuation.resume(returning: image)
-                } else {
-                    continuation.resume(throwing: BrowserAgentError(
-                        "The screenshot failed: \(error?.localizedDescription ?? "WebKit returned no image")."))
-                }
-            }
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(10))
-                guard once.claim() else { return }
-                continuation.resume(throwing: BrowserAgentError(
-                    "The screenshot did not finish within 10 seconds. The app may be in the background."))
+        let snapshot: UIImage = try await capturePage("screenshot") { finish in
+            let configuration = WKSnapshotConfiguration()
+            // Parked tabs live behind the window content. Waiting for a visible
+            // screen update there can leave WebKit waiting for a frame forever.
+            configuration.afterScreenUpdates = self.onScreen && !self.webView.isHidden
+            self.webView.takeSnapshot(with: configuration) { image, error in
+                if let image { finish(.success(image)) }
+                else { finish(.failure(error ?? BrowserAgentError("WebKit returned no screenshot."))) }
             }
         }
         let format = UIGraphicsImageRendererFormat()
@@ -472,6 +455,45 @@ extension BrowserPage {
         ]
     }
 
+    func capturePage<Value: Sendable>(
+        _ operation: String,
+        start: (@escaping @MainActor (Result<Value, Error>) -> Void) -> Void
+    ) async throws -> Value {
+        try Task.checkCancellation()
+        guard UIApplication.shared.applicationState == .active else {
+            throw BrowserAgentError("Browser capture requires Firefly in the foreground.")
+        }
+        attachIfDetached()
+        guard let window = webView.window, window.windowScene?.activationState == .foregroundActive else {
+            throw BrowserAgentError("Browser capture needs a mounted tab in an active window.")
+        }
+        guard let url = webView.url else { throw BrowserAgentError("Open a page in the tab before capturing it.") }
+        guard failure == nil else { throw BrowserAgentError("Page load failed. Reload this tab before capture.") }
+        webView.layoutIfNeeded()
+        guard !webView.bounds.isEmpty else { throw BrowserAgentError("Browser layout is not ready for capture.") }
+        guard abortCapture == nil else { throw BrowserAgentError("A capture is already in progress for this tab.") }
+        let request = BrowserCapture<Value>()
+        let placement = onScreen ? "visible" : "parked"
+        let container = webView.superview
+        abortCapture = { [weak request] reason in request?.finish(.failure(BrowserAgentError(reason))) }
+        let observer = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak request] _ in
+            Task { @MainActor in request?.finish(.failure(BrowserAgentError("Firefly entered the background during capture."))) }
+        }
+        defer {
+            NotificationCenter.default.removeObserver(observer)
+            abortCapture = nil
+        }
+        let value = try await request.run(timeout: .seconds(10), message: "Browser \(operation) timed out (\(placement) tab).", start: start)
+        try Task.checkCancellation()
+        guard UIApplication.shared.applicationState == .active, webView.window === window,
+              webView.superview === container, webView.url == url else {
+            throw BrowserAgentError("Browser tab or visibility changed during capture. Retry in the foreground.")
+        }
+        return value
+    }
+
     // MARK: 等待
 
     /// 等页面安静下来，有上限。导航可能在点击之后才开始，所以先给它一点时间冒头；
@@ -479,7 +501,7 @@ extension BrowserPage {
     func settle(navigating: Bool) async {
         if !navigating { try? await Task.sleep(for: .milliseconds(300)) }
         let deadline = ContinuousClock.now + .seconds(20)
-        while webView.isLoading, ContinuousClock.now < deadline {
+        while !Task.isCancelled, webView.isLoading, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(100))
         }
         try? await Task.sleep(for: .milliseconds(300))
@@ -518,6 +540,41 @@ extension BrowserPage {
             return "The page is not ready to be read (it may still be loading, or it is not an HTML page). Try `read` again in a moment."
         }
         return "The page could not be read: \(info["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription)"
+    }
+}
+
+/// WebKit has no cancellation handle for these callbacks. Clear the continuation
+/// and deadline on every exit, so stale completions cannot affect the next request.
+@MainActor
+final class BrowserCapture<Value: Sendable> {
+    private var continuation: CheckedContinuation<Value, Error>?
+    private var deadline: Task<Void, Never>?
+
+    func finish(_ result: Result<Value, Error>) {
+        guard let waiting = continuation else { return }
+        continuation = nil
+        deadline?.cancel()
+        deadline = nil
+        waiting.resume(with: result)
+    }
+
+    func run(
+        timeout: Duration, message: String,
+        start: (@escaping @MainActor (Result<Value, Error>) -> Void) -> Void
+    ) async throws -> Value {
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { waiting in
+                continuation = waiting
+                deadline = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(for: timeout) } catch { return }
+                    self?.finish(.failure(BrowserAgentError(message)))
+                }
+                start { [weak self] result in self?.finish(result) }
+            }
+        } onCancel: {
+            Task { @MainActor in self.finish(.failure(CancellationError())) }
+        }
     }
 }
 

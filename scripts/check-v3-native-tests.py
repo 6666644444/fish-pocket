@@ -19,6 +19,12 @@ REQUIRED = {
         "testSelectedPagesReopenInOrderAndOriginalRemainsUnchanged",
         "testWholeDocumentExportPreservesOriginalBytes",
     ),
+    "FireflyStabilityTests": (
+        "testReadinessRequiresMatchingSegmentIdentityAndToolScope",
+        "testCardSliderUsesMinimumAndContinuousInputsRecompute",
+        "testTimeoutCancellationLateCallbacksAndFreshRequest",
+        "testWebKitParkedVisibleRemountedAndFailedNavigation",
+    ),
     "MiniAppFilesTests": (
         "testNativeAgentRequestRejectsUntrustedRoutingFields",
         "testAgentReplyRefusesBatchedInputsFailureAndTextBeforeTools",

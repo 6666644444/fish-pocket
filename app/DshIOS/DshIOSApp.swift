@@ -87,20 +87,24 @@ final class EngineConnection {
     private(set) var app: AppModel?
     /// The generation being connected or connected; windows that arrive during it just wait.
     @ObservationIgnored private var generation: Int?
+    @ObservationIgnored private weak var connecting: AppModel?
 
     func connect(to url: URL, generation current: Int) async {
         guard current != generation else { return }
+        app?.fishBindings.invalidate()
+        connecting?.fishBindings.invalidate()
         generation = current
         let model = AppModel(launchURL: url)
+        connecting = model
         await model.connect()
-        if current == generation {
-            app = model
-            CompanionLifecycleSync.shared.engineConnected { state in
-                _ = try await LearningClient(engine: model.client).call(
-                    "companion.lifecycle", ["state": .string(state)], as: JSON.self
-                )
-                if state == "foreground" { model.heartbeatBindings.refreshCompanionMeta(engine: model.client) }
-            }
+        guard current == generation else { model.fishBindings.invalidate(); return }
+        connecting = nil
+        app = model
+        CompanionLifecycleSync.shared.engineConnected { state in
+            _ = try await LearningClient(engine: model.client).call(
+                "companion.lifecycle", ["state": .string(state)], as: JSON.self
+            )
+            if state == "foreground" { model.heartbeatBindings.refreshCompanionMeta(engine: model.client) }
         }
     }
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { Readable } from 'node:stream';
 import os from 'node:os';
@@ -24,6 +24,66 @@ const cases = [
   ['@kanadego/dsh-heartbeat', 'dist/chunk-ABFO4QII.js', '.startsWith("ds-bot-")', 'if (leftover) fs5.rmSync'],
   ['@kanadego/dsh-heartbeat', 'dist/index.js', 'const hasHostTime'],
 ];
+
+// The old repair kept the insertion anchor. A fresh fixture alone cannot
+// exercise an upgrade from d86a0a54 or the already duplicated 3b1d908 block.
+async function checkFishUpgrade() {
+  const name = '@ssamurias/dsh-fish';
+  const sandbox = path.join(home, 'migration');
+  const profile = path.join(sandbox, 'profiles', 'web');
+  const installed = path.join(profile, '.firefly-chat', 'node_modules', name);
+  const link = path.join(profile, 'node_modules', name);
+  const file = path.join(installed, 'lib', 'restrict.js');
+  const seed = () => seedChatPlugins({ home: sandbox, source, installAnchor });
+  assert.equal((await seed()).status[name], 'installed');
+  const expected = await readFile(file, 'utf8');
+  const start = expected.indexOf("let fireflyBotSession = ''");
+  const end = expected.indexOf('function agentSessionId(agent)');
+  assert.ok(start >= 0 && end > start);
+  const older = expected.slice(start, end).replace(/export function fireflyScopeMatches[^]*?(?=function usesFireflyBotTools)/, '')
+    .replace('  const previousSession = fireflyBotSession\n', '').replace('  const changed = previousSession !== fireflyBotSession\n', '')
+    .replaceAll('return changed', 'return').replace('\n  return\n}\n', '\n}\n');
+  const before = expected.slice(0, start);
+  const after = expected.slice(end);
+  const settings = path.join(installed, 'dictionary.json');
+  await writeFile(settings, '{"custom":true}');
+  for (const text of [before + older + after, before + older + expected.slice(start), 'invalid syntax {']) {
+    await writeFile(file, text);
+    assert.equal((await seed()).status[name], 'repaired');
+    assert.equal(await readFile(file, 'utf8'), expected);
+    assert.equal(spawnSync(process.execPath, ['--check', file]).status, 0);
+    assert.equal(await readFile(settings, 'utf8'), '{"custom":true}');
+    assert.equal((await seed()).status[name], 'verified');
+  }
+  await unlink(link);
+  const wrong = path.join(sandbox, 'wrong');
+  await mkdir(wrong);
+  await symlink(wrong, link, process.platform === 'win32' ? 'junction' : 'dir');
+  await seed();
+  assert.equal(await realpath(link), await realpath(installed));
+  // Interrupted swap: recover the previous tree before processing the next seed.
+  await rename(installed, installed + '.previous');
+  await seed();
+  assert.equal(await readFile(settings, 'utf8'), '{"custom":true}');
+  const badSource = path.join(sandbox, 'bad-bundle');
+  await cp(path.join(source, name), path.join(badSource, name), { recursive: true });
+  await writeFile(path.join(badSource, name, 'lib', 'index.js'), 'invalid source {');
+  const failed = await seedChatPlugins({ home: sandbox, source: badSource, installAnchor });
+  assert.equal(failed.status[name], 'repair-failed');
+  assert.equal(await readFile(file, 'utf8'), expected);
+  const manifest = path.join(profile, 'package.json');
+  const disabled = JSON.parse(await readFile(manifest, 'utf8'));
+  disabled.dsh.profile.bundles = disabled.dsh.profile.bundles.filter((id) => id !== name);
+  await writeFile(manifest, JSON.stringify(disabled));
+  assert.equal((await seed()).status[name], 'disabled');
+  assert.deepEqual(JSON.parse(await readFile(manifest, 'utf8')), disabled);
+  const pkg = path.join(installed, 'package.json');
+  await writeFile(pkg, JSON.stringify({ name, version: '7.0.0' }));
+  await writeFile(file, '// user-owned');
+  assert.equal((await seed()).status[name], 'user-version');
+  assert.equal(await readFile(file, 'utf8'), '// user-owned');
+  console.log('Verified Fish upgrades, corrupt copy repair, publication recovery, links, user files and disabled installs.');
+}
 
 async function checkFishBotTools(fish) {
   const requireModule = (name) => import(pathToFileURL(engineRequire.resolve(name)).href);
@@ -107,6 +167,18 @@ async function checkFishBotTools(fish) {
     assert.equal(restrict.toolSurfaceFor(bot, { herDir }), '');
     assert.equal(restrictiveIdentity.test(await readIdentity()), false, 'the derived identity still claims the old whitelist');
     assert.ok(restrict.visibleAllowTools('bot-current').includes('show_view'));
+    const doc = selfdoc.selfDocPath(root);
+    await unlink(doc);
+    await bridge.bindFishBot({ botId: 'main', sessionId: 'bot-current' });
+    assert.ok((await readIdentity()).length > 0, 'missing identity must be rebuilt');
+    await unlink(doc);
+    await mkdir(doc);
+    const failure = await bridge.bindFishBot({ botId: 'main', sessionId: 'bot-current', botName: 'Renamed' });
+    assert.equal(failure.runtimeState, 'degraded');
+    assert.equal(failure.reason, 'identity-refresh');
+    await rm(doc, { recursive: true });
+    await bridge.bindFishBot({ botId: 'main', sessionId: 'bot-current', botName: 'Renamed' });
+    assert.ok((await readIdentity()).length > 0, 'failed identity refresh must be retried');
     restrict.refreshToolRestrict({ extra: [] });
     assert.equal(sees(bot, 'show_view'), true);
 
@@ -139,6 +211,7 @@ async function checkFishBotTools(fish) {
 }
 
 try {
+  await checkFishUpgrade();
   await seedChatPlugins({ home, source, installAnchor });
   const profile = path.join(home, 'profiles', 'web');
   const manifest = JSON.parse(await readFile(path.join(profile, 'package.json'), 'utf8'));

@@ -90,6 +90,11 @@ jobs:
           trap 'rm -rf "$bundle"' EXIT
           python3 scripts/bundle-chat-plugins.py "$bundle"
           node scripts/test-bundled-chat-plugins.mjs "$bundle"
+          FIREFLY_NO_BUNDLE=1 node scripts/test-companion-wire.mjs .
+          ln -sT "$bundle" engine/chat-plugins
+          trap 'unlink engine/chat-plugins; rm -rf "$bundle"' EXIT
+          FIREFLY_NO_BIND=1 node scripts/test-companion-wire.mjs .
+          FIREFLY_STRESS=1 node scripts/test-companion-wire.mjs .
 
       - name: Full engine regression suite
         working-directory: engine

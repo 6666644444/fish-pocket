@@ -106,6 +106,18 @@ struct ChatFishSettings: View {
             }
             .disabled(busy)
 
+            switch app.fishBindings.state {
+            case .saving:
+                ProgressView("正在同步 Bot 绑定")
+            case .pending:
+                Text("等待 Bot 或大肥鱼插件就绪").foregroundStyle(.secondary)
+            case .degraded:
+                Text("绑定已保存，插件尚未生效").foregroundStyle(.orange)
+            case .failed:
+                Text("绑定同步失败，请重试").foregroundStyle(.orange)
+            case .idle, .active:
+                EmptyView()
+            }
             if let bot = boundBot {
                 Button {
                     LinkInbox.shared.request = LinkRequest(link: .bot(bot.id))
@@ -252,7 +264,9 @@ struct ChatFishSettings: View {
                 engine: app.client,
                 companionMeta: app.heartbeatBindings
             )
-            if let botId, let bot = app.botTeam.bot(botId) {
+            if app.fishBindings.state != .active {
+                app.showToast("绑定已保存，插件尚未生效", tone: .warning)
+            } else if let botId, let bot = app.botTeam.bot(botId) {
                 app.showToast("已将大肥鱼绑定到「\(bot.name)」", tone: .success)
             } else {
                 app.showToast("已解除大肥鱼 Bot 绑定")
@@ -303,9 +317,6 @@ struct ChatFishSettings: View {
                 "video": ["enabled": .bool(videoEnabled)],
                 "tools": ["allow": .array(allow.map(JSON.string))],
             ]
-            if app.fishBindings.boundBotId != nil {
-                patch["chat"] = ["rotateAfter": .number(0)]
-            }
             if !allowMemeTool { patch["allowShrink"] = .string("confirm") }
             _ = try await app.client.fishRequest("config", method: "POST", body: .object(patch), requireOK: true)
             app.showToast("大肥鱼环境设置已保存")

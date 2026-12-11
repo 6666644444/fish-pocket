@@ -525,14 +525,8 @@ extension BrowserPage {
 
 extension BrowserPage {
     private func pagePDF() async throws -> Data {
-        attachIfDetached()
-        guard webView.url != nil else {
-            throw BrowserAgentError("No page is open in this tab yet. Use `open` with a URL first.")
-        }
-        do {
-            return try await webView.pdf(configuration: WKPDFConfiguration())
-        } catch {
-            throw BrowserAgentError("The page could not be captured: \(error.localizedDescription)")
+        try await capturePage("PDF") { finish in
+            self.webView.createPDF(configuration: WKPDFConfiguration()) { result in finish(result) }
         }
     }
 
@@ -578,6 +572,7 @@ extension BrowserPage {
             "url": webView.url?.absoluteString ?? "",
             "title": webView.title ?? "",
             "fullPage": true,
+            "rendering": "WebKit PDF rasterization",
         ]
     }
 }

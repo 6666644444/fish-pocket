@@ -61,6 +61,7 @@ function cleanHttpUrl(value) {
   try { parsed = new URL(raw); } catch {
     throw new LearningError('invalid', 'baseURL must be a valid http(s) URL');
   }
+  if (parsed.username || parsed.password) throw new LearningError('invalid', 'Use the dedicated API key field');
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new LearningError('invalid', 'baseURL must start with http:// or https://');
   }
@@ -72,8 +73,8 @@ function normalizeProfile(raw) {
   const id = String(raw.id ?? '').trim().toLowerCase();
   if (!PROFILE_ID_RE.test(id)) return null;
   const api = RESEARCH_APIS.includes(raw.api) ? raw.api : 'openai-completions';
-  const baseURL = typeof raw.baseURL === 'string' ? raw.baseURL.trim().replace(/\/+$/, '') : '';
-  if (!baseURL) return null;
+  if (typeof raw.baseURL !== 'string') return null;
+  const baseURL = cleanHttpUrl(raw.baseURL);
   const name = String(raw.name ?? '').trim().slice(0, 80) || new URL(baseURL).host;
   const model = String(raw.model ?? '').trim().slice(0, 200);
   const models = Array.isArray(raw.models)
@@ -100,12 +101,24 @@ function normalizeFallbackModels(values, profiles) {
   return output;
 }
 
+// Keep quarantined records out of public API results. A settings edit unrelated
+// to the broken route must not erase it or implicitly activate a different model.
+const quarantined = new WeakMap();
+
 export function readResearchConfig(store) {
   const row = store.db.prepare('SELECT value FROM meta WHERE key = ?').get(META_KEY);
   if (!row?.value) return defaultConfig();
   let parsed;
   try { parsed = JSON.parse(row.value); } catch { return defaultConfig(); }
-  const profiles = (Array.isArray(parsed?.profiles) ? parsed.profiles : []).map(normalizeProfile).filter(Boolean);
+  const profiles = [];
+  const rejected = [];
+  for (const record of Array.isArray(parsed?.profiles) ? parsed.profiles : []) {
+    let profile;
+    try { profile = normalizeProfile(record); }
+    catch { /* isolate malformed legacy data without logging URLs or keys */ }
+    if (!profile || profiles.some((item) => item.id === profile.id)) rejected.push(record);
+    else profiles.push(profile);
+  }
   const modelMode = RESEARCH_MODEL_MODES.includes(parsed?.modelMode) ? parsed.modelMode : 'session';
   const searchMode = RESEARCH_SEARCH_MODES.includes(parsed?.searchMode) ? parsed.searchMode : 'auto';
   const appProvider = parsed?.appProvider && typeof parsed.appProvider.provider === 'string' && typeof parsed.appProvider.model === 'string'
@@ -119,11 +132,20 @@ export function readResearchConfig(store) {
   const defaultMode = RESEARCH_MODES.includes(parsed?.defaultMode) ? parsed.defaultMode : 'report';
   const reportTokenLimit = validReportTokenLimit(parsed?.reportTokenLimit) ? parsed.reportTokenLimit : DEFAULT_REPORT_TOKEN_LIMIT;
   const fallbackModels = normalizeFallbackModels(parsed?.fallbackModels, profiles);
-  return { modelMode, appProvider, activeProfileId, profiles, fallbackModels, searchMode, clarifyBeforeRun, defaultMode, reportTokenLimit };
+  const config = { modelMode, appProvider, activeProfileId, profiles, fallbackModels, searchMode, clarifyBeforeRun, defaultMode, reportTokenLimit };
+  const invalidActive = Boolean((parsed?.activeProfileId || modelMode === 'custom') && parsed?.activeProfileId !== activeProfileId);
+  if (invalidActive || rejected.length) quarantined.set(config, { rejected, invalidActive, active: parsed?.activeProfileId });
+  return config;
 }
 
 export function writeResearchConfig(store, config) {
-  store.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)').run(META_KEY, JSON.stringify(config));
+  const saved = { ...config };
+  const recovery = quarantined.get(config);
+  if (recovery) {
+    saved.profiles = [...config.profiles, ...recovery.rejected];
+    if (recovery.invalidActive) saved.activeProfileId = recovery.active;
+  }
+  store.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)').run(META_KEY, JSON.stringify(saved));
   return readResearchConfig(store);
 }
 
@@ -234,6 +256,13 @@ export async function updateResearchConfig(store, credentials, patch = {}) {
       : `p_${crypto.randomBytes(4).toString('hex')}`;
     if (!PROFILE_ID_RE.test(rawId)) throw new LearningError('invalid', 'profile id must match [a-z0-9_]{1,32}');
     const existing = cfg.profiles.find((p) => p.id === rawId);
+    const replacedBroken = quarantined.get(cfg)?.rejected.some((item) =>
+      typeof item?.id === 'string' && item.id.trim().toLowerCase() === rawId);
+    if ((existing ? new URL(existing.baseURL).origin !== new URL(baseURL).origin : replacedBroken)
+        && !(typeof input.apiKey === 'string' && input.apiKey.trim()) && input.clearApiKey !== true
+        && await hasSecret(credentials, profileKeyRef(rawId))) {
+      throw new LearningError('invalid', 'Confirm a new API key or clear the saved credential for this endpoint.');
+    }
     const name = String(input.name ?? existing?.name ?? '').trim().slice(0, 80) || new URL(baseURL).host;
     const model = String(input.model ?? existing?.model ?? '').trim().slice(0, 200);
     const models = Array.isArray(input.models)
@@ -283,6 +312,13 @@ export async function updateResearchConfig(store, credentials, patch = {}) {
     else if (typeof patch.searchApiKey.apiKey === 'string') await storeSecret(credentials, ref, patch.searchApiKey.apiKey);
   }
 
+  const recovery = quarantined.get(cfg);
+  if (recovery) {
+    const replaced = [patch.upsertProfile?.id, patch.deleteProfileId]
+      .filter((id) => typeof id === 'string').map((id) => id.trim().toLowerCase());
+    recovery.rejected = recovery.rejected.filter((item) => !replaced.includes(item?.id?.toLowerCase?.()));
+    if (patch.activeProfileId !== undefined || (patch.upsertProfile && patch.activate !== false)) recovery.invalidActive = false;
+  }
   writeResearchConfig(store, cfg);
   return describeResearchConfig(store, credentials);
 }
@@ -332,6 +368,27 @@ function buildAbortSignal(signal, timeoutMs) {
 }
 
 // ---------------------------------------------------------------------------
+// Fetch follows 307/308 with the original request body and custom key headers.
+// Only the selected origin can receive a research prompt or a stored secret.
+async function fetchProfile(fetchImpl, url, init) {
+  const origin = new URL(url).origin;
+  for (let hop = 0; ; hop++) {
+    const response = await fetchImpl(url, { ...init, redirect: 'manual' });
+    if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+    const location = response.headers.get('location');
+    await response.body?.cancel();
+    if (!location || hop >= 5) throw new Error('Invalid model endpoint redirect');
+    const next = new URL(location, url);
+    if (next.origin !== origin || next.username || next.password) {
+      throw new Error('Cross-origin model redirect blocked. Configure the destination explicitly.');
+    }
+    if (init.method === 'POST' && response.status < 307) {
+      throw new Error('Model endpoint redirected POST to GET. Configure the final API URL.');
+    }
+    url = next.href;
+  }
+}
+
 // Fetching remote model list (`/models`)
 
 export async function fetchApiModels({ api = 'openai-completions', baseURL, apiKey, signal, fetchImpl = fetch }) {
@@ -364,7 +421,7 @@ export async function fetchApiModels({ api = 'openai-completions', baseURL, apiK
     let response;
     let text;
     try {
-      response = await fetchImpl(candidate.url, {
+      response = await fetchProfile(fetchImpl, candidate.url, {
         method: 'GET',
         headers: candidate.headers,
         signal: buildAbortSignal(signal, 20_000),
@@ -580,7 +637,7 @@ export async function callCustomModel(profile, apiKey, { system, user, maxTokens
   let response;
   let text;
   try {
-    response = await fetchImpl(url, {
+    response = await fetchProfile(fetchImpl, url, {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
@@ -658,15 +715,22 @@ function extractModelReply(body, api) {
   return '';
 }
 
+async function profileRequestKey(existing, params, baseURL, credentials) {
+  if (typeof params?.apiKey === 'string' && params.apiKey.trim()) return params.apiKey.trim();
+  if (!existing) return '';
+  if (new URL(cleanHttpUrl(baseURL)).origin !== new URL(existing.baseURL).origin) {
+    throw new LearningError('invalid', 'Provide a new API key for this endpoint.');
+  }
+  return resolveSecret(credentials, profileKeyRef(existing.id));
+}
+
 export async function testCustomProfile({ store, credentials, params, signal, fetchImpl = fetch }) {
   const cfg = readResearchConfig(store);
   const existing = params?.profileId ? cfg.profiles.find((p) => p.id === String(params.profileId).toLowerCase()) : null;
   const api = params?.api ?? existing?.api ?? 'openai-completions';
   const baseURL = params?.baseURL ?? existing?.baseURL;
   const model = params?.model ?? existing?.model;
-  const apiKey = typeof params?.apiKey === 'string' && params.apiKey.trim()
-    ? params.apiKey.trim()
-    : (existing ? await resolveSecret(credentials, profileKeyRef(existing.id)) : '');
+  const apiKey = await profileRequestKey(existing, params, baseURL, credentials);
   const started = Date.now();
   const reply = await callCustomModel({ api, baseURL, model }, apiKey, {
     system: 'Reply concisely with OK.',
@@ -681,11 +745,9 @@ export async function listProfileModels({ store, credentials, params, signal, fe
   const existing = params?.profileId ? cfg.profiles.find((p) => p.id === String(params.profileId).toLowerCase()) : null;
   const api = params?.api ?? existing?.api ?? 'openai-completions';
   const baseURL = params?.baseURL ?? existing?.baseURL;
-  const apiKey = typeof params?.apiKey === 'string' && params.apiKey.trim()
-    ? params.apiKey.trim()
-    : (existing ? await resolveSecret(credentials, profileKeyRef(existing.id)) : '');
+  const apiKey = await profileRequestKey(existing, params, baseURL, credentials);
   const result = await fetchApiModels({ api, baseURL, apiKey, signal, fetchImpl });
-  if (existing && result.models.length) {
+  if (existing && cleanHttpUrl(baseURL) === existing.baseURL && result.models.length) {
     existing.models = result.models;
     writeResearchConfig(store, cfg);
   }
@@ -941,6 +1003,9 @@ function withFallbackModels(candidates, signal, now) {
  */
 export async function resolveResearchRuntime({ store, credentials, get, agent, job, defaultCall, signal, fetchImpl = fetch, onUsage, now = Date.now }) {
   const cfg = readResearchConfig(store);
+  if (cfg.modelMode === 'custom' && (!cfg.activeProfileId || quarantined.get(cfg)?.invalidActive)) {
+    throw new LearningError('unavailable', 'Select a valid custom research profile before continuing.');
+  }
   const customProfile = cfg.modelMode === 'custom' && cfg.activeProfileId
     ? cfg.profiles.find((p) => p.id === cfg.activeProfileId)
     : null;

@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
+import { createServer } from 'node:http';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import Learning, { ROUTE } from '../plugins/learning/index.mjs';
 import {
+  readResearchConfig, describeResearchConfig, updateResearchConfig, resolveResearchRuntime,
+  listProfileModels, testCustomProfile,
   callCustomModel,
   fetchApiModels,
   filterRelevantSources,
@@ -253,4 +257,88 @@ test('research config routes manage multiple profiles securely, fetch models, te
   assert.equal(deleted.body.result.profiles.length, 0);
   assert.equal(deleted.body.result.modelMode, 'session');
   assert.equal(p.credentials.map.has(profileKeyRef('eazy')), false);
+});
+
+test('Dot recovery: quarantine corrupt profiles without erasing records, credentials or changing paid routes', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  const save = (value) => db.prepare("INSERT OR REPLACE INTO meta VALUES ('research_config',?)").run(JSON.stringify(value));
+  const stored = () => JSON.parse(db.prepare('SELECT value FROM meta').get().value);
+  const good = { id: 'ok', baseURL: 'https://fixture.invalid/v1/', api: 'openai-responses', model: 'test' };
+  const credentials = fakeCredentials();
+  const calls = [];
+  credentials.resolve = async (ref) => { calls.push(ref); return { value: 'secret-fixture' }; };
+  for (const broken of [
+    { id: 'bad', baseURL: 'broken' }, { id: 'bad', baseURL: 'broken', name: 'Bad' },
+    { id: 'bad', baseURL: 'file:///fixture' }, { id: 'bad', baseURL: 'https://user:secret@fixture.invalid' },
+  ]) {
+    const raw = { modelMode: 'custom', activeProfileId: 'bad', profiles: [broken, good],
+      fallbackModels: [{ provider: 'custom:bad' }, { provider: 'custom:ok' }] };
+    save(raw);
+    const result = await describeResearchConfig({ db }, credentials);
+    assert.deepEqual(result.profiles.map((p) => p.id), ['ok']);
+    assert.equal(result.activeProfileId, 'ok');
+    assert.equal(result.profiles[0].name, 'fixture.invalid');
+    assert.equal(result.profiles[0].api, 'openai-responses');
+    assert.deepEqual(result.fallbackModels, [{ provider: 'custom:ok', model: '' }]);
+    assert.ok(!JSON.stringify(result).includes('secret'));
+    assert.deepEqual(stored(), raw);
+    await assert.rejects(resolveResearchRuntime({ store: { db }, credentials }), /valid custom/);
+    await updateResearchConfig({ db }, credentials, { reportTokenLimit: 70000 });
+    assert.equal(stored().activeProfileId, 'bad');
+    assert.ok(stored().profiles.some((p) => p.baseURL === broken.baseURL));
+    await updateResearchConfig({ db }, credentials, { activeProfileId: 'ok' });
+    assert.equal(stored().activeProfileId, 'ok');
+    assert.ok(!calls.some((ref) => JSON.stringify(ref).includes('PROFILE_BAD')));
+    save({ ...raw, profiles: [broken] });
+    assert.deepEqual(readResearchConfig({ db }).profiles, []);
+    await assert.rejects(resolveResearchRuntime({ store: { db }, credentials }), /valid custom/);
+  }
+});
+
+test('a changed research endpoint cannot reuse the prior host credential', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  const credentials = fakeCredentials();
+  await updateResearchConfig({ db }, credentials, {
+    upsertProfile: { id: 'main', baseURL: 'https://saved.invalid', model: 'sample', apiKey: 'fixture-key' },
+  });
+  let requests = 0;
+  for (const invoke of [listProfileModels, testCustomProfile]) {
+    await assert.rejects(invoke({ store: { db }, credentials,
+      params: { profileId: 'main', baseURL: 'https://other.invalid' },
+      fetchImpl: async () => { requests++; return jsonResponse({ data: [] }); },
+    }), /credential|key/i);
+  }
+  assert.equal(requests, 0);
+  assert.ok(!JSON.stringify(readResearchConfig({ db })).includes('fixture-key'));
+});
+
+test('model lists and custom prompts do not forward API keys or request bodies across redirect origins', async (t) => {
+  const listen = async (handle) => {
+    const server = createServer(handle);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { server.close(); server.closeAllConnections(); });
+    return 'http://127.0.0.1:' + server.address().port;
+  };
+  let otherRequests = 0;
+  const other = await listen((_req, res) => { otherRequests++; res.end('{}'); });
+  const baseURL = await listen((req, res) => {
+    if (req.url.startsWith('/safe/')) {
+      res.end(JSON.stringify({ data: [{ id: 'local' }] }));
+      return;
+    }
+    res.writeHead(307, { location: req.url.startsWith('/local/') ? '/safe/models' : other });
+    res.end();
+  });
+  const api = 'anthropic-messages';
+  const apiKey = 'fixture';
+  await assert.rejects(fetchApiModels({ api, apiKey, baseURL }));
+  await assert.rejects(callCustomModel({ api, baseURL, model: 'sample' }, apiKey,
+    { system: 'test', user: 'local-only' }));
+  assert.equal(otherRequests, 0);
+  const same = await fetchApiModels({ api, apiKey, baseURL: baseURL + '/local' });
+  assert.deepEqual(same.models, ['local']);
 });

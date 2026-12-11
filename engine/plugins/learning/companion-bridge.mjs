@@ -12,6 +12,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { FISH_BINDING_FILE, fishRootDir, readBindingInput, recoverFishBinding, saveFishBinding } from '../../runtime/fish-binding-store.mjs';
+import { chatPluginStatus } from '../../runtime/chat-plugin-install.mjs';
 
 const SILENT_RE = /^\s*(?:本轮沉默[。.!！]?|\[silent\]|\(silent\))\s*$/i;
 const PROACTIVE_TTL_MS = 10 * 60_000;
@@ -19,7 +21,6 @@ const COMPANION_CONTEXT_SOURCES = new Set([
   'ds-bot-own-memory', 'ds-bot-group-memory', 'ds-bot-group-memory-review',
   'ds-bot-memory-update', 'ds-bot-memory-recall',
 ]);
-const FISH_BINDING_FILE = 'firefly-bot-binding.json';
 const HEARTBEAT_BOOKS = {
   ledger: 'ledger.md',
   'ledger-done': 'ledger-done.md',
@@ -27,11 +28,6 @@ const HEARTBEAT_BOOKS = {
   'corrections-done': 'corrections-done.md',
   excerpts: 'excerpts.md',
 };
-
-function fishRootDir() {
-  if (process.env.DSH_FISH_HOME) return process.env.DSH_FISH_HOME;
-  return path.join(os.homedir(), '.dsh-fish');
-}
 
 function heartbeatDataDir() {
   if (process.env.HEARTBEAT_DATA_DIR) return process.env.HEARTBEAT_DATA_DIR;
@@ -47,44 +43,26 @@ function readJsonSafe(file) {
   }
 }
 
-function readBindingInput(file) {
+const fishPackage = '@ssamurias/dsh-fish';
+
+function liveFishPackage() {
+  const override = process.env.DSH_FISH_PKG_DIR;
+  const status = chatPluginStatus.get(fishPackage);
+  if (!override && ['missing', 'disabled', 'removed', 'user-version', 'repair-failed'].includes(status)) {
+    return { reason: status };
+  }
+  const profile = path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'profiles', 'web');
+  const link = path.join(profile, 'node_modules', fishPackage);
   try {
-    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('expected an object');
-    return value;
-  } catch (error) {
-    if (error?.code === 'ENOENT') return null;
-    throw new Error(`Cannot bind fish: ${path.basename(file)} could not be read as a JSON object.`, { cause: error });
-  }
-}
-
-function writeJsonAtomic(file, data) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
-  fs.renameSync(tmp, file);
-}
-
-function findFishPackageDir() {
-  const candidates = [];
-  if (process.env.DSH_FISH_PKG_DIR) candidates.push(process.env.DSH_FISH_PKG_DIR);
-  const dshHome = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
-  candidates.push(
-    path.join(dshHome, 'profiles', 'web', '.firefly-chat', 'node_modules', '@ssamurias', 'dsh-fish'),
-    path.join(dshHome, 'profiles', 'web', 'node_modules', '@ssamurias', 'dsh-fish'),
-    path.join(dshHome, '.firefly-chat', 'node_modules', '@ssamurias', 'dsh-fish'),
-    path.join(dshHome, 'node_modules', '@ssamurias', 'dsh-fish'),
-  );
-  for (const dir of candidates) {
-    if (!dir) continue;
-    try {
-      const real = fs.realpathSync(dir);
-      if (fs.existsSync(path.join(real, 'lib', 'restrict.js'))) return real;
-    } catch {
-      // Candidate does not exist.
+    const dir = fs.realpathSync(override || link);
+    if (!override) {
+      const target = fs.realpathSync(path.join(profile, '.firefly-chat', 'node_modules', fishPackage));
+      if (dir !== target || !status) return { reason: 'unverified-link' };
     }
-  }
-  return null;
+    const pkg = readJsonSafe(path.join(dir, 'package.json'));
+    if (pkg?.name !== fishPackage || pkg.version !== '1.1.7') return { reason: 'user-version' };
+    return { dir };
+  } catch { return { reason: 'missing' }; }
 }
 
 function extractText(data) {
@@ -128,6 +106,13 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
   let appState = 'foreground';
   let fishCache = { at: 0, homeId: '', wsId: '', ids: new Set(), binding: null };
   let pendingFishBinding = Promise.resolve();
+  let identityKey;
+  let live = { runtimeState: 'pending', liveLoaded: false, liveEquipped: false };
+  try { recoverFishBinding(); }
+  catch {
+    live = { ...live, runtimeState: 'degraded', reason: 'recovery-failed' };
+    logger?.debug?.('companion-bridge: binding journal requires recovery');
+  }
 
   function decodeFishBinding(raw) {
     if (!raw || typeof raw !== 'object') return null;
@@ -138,6 +123,7 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
       standaloneSessionId: typeof raw.standaloneSessionId === 'string' && raw.standaloneSessionId ? raw.standaloneSessionId : null,
       standaloneWorkspaceId: typeof raw.standaloneWorkspaceId === 'string' && raw.standaloneWorkspaceId ? raw.standaloneWorkspaceId : null,
       updatedAt: Number(raw.updatedAt ?? 0) || 0,
+      rotation: raw.rotation,
     };
   }
 
@@ -150,6 +136,7 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     if (now - fishCache.at < 1_000) return fishCache;
     const root = fishRootDir();
     const ids = new Set();
+    if (live.reason === 'recovery-failed') return { at: now, homeId: '', wsId: '', ids, binding: null };
     let homeId = '';
     let wsId = '';
     const home = readJsonSafe(path.join(root, 'home.json'));
@@ -183,44 +170,72 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     fishCache = { at: 0, homeId: '', wsId: '', ids: new Set(), binding: null };
   }
 
-  async function syncLiveFishModules({ addSessionId = '', removeSessionIds = [] } = {}) {
-    const pkgDir = findFishPackageDir();
-    if (!pkgDir) return { loaded: false, equipped: false };
+  async function syncLiveFishModules({ addSessionId, removeSessionIds, binding }) {
+    const { dir, reason } = liveFishPackage();
+    const pending = { liveLoaded: false, liveEquipped: false, runtimeState: 'pending' };
+    if (!dir) return { ...pending, runtimeState: reason === 'missing' ? 'pending' : 'degraded', reason };
     const root = fishRootDir();
     const herDir = path.join(root, 'home');
+    const load = (name) => import(pathToFileURL(path.join(dir, 'lib', name + '.js')).href);
     try {
-      const [restrictMod, claimMod, identityMod] = await Promise.all([
-        import(pathToFileURL(path.join(pkgDir, 'lib', 'restrict.js')).href),
-        import(pathToFileURL(path.join(pkgDir, 'lib', 'claim.js')).href),
-        import(pathToFileURL(path.join(pkgDir, 'lib', 'identity.js')).href),
-      ]);
-      const scopeChanged = restrictMod.syncFireflyBotToolScope?.(root);
+      const [entry, restrict, claim, identity, selfdoc] = await Promise.all(
+        ['index', 'restrict', 'claim', 'identity', 'selfdoc'].map(load));
+      const ready = entry.fireflyReadiness === 'ready';
+      if (!ready && !process.env.DSH_FISH_PKG_DIR) {
+        const waiting = ['waiting', 'starting'].includes(entry.fireflyReadiness);
+        return { ...pending, runtimeState: waiting ? 'pending' : 'degraded', reason: entry.fireflyReadiness ?? 'missing-patch' };
+      }
+      pending.liveLoaded = ready;
+      restrict.syncFireflyBotToolScope(root);
       for (const oldId of removeSessionIds) {
         if (!oldId || oldId === addSessionId) continue;
-        try { restrictMod.forgetHerSession?.(oldId, herDir); } catch { /* ignore */ }
-        try { identityMod.detachOutside?.(oldId); } catch { /* ignore */ }
+        restrict.forgetHerSession(oldId, herDir);
+        claim.forgetClaimed(oldId);
+        const old = claim.agentFor(oldId) ?? identity.liveAgentOf(ctx, oldId);
+        if (old && oldId !== binding.standaloneSessionId) identity.detachOutside(old);
       }
-      let equipped = false;
       if (addSessionId) {
-        try { restrictMod.rememberHerSession?.(addSessionId, herDir); } catch { /* ignore */ }
-        try { equipped = Boolean(claimMod.equipClaimed?.(addSessionId)); } catch { /* ignore */ }
+        restrict.rememberHerSession(addSessionId, herDir);
+        pending.liveEquipped = Boolean(claim.equipClaimed(addSessionId));
       }
-      if (scopeChanged) {
-        // The next turn also reads the derived identity from disk. Regenerate it
-        // when binding/unbinding, so the old tool list cannot contradict the host.
-        const { refreshSelfDoc } = await import(pathToFileURL(path.join(pkgDir, 'lib', 'selfdoc.js')).href);
-        const doc = await refreshSelfDoc(root);
-        if (!doc.ok) logger?.debug?.('companion-bridge: dsh-fish identity refresh skipped', doc.why);
+      if (!restrict.fireflyScopeMatches(binding.sessionId)) throw new Error('scope-mismatch');
+      const nextKey = JSON.stringify([binding.botId, addSessionId, binding.botName]);
+      if (identityKey !== nextKey || !fs.existsSync(selfdoc.selfDocPath(root))) {
+        identityKey = undefined;
+        if (!(await selfdoc.refreshSelfDoc(root)).ok) throw new Error('identity-refresh');
+        identityKey = nextKey;
       }
-      return { loaded: true, equipped };
-    } catch (err) {
-      logger?.debug?.(`companion-bridge: live dsh-fish sync skipped: ${err?.message ?? err}`);
-      return { loaded: false, equipped: false };
+      if (addSessionId) {
+        const agent = claim.agentFor(addSessionId) ?? identity.liveAgentOf(ctx, addSessionId);
+        if (agent && !identity.hasFireflyIdentity(agent)) {
+          if (!identity.attachIdentity(agent, root, { herDir }).ok) throw new Error('identity-attach');
+        }
+      }
+      // equipClaimed consumes one-shot waiters. Zero also means already equipped
+      // or no agent yet. In both cases the registered hook handles future agents.
+      return { ...pending, runtimeState: ready ? 'active' : 'pending', identityReady: true, scopeReady: true };
+    } catch (error) {
+      const reason = ['scope-mismatch', 'identity-refresh', 'identity-attach'].includes(error.message)
+        ? error.message : 'module-load-or-sync';
+      logger?.debug?.('companion-bridge: live Fish sync failed', reason);
+      return { ...pending, runtimeState: 'degraded', reason };
     }
   }
 
   function bindFishBot(input) {
-    const binding = pendingFishBinding.then(() => applyFishBinding(input));
+    const binding = pendingFishBinding.then(async () => {
+      // Serialize with upstream turn counters and wake bookkeeping as well.
+      const { dir } = liveFishPackage();
+      const home = dir && await import(pathToFileURL(path.join(dir, 'lib', 'home.js')).href).catch(() => null);
+      const apply = () => applyFishBinding(input);
+      for (const delay of [0, 20, 60, 150]) {
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+        try { return await (home?.mutateHome ? home.mutateHome(apply) : apply()); }
+        catch (error) {
+          if (process.platform !== 'win32' || !['EPERM', 'EBUSY'].includes(error.code) || delay === 150) throw error;
+        }
+      }
+    });
     pendingFishBinding = binding.catch(() => {});
     return binding;
   }
@@ -231,6 +246,8 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     const cleanName = typeof botName === 'string' ? botName.trim() : '';
     if (Boolean(cleanBotId) !== Boolean(cleanSid)) throw new Error('Cannot bind fish: both Bot and session are required.');
     if (cleanBotId) {
+      const current = team?.currentBotSession?.(cleanBotId);
+      if (current && current !== cleanSid) throw new Error('Cannot bind fish: stale Bot segment.');
       const owner = team?.ownerOf?.(cleanSid);
       if (owner?.kind !== 'bot' || owner.botId !== cleanBotId) {
         throw new Error('Cannot bind fish: the session does not belong to the selected Bot.');
@@ -238,6 +255,7 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     }
     const root = fishRootDir();
     fs.mkdirSync(root, { recursive: true });
+    recoverFishBinding(root);
     const homeFile = path.join(root, 'home.json');
     const cfgFile = path.join(root, 'config.json');
     const bindingFile = path.join(root, FISH_BINDING_FILE);
@@ -245,110 +263,81 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     // files are valid on first use; malformed or inaccessible files are not.
     const home = readBindingInput(homeFile) ?? {};
     const prev = decodeFishBinding(readBindingInput(bindingFile));
-    const cfg = cleanBotId && cleanSid ? readBindingInput(cfgFile) ?? {} : {};
+    const cfg = readBindingInput(cfgFile) ?? {};
+    if (cfg.chat != null && (typeof cfg.chat !== 'object' || Array.isArray(cfg.chat))) {
+      throw new TypeError('Cannot bind fish: invalid chat configuration.');
+    }
+    const owned = (sid) => Boolean(sid && team?.ownerOf?.(sid));
+    const independent = team?.readable !== false && home.sessionId && !home.boundBotId && home.sessionId !== prev?.sessionId
+      && !owned(home.sessionId) && home.sessionId !== cleanSid;
+    let standaloneSessionId = independent ? home.sessionId : prev?.standaloneSessionId ?? null;
+    if (owned(standaloneSessionId) || standaloneSessionId === cleanSid) standaloneSessionId = null;
+    let standaloneWorkspaceId = prev?.standaloneWorkspaceId ?? null;
+    if (independent && home.wsId) standaloneWorkspaceId = home.wsId;
+    if (standaloneWorkspaceId === team?.workspaceId) standaloneWorkspaceId = null;
 
-    const isBotOwned = (sid) => {
-      if (!sid) return false;
-      try { return team?.ownerOf?.(sid)?.kind === 'bot'; } catch { return false; }
+    const nextHome = { ...home };
+    const binding = {
+      botId: cleanBotId || null, botName: cleanBotId ? cleanName : '', sessionId: cleanSid || null,
+      standaloneSessionId, standaloneWorkspaceId, updatedAt: Date.now(),
     };
-
-    let standaloneSessionId = prev?.standaloneSessionId || null;
-    if (home?.sessionId && String(home.sessionId) !== cleanSid && !isBotOwned(String(home.sessionId))) {
-      standaloneSessionId = String(home.sessionId);
-    }
-    let standaloneWorkspaceId = prev?.standaloneWorkspaceId || null;
-    if (home?.wsId && String(home.wsId) !== team?.workspaceId) {
-      standaloneWorkspaceId = String(home.wsId);
-    }
-
-    if (!cleanBotId || !cleanSid) {
-      const toRemove = [prev?.sessionId, ...(Array.isArray(previousSessionIds) ? previousSessionIds : [])].filter(Boolean);
-      const nextBinding = {
-        botId: null,
-        botName: '',
-        sessionId: null,
-        standaloneSessionId,
-        standaloneWorkspaceId,
-        updatedAt: Date.now(),
-      };
-      writeJsonAtomic(bindingFile, nextBinding);
-      if (standaloneSessionId) {
-        const restoredHome = { ...home, sessionId: standaloneSessionId };
-        delete restoredHome.boundBotId;
-        delete restoredHome.boundBotName;
-        writeJsonAtomic(homeFile, restoredHome);
+    let nextConfig;
+    if (cleanBotId) {
+      Object.assign(nextHome, {
+        title: '跟大肥鱼说话', sessionId: cleanSid, boundBotId: cleanBotId, boundBotName: cleanName,
+        adoptedAt: prev?.sessionId === cleanSid && home.adoptedAt ? home.adoptedAt : new Date().toISOString(),
+      });
+      delete nextHome.status;
+      delete nextHome.archivedAt;
+      if (cfg.chat?.rotateAfter !== 0) {
+        const chat = cfg.chat ?? {};
+        binding.rotation = { hadChat: Object.hasOwn(cfg, 'chat'), present: Object.hasOwn(chat, 'rotateAfter'), value: chat.rotateAfter };
+        nextConfig = { ...cfg, chat: { ...chat, rotateAfter: 0 } };
+      } else if (prev?.rotation) binding.rotation = prev.rotation;
+    } else {
+      if (standaloneSessionId) nextHome.sessionId = standaloneSessionId;
+      else if (home.boundBotId || home.sessionId === prev?.sessionId || owned(home.sessionId)) delete nextHome.sessionId;
+      delete nextHome.boundBotId;
+      delete nextHome.boundBotName;
+      delete nextHome.adoptedAt;
+      if (standaloneWorkspaceId) nextHome.wsId = standaloneWorkspaceId;
+      else if (home.wsId === team?.workspaceId) delete nextHome.wsId;
+      if (prev?.rotation && cfg.chat?.rotateAfter === 0) {
+        nextConfig = { ...cfg, chat: { ...cfg.chat } };
+        if (prev.rotation.present) nextConfig.chat.rotateAfter = prev.rotation.value;
+        else delete nextConfig.chat.rotateAfter;
+        if (!prev.rotation.hadChat && !Object.keys(nextConfig.chat).length) delete nextConfig.chat;
       }
-      await syncLiveFishModules({ addSessionId: standaloneSessionId || '', removeSessionIds: toRemove });
-      invalidateFishCache();
-      return { ok: true, bound: false, botId: null, botName: '', sessionId: null };
     }
 
-    // Bind dsh-fish directly to the selected Bot's live session:
-    // - Preserve `title: '跟大肥鱼说话'` in home.json so upstream ensureTalkSessionOnce does
-    //   not attempt to rename the Bot's underlying DSH session on boot.
-    // - Synchronize the Fish tool scope for this Bot without changing the stored
-    //   standalone whitelist settings.
-    // - Disable upstream 40-turn room rotation (`chat.rotateAfter = 0`) because ds-bot manages
-    //   Bot segment rotation and FishBotBindings follows every new segment automatically.
-    const nextHome = {
-      ...home,
-      sessionId: cleanSid,
-      title: '跟大肥鱼说话',
-      adoptedAt: new Date().toISOString(),
-      boundBotId: cleanBotId,
-      boundBotName: cleanName,
-    };
-    delete nextHome.status;
-    delete nextHome.archivedAt;
-    writeJsonAtomic(homeFile, nextHome);
-
-    if (cfg?.chat?.rotateAfter !== 0) {
-      const nextCfg = {
-        ...cfg,
-        chat: { ...(cfg.chat && typeof cfg.chat === 'object' ? cfg.chat : {}), rotateAfter: 0 },
-      };
-      writeJsonAtomic(cfgFile, nextCfg);
-    }
-
-    const nextBinding = {
-      botId: cleanBotId,
-      botName: cleanName,
-      sessionId: cleanSid,
-      standaloneSessionId,
-      standaloneWorkspaceId,
-      updatedAt: Date.now(),
-    };
-    writeJsonAtomic(bindingFile, nextBinding);
-
-    const toRemove = [
-      prev?.sessionId,
-      standaloneSessionId,
-      ...(Array.isArray(previousSessionIds) ? previousSessionIds : []),
-    ].filter((id) => id && id !== cleanSid);
-    const live = await syncLiveFishModules({ addSessionId: cleanSid, removeSessionIds: toRemove });
+    const unchanged = prev && ['botId', 'sessionId', 'botName', 'standaloneSessionId', 'standaloneWorkspaceId']
+      .every((key) => binding[key] === prev[key]) && !nextConfig && JSON.stringify(home) === JSON.stringify(nextHome);
+    if (!unchanged) saveFishBinding(root, binding, nextHome, nextConfig);
+    live = { runtimeState: 'pending', liveLoaded: false, liveEquipped: false };
     invalidateFishCache();
-    return {
-      ok: true,
-      bound: true,
-      botId: cleanBotId,
-      botName: cleanName,
-      sessionId: cleanSid,
-      liveLoaded: live.loaded,
-      liveEquipped: live.equipped,
-    };
+    const oldParts = Array.isArray(previousSessionIds) ? previousSessionIds.filter((id) => {
+      const owner = team?.ownerOf?.(id);
+      return owner?.kind === 'bot' && [prev?.botId, cleanBotId].includes(owner.botId);
+    }) : [];
+    live = await syncLiveFishModules({
+      binding, addSessionId: cleanSid || standaloneSessionId,
+      removeSessionIds: new Set([prev?.sessionId, home.boundBotId && home.sessionId, standaloneSessionId, ...oldParts]),
+    });
+    return { ok: true, persisted: true, bound: Boolean(cleanBotId), botId: binding.botId,
+      botName: binding.botName, sessionId: binding.sessionId, ...live };
   }
 
   function fishBinding() {
     const binding = loadFishSessions().binding;
     if (!binding?.botId || !binding?.sessionId) {
-      return { bound: false, botId: null, botName: '', sessionId: null };
+      return { bound: false, botId: null, botName: '', sessionId: null, persisted: Boolean(binding), ...live };
     }
     return {
       bound: true,
       botId: binding.botId,
       botName: binding.botName,
       sessionId: binding.sessionId,
-      updatedAt: binding.updatedAt,
+      updatedAt: binding.updatedAt, persisted: true, ...live,
     };
   }
 
@@ -555,12 +544,14 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
         if (binding.standaloneSessionId && binding.standaloneSessionId !== binding.sessionId) {
           hiddenFishSessionIds.push(binding.standaloneSessionId);
         }
-        const wsToHide = binding.standaloneWorkspaceId || fish.wsId;
+        const wsToHide = binding.standaloneWorkspaceId;
         if (wsToHide && wsToHide !== team?.workspaceId) {
           hiddenFishWorkspaceIds.push(wsToHide);
         }
       }
       return {
+        fishRuntime: live,
+        chatPlugins: Object.fromEntries(chatPluginStatus),
         fishHomeSessionId: fish.homeId || null,
         fishSessionIds: [...fish.ids],
         fishBoundBotId: binding?.botId || null,

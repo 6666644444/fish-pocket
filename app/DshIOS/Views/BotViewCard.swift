@@ -287,13 +287,25 @@ struct BotViewBody: View {
 
     // MARK: Inputs
 
+    static func steppedValue(_ value: Double, low: Double, high: Double, step: Double?) -> Double {
+        let adjusted: Double
+        if let step, step.isFinite, step > 0 {
+            adjusted = low + ((value - low) / step).rounded() * step
+        } else {
+            adjusted = value
+        }
+        return min(high, max(low, adjusted))
+    }
+
     private func numberInput(_ node: JSON) -> some View {
         let id = node["id"].string ?? ""
         let low = node["min"].double ?? 0
         let high = node["max"].double ?? max(low + 100, 100)
-        let step = node["step"].double ?? 1
+        let step = node["step"].double.flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
         let unit = node["unit"].string.map { " \($0)" } ?? ""
-        let value = Binding(get: { inputs[id]?.double ?? low }, set: { inputs[id] = .number(($0 / step).rounded() * step) })
+        let value = Binding(get: { inputs[id]?.double ?? low }, set: {
+            inputs[id] = .number(Self.steppedValue($0, low: low, high: high, step: step))
+        })
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(node["label"].string ?? "").font(.subheadline)
@@ -301,9 +313,13 @@ struct BotViewBody: View {
                 Text(verbatim: "\(value.wrappedValue.formatted())\(unit)").font(.subheadline).monospacedDigit().foregroundStyle(Palette.secondary)
             }
             if node["type"].string == "slider" {
-                Slider(value: value, in: low...max(high, low + step), step: step)
+                if let step, step <= high - low {
+                    Slider(value: value, in: low...high, step: step)
+                } else {
+                    Slider(value: value, in: low...max(low, high))
+                }
             } else {
-                Stepper("", value: value, in: low...max(high, low + step), step: step).labelsHidden()
+                Stepper("", value: value, in: low...max(high, low), step: step ?? 1).labelsHidden()
             }
         }
     }

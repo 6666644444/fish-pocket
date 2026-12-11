@@ -44,6 +44,7 @@ final class BrowserPage: NSObject {
     @ObservationIgnored private var noticeTimer: Task<Void, Never>?
 
     @ObservationIgnored let webView: WKWebView
+    @ObservationIgnored var abortCapture: ((String) -> Void)?
     @ObservationIgnored let origin: URL
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     /// Why the last load failed, as WebKit said it, for the agent; `failure` is the user's sentence.
@@ -140,12 +141,17 @@ final class BrowserPage: NSObject {
         let previous = tail
         let task = Task { @MainActor in
             await previous?.value
+            try Task.checkCancellation()
             agentBusy = true
             defer { agentBusy = false }
             return try await work()
         }
         tail = Task { _ = try? await task.value }
-        return try await task.value
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     /// In a SwiftUI page now, rather than parked or nowhere.
@@ -157,13 +163,17 @@ final class BrowserPage: NSObject {
     func attachIfDetached() {
         guard webView.window == nil else { return }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let windows = scenes.flatMap(\.windows)
-        guard let window = windows.first(where: \.isKeyWindow) ?? windows.first else { return }
+        let windows = scenes.filter { $0.activationState == .foregroundActive }.flatMap(\.windows).filter { !$0.isHidden }
+        // Non-capture operations also use this mount during background recovery.
+        let fallback = scenes.flatMap(\.windows)
+        guard let window = windows.first(where: \.isKeyWindow) ?? windows.first
+            ?? fallback.first(where: \.isKeyWindow) ?? fallback.first else { return }
         webView.frame = window.bounds
         window.insertSubview(webView, at: 0)
     }
 
     func close() {
+        abortCapture?("The browser tab closed during capture.")
         changed = nil
         presence.finish()
         webView.stopLoading()
@@ -321,6 +331,7 @@ final class BrowserPage: NSObject {
         if error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return }
         // The response became a download (WebKit's "frame load interrupted"): the page stays as it was.
         if error.domain == "WebKitErrorDomain", error.code == 102 { return }
+        abortCapture?("Navigation failed during browser capture.")
         loadFailure = error
         failure = String(localized: "页面加载失败 (\(error.code)): \(error.localizedDescription)")
     }
@@ -426,6 +437,14 @@ extension BrowserPage: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         download.delegate = self
     }
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        abortCapture?("The page navigated during capture. Wait for it to load and retry.")
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        abortCapture?("WebKit stopped the page process. Reload the tab before retrying.")
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         sendEffects()
         looksChanged()
