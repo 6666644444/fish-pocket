@@ -125,7 +125,7 @@ export class ShellPool {
   take() {
     const worker = this.idle.pop();
     if (worker) {
-      clearTimeout(worker.idleTimer);
+      this.clearIdleTimer(worker);
       return worker;
     }
     return this.workers.size < this.max ? this.spawn() : undefined;
@@ -263,6 +263,11 @@ export class ShellPool {
     this.release(worker);
   }
 
+  clearIdleTimer(worker) {
+    clearTimeout(worker.idleTimer);
+    worker.idleTimer = undefined;
+  }
+
   /** A worker done with its script: the next waiting script, or the idle list. */
   release(worker) {
     if (worker.heapMB > this.retireHeapMB) {
@@ -278,15 +283,20 @@ export class ShellPool {
     this.idle.push(worker);
     // The first idle worker stays; the others go after a while.
     if (this.idle.length > 1) {
-      worker.idleTimer = setTimeout(() => {
+      const timer = setTimeout(() => {
+        // Another job can reuse this worker, or an exit can make it the
+        // retained idle worker. Never act on a former idle lease.
+        if (worker.idleTimer !== timer) return;
+        worker.idleTimer = undefined;
         const at = this.idle.indexOf(worker);
-        if (at < 0) return;
+        if (this.closing || at <= 0) return;
         this.idle.splice(at, 1);
         worker.terminating = true;
         worker.endedFor = `idle ${Math.round(this.idleMs / 1000)} s`;
         void worker.terminate();
       }, this.idleMs);
-      worker.idleTimer.unref?.();
+      worker.idleTimer = timer;
+      timer.unref?.();
     }
   }
 
@@ -307,7 +317,10 @@ export class ShellPool {
     this.workers.delete(worker);
     const at = this.idle.indexOf(worker);
     if (at >= 0) this.idle.splice(at, 1);
-    clearTimeout(worker.idleTimer);
+    this.clearIdleTimer(worker);
+    // If the retained worker exited, retain the oldest remaining idle worker.
+    // If none exists, only a queued job can cause a replacement to be spawned.
+    if (at === 0 && this.idle.length) this.clearIdleTimer(this.idle[0]);
     const { job } = worker;
     worker.job = undefined;
     const why = worker.endedFor ?? (worker.failure ? `failed: ${worker.failure.message}` : 'exited');
@@ -328,6 +341,7 @@ export class ShellPool {
     for (const job of this.waiting.splice(0)) this.finish(job, ABORTED);
     const all = [...this.workers];
     for (const worker of all) {
+      this.clearIdleTimer(worker);
       worker.terminating = true;
       if (worker.job) this.finish(worker.job, ABORTED);
     }

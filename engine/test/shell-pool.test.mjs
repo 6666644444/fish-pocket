@@ -296,15 +296,116 @@ test('a worker that dies takes only its own script with it', async () => {
   }
 });
 
-test('one idle worker is kept; the others go after a while', async () => {
-  const pool = new ShellPool({ idleMs: 30 });
+test('three real workers overlap even when idle retirement precedes the final result', { timeout: 15000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const gates = Array.from({ length: 3 }, () => ({
+    entered: Promise.withResolvers(), release: Promise.withResolvers(),
+  }));
+  const hold = defineCommand('hold', async ([index]) => {
+    const gate = gates[Number(index)];
+    gate.entered.resolve();
+    await gate.release.promise;
+    return { stdout: index + '\n', stderr: '', exitCode: 0 };
+  });
+  const pool = poolWith([hold], { max: 3, idleMs: 30 });
+  const idleMs = pool.idleMs;
   try {
-    await Promise.all([1, 2, 3].map(() => pool.exec(undefined, 'sleep 0.05', opts())));
+    const jobs = gates.map((_, index) => pool.exec(undefined, 'hold ' + index, opts()));
+    await Promise.all(gates.map(({ entered }) => entered.promise));
     assert.equal(pool.workers.size, 3);
-    await new Promise((r) => setTimeout(r, 200));
+    assert.equal([...pool.workers].filter(({ job }) => Boolean(job)).length, 3);
+    assert.equal(pool.idle.length, 0);
+
+    gates[0].release.resolve();
+    assert.equal((await jobs[0]).stdout, '0\n');
+    const kept = pool.idle[0];
+    gates[1].release.resolve();
+    assert.equal((await jobs[1]).stdout, '1\n');
+    const expired = once(pool.idle[1], 'exit');
+    t.mock.timers.tick(idleMs);
+    await expired;
+    assert.equal(pool.workers.size, 2);
+    assert.deepEqual(pool.idle, [kept]);
+    assert.equal([...pool.workers].filter(({ job }) => Boolean(job)).length, 1);
+
+    gates[2].release.resolve();
+    assert.equal((await jobs[2]).stdout, '2\n');
+    const finalExtra = once(pool.idle[1], 'exit');
+    t.mock.timers.tick(idleMs);
+    await finalExtra;
     assert.equal(pool.workers.size, 1);
-    assert.equal(pool.idle.length, 1);
+    assert.deepEqual(pool.idle, [kept]);
   } finally {
+    for (const gate of gates) gate.release.resolve();
+    await pool.close();
+  }
+});
+
+test('retained worker exit promotes an idle worker, and close cancels idle deadlines', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pool = new ShellPool({ idleMs: 30 });
+  const exited = [];
+  const worker = (n) => {
+    const fixture = { n, unref() {}, terminate() { exited.push(n); pool.lost(fixture); } };
+    pool.workers.add(fixture);
+    pool.release(fixture);
+    return fixture;
+  };
+  const first = worker(1);
+  const promoted = worker(2);
+  worker(3);
+  first.terminate();
+  t.mock.timers.tick(30);
+  assert.deepEqual(exited, [1, 3]);
+  assert.deepEqual(pool.idle, [promoted]);
+  assert.equal(pool.workers.size, 1);
+  // Losing the last idle worker does not create a replacement without work.
+  promoted.terminate();
+  t.mock.timers.tick(30);
+  assert.equal(pool.workers.size, 0);
+  worker(4);
+  worker(5);
+  await pool.close();
+  t.mock.timers.tick(30);
+  assert.equal(pool.workers.size, 0);
+  assert.deepEqual(pool.idle, []);
+  assert.deepEqual(exited, [1, 3, 2, 4, 5]);
+});
+
+test('an idle timer is cancelled on reuse and a fresh lease is used on release', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const entered = Promise.withResolvers();
+  const unblock = Promise.withResolvers();
+  const hold = defineCommand('hold', async () => {
+    entered.resolve();
+    await unblock.promise;
+    return { stdout: 'reused\n', stderr: '', exitCode: 0 };
+  });
+  const pool = poolWith([hold], { idleMs: 30, max: 2 });
+  try {
+    // No real time need elapse for the first two scripts to become idle.
+    await Promise.all([1, 2].map(() => pool.exec(undefined, 'true', opts())));
+    const [kept, extra] = pool.idle;
+    t.mock.timers.tick(29);
+    const job = pool.exec(undefined, 'hold', opts());
+    await entered.promise;
+    assert.ok(extra.job, 'the newest idle Worker was reused');
+    t.mock.timers.tick(10);
+    assert.equal(pool.workers.size, 2);
+    unblock.resolve();
+    assert.equal((await job).stdout, 'reused\n');
+    t.mock.timers.tick(29);
+    assert.equal(pool.workers.size, 2, 'the previous deadline cannot shorten the new lease');
+    const expired = once(extra, 'exit');
+    t.mock.timers.tick(1);
+    await expired;
+    assert.deepEqual(pool.idle, [kept]);
+    await pool.close();
+    t.mock.timers.tick(30);
+    assert.equal(pool.workers.size, 0);
+    assert.deepEqual(pool.idle, []);
+  } finally {
+    unblock.resolve();
     await pool.close();
   }
 });
@@ -314,8 +415,10 @@ test('a worker left with a large heap is ended, not kept; the next script gets a
   // Any worker is over 1 MB: each script ends its worker.
   const pool = new ShellPool({ retireHeapMB: 1, log: (line) => lines.push(line) });
   try {
-    assert.equal((await pool.exec(undefined, 'echo one', opts())).stdout, 'one\n');
-    await new Promise((r) => setTimeout(r, 50));
+    const job = pool.exec(undefined, 'echo one', opts());
+    const retired = once([...pool.workers][0], 'exit');
+    assert.equal((await job).stdout, 'one\n');
+    await retired;
     assert.equal(pool.workers.size, 0);
     assert.match(lines.at(-1), /^worker 1 ended \(heap \d+ MB; 0 left, rss \d+ MB\)$/);
     // Waiting scripts still run, each on a new worker.
