@@ -2,7 +2,7 @@
 // process (iOS cannot spawn one). Workers cannot chdir, so the working
 // directory is emulated per worker (worker-cwd.mjs).
 import { parentPort, workerData } from 'node:worker_threads';
-import { createRequire, syncBuiltinESMExports } from 'node:module';
+import { createRequire, registerHooks, syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
 import path from 'node:path';
 import { Duplex, Readable } from 'node:stream';
@@ -92,8 +92,29 @@ installTextDecoder();
 installWorkerDefaults();
 installChildProcess();
 
+if (workerData.inputError) throw new Error(workerData.inputError);
+
 if (workerData.script !== undefined) {
   await import(pathToFileURL(entryOf(workerData.script)).href);
+} else if (workerData.inputType === 'module') {
+  // A virtual entry in the child's cwd gives Node its normal ESM resolution.
+  // The scoped hook handles only this one URL inside the child isolate.
+  const entry = pathToFileURL(path.join(process.cwd(), '[eval].mjs')).href + '?inline';
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      if (specifier === entry) return { url: entry, format: 'module', shortCircuit: true };
+      return next(specifier, context);
+    },
+    load(url, context, next) {
+      if (url === entry) return { format: 'module', source: workerData.code, shortCircuit: true };
+      return next(url, context);
+    },
+  });
+  try {
+    await import(entry);
+  } finally {
+    hooks.deregister();
+  }
 } else {
   const filename = path.join(process.cwd(), '[eval]');
   const require = createRequire(filename);

@@ -57,3 +57,19 @@ test('a heap cap lowers the worker limit and never raises it', async () => {
   assert.ok(Number.isSafeInteger(capped) && capped > 0 && capped < plain, `${capped} vs ${plain}`);
   assert.equal(await limit([`--max-old-space-size=${Math.ceil(plain / 2 ** 20) * 4}`]), plain);
 });
+
+test('inline ESM uses the emulated cwd and full module loader without creating a script file', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ios-node-esm-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'value.mjs'), 'export const value = 42;');
+  const invoke = (args) => new Promise((resolve, reject) => {
+    cp.execFile(process.execPath, args, { cwd: root }, (err, out) => err ? reject(err) : resolve(out.trim()));
+  });
+  const code = 'import {value} from "./value.mjs"; console.log(await Promise.resolve(value) + process.argv.at(-1));';
+  for (const flags of [['--input-type=module'], ['--input-type', 'module']]) {
+    assert.equal(await invoke([...flags, '-e', code, '!']), '42!');
+  }
+  assert.deepEqual(fs.readdirSync(root), ['value.mjs']);
+  assert.equal(await invoke(['--input-type=commonjs', '-p', 'typeof require']), 'function');
+  await assert.rejects(invoke(['--input-type=module', '-p', '1']), (error) => /does not support --print/.test(error.stderr));
+});

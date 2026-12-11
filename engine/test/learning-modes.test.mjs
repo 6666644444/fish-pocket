@@ -159,10 +159,14 @@ test('a schema 2 library opens at the latest schema with its data intact', () =>
 
 test('settings: memory injection is on until turned off', () => {
   const store = new LearningStore(':memory:');
-  assert.deepEqual(store.getSettings(), { injectMemories: true, appleEmbedding: true, researchWeb: true });
-  assert.deepEqual(store.updateSettings({ injectMemories: false }), { injectMemories: false, appleEmbedding: true, researchWeb: true });
-  assert.deepEqual(store.updateSettings({ injectMemories: true }), { injectMemories: true, appleEmbedding: true, researchWeb: true });
-  assert.deepEqual(store.updateSettings({ appleEmbedding: false }), { injectMemories: true, appleEmbedding: false, researchWeb: true });
+  assert.deepEqual(store.getSettings(), { injectMemories: true, appleEmbedding: true, researchWeb: true, taskEndSkillProposals: null });
+  assert.deepEqual(store.updateSettings({ injectMemories: false }), { injectMemories: false, appleEmbedding: true, researchWeb: true, taskEndSkillProposals: null });
+  assert.deepEqual(store.updateSettings({ injectMemories: true }), { injectMemories: true, appleEmbedding: true, researchWeb: true, taskEndSkillProposals: null });
+  assert.deepEqual(store.updateSettings({ appleEmbedding: false }), { injectMemories: true, appleEmbedding: false, researchWeb: true, taskEndSkillProposals: null });
+  assert.equal(store.updateSettings({ taskEndSkillProposals: true }).taskEndSkillProposals, true);
+  assert.equal(store.updateSettings({ taskEndSkillProposals: false }).taskEndSkillProposals, false);
+  assert.equal(store.updateSettings({ researchWeb: false }).taskEndSkillProposals, false);
+  assert.throws(() => store.updateSettings({ taskEndSkillProposals: 'yes' }), { kind: 'invalid' });
   assert.throws(() => store.updateSettings({}), { kind: 'invalid' });
   assert.throws(() => store.updateSettings({ injectMemories: 'no' }), { kind: 'invalid' });
   store.close();

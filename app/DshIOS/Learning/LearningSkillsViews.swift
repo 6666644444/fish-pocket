@@ -29,6 +29,8 @@ struct LearningSkillsPage: View {
     @State private var withdrawable: [String: LearningSkillCandidate] = [:]
     @State private var withdrawing: LearningSkillCandidate?
     @State private var changingPublication = false
+    @State private var automaticDrafts = false
+    @State private var savingDraftPreference = false
     @AppStorage("firefly.reviewedSkillDismissals.v1") private var dismissedCandidateIDs = ""
 
     private var dismissedCandidates: Set<String> { Set(dismissedCandidateIDs.split(separator: "\n").map(String.init)) }
@@ -42,6 +44,15 @@ struct LearningSkillsPage: View {
 
     var body: some View {
         List {
+            Section {
+                Toggle("完成任务后提议 Skill", isOn: Binding(
+                    get: { automaticDrafts },
+                    set: { value in Task { await setAutomaticDrafts(value) } }
+                ))
+                .disabled(!loaded || savingDraftPreference || loadError != nil)
+            } footer: {
+                Text("允许 Bot 在私聊完成可复用任务后生成待审草稿。通过审核后才会启用。")
+            }
             if !visibleCandidates.isEmpty || !dismissedCandidateIDs.isEmpty {
                 Section("待审核的 Skills") {
                     ForEach(visibleCandidates) { candidate in
@@ -165,7 +176,11 @@ struct LearningSkillsPage: View {
 
     private func load() async {
         do {
-            skills = try await client.skills()
+            async let skillsResult = client.skills()
+            async let settingsResult = client.settings()
+            skills = try await skillsResult
+            let settings = try await settingsResult
+            automaticDrafts = settings.taskEndSkillProposals ?? false
             loadError = nil
         } catch {
             loadError = error.localizedDescription
@@ -191,6 +206,18 @@ struct LearningSkillsPage: View {
         }.value
         candidates = state.0
         withdrawable = state.1
+    }
+
+    private func setAutomaticDrafts(_ enabled: Bool) async {
+        guard !savingDraftPreference else { return }
+        savingDraftPreference = true
+        defer { savingDraftPreference = false }
+        do {
+            let settings = try await client.setTaskEndSkillProposals(enabled)
+            automaticDrafts = settings.taskEndSkillProposals ?? false
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
+        }
     }
 
     private func publish(_ candidate: LearningSkillCandidate) async {

@@ -1024,23 +1024,30 @@ export class LearningStore {
   // Settings (M2): kept in `meta`, inside the learning library, so the engine's settings
   // reset never moves them away and deleting learning data takes them too.
 
+  taskEndSkillProposalPreference() {
+    const value = this.db.prepare('SELECT value FROM meta WHERE key = ?').get('task_end_skill_proposals')?.value;
+    return value === 'on' ? true : value === 'off' ? false : null;
+  }
+
   getSettings() {
     const value = (key) => this.db.prepare('SELECT value FROM meta WHERE key = ?').get(key)?.value;
     return {
       injectMemories: value('inject_memories') !== 'off',
       appleEmbedding: value('kb_apple_embedding') !== 'off',
       researchWeb: value('research_web') !== 'off',
+      taskEndSkillProposals: this.taskEndSkillProposalPreference(),
     };
   }
 
   /** Change the settings given; the rest keep their value. */
-  updateSettings({ injectMemories, appleEmbedding, researchWeb }) {
+  updateSettings({ injectMemories, appleEmbedding, researchWeb, taskEndSkillProposals }) {
     const changes = [
       ['inject_memories', injectMemories, 'injectMemories'],
       ['kb_apple_embedding', appleEmbedding, 'appleEmbedding'],
       ['research_web', researchWeb, 'researchWeb'],
+      ['task_end_skill_proposals', taskEndSkillProposals, 'taskEndSkillProposals'],
     ].filter(([, value]) => value !== undefined);
-    if (!changes.length) throw new LearningError('invalid', 'nothing to change: pass injectMemories, appleEmbedding or researchWeb');
+    if (!changes.length) throw new LearningError('invalid', 'nothing to change: pass injectMemories, appleEmbedding, researchWeb or taskEndSkillProposals');
     for (const [, value, name] of changes) {
       if (typeof value !== 'boolean') throw new LearningError('invalid', `${name} must be true or false`);
     }

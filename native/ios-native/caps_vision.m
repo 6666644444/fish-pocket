@@ -18,6 +18,8 @@
 #import <ImageIO/ImageIO.h>
 #import <PDFKit/PDFKit.h>
 #import <UIKit/UIKit.h>
+#include <math.h>
+#include <stdint.h>
 
 static const NSUInteger kMaxItems = 200;
 /// Vision names over a thousand things in any photo. This bounds the reply; it
@@ -307,12 +309,108 @@ static void extract_pdf(NSDictionary *args, DshNativeReply reply) {
   });
 }
 
+// Render one page at the requested DPI. Keep the drawing box and rotation
+// consistent through the PDF transform and cap the bitmap before allocation.
+static void render_pdf_page(NSDictionary *args, DshNativeReply reply) {
+  NSString *path = args[@"path"];
+  NSNumber *pageNumber = args[@"page"];
+  NSNumber *dpiNumber = args[@"dpi"] ?: @144;
+  NSString *format = args[@"format"] ?: @"png";
+  if (![path isKindOfClass:NSString.class] || !path.length ||
+      ![pageNumber isKindOfClass:NSNumber.class] || ![dpiNumber isKindOfClass:NSNumber.class] ||
+      ![format isKindOfClass:NSString.class] ||
+      (![@"png" isEqualToString:format] && ![@"jpeg" isEqualToString:format])) {
+    reply(nil, @"PDF render requires path, a one-based page number, DPI, and png or jpeg");
+    return;
+  }
+  double page = pageNumber.doubleValue;
+  double dpi = dpiNumber.doubleValue;
+  if (!isfinite(page) || page != floor(page) || page < 1 || page > INT32_MAX ||
+      !isfinite(dpi) || dpi != floor(dpi) || dpi < 36 || dpi > 300) {
+    reply(nil, @"Page must be a positive integer and DPI must be an integer from 36 to 300");
+    return;
+  }
+  char real[4096];
+  if (dsh_root_real(path.fileSystemRepresentation, real, sizeof(real)) != 0) {
+    reply(nil, @"The PDF is outside the filesystem available to Firefly");
+    return;
+  }
+  NSURL *url = [NSURL fileURLWithPath:@(real)];
+  dispatch_async(vision_queue(), ^{
+    @autoreleasepool {
+      NSNumber *size;
+      NSNumber *regular;
+      if (![url getResourceValue:&size forKey:NSURLFileSizeKey error:NULL] ||
+          ![url getResourceValue:&regular forKey:NSURLIsRegularFileKey error:NULL] ||
+          !regular.boolValue || size.unsignedLongLongValue > 20 * 1024 * 1024) {
+        reply(nil, @"PDF render requires a regular file no larger than 20 MiB");
+        return;
+      }
+      CGPDFDocumentRef pdf = CGPDFDocumentCreateWithURL((__bridge CFURLRef)url);
+      if (!pdf) {
+        reply(nil, @"The file could not be opened as a PDF");
+        return;
+      }
+      if (CGPDFDocumentIsEncrypted(pdf) || (size_t)page > CGPDFDocumentGetNumberOfPages(pdf)) {
+        CGPDFDocumentRelease(pdf);
+        reply(nil, @"The PDF is encrypted or the requested page is out of range");
+        return;
+      }
+      CGPDFPageRef source = CGPDFDocumentGetPage(pdf, (size_t)page);
+      if (!source) {
+        CGPDFDocumentRelease(pdf);
+        reply(nil, @"The PDF page could not be opened");
+        return;
+      }
+      CGRect box = CGPDFPageGetBoxRect(source, kCGPDFCropBox);
+      BOOL sideways = CGPDFPageGetRotationAngle(source) % 180 != 0;
+      double width = ceil((sideways ? box.size.height : box.size.width) * dpi / 72);
+      double height = ceil((sideways ? box.size.width : box.size.height) * dpi / 72);
+      if (!isfinite(width) || !isfinite(height) || width < 1 || height < 1 ||
+          width > 4096 || height > 4096 || width * height > 6000000) {
+        CGPDFDocumentRelease(pdf);
+        reply(nil, @"Page exceeds the 6-megapixel render limit. Try a lower DPI");
+        return;
+      }
+      CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+      CGContextRef canvas = CGBitmapContextCreate(NULL, (size_t)width, (size_t)height, 8, 0, rgb,
+                                                  kCGImageAlphaNoneSkipLast);
+      CGColorSpaceRelease(rgb);
+      if (!canvas) {
+        CGPDFDocumentRelease(pdf);
+        reply(nil, @"Could not allocate the PDF bitmap");
+        return;
+      }
+      CGRect target = CGRectMake(0, 0, width, height);
+      CGContextSetRGBFillColor(canvas, 1, 1, 1, 1);
+      CGContextFillRect(canvas, target);
+      CGContextConcatCTM(canvas, CGPDFPageGetDrawingTransform(source, kCGPDFCropBox, target, 0, true));
+      CGContextDrawPDFPage(canvas, source);
+      CGImageRef pixels = CGBitmapContextCreateImage(canvas);
+      CGContextRelease(canvas);
+      CGPDFDocumentRelease(pdf);
+      UIImage *image = pixels ? [UIImage imageWithCGImage:pixels] : nil;
+      if (pixels) CGImageRelease(pixels);
+      BOOL jpeg = [format isEqualToString:@"jpeg"];
+      NSData *encoded = image ? (jpeg ? UIImageJPEGRepresentation(image, 0.82) : UIImagePNGRepresentation(image)) : nil;
+      if (!encoded.length || encoded.length > 16 * 1024 * 1024) {
+        reply(nil, @"The PDF page could not be encoded within the image size limit");
+        return;
+      }
+      reply(@{@"page": pageNumber, @"dpi": dpiNumber, @"width": @(width), @"height": @(height),
+              @"mediaType": jpeg ? @"image/jpeg" : @"image/png",
+              @"data": [encoded base64EncodedStringWithOptions:0]}, nil);
+    }
+  });
+}
+
 void dsh_native_vision(NSString *op, NSDictionary *args, DshNativeReply reply) {
   if ([op isEqualToString:@"text"]) { recognize_text(args, reply); return; }
   if ([op isEqualToString:@"barcodes"]) { detect_barcodes(args, reply); return; }
   if ([op isEqualToString:@"classify"]) { classify(args, reply); return; }
   if ([op isEqualToString:@"faces"]) { detect_faces(args, reply); return; }
   if ([op isEqualToString:@"pdf"]) { extract_pdf(args, reply); return; }
+  if ([op isEqualToString:@"pdf-page"]) { render_pdf_page(args, reply); return; }
   // Unreachable: the dispatcher checked `op` against the table first.
   reply(nil, [NSString stringWithFormat:@"vision has no operation '%@'", op]);
 }

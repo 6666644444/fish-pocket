@@ -21,7 +21,7 @@ export function parseBrowserCommand(argv, catalog) {
   if (!action) throw new Error('Unknown browser command. Run browser --help.');
   const takes = action.takes ?? [], needs = action.needs ?? [];
   const properties = Object.fromEntries(catalog.params.filter(p => takes.includes(p.name)).map(p => [p.name, p.schema]));
-  if (action.image) properties.out = { type: 'string', description: 'Save the screenshot to a file.' };
+  if (action.image) properties.out = { type: 'string', description: 'Save the JPEG screenshot to a .jpg or .jpeg file. A missing extension is given .jpg.' };
   if (op === 'help' || rest[0] === '--help') {
     return { help: [action.does, 'browser ' + [name, ...needs.map(key => '<' + key + '>')].join(' '), ...optionHelp(properties)].join('\n') };
   }
@@ -29,6 +29,16 @@ export function parseBrowserCommand(argv, catalog) {
   if (out === '') throw new Error('--out needs a file path');
   if (params.headers && Object.values(params.headers).some(value => typeof value !== 'string')) {
     throw new Error('headers needs a JSON object of string values');
+  }
+  if (out !== undefined) {
+    const ext = path.posix.extname(out).toLowerCase();
+    if (out.endsWith('/') || out.endsWith('\\') || ['.', '..'].includes(path.posix.basename(out))) {
+      throw new Error('--out needs a file path');
+    }
+    if (ext && ext !== '.jpg' && ext !== '.jpeg') {
+      throw new Error('Browser screenshots use JPEG. Use a .jpg or .jpeg output path.');
+    }
+    return { args: { action: name, ...params }, out: ext ? out : out + '.jpg' };
   }
   return { args: { action: name, ...params }, out };
 }
@@ -124,6 +134,9 @@ export function browserCommand(defineCommand, { catalog = () => describe('browse
       if (out !== undefined) {
         const stored = await attachments.readImage(block.attachment, signal);
         signal.throwIfAborted();
+        if (stored.mediaType && stored.mediaType !== 'image/jpeg') {
+          throw new Error('Expected a JPEG screenshot. The output file was left unchanged.');
+        }
         file = absolute(out);
         await shell.fs.writeFile(file, stored.data);
       } else if (owner.images) {

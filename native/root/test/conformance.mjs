@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import { createRequire } from 'node:module';
 import net from 'node:net';
 import os from 'node:os';
@@ -145,8 +146,39 @@ await check('an emulated child', async () => {
   assert.equal((await run('echo ~')).out.trim(), H);
   const node = await run(`node -e "const fs=require('fs'); fs.writeFileSync('c','x'); fs.rmSync('c'); console.log(fs.existsSync('c'), require('os').homedir())"`);
   assert.equal(node.out.trim(), `false ${H}`);
+  const inline = await run(`node --input-type=module -e "import {u} from './m.mjs'; console.log(await Promise.resolve(u), process.cwd())"`);
+  assert.equal(inline.code, 0, inline.out);
+  assert.equal(inline.out.trim(), `file://${H}/t/m.mjs ${H}/t`);
   assert.ok((await run('ls /')).out.includes('home'));
   assert.ok((await run('cat /etc/hosts')).out.includes('localhost'));
+});
+await check('global fetch in a Node Worker follows a loopback redirect and cancels a stalled response', async () => {
+  const server = http.createServer((req, res) => {
+    if (req.url === '/jump') { res.writeHead(302, { location: '/ok' }).end(); return; }
+    if (req.url === '/ok') res.end('fixture-network-ok');
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  try {
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const code = [
+      'import assert from "node:assert/strict"',
+      'const res = await fetch(process.argv[2] + "/jump", {signal: AbortSignal.timeout(3000)})',
+      'assert.equal(await res.text(), "fixture-network-ok")',
+      'await assert.rejects(fetch(process.argv[2] + "/stall", {signal: AbortSignal.timeout(100)}), {name: "TimeoutError"})',
+      'console.log("worker-fetch-ok")',
+    ].join(';\n');
+    const output = await new Promise((resolve, reject) => {
+      childProcess.execFile(process.execPath, ['--input-type=module', '-e', code, base],
+        { cwd: `${H}/t`, timeout: 8000 }, (error, stdout) => error ? reject(error) : resolve(stdout));
+    });
+    assert.equal(output.trim(), 'worker-fetch-ok');
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 await check('a Unix socket under a long real path', async () => {
   const file = '/tmp/conformance.sock';

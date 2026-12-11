@@ -199,6 +199,7 @@ enum LearningMode: String, Codable, CaseIterable, Identifiable, Sendable {
 struct LearningSettings: Codable, Equatable, Sendable {
     /// Whether learning sessions get a few relevant learning memories each turn.
     var injectMemories: Bool
+    var taskEndSkillProposals: Bool? = nil
     /// Whether the knowledge base uses Apple's sentence embedding (milestone 3). nil from an older engine.
     var appleEmbedding: Bool? = nil
     /// Whether deep research may search the web (milestone 5). nil from an older engine.
@@ -345,6 +346,10 @@ struct LearningClient: Sendable {
     }
 
     func settings() async throws -> LearningSettings { try await call("settings.get") }
+    func setTaskEndSkillProposals(_ on: Bool) async throws -> LearningSettings {
+        try await call("settings.update", ["taskEndSkillProposals": .bool(on)])
+    }
+
     func setInjectMemories(_ on: Bool) async throws -> LearningSettings {
         try await call("settings.update", ["injectMemories": .bool(on)])
     }

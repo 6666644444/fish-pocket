@@ -64,6 +64,27 @@ export function parseNodeArgv(args, cwd) {
   return { args: [], flags };
 }
 
+function inlineInputType(flags, { script, code, print }) {
+  let type;
+  for (let i = 0; i < flags.length; i++) {
+    const arg = flags[i];
+    if (arg === '--input-type') type = flags[++i] ?? '';
+    else if (arg.startsWith('--input-type=')) type = arg.slice('--input-type='.length);
+    else if (VALUED.has(arg)) i++;
+  }
+  if (type === undefined) return {};
+  if (script !== undefined || code === undefined) {
+    return { inputError: '--input-type is supported only with inline Node code (-e or -p)' };
+  }
+  if (type === 'module' && print) {
+    return { inputError: '--input-type=module does not support --print' };
+  }
+  if (type !== 'module' && type !== 'commonjs') {
+    return { inputError: 'Unsupported --input-type; use module or commonjs' };
+  }
+  return { inputType: type };
+}
+
 // Worker execArgv accepts per-isolate options only; V8 and process-wide flags
 // throw. Add the ones the emulation can honor, never the whole argv.
 const WORKER_FLAGS = new Set(['--experimental-vm-modules']);
@@ -131,7 +152,7 @@ export function startNodeWorker({ script, code, print, args = [], flags = [], cw
   let signal = null;
   const limits = workerLimits(flags);
   const worker = new Worker(MAIN, {
-    workerData: { script, code, print, cwd, ipc, stdin, control },
+    workerData: { script, code, print, cwd, ipc, stdin, control, ...inlineInputType(flags, { script, code, print }) },
     // process.argv is [execPath, <worker entry>, ...argv]; worker-main puts the script at [1].
     argv: args,
     env: workerEnv,

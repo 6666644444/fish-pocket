@@ -143,3 +143,11 @@ test('file responses publish through shell mounts and reserve distinct default n
   });
   for (const tmp of staged) await assert.rejects(fs.stat(path.dirname(tmp)), { code: 'ENOENT' });
 });
+
+test('JPEG screenshot rejects a PNG filename before requesting a capture', async () => {
+  const opts = ['screenshot', '--fullPage', 'true', '--out'];
+  assert.throws(() => parseBrowserCommand([...opts, 'shot.PNG'], catalog), /JPEG.*\.jpg/);
+  assert.equal(parseBrowserCommand([...opts, 'shot.JPEG'], catalog).out, 'shot.JPEG');
+  assert.equal(parseBrowserCommand([...opts, 'snapshot'], catalog).out, 'snapshot.jpg');
+  assert.match(parseBrowserCommand(['help', 'screenshot'], catalog).help, /JPEG/);
+});

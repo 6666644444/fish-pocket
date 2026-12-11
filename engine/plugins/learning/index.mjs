@@ -615,7 +615,13 @@ export default class Learning {
     const sameModeOwner = (a, b) => a?.kind === b?.kind && a?.id === b?.id && a?.botId === b?.botId;
     const modeOwner = (agent) => companion.isHeartbeatEngineSession(agent) ? undefined : switchOwner(team, agent);
     const proposals = skillProposalRoute({ team, companion, skills,
-      taskEnd: config.taskEndSkillProposals ?? process.env.FIREFLY_TASK_END_SKILL_PROPOSALS === '1',
+      taskEnd: config.taskEndSkillProposals ?? (() => {
+        try {
+          return open().taskEndSkillProposalPreference() ?? process.env.FIREFLY_TASK_END_SKILL_PROPOSALS === '1';
+        } catch {
+          return false;
+        }
+      }),
       warn: (kind) => ctx.logger?.warn?.(`learning: could not stage completed task skill (${kind})`),
     });
     ctx.on('session/event', (session, event) => {

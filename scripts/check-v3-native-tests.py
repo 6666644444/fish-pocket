@@ -19,6 +19,7 @@ REQUIRED = {
         "testSelectedPagesReopenInOrderAndOriginalRemainsUnchanged",
         "testWholeDocumentExportPreservesOriginalBytes",
     ),
+    "ResearchPDFNativeTests": ("testNativePageImageRespectsPageDPIAndEncoding",),
     "FireflyStabilityTests": (
         "testReadinessRequiresMatchingSegmentIdentityAndToolScope",
         "testCardSliderUsesMinimumAndContinuousInputsRecompute",

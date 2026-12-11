@@ -7,6 +7,7 @@ import { isBotContext } from '../../runtime/bot-compatibility.mjs';
 /** A candidate is durable, but never enters DSH discovery from this tool. */
 export function skillProposalRoute({ team, companion, skills, taskEnd = false, warn = () => {} }) {
   const turns = new WeakMap();
+  const taskEndEnabled = typeof taskEnd === 'function' ? taskEnd : () => taskEnd === true;
   const sameOwner = (a, b) => a && b && a.kind === b.kind && a.id === b.id && a.botId === b.botId;
   const pendingStatus = (name) => ({ status: 'waiting-for-successful-turn', name, installed: false,
     next: 'Do not call this tool again. Answer the original task now. This is only a queued draft for human review; it has not been saved or installed.' });
@@ -43,8 +44,8 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
       return;
     }
     if (current.turn !== event.data?.turn) return;
-    if (taskEnd && current.owner.kind === 'bot' && event.type === 'tool/result'
-      && Number.isSafeInteger(event.seq) && session.isOwnSeq?.(event.seq)) {
+    if (event.type === 'tool/result' && current.owner.kind === 'bot'
+      && Number.isSafeInteger(event.seq) && session.isOwnSeq?.(event.seq) && taskEndEnabled()) {
       const succeeded = event.data.message?.isError === false && !event.data.error;
       // A completed model turn can still follow a failed tool. After a draft
       // claims the method worked, any such failure invalidates that claim.
@@ -54,7 +55,7 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
     if (event.type !== 'turn/end') return;
     turns.delete(session);
     const pending = current.pending;
-    if (!pending || current.failedAfterDraft || current.signal.aborted || event.data.reason?.kind !== 'completed'
+    if (!pending || !taskEndEnabled() || current.failedAfterDraft || current.signal.aborted || event.data.reason?.kind !== 'completed'
       || !session.isOwnSeq?.(event.seq)) return;
     try {
       persist(pending.input, { kind: 'completed-task', turn: current.turn, toolResultEvents: pending.evidence });
@@ -81,11 +82,11 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
     if (typeof input.body !== 'string' || input.body.length > 12_000) {
       throw new LearningError('invalid', 'body must be at most 12000 UTF-16 code units');
     }
-    if (taskEnd && input.trigger !== 'requested' && input.trigger !== 'task-end') {
+    if ((taskEndEnabled() || input.trigger !== undefined) && input.trigger !== 'requested' && input.trigger !== 'task-end') {
       throw new LearningError('invalid', 'select requested or task-end explicitly');
     }
     if (input.trigger === 'task-end') {
-      if (!taskEnd || turn.owner.kind !== 'bot') throw new LearningError('conflict', 'automatic task proposals are not enabled for this chat');
+      if (!taskEndEnabled() || turn.owner.kind !== 'bot') throw new LearningError('conflict', 'automatic task proposals are not enabled for this chat');
       const draft = skillInput(input);
       if (turn.pending) {
         if (Object.keys(draft).some(key => draft[key] !== turn.pending.input[key])) throw alreadyStaged();
@@ -114,10 +115,10 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
     parameters: {
       name: { type: 'string', required: true, description: 'New kebab-case skill name.' },
       description: { type: 'string', required: true, description: 'What the skill achieves.' },
-      whenToUse: { type: 'string', ...(taskEnd ? { required: true } : {}), description: 'When this proven method applies.' },
+      whenToUse: { type: 'string', ...(taskEnd === true ? { required: true } : {}), description: 'When this proven method applies.' },
       body: { type: 'string', required: true, description: 'Markdown up to 12000 characters with steps, evidence, inputs and outputs, dependencies, failure cases and required permissions.' },
       ...(taskEnd ? {
-        trigger: { type: 'string', enum: ['requested', 'task-end'], required: true, description: 'requested only on an explicit learner request or correction; task-end for a complex successful task.' },
+        trigger: { type: 'string', enum: ['requested', 'task-end'], ...(taskEnd === true ? { required: true } : {}), description: 'requested only on an explicit learner request or correction; task-end for a complex successful task when automatic drafts are enabled in My Skills.' },
       } : {}),
     },
     output: {

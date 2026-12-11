@@ -462,6 +462,74 @@
         }
       }
     },
+    "完成任务后提议 Skill" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Propose a skill after a task"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proponer un Skill al terminar una tarea"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タスク完了後にスキルを提案"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "작업 완료 후 스킬 제안"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成任務後提議 Skill"
+          }
+        }
+      }
+    },
+    "允许 Bot 在私聊完成可复用任务后生成待审草稿。通过审核后才会启用。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow bots to draft a skill after completing a reusable task in a private chat. Approval is required before it is enabled."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que el Bot redacte un Skill tras una tarea reutilizable en un chat privado. Debe aprobarse antes de activarlo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot がプライベートチャットで再利用できるタスクを完了した後、スキルの下書きを提案できます。承認後に有効になります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot이 비공개 대화에서 재사용 가능한 작업을 완료하면 스킬 초안을 제안할 수 있습니다. 승인 후에만 활성화됩니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許 Bot 在私聊完成可重用任務後產生待審草稿。通過審核後才會啟用。"
+          }
+        }
+      }
+    },
     "待审核的 Skills" : {
       "localizations" : {
         "en" : {
