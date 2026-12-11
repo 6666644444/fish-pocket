@@ -172,3 +172,45 @@ test('historical Bot segments, room sessions and tasks cannot become a live Bot 
   }
   bridge.dispose();
 });
+
+test('a committed binding remains live when undo-journal cleanup needs retry', async (t) => {
+  isolate(t);
+  write(home, { sessionId: 'independent' });
+  write(config, { chat: { rotateAfter: 40 } });
+  const bridge = create();
+  t.after(() => bridge.dispose());
+  await bridge.bindFishBot({ botId: 'A', sessionId: 'A1' });
+
+  const unlink = fs.unlinkSync;
+  let failures = 0;
+  fs.unlinkSync = (target) => {
+    if (target === file(journal)) {
+      failures++;
+      throw Object.assign(new Error('injected journal cleanup failure'), { code: 'EIO' });
+    }
+    return unlink(target);
+  };
+  try {
+    const reply = await bridge.bindFishBot({ botId: 'B', sessionId: 'B1' });
+    assert.equal(reply.sessionId, 'B1');
+    assert.equal(reply.persisted, true);
+    assert.equal(reply.runtimeState, 'pending');
+    assert.equal(bridge.fishBinding().sessionId, 'B1');
+    assert.equal(read(home).sessionId, 'B1');
+    assert.equal(read(journal).transaction, read(FISH_BINDING_FILE).transaction);
+
+    const reopened = create();
+    try {
+      assert.equal(reopened.fishBinding().sessionId, 'B1');
+      const next = await reopened.bindFishBot({ botId: 'B', sessionId: 'B2' });
+      assert.equal(next.sessionId, 'B2');
+      assert.equal(read(journal).transaction, read(FISH_BINDING_FILE).transaction);
+      assert.ok(failures >= 4);
+    } finally { reopened.dispose(); }
+  } finally { fs.unlinkSync = unlink; }
+
+  recoverFishBinding();
+  assert.equal(fs.existsSync(file(journal)), false);
+  assert.equal(read(home).sessionId, 'B2');
+  assert.equal(read(FISH_BINDING_FILE).sessionId, 'B2');
+});

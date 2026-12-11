@@ -101,8 +101,11 @@ struct ResearchConfig: Codable, Equatable, Sendable {
     var defaultMode: String? = nil
     var reportTokenLimit: Int? = nil
     var fallbackModels: [ResearchAppProvider]? = nil
+    var requiresProfileSelection: Bool? = nil
+    var suggestedProfileId: String? = nil
 
     var activeProfile: ResearchAPIProfile? {
+        guard requiresProfileSelection != true else { return nil }
         guard let activeProfileId else { return profiles.first }
         return profiles.first { $0.id == activeProfileId } ?? profiles.first
     }
@@ -247,6 +250,7 @@ enum ResearchText {
         guard let config else { return "跟随当前聊天" }
         switch config.modelMode {
         case "custom":
+            if config.requiresProfileSelection == true { return "自定义 API（需重新选择）" }
             if let profile = config.activeProfile {
                 return profile.model.isEmpty ? profile.name : "\(profile.name) · \(profile.model)"
             }
@@ -854,6 +858,11 @@ struct ResearchAPIConfigPage: View {
 
     private var customProfilesSection: some View {
         Section {
+            if config?.requiresProfileSelection == true {
+                Text("当前自定义 API 不可用。请选择或添加配置后再继续。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             if let profiles = config?.profiles, !profiles.isEmpty {
                 ForEach(profiles) { profile in
                     let active = config?.activeProfileId == profile.id
@@ -886,6 +895,8 @@ struct ResearchAPIConfigPage: View {
                                 Spacer()
                                 if active {
                                     Image(systemName: "checkmark").foregroundStyle(.tint)
+                                } else if config?.suggestedProfileId == profile.id {
+                                    Text("建议选择").font(.caption).foregroundStyle(.secondary)
                                 }
                             }
                             .contentShape(Rectangle())

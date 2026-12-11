@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -43,15 +44,23 @@ async function ensureLink(link, target) {
 
 // Derive executable bytes from the immutable package, never from a previous
 // build's patched text. A crash between the two renames leaves a recoverable copy.
-async function installFish(source, target) {
+async function installFish(source, target, { knownManaged, link }) {
   const backup = target + '.previous';
   await mkdir(path.dirname(target), { recursive: true });
   if (!await exists(target) && await exists(backup)) await rename(backup, target);
   const installed = await exists(target);
+  let damagedManifest = false;
   if (installed) {
     if (!(await lstat(target)).isDirectory()) throw new Error('Unexpected Fish target');
-    const manifest = await readManifest(target);
-    if (manifest.name !== fish || manifest.version !== '1.1.7') return 'user-version';
+    try {
+      const manifest = await readManifest(target);
+      if (manifest?.name !== fish || manifest.version !== '1.1.7') return 'user-version';
+    } catch (error) {
+      if (!(error instanceof SyntaxError) || !knownManaged
+        || await realpath(link).catch(() => null) !== await realpath(target)) throw error;
+      if (!(await lstat(path.join(target, 'package.json'))).isFile()) throw error;
+      damagedManifest = true;
+    }
   }
   const code = new Map();
   await repairChatPlugin(fish, source, code);
@@ -65,16 +74,25 @@ async function installFish(source, target) {
     if (await exists(lib) && !(await lstat(lib)).isDirectory()) throw new Error('Unexpected Fish lib directory');
     let current = true;
     for (const [file, expected] of code) {
+      if (damagedManifest && file === 'package.json') continue;
       const local = path.join(target, file);
       if (!await exists(local) || !(await lstat(local)).isFile() || await readFile(local, 'utf8') !== expected) {
         current = false;
         break;
       }
     }
-    if (current) {
+    if (damagedManifest) {
+      // An app profile receipt and its resolved link establish ownership;
+      // exact pinned runtime bytes independently establish version. Unknown
+      // code (including extra runtime modules) must not grant repair consent.
+      const libEntries = current ? await readdir(lib) : [];
+      if (!current || libEntries.some((name) => /\.[cm]?js$/.test(name) && !code.has('lib/' + name))) {
+        throw new Error('Fish manifest damaged; bundled version could not be verified');
+      }
+    } else if (current) {
       // A crash after publication can leave both trees. Keep the old one
       // recoverable without blocking the next upgrade or deleting user files.
-      if (await exists(backup)) await rename(backup, backup + '.saved-' + Date.now());
+      if (await exists(backup)) await rename(backup, backup + '.saved-' + randomUUID());
       return 'verified';
     }
   }
@@ -96,7 +114,9 @@ async function installFish(source, target) {
         recursive: true, verbatimSymlinks: true,
         filter: (file) => !code.has(path.relative(target, file).split(path.sep).join('/')),
       });
-      if (await exists(backup)) throw new Error('Previous Fish upgrade requires recovery');
+      // Preserve both trees when a previous publication left its backup and
+      // the active tree now needs repair. Archive only after staging succeeds.
+      if (await exists(backup)) await rename(backup, backup + '.saved-' + randomUUID());
       await rename(target, backup);
     }
     try { await rename(stage, target); }
@@ -155,7 +175,7 @@ export async function seedChatPlugins({ home, installAnchor, source }) {
         if (bundled.name !== name) throw new Error('Unexpected bundled package name');
         const managedFish = name === fish && bundled.version === '1.1.7';
         if (managedFish) {
-          const status = await installFish(srcDir, target);
+          const status = await installFish(srcDir, target, { knownManaged: ours && seeded.has(name), link });
           chatPluginStatus.set(name, status);
           if (status === 'user-version') continue;
         } else if (!await exists(target)) {

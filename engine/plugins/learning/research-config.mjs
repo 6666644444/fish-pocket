@@ -191,7 +191,13 @@ export async function describeResearchConfig(store, credentials) {
   const searchKeys = Object.fromEntries(await Promise.all(
     SEARCH_API_PROVIDERS.map(async (provider) => [provider, await hasSecret(credentials, searchKeyRef(provider))]),
   ));
-  return { ...cfg, profiles, searchKeys };
+  // The read-time fallback is a suggestion, not a route the user authorized.
+  const requiresProfileSelection = cfg.modelMode === 'custom' && Boolean(quarantined.get(cfg)?.invalidActive);
+  return {
+    ...cfg, profiles, searchKeys, requiresProfileSelection,
+    activeProfileId: requiresProfileSelection ? null : cfg.activeProfileId,
+    suggestedProfileId: requiresProfileSelection ? cfg.activeProfileId : null,
+  };
 }
 
 /** Apply a partial update to the research config (and any key writes/deletes). */

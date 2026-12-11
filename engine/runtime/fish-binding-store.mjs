@@ -32,6 +32,15 @@ function writeJsonAtomic(file, data) {
   }
 }
 
+// A retained committed journal is safe: recovery compares transaction IDs,
+// and a later save can atomically replace the journal before making changes.
+function cleanCommittedJournal(file) {
+  try { fs.unlinkSync(file); }
+  catch (error) {
+    if (error?.code !== 'ENOENT') console.warn('[firefly-chat] Committed Fish binding journal cleanup deferred.');
+  }
+}
+
 // The binding rename is the commit point. Restore only files that actually
 // differ, so a failing rename can still roll back earlier writes.
 export function recoverFishBinding(root = fishRootDir()) {
@@ -44,14 +53,16 @@ export function recoverFishBinding(root = fishRootDir()) {
     throw new Error('Invalid Fish binding journal');
   }
   const committed = readBindingInput(path.join(root, FISH_BINDING_FILE));
-  if (committed?.transaction !== pending.transaction) {
-    for (const name of ['config.json', 'home.json']) {
-      if (!Object.hasOwn(pending, name)) continue;
-      const target = path.join(root, name);
-      const prior = pending[name];
-      if (prior === null) fs.rmSync(target, { force: true });
-      else if (JSON.stringify(readBindingInput(target)) !== JSON.stringify(prior)) writeJsonAtomic(target, prior);
-    }
+  if (committed?.transaction === pending.transaction) {
+    cleanCommittedJournal(file);
+    return;
+  }
+  for (const name of ['config.json', 'home.json']) {
+    if (!Object.hasOwn(pending, name)) continue;
+    const target = path.join(root, name);
+    const prior = pending[name];
+    if (prior === null) fs.rmSync(target, { force: true });
+    else if (JSON.stringify(readBindingInput(target)) !== JSON.stringify(prior)) writeJsonAtomic(target, prior);
   }
   fs.unlinkSync(file);
 }
@@ -77,5 +88,5 @@ export function saveFishBinding(root, binding, home, config) {
     recoverFishBinding(root);
     throw error;
   }
-  fs.unlinkSync(file);
+  cleanCommittedJournal(file);
 }

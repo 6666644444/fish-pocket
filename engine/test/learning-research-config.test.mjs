@@ -278,7 +278,9 @@ test('Dot recovery: quarantine corrupt profiles without erasing records, credent
     save(raw);
     const result = await describeResearchConfig({ db }, credentials);
     assert.deepEqual(result.profiles.map((p) => p.id), ['ok']);
-    assert.equal(result.activeProfileId, 'ok');
+    assert.equal(result.activeProfileId, null);
+    assert.equal(result.suggestedProfileId, 'ok');
+    assert.equal(result.requiresProfileSelection, true);
     assert.equal(result.profiles[0].name, 'fixture.invalid');
     assert.equal(result.profiles[0].api, 'openai-responses');
     assert.deepEqual(result.fallbackModels, [{ provider: 'custom:ok', model: '' }]);
@@ -288,11 +290,18 @@ test('Dot recovery: quarantine corrupt profiles without erasing records, credent
     await updateResearchConfig({ db }, credentials, { reportTokenLimit: 70000 });
     assert.equal(stored().activeProfileId, 'bad');
     assert.ok(stored().profiles.some((p) => p.baseURL === broken.baseURL));
-    await updateResearchConfig({ db }, credentials, { activeProfileId: 'ok' });
+    const selected = await updateResearchConfig({ db }, credentials, { activeProfileId: 'ok' });
     assert.equal(stored().activeProfileId, 'ok');
+    assert.equal(selected.activeProfileId, 'ok');
+    assert.equal(selected.suggestedProfileId, null);
+    assert.equal(selected.requiresProfileSelection, false);
     assert.ok(!calls.some((ref) => JSON.stringify(ref).includes('PROFILE_BAD')));
     save({ ...raw, profiles: [broken] });
     assert.deepEqual(readResearchConfig({ db }).profiles, []);
+    const none = await describeResearchConfig({ db }, credentials);
+    assert.equal(none.activeProfileId, null);
+    assert.equal(none.suggestedProfileId, null);
+    assert.equal(none.requiresProfileSelection, true);
     await assert.rejects(resolveResearchRuntime({ store: { db }, credentials }), /valid custom/);
   }
 });
