@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { capabilities, invoke } from '../ios-native/binding.mjs';
+import { capabilities, currentImageRoute, invoke } from '../ios-native/binding.mjs';
 import { MAX_PDF_BYTES } from '../learning/pdf.mjs';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { TeamIndex, teamFile } from '../../runtime/bot-compatibility.mjs';
@@ -85,6 +85,11 @@ export function documentTool(ctx, allowed, readWorkbook = inspectXlsx, writeWork
       const renderPdf = args.action === 'render_pdf';
       if (renderPdf && !pdfAvailable) refuse('PDF page rendering requires the iOS renderer.');
       if (renderPdf && (args.sheet !== undefined || args.address !== undefined)) refuse('PDF page rendering takes page, not sheet or address.');
+      if (renderPdf) {
+        const route = await currentImageRoute(ctx, exec);
+        if (!route?.supportsImages) refuse('the current model does not accept images. Use PDF text extraction or select a model with image input.');
+        ensureAllowed();
+      }
       const extension = renderPdf ? '.pdf' : xlsx ? '.xlsx' : docx ? '.docx' : pptx ? '.pptx' : '.ipynb';
       const source = await targetInWorkspace(fs, root, args.path, opts, extension);
       const before = await fs.stat(source, signal);

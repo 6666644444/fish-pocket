@@ -4,7 +4,7 @@
 // Each tool is thin on purpose: validate, call the addon, render. The addon owns
 // permission, the main thread and the framework call.
 import { defineTool } from '@deepseek-ai/dsh-tools';
-import { describe, invoke as invokeNative } from './binding.mjs';
+import { currentImageRoute, describe, invoke as invokeNative } from './binding.mjs';
 import { ENGINE_CLAIM } from './caller.mjs';
 import { browserFileWriter } from '../../runtime/action-command.mjs';
 
@@ -1812,16 +1812,12 @@ function cut(value, limit, what) {
  * a model that rejects it, and the whole turn would fail instead of this call.
  */
 async function assertSeesImages(ctx, exec) {
-  const routed = exec.agent?.session.requestHeader?.()?.config;
-  const provider = routed?.provider ?? exec.agent?.options?.provider;
-  const model = routed?.model ?? exec.agent?.options?.model;
-  const llm = ctx.get('llm');
-  if (provider === undefined || model === undefined || llm === undefined) {
+  const route = await currentImageRoute(ctx, exec);
+  if (!route) {
     throw new Error('browser: could not tell which model this conversation uses, so no picture was taken');
   }
-  const info = await llm.resolveModelInfo(provider, model, exec.signal);
-  if (!info.inputModalities?.includes('image')) {
-    throw new Error(`browser: model "${model}" cannot look at images, so no picture was taken. `
+  if (!route.supportsImages) {
+    throw new Error(`browser: model "${route.model}" cannot look at images, so no picture was taken. `
       + 'Use `read` for the text, or `evaluate` to measure layout and styles.');
   }
 }

@@ -56,6 +56,17 @@ export function describe(capability) {
   }
 }
 
+/** Resolve the model of the current request, including temporary routing overrides. */
+export async function currentImageRoute(ctx, exec) {
+  const routed = exec.agent?.session.requestHeader?.()?.config;
+  const provider = routed?.provider ?? exec.agent?.options?.provider;
+  const model = routed?.model ?? exec.agent?.options?.model;
+  const llm = ctx.get('llm');
+  if (!provider || !model || !llm) return undefined;
+  const info = await llm.resolveModelInfo(provider, model, exec.signal);
+  return { model, supportsImages: info.inputModalities?.includes('image') === true };
+}
+
 /**
  * Call one capability operation.
  * @param capability - capability name, as `capabilities()` lists it.
