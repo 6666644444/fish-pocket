@@ -36,7 +36,7 @@ function dependencyVersions(cwd, commit) {
 const dependencyPath = /(?:^|\/)(?:package(?:-lock)?\.json|pins\.json|Package\.(?:swift|resolved)|project\.yml|(?:build|fetch)-[^/]+\.sh)$/;
 const interfacePath = /^(?:native\/|engine\/(?:boot\.mjs|main\.mjs|plugins\/|runtime\/|ios\.patch\.yml)|app\/(?:Shared\/|[^/]+\/(?:Browser|Core|Models|Native|Remote)\/)|docs\/(?:remote-control\.md|action-catalog\.md|export-format\.md|webui\/))/;
 const lowRiskFile = /^docs\/(?:architecture|action-catalog|remote-control|export-format|webui\/(?:parity|protocol|settings-plugins|shell))\.md$/;
-const looksLikeCode = /^(?:[ \t]{0,3}(?:<|!?\[)| {4}|\t)|(?:!include|javascript:|data:)/i;
+const looksLikeCode = /^(?:[ \t]{0,3}(?:<|!?\[)| {4}|\t)|(?:!include|javascript:|data:|<|!\[|\]\s*[\[(]|\b(?:https?|file):|[\p{Cc}\p{Cf}])/iu;
 
 function proseLines(source) {
   const prose = [false]; // Match Git's one-based diff line numbers.
@@ -60,8 +60,7 @@ function proseOnly(cwd, base, target, change) {
   const diff = git(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--numstat', base, target, '--', change.file]).stdout;
   const [added, deleted] = diff.split('\t');
   if (!/^\d+$/.test(added) || !/^\d+$/.test(deleted) || Number(added) + Number(deleted) > 80) return false;
-  const mode = git(cwd, ['ls-tree', target, '--', change.file]).stdout.split(' ')[0];
-  if (mode !== '100644') return false;
+  if ([base,target].some(ref => git(cwd,['ls-tree',ref,'--',change.file]).stdout.split(' ')[0] !== '100644')) return false;
   const [before, after] = [base, target].map(ref => proseLines(git(cwd, ['show', `${ref}:${change.file}`]).stdout));
   if (!before || !after) return false;
   const patch = git(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--unified=0', base, target, '--', change.file]).stdout;

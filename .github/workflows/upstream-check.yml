@@ -49,6 +49,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       decision: ${{ steps.plan.outputs.decision }}
+      test_risk: ${{ steps.plan.outputs.test_risk }}
       candidate: ${{ steps.plan.outputs.candidate }}
       artifact: ${{ steps.plan.outputs.artifact }}
       branch: ${{ steps.plan.outputs.branch }}
@@ -88,29 +89,40 @@ jobs:
             *) echo "::error::Unknown risk decision"; exit 1 ;;
           esac
           node scripts/upstream-surfaces.mjs "$fork" "$upstream" upstream-report
+          parent="$(node -p "require('./upstream-report/queue.json').parent || ''")"
+          if [[ "$decision" == low-risk && "$parent" != "$upstream" ]]; then
+            decision=review
+            echo "Historical coupling or ancestry needs review." >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "decision=$decision" >> "$GITHUB_OUTPUT"
+          echo "test_risk=$(node -p "require('./upstream-report/queue.json').testRisk")" >> "$GITHUB_OUTPUT"
           { echo '~~~text'; head -c 55000 upstream-report/plan.md; printf '\n~~~\n'; } >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$decision" != low-risk || "$REPORT_ONLY" == true ]]; then
+          if [[ -z "$parent" || "$REPORT_ONLY" == true ]]; then
             exit 0
           fi
-          tree="$(jq -er .tree upstream-report/plan.json)"
+          tree="$(node -p "require('./upstream-report/queue.json').tree")"
+          [[ "$parent" =~ ^[0-9a-f]{40}$ && "$tree" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$decision" != low-risk ]]; then
+            test "$parent" != "$upstream"
+            echo "Only isolated prose may enter testing. Full upstream remains blocked." >> "$GITHUB_STEP_SUMMARY"
+          fi
           # Reuse only the exact tree and both pinned parents already published by validation.
-          branch="sync/validated-${fork:0:12}-${upstream:0:12}"
+          branch="sync/validated-${fork:0:12}-${parent:0:12}"
           existing="$(git ls-remote --refs origin "refs/heads/$branch" | cut -f1)"
           if [[ -n "$existing" ]]; then
             git fetch --no-tags --no-recurse-submodules origin "refs/heads/$branch"
-            test "$(git show -s --format='%T %P' FETCH_HEAD)" = "$tree $fork $upstream"
+            test "$(git show -s --format='%T %P' FETCH_HEAD)" = "$tree $fork $parent"
             echo "Matching test branch already exists: $branch. No new publication." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           candidate="$(git -c user.name=firefly-upstream-sync -c user.email=firefly-upstream-sync@users.noreply.github.com \
-            commit-tree "$tree" -p "$fork" -p "$upstream" -m "Merge Fish Pocket upstream $upstream")"
+            commit-tree "$tree" -p "$fork" -p "$parent" -m "Test approved documentation from Fish Pocket $upstream")"
           git update-ref refs/heads/firefly-upstream-candidate "$candidate"
           git bundle create upstream-report/candidate.bundle refs/heads/firefly-upstream-candidate "^$fork"
           {
             echo "candidate=$candidate"
             echo "base=$fork"
-            echo "upstream=$upstream"
+            echo "upstream=$parent"
             echo "branch=$STABLE_BRANCH"
             echo "artifact=$CANDIDATE_ARTIFACT"
           } >> "$GITHUB_OUTPUT"
@@ -123,6 +135,7 @@ jobs:
             upstream-report/plan.json
             upstream-report/plan.md
             upstream-report/changes.json
+            upstream-report/queue.json
           if-no-files-found: error
           retention-days: 30
       - name: Upload pinned candidate
@@ -136,7 +149,7 @@ jobs:
 
   validate:
     needs: analyze
-    if: needs.analyze.outputs.decision == 'low-risk' && needs.analyze.outputs.candidate != ''
+    if: needs.analyze.outputs.test_risk == 'low-risk' && needs.analyze.outputs.candidate != ''
     uses: 6666644444/fish-pocket/.github/workflows/ios-ci.yml@be4284717e26956ea36f2205cf012772814f3f8f
     with:
       candidate_sha: ${{ needs.analyze.outputs.candidate }}
@@ -147,7 +160,7 @@ jobs:
 
   publish-test:
     needs: [analyze, validate, dependency-audit]
-    if: success() && needs.analyze.outputs.decision == 'low-risk' && needs.validate.result == 'success' && needs.analyze.outputs.candidate != ''
+    if: success() && needs.validate.result == 'success' && needs.analyze.outputs.test_risk == 'low-risk' && needs.analyze.outputs.candidate != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -189,13 +202,13 @@ jobs:
           echo "Validated test branch: $branch" >> "$GITHUB_STEP_SUMMARY"
 
   review-required:
-    name: Manual review required (automatic publication blocked)
+    name: Manual review required (full merge blocked)
     needs: analyze
     if: needs.analyze.outputs.decision == 'review'
     runs-on: ubuntu-latest
     steps:
       - run: |
           echo "### Manual review required — automatic merge blocked" >> "$GITHUB_STEP_SUMMARY"
-          echo "No candidate or test branch was published. See the upstream-analysis artifact for the two SHAs, dependencies and conflicts." >> "$GITHUB_STEP_SUMMARY"
+          echo "Full upstream blocked. Any isolated documentation test is listed in queue.json. See the upstream-analysis artifact for the two SHAs, dependencies and conflicts." >> "$GITHUB_STEP_SUMMARY"
           echo "::error::Upstream needs manual review. Download the upstream-analysis artifact."
           exit 1

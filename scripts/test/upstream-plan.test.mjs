@@ -111,3 +111,50 @@ test('workflow edits and removed files cannot enter the automatic path', (t) => 
   assert.equal(plan.status, 'review');
   assert.deepEqual(plan.manual, ['.github/workflows/ci.yml', 'docs/architecture.md']);
 });
+import { queue } from '../upstream-queue.mjs';
+
+test('documentation isolated from pending engine changes keeps a separate history and stable identity', t => {
+  const {cwd,git,set,commit,base,fork}=fixture(t);
+  set('engine/boot.mjs','high-risk');
+  const risky=commit('runtime');
+  set('docs/architecture.md','Plain explanation');
+  const plan=planSync(cwd,fork,commit('explain'));
+  const q=queue(cwd,plan);
+  assert.equal(plan.status,'review');
+  assert.deepEqual(q.eligible,['docs/architecture.md']);
+  assert.equal(git('rev-parse',q.parent+'^'),base);
+  assert.equal(git('show',q.tree+':engine/boot.mjs'),git('show',fork+':engine/boot.mjs'));
+  assert.equal(git('diff','--name-only',fork,q.tree),'docs/architecture.md');
+  assert.equal(git('merge-base',q.parent,risky),base);
+  set('engine/boot.mjs','new runtime');
+  const next=queue(cwd,planSync(cwd,fork,commit('later code')));
+  assert.equal(next.parent,q.parent);
+  assert.equal(next.tree,q.tree);
+});
+
+test('mixed feature descriptions and local customizations are held even after a later typo fix', t => {
+  const {cwd,set,commit,fork}=fixture(t);
+  set('engine/boot.mjs','new default');
+  set('docs/architecture.md','New runtime default');
+  commit('feature and its documentation');
+  set('docs/architecture.md','Corrected runtime description');
+  const q=queue(cwd,planSync(cwd,fork,commit('typo')));
+  assert.deepEqual(q.held,['docs/architecture.md']);
+  assert.equal(q.parent,null);
+});
+
+test('active markup and inline links cannot pass prose filter', t => {
+  const {cwd,set,commit,fork}=fixture(t);
+  for (const line of ['Click [here](https://example.invalid)', 'inline <img src=x>', 'hidden\u202etext']) {
+    set('docs/architecture.md',line);
+    assert.equal(queue(cwd,planSync(cwd,fork,commit('markup'))).parent,null);
+  }
+});
+
+test('normal prose and no-op retain their previous routing', t => {
+  const {cwd,set,commit,fork,base}=fixture(t);
+  assert.equal(queue(cwd,planSync(cwd,fork,base)).parent,null);
+  set('docs/architecture.md','Ordinary paragraph');
+  const target=commit('ordinary');
+  assert.equal(queue(cwd,planSync(cwd,fork,target)).parent,target);
+});
