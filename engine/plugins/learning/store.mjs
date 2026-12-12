@@ -1429,7 +1429,7 @@ export class LearningStore {
    * rule as notes). When `vector` and `model` are given and chunks have vectors for that
    * model, a cosine ranking runs too and the two are fused by reciprocal rank.
    */
-  searchKnowledge({ query, vector, model, queryVectors, documentIds, collectionId, limit = 8 }) {
+  searchKnowledge({ query, vector, model, queryVectors, documentIds, collectionId, limit = 8 }, { researchFallback = false } = {}) {
     const terms = queryTerms(text(query, 'query', LIMITS.query));
     const page = Math.min(Math.max(1, Number(limit) || 8), 50);
     let inDocs = '';
@@ -1461,6 +1461,23 @@ export class LearningStore {
         const where = terms.map(() => "(c.text LIKE ? ESCAPE '\\' OR c.heading LIKE ? ESCAPE '\\')").join(' AND ');
         keyword = this.db.prepare(`SELECT c.id FROM kb_chunks c WHERE ${where}${inDocs} ORDER BY c.document_id, c.ordinal LIMIT ?`)
           .all(...terms.flatMap((term) => [escape(term), escape(term)]), ...docArgs, pool).map((row) => row.id);
+      }
+    }
+    // Model queries often combine the names of several sources. Keep exact hits
+    // first; only a research miss may relax the conjunction, within the same scope.
+    if (researchFallback && !keyword.length && terms.length >= 3) {
+      const words = [...new Set(terms.map(t => t.toLowerCase()))]
+        .filter(t => codepoints(t) >= 2 && /[\p{L}\p{N}]/u.test(t));
+      if (words.length >= 3) {
+        const indexed = this.kbFts === 'trigram' && words.every(t => codepoints(t) >= 3);
+        const match = words.map(t => `"${t.replaceAll('"', '""')}"`).join(' OR ');
+        const filter = indexed ? 'c.id IN (SELECT rowid FROM kb_chunks_fts WHERE kb_chunks_fts MATCH ?)' : '1';
+        const hits = words.map(() => `(c.text LIKE ? ESCAPE '\\' OR coalesce(c.heading,'') LIKE ? ESCAPE '\\')`).join(' + ');
+        const patterns = words.map(t => `%${t.replace(/[\\%_]/g, c => `\\${c}`)}%`);
+        keyword = this.db.prepare(`
+          SELECT c.id, ${hits} AS matched_terms FROM kb_chunks c WHERE ${filter}${inDocs}
+          AND matched_terms >= 2 ORDER BY matched_terms DESC, c.id LIMIT ?
+        `).all(...patterns.flatMap(t => [t, t]), ...(indexed ? [match] : []), ...docArgs, pool).map(row => row.id);
       }
     }
     let semantic = [];

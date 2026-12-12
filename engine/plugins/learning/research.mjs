@@ -595,6 +595,12 @@ export async function runResearch(store, jobId, deps) {
       } catch (error) { if (!(error instanceof BudgetExhausted)) throw error; budgetHit = true; }
     }
 
+    // A Python calculation alone cannot substantiate a library-only report.
+    checkCancel();
+    if (tools.includes('kb') && tools.every(name => name === 'kb' || name === 'python')
+        && !store.listCitations({ jobId }).some(c => c.tool === 'kb')) {
+      throw new Error('知识库未检索到可引用的资料，请核对已入库的文档或缩短关键词后重新研究。');
+    }
     // 5. Report. Budget no longer limits: the report is always written from what was found.
     progress('writing', 'writing the report');
     const report = await writeReport(budgetHit);

@@ -96,6 +96,26 @@ test('sessionTarget: the routed model first, the agent options second', () => {
   assert.equal(sessionTarget({ session: {}, options: {} }), undefined);
 });
 
+test('research recovers complementary sources without relaxing normal search or document scope', async () => {
+  for (const fts of [true, false]) {
+    const store = new LearningStore(':memory:', { fts });
+    try {
+      const add = (title, text) => store.importDocument({ title, kind: 'txt', text });
+      const a = add('R0', 'Atlas 库存 原始记录 R0：绿色件五件。');
+      add('R1', 'Atlas 库存 更正单 R1：绿色件单价改为十一。');
+      add('Other', 'Atlas unrelated contents');
+      const query = 'Atlas 库存 原始记录 R0 审核更正单 R1';
+      assert.equal(store.searchKnowledge({ query }).results.length, 0);
+      const { kb } = researchTools({ store, sources: ['kb'] });
+      assert.deepEqual((await kb(query)).results.map(r => r.documentTitle), ['R0', 'R1']);
+      assert.deepEqual((await kb('Atlas 原始记录 更正单')).results.map(r => r.documentTitle).sort(), ['R0', 'R1']);
+      assert.deepEqual((await kb('Atlas 库存 R1')).results.map(r => r.documentTitle), ['R1']);
+      assert.deepEqual((await kb('Atlas Atlas % _')).results, []);
+      assert.deepEqual(store.searchKnowledge({ query, documentIds: [a.id] }, { researchFallback: true }).results.map(r => r.documentTitle), ['R0']);
+    } finally { store.close(); }
+  }
+});
+
 test('researchTools: web through ctx.web (HTML stripped), kb only when there are documents', async () => {
   const store = new LearningStore(':memory:');
   const none = researchTools({ web: undefined, store, sources: ['web', 'kb'] });

@@ -350,6 +350,21 @@ test('parallel research blocks cannot both consume the last model-call slot', as
   }
 });
 
+test('a library-only research miss never becomes a completed uncited report', async () => {
+  const store = new LearningStore(':memory:');
+  try {
+    const job = newJob(store, { sources: ['kb'] });
+    const prompts = [];
+    const result = await runResearch(store, job.id, {
+      llm: fakeModel({ gapRounds: 0, onCall: (_, system) => prompts.push(system) }).llm,
+      tools: { kb: async () => ({ results: [] }), python: async () => ({ output: '42' }) },
+    });
+    assert.equal(result.status, 'failed');
+    assert.match(result.error, /知识库|knowledge base/i);
+    assert.ok(!prompts.some(s => s.startsWith('Plan a research report')));
+  } finally { store.close(); }
+});
+
 test('knowledge-base only: citations carry the document position; no sources at all fails clearly', async () => {
   const store = new LearningStore(':memory:');
   const job = newJob(store, { sources: ['kb'] });

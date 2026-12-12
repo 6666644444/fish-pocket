@@ -311,7 +311,7 @@ export function researchTools({ web, store, embedder, sources, signal, fetchImpl
       if (embedder && store.getSettings().appleEmbedding) {
         try { queryVectors = await appleQueryVectors(store, embedder, query); } catch { queryVectors = undefined; }
       }
-      return store.searchKnowledge({ query: query.slice(0, 200), queryVectors: queryVectors?.length ? queryVectors : undefined, limit: 5 });
+      return store.searchKnowledge({ query: query.slice(0, 200), queryVectors: queryVectors?.length ? queryVectors : undefined, limit: 5 }, { researchFallback: true });
     };
   }
   if (Object.keys(tools).length) tools.python = (code) => runPythonSnippet(code, signal);
