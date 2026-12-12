@@ -1,0 +1,176 @@
+name: Upstream merge check
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Firefly base branch (overrides FIREFLY_STABLE_BRANCH)"
+        type: string
+      report_only:
+        description: "Analyze without creating a test branch"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firefly-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      decision: ${{ steps.plan.outputs.decision }}
+      candidate: ${{ steps.plan.outputs.candidate }}
+      artifact: ${{ steps.plan.outputs.artifact }}
+      branch: ${{ steps.plan.outputs.branch }}
+      base: ${{ steps.plan.outputs.base }}
+      upstream: ${{ steps.plan.outputs.upstream }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24.20'
+      - name: Exercise the risk gates before planning
+        run: node --test scripts/test/upstream-plan.test.mjs
+      - name: Plan the pinned three-way merge
+        id: plan
+        env:
+          STABLE_BRANCH: ${{ inputs.branch || vars.FIREFLY_STABLE_BRANCH || 'stable/firefly-v3' }}
+          CONFIGURED_BRANCH: ${{ vars.FIREFLY_STABLE_BRANCH || 'stable/firefly-v3' }}
+          REPORT_ONLY: ${{ inputs.report_only }}
+          CANDIDATE_ARTIFACT: upstream-candidate-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          git check-ref-format "refs/heads/$STABLE_BRANCH"
+          if [[ "$STABLE_BRANCH" != "$CONFIGURED_BRANCH" && "$REPORT_ONLY" != true ]]; then
+            echo "::error::Only the configured stable branch may produce a test candidate."
+            exit 1
+          fi
+          git fetch --no-tags origin "refs/heads/$STABLE_BRANCH"
+          fork="$(git rev-parse FETCH_HEAD)"
+          git fetch --no-tags https://github.com/imsai-sh/fish-pocket.git refs/heads/main
+          upstream="$(git rev-parse FETCH_HEAD)"
+          decision="$(node scripts/upstream-plan.mjs "$fork" "$upstream" upstream-report)"
+          case "$decision" in
+            review|low-risk|up-to-date) ;;
+            *) echo "::error::Unknown risk decision"; exit 1 ;;
+          esac
+          echo "decision=$decision" >> "$GITHUB_OUTPUT"
+          { echo '~~~text'; head -c 55000 upstream-report/plan.md; printf '\n~~~\n'; } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$decision" != low-risk || "$REPORT_ONLY" == true ]]; then
+            exit 0
+          fi
+          tree="$(jq -er .tree upstream-report/plan.json)"
+          # Reuse only the exact tree and both pinned parents already published by validation.
+          branch="sync/validated-${fork:0:12}-${upstream:0:12}"
+          existing="$(git ls-remote --refs origin "refs/heads/$branch" | cut -f1)"
+          if [[ -n "$existing" ]]; then
+            git fetch --no-tags --no-recurse-submodules origin "refs/heads/$branch"
+            test "$(git show -s --format='%T %P' FETCH_HEAD)" = "$tree $fork $upstream"
+            echo "Matching test branch already exists: $branch. No new publication." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          candidate="$(git -c user.name=firefly-upstream-sync -c user.email=firefly-upstream-sync@users.noreply.github.com \
+            commit-tree "$tree" -p "$fork" -p "$upstream" -m "Merge Fish Pocket upstream $upstream")"
+          git update-ref refs/heads/firefly-upstream-candidate "$candidate"
+          git bundle create upstream-report/candidate.bundle refs/heads/firefly-upstream-candidate "^$fork"
+          {
+            echo "candidate=$candidate"
+            echo "base=$fork"
+            echo "upstream=$upstream"
+            echo "branch=$STABLE_BRANCH"
+            echo "artifact=$CANDIDATE_ARTIFACT"
+          } >> "$GITHUB_OUTPUT"
+      - name: Upload analysis
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-analysis-${{ github.run_attempt }}
+          path: |
+            upstream-report/plan.json
+            upstream-report/plan.md
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload pinned candidate
+        if: steps.plan.outputs.candidate != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.plan.outputs.artifact }}
+          path: upstream-report/candidate.bundle
+          if-no-files-found: error
+          retention-days: 14
+
+  validate:
+    needs: analyze
+    if: needs.analyze.outputs.decision == 'low-risk' && needs.analyze.outputs.candidate != ''
+    uses: 6666644444/fish-pocket/.github/workflows/ios-ci.yml@be4284717e26956ea36f2205cf012772814f3f8f
+    with:
+      candidate_sha: ${{ needs.analyze.outputs.candidate }}
+      candidate_artifact: ${{ needs.analyze.outputs.artifact }}
+      candidate_branch: ${{ needs.analyze.outputs.branch }}
+    permissions:
+      contents: read
+
+  publish-test:
+    needs: [analyze, validate]
+    if: success() && needs.analyze.outputs.decision == 'low-risk' && needs.validate.result == 'success' && needs.analyze.outputs.candidate != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.analyze.outputs.artifact }}
+          path: ${{ runner.temp }}/firefly-upstream
+      - name: Push the validated commit to its own test branch
+        env:
+          STABLE_BRANCH: ${{ needs.analyze.outputs.branch }}
+          STABLE_SHA: ${{ needs.analyze.outputs.base }}
+          UPSTREAM_SHA: ${{ needs.analyze.outputs.upstream }}
+          CANDIDATE_SHA: ${{ needs.analyze.outputs.candidate }}
+          CANDIDATE_BUNDLE: ${{ runner.temp }}/firefly-upstream/candidate.bundle
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --no-recurse-submodules origin "refs/heads/$STABLE_BRANCH"
+          test "$(git rev-parse FETCH_HEAD)" = "$STABLE_SHA" || {
+            echo "Firefly advanced during validation. Re-run upstream sync against the new base."
+            exit 1
+          }
+          git fetch --no-tags --no-recurse-submodules "$CANDIDATE_BUNDLE" refs/heads/firefly-upstream-candidate
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE_SHA"
+          test "$(git rev-list --parents -n 1 FETCH_HEAD)" = "$CANDIDATE_SHA $STABLE_SHA $UPSTREAM_SHA"
+          branch="sync/validated-${STABLE_SHA:0:12}-${UPSTREAM_SHA:0:12}"
+          existing="$(git ls-remote --refs origin "refs/heads/$branch" | cut -f1)"
+          if [[ -n "$existing" ]]; then
+            # A repeated run may mint a different commit with the same parents and tree.
+            git fetch --no-tags --no-recurse-submodules origin "refs/heads/$branch"
+            test "$(git show -s --format='%T %P' FETCH_HEAD)" = "$(git show -s --format='%T %P' "$CANDIDATE_SHA")"
+          else
+            git push origin "$CANDIDATE_SHA:refs/heads/$branch"
+          fi
+          echo "Validated test branch: $branch" >> "$GITHUB_STEP_SUMMARY"
+
+  review-required:
+    name: Manual review required (automatic publication blocked)
+    needs: analyze
+    if: needs.analyze.outputs.decision == 'review'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "### Manual review required — automatic merge blocked" >> "$GITHUB_STEP_SUMMARY"
+          echo "No candidate or test branch was published. See the upstream-analysis artifact for the two SHAs, dependencies and conflicts." >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::Upstream needs manual review. Download the upstream-analysis artifact."
+          exit 1
