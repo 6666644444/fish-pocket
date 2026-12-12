@@ -1249,6 +1249,12 @@ struct MainView: View {
                 tabLabel(Text(verbatim: "Bot"), "fp.bot", custom: true)
             }
             .badge(badges.botPending)
+            // 活动: what keeps the app running off screen, and why (BackgroundWork.swift).
+            Tab(value: HomeTab.todo) {
+                NavigationStack { ActivityPage(asTab: true, open: openWork) }.tabBarEdgeForNotices()
+            } label: {
+                tabLabel(Text(ActivityPage.title), "fp.todo", custom: true)
+            }
             Tab(value: HomeTab.explore) {
                 ExploreTabView(path: $explorePath, onReviseDeskPet: reviseDeskPet).tabBarEdgeForNotices()
             } label: {
