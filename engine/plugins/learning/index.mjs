@@ -35,6 +35,7 @@ import { appleEmbedder, appleQueryVectors, embedPending } from './embed.mjs';
 import { quizTool } from './quiz-tool.mjs';
 import { gradePhotoQuiz, photoQuizModels } from './quiz-photo.mjs';
 import { learnerCanSwitch, learningModeTool, switchOwner } from './mode-tool.mjs';
+import { botPdfTool } from '../ios-documents/index.mjs';
 import { skillProposalRoute } from './skill-proposal-tool.mjs';
 import { ResearchRunner, backgroundOnly, researchTool } from './research-tool.mjs';
 import { describeResearchConfig, listProfileModels, testCustomProfile, updateResearchConfig } from './research-config.mjs';
@@ -529,7 +530,6 @@ export default class Learning {
     }
     const companion = createCompanionBridge(ctx, { team, logger: ctx.logger });
     this.companion = companion;
-    if (typeof ctx.tools?.resolve === 'function') installChatPluginPolicies(ctx, open, team, companion);
     // One research at a time per Bot or group, not per Session (a group runs one per member).
     runner.keyOf = (sessionId) => ownerKey(team, sessionId);
     // M6: the library's own folder, and the operations that close and replace or remove it.
@@ -624,6 +624,7 @@ export default class Learning {
       }),
       warn: (kind) => ctx.logger?.warn?.(`learning: could not stage completed task skill (${kind})`),
     });
+    if (typeof ctx.tools?.resolve === 'function') installChatPluginPolicies(ctx, open, team, companion, proposals);
     ctx.on('session/event', (session, event) => {
       const learner = learnerTurns.get(session);
       if (event.type === 'turn/end' && learner?.turn === event.data?.turn) learnerTurns.delete(session);
@@ -632,6 +633,19 @@ export default class Learning {
     this.backgroundTurns = backgroundTurns;
     if (ctx.tools?.register) {
       ctx.effect(() => ctx.tools.register(proposals.tool, { when: proposals.when }), 'learning: stage skill proposal');
+      const privateBot = agent => {
+        const session = agent?.session;
+        if (!session?.header?.cwd || session.header.delegationDepth > 0) return;
+        const owner = modeOwner(agent);
+        if (owner?.kind === 'bot' && (team.currentBotSession(owner.id) ?? owner.id) === session.id) return owner.id;
+      };
+      const pageTool = botPdfTool(ctx, agent => {
+        const turn = learnerTurns.get(agent?.session);
+        if (turn && turn.agent === agent && !turn.signal.aborted && turn.owner.kind === 'bot' && turn.owner.id === privateBot(agent)) return turn;
+      });
+      if (pageTool) ctx.effect(() => ctx.tools.register(pageTool, {
+        when: ({ agent }) => Boolean(privateBot(agent)),
+      }), 'learning: private PDF page');
       const modeTool = learningModeTool((mode, exec) => {
         const { agent, signal } = exec;
         signal?.throwIfAborted();

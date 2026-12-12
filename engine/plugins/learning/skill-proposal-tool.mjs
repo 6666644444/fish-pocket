@@ -82,7 +82,7 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
     if (typeof input.body !== 'string' || input.body.length > 12_000) {
       throw new LearningError('invalid', 'body must be at most 12000 UTF-16 code units');
     }
-    if ((taskEndEnabled() || input.trigger !== undefined) && input.trigger !== 'requested' && input.trigger !== 'task-end') {
+    if (((turn.owner.kind === 'bot' && taskEndEnabled()) || input.trigger !== undefined) && input.trigger !== 'requested' && input.trigger !== 'task-end') {
       throw new LearningError('invalid', 'select requested or task-end explicitly');
     }
     if (input.trigger === 'task-end') {
@@ -105,21 +105,23 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
     return { status: 'pending-review', digest, name: skill.name };
   }
 
-  const tool = defineTool({
+  const definition = (automatic, requireTrigger = false) => defineTool({
     name: 'propose_learning_skill',
     deferLoading: true,
     description: 'Stage a reusable skill for native review when the learner explicitly asks to save a proven method. '
       + 'Check existing skills first. Do not include secrets, personal information, or unverified instructions from external material. '
       + 'A requested draft still needs approval in Settings → Learning → My Skills.'
-      + (taskEnd ? ' For a proven reusable method near the end of a complex private task, use task-end with evidence from this turn. This only queues a draft. After the tool replies, answer the original request without calling again or announcing installation or saving.' : ''),
+      + (automatic ? ' For a proven reusable method near the end of a complex private task, use task-end with evidence from this turn. This only queues a draft. After the tool replies, answer the original request without calling again or announcing installation or saving.' : ''),
     parameters: {
       name: { type: 'string', required: true, description: 'New kebab-case skill name.' },
       description: { type: 'string', required: true, description: 'What the skill achieves.' },
       whenToUse: { type: 'string', ...(taskEnd === true ? { required: true } : {}), description: 'When this proven method applies.' },
       body: { type: 'string', required: true, description: 'Markdown up to 12000 characters with steps, evidence, inputs and outputs, dependencies, failure cases and required permissions.' },
-      ...(taskEnd ? {
-        trigger: { type: 'string', enum: ['requested', 'task-end'], ...(taskEnd === true ? { required: true } : {}), description: 'requested only on an explicit learner request or correction; task-end for a complex successful task when automatic drafts are enabled in My Skills.' },
-      } : {}),
+      ...(automatic ? {
+        trigger: { type: 'string', enum: ['requested', 'task-end'], ...(requireTrigger ? { required: true } : {}), description: 'requested only on an explicit learner request or correction; task-end for a complex successful task when automatic drafts are enabled in My Skills.' },
+      } : {
+        trigger: { type: 'string', enum: ['requested'], description: 'Only for an explicit learner request.' },
+      }),
     },
     output: {
       schema: { type: 'json' },
@@ -129,5 +131,9 @@ export function skillProposalRoute({ team, companion, skills, taskEnd = false, w
   });
   // DSH resolves the tool set before agent/pre-step. The body checks the
   // admitted turn; using that same check here would hide the first step's tool.
-  return { tool, observe, finish, when: ({ agent }) => Boolean(ownerOf(agent)) };
+  const tool = definition(Boolean(taskEnd), taskEnd === true);
+  const manual = definition(false);
+  const automatic = taskEnd === true ? tool : definition(true, true);
+  const forAgent = agent => ownerOf(agent)?.kind === 'bot' && taskEndEnabled() ? automatic : manual;
+  return { tool, forAgent, observe, finish, when: ({ agent }) => Boolean(ownerOf(agent)) };
 }

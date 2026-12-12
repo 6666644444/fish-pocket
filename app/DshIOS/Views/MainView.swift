@@ -686,7 +686,19 @@ struct MainView: View {
         case "export": sheet = .dataExport
         case "topup": app.fishPocket.quotaPrompt = true
         case "miniapps": openMiniApps()
-        case "todo": if usesTabs { tab = .todo } else { sheet = .todo }
+        case "todo", "approval", "question":
+            let target = UserDefaults.standard.string(forKey: "dshOpen")
+            Task {
+                guard await engineReady() else { return }
+                // Debug launches must follow restoration, which can reset the selected tab.
+                launched()
+                if target == "todo" {
+                    _ = beginNavigation()
+                    if usesTabs { tab = .todo } else { sheet = .todo }
+                } else if selection == nil {
+                    newConversation(in: workspace)
+                }
+            }
         case "miniapp": MiniAppPresenter.open(UserDefaults.standard.string(forKey: "dshApp") ?? "")
         #if targetEnvironment(simulator)
         case "officepreview":

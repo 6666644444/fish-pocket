@@ -84,7 +84,10 @@ export function createObservation(file, supported, ordinarySession) {
         unknown: admission.unknown,
         route: admission.route && { id: randomUUID(), ...admission.route },
         sample: { kind, attempts: meter.attempts, elapsedMs: meter.modelElapsedMs,
-          promptTokens: meter.lastObservedPromptTokens },
+          promptTokens: meter.lastObservedPromptTokens, cacheReadTokens: meter.lastCacheReadTokens,
+          ...(meter.lastObservedPromptTokens > 0 && meter.lastCacheReadTokens != null
+            && meter.lastCacheReadTokens <= meter.lastObservedPromptTokens
+            ? { cacheHitPercent: Math.round(100 * meter.lastCacheReadTokens / meter.lastObservedPromptTokens) } : {}) },
       };
     },
     async respond(request) {

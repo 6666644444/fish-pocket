@@ -466,3 +466,16 @@ test('import over the route: data.json content into an empty library', async () 
   assert.equal((await post('data.import', { data })).status, 409);
   source.close();
 });
+
+test('portable data never grants automatic drafts or replaces an explicit local preference', () => {
+  for (const source of [true, false, null]) for (const local of [true, false, null]) {
+    const from = new LearningStore(':memory:');
+    const to = new LearningStore(':memory:');
+    try {
+      if (source !== null) from.updateSettings({ taskEndSkillProposals: source });
+      if (local !== null) to.updateSettings({ taskEndSkillProposals: local });
+      importLibrary(to, dumpLibrary(from));
+      assert.equal(to.taskEndSkillProposalPreference(), local ?? (source === false ? false : null));
+    } finally { from.close(); to.close(); }
+  }
+});

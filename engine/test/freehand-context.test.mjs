@@ -645,6 +645,15 @@ test('a real DSH session derives the original tool result after a shorter reques
   assert.deepEqual(contextCandidates(writeFailure).shortened, []);
 });
 
+test('an output limit is not approval for a newly shortened projection', async () => {
+  const { session, result, request } = fixture();
+  assert.ok(stage(session, [result.id]).staged);
+  const first = await send(session, request(), 'max-tokens');
+  assert.match(first.messages[2].content[0].text, /Middle omitted/);
+  const original = request();
+  assert.equal(await send(session, original), original);
+});
+
 test('failed and interrupted candidates leave the last accepted projection intact', async () => {
   const { session, result, request } = fixture();
   assert.ok(stage(session, [result.id]).staged);

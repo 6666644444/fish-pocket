@@ -208,3 +208,11 @@ Load `browser-cli` for interactive pages and screenshots in the conversation's w
 Tell the user plainly rather than attempting these: compiling native code, running containers or virtual machines, starting system services, background daemons that outlive the app, controlling other apps, or anything needing root. Work that needs them belongs on another machine.
 
 The device capabilities above are the exception to "controlling other apps": they are system frameworks the app is allowed to use, not other apps being driven. The other exception is iCTRL, when the user has set it up (see Other apps above).
+
+### Diagnosing a Worker fetch timeout
+
+For an already authorized, safe, read-only public URL, run a single Node command with
+`FIREFLY_FETCH_TRACE=1` and a bounded AbortSignal. stderr shows elapsed milliseconds,
+Undici connection and request phases, and available failure codes. Connection events may
+be shared or absent on reuse. No request content is traced. Do not repeat writes, change
+TLS or proxy settings, or infer web_fetch behavior from a Node Worker trace.

@@ -103,6 +103,7 @@ function meterView(meter) {
     elapsedMs: Math.round((meter.ended ?? performance.now()) - meter.started),
     turnOutcome: meter.outcome ?? null,
     lastObservedPromptTokens: meter.lastObservedPromptTokens ?? null,
+    lastCacheReadTokens: meter.lastCacheReadTokens ?? null,
     lastAdvertisedContextWindow: meter.lastAdvertisedContextWindow ?? null,
     lastFirstOutputMs: meter.lastFirstOutputMs ?? null,
     requestsWithProjection: meter.requestsWithProjection ?? 0,
@@ -561,6 +562,7 @@ async function* streamContextRequest(session, request, stream, position, meter) 
   let drained = false;
   let usage = null;
   let firstOutputMs = null;
+  let truncated = false;
   const started = performance.now();
   try {
     for await (const chunk of stream(edit?.request ?? request)) {
@@ -571,6 +573,7 @@ async function* streamContextRequest(session, request, stream, position, meter) 
       if (chunk.type === 'finish') {
         terminalFrames++;
         accepted = terminalFrames === 1 && ['stop', 'tool-calls', 'max-tokens'].includes(chunk.reason?.kind);
+        truncated ||= chunk.reason?.kind === 'max-tokens';
         aborted = chunk.reason?.kind === 'aborted';
       }
       if (chunk.type === 'usage') {
@@ -584,13 +587,14 @@ async function* streamContextRequest(session, request, stream, position, meter) 
     drained = true;
     const stillOwned = matchesContextPosition(meter, position)
       && (meter ? ownsContextMeter(session, meter) : metersBySession.get(session) === undefined);
-    edit?.settle(accepted && stillOwned && !request.signal?.aborted);
+    edit?.settle(accepted && !truncated && stillOwned && !request.signal?.aborted);
   } finally {
     edit?.settle(false);
     const elapsedMs = performance.now() - started;
     if (count && matchesContextPosition(meter, position) && ownsContextMeter(session, meter)) {
       meter.modelElapsedMs += elapsedMs;
       meter.lastObservedPromptTokens = observedPromptTokens(usage);
+      meter.lastCacheReadTokens = usage?.cacheReadTokens ?? null;
       meter.lastAdvertisedContextWindow = contextWindow;
       meter.lastFirstOutputMs = firstOutputMs;
       if (aborted || request.signal.aborted) meter.cancelled++;

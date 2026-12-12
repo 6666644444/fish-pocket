@@ -84,7 +84,7 @@ async function* pausedMoodStream() {
   } } };
 }
 
-export function installChatPluginPolicies(ctx, open, team, companion = null) {
+export function installChatPluginPolicies(ctx, open, team, companion = null, proposals = null) {
   const moodScopes = new WeakMap();
   const delegated = (agent) => agent?.session?.header?.origin === 'subagent'
     || agent?.session?.header?.delegationDepth > 0;
@@ -263,12 +263,16 @@ export function installChatPluginPolicies(ctx, open, team, companion = null) {
       const admission = await original.call(this, context);
       const visible = admission.view(context.agent);
       const hideTone = [...TONE_TOOLS].some((name) => visible.has(name)) && !tone(context.agent);
-      if (!hideTone && !visible.has(MEME_FEEDBACK)) return admission;
+      // Select the model-facing contract once per step. Keep the live execution
+      // checks: a preference can be revoked while the model is answering.
+      const proposal = proposals && visible.get(proposals.tool.name) === proposals.tool && proposals.forAgent(context.agent);
+      if (!hideTone && !visible.has(MEME_FEEDBACK) && !proposal) return admission;
       return Object.freeze({
         ...admission,
         view(scope) {
           const filtered = new Map(admission.view(scope));
           if (hideTone) for (const name of TONE_TOOLS) filtered.delete(name);
+          if (proposal && filtered.get(proposal.name) === proposals.tool) filtered.set(proposal.name, proposal);
           filtered.delete(MEME_FEEDBACK);
           return filtered;
         },

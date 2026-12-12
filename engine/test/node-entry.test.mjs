@@ -73,3 +73,19 @@ test('inline ESM uses the emulated cwd and full module loader without creating a
   assert.equal(await invoke(['--input-type=commonjs', '-p', 'typeof require']), 'function');
   await assert.rejects(invoke(['--input-type=module', '-p', '1']), (error) => /does not support --print/.test(error.stderr));
 });
+
+test('Worker fetch diagnostics require opt-in and omit URL and headers', async t => {
+  const { createServer } = await import('node:http');
+  const server = createServer((_req, res) => res.end('ok'));
+  await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+  t.after(() => server.close());
+  const url = 'http://127.0.0.1:' + server.address().port + '/private-sample';
+  for (const trace of ['0', '1']) {
+    const code = 'console.log(await (await fetch(process.argv.at(-1), {headers: {"x-example":"hidden-example"},signal:AbortSignal.timeout(4000)})).text())';
+    const err = await new Promise((ok, fail) => cp.execFile(process.execPath,
+      ['--input-type=module', '-e', code, url], { env: { ...process.env, FIREFLY_FETCH_TRACE: trace } },
+      (error, out, stderr) => error ? fail(error) : ok(stderr)));
+    assert.equal(err.includes('request:headers'), trace === '1');
+    assert.doesNotMatch(err, /private-sample|hidden-example|127\.0\.0\.1/);
+  }
+});

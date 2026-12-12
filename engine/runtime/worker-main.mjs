@@ -62,6 +62,24 @@ function installControlChannel() {
   return control;
 }
 
+// Explicit per-process troubleshooting only. No URL, headers, IP, or response content.
+if (process.env.FIREFLY_FETCH_TRACE === '1') {
+  const { channel } = await import('node:diagnostics_channel');
+  const start = performance.now();
+  const ids = new WeakMap();
+  let next = 0;
+  for (const phase of ['request:create', 'client:beforeConnect', 'client:connected', 'client:connectError',
+    'client:sendHeaders', 'request:headers', 'request:trailers', 'request:error']) {
+    channel('undici:' + phase).subscribe(({ request, error }) => {
+      if (request && !ids.has(request)) ids.set(request, ++next);
+      const code = error?.cause?.code ?? error?.code;
+      const reason = typeof code === 'string' && /^(?:E[A-Z_]+|UND_ERR_[A-Z_]+|ABORT_ERR)$/.test(code) ? code : undefined;
+      console.error('[fetch-trace]', JSON.stringify({ ms: Math.round(performance.now() - start),
+        id: ids.get(request), phase, reason }));
+    });
+  }
+}
+
 emulateCwd(workerData.cwd);
 process.argv[1] = workerData.script ?? '[eval]';
 

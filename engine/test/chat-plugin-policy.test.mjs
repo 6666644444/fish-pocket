@@ -17,7 +17,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-async function setup(t, promptConfig) {
+import { skillProposalRoute } from '../plugins/learning/skill-proposal-tool.mjs';
+
+async function setup(t, promptConfig, withProposals = false) {
   const store = new LearningStore(':memory:');
   const indexed = indexTeam({
     bots: {
@@ -30,9 +32,12 @@ async function setup(t, promptConfig) {
   const ctx = new Context();
   const fibers = [ctx.plugin(SystemPrompt, promptConfig), ctx.plugin(Tools), ctx.plugin(SkillRegistry), ctx.plugin(Native)];
   await new Promise(setImmediate);
+  const proposals = withProposals ? skillProposalRoute({ team, companion: { isHeartbeatEngineSession: () => false },
+    taskEnd: () => store.taskEndSkillProposalPreference() === true }) : null;
+  if (proposals) ctx.tools.register(proposals.tool, { when: proposals.when });
   const policy = ctx.plugin({
     name: 'test-chat-plugin-policy', inject: ['tools'],
-    apply: (scope) => installChatPluginPolicies(scope, () => store, team),
+    apply: (scope) => installChatPluginPolicies(scope, () => store, team, null, proposals),
   });
   t.after(async () => {
     await policy.dispose();
@@ -539,4 +544,30 @@ test('bundled chat plugin compatibility patches apply cleanly to feiyu-mood and 
     { format: 'module', source: fs.readFileSync(memeFile) },
   );
   assert.match(memePatched.source, /currentTurnUserText\(session\?\.id\)/);
+});
+
+test('a private opt-in exposes task-end only to the admitted Bot, without changing other steps', async (t) => {
+  const { ctx, store, agent, admit } = await setup(t, undefined, true);
+  const bot = agent('bird-now');
+  const group = agent('bird-group');
+  const name = 'propose_learning_skill';
+  const read = (a, set) => ctx.tools.schemas(a, set).find(s => s.name === name);
+  const off = await admit(bot);
+  assert.deepEqual(read(bot, off).parameters.properties.trigger.enum, ['requested']);
+  assert.doesNotMatch(read(bot, off).description, /task-end/);
+  store.updateSettings({ taskEndSkillProposals: true });
+  const on = await admit(bot);
+  assert.deepEqual(read(bot, on).parameters.properties.trigger.enum, ['requested', 'task-end']);
+  assert.ok(read(bot, on).parameters.required.includes('trigger'));
+  assert.deepEqual(read(bot, off).parameters.properties.trigger.enum, ['requested']);
+  const room = await admit(group);
+  assert.deepEqual(read(group, room).parameters.properties.trigger.enum, ['requested']);
+  assert.equal(read(bot, room), undefined);
+  store.updateSettings({ taskEndSkillProposals: false });
+  const again = await admit(bot);
+  assert.deepEqual(read(bot, again), read(bot, off));
+  for (const set of [off, on, room, again]) {
+    set.dispose();
+    assert.equal(read(bot, set), undefined);
+  }
 });

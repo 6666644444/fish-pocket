@@ -61,13 +61,13 @@ test('local observation is opt-in, preserves model input, and discards revoked s
       signal, step: 1, turn }, () => {});
     return signal;
   };
-  const attempt = async (turn, signal, chat = session, tokens = 42, route = null) => {
+  const attempt = async (turn, signal, chat = session, tokens = 42, route = null, cache = 0) => {
     const request = { signal, provider: 'synthetic', model: 'synthetic', messages: [{ role: 'user', privateFixture: 'not exported' }] };
     let attempts = 0;
     for await (const _ of dispatchContextRequest(chat, request, async function* (sent) {
       attempts++;
       assert.equal(sent, request);
-      yield { type: 'usage', usage: { inputTokens: tokens, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 3 } };
+      yield { type: 'usage', usage: { inputTokens: tokens, cacheReadTokens: cache, cacheWriteTokens: 0, outputTokens: 3 } };
       yield { type: 'finish', reason: { kind: 'stop' } };
     }, { turn, step: 1, route })) { /* drain */ }
     assert.equal(attempts, 1, 'the settings cannot skip or repeat provider dispatch');
@@ -84,10 +84,19 @@ test('local observation is opt-in, preserves model input, and discards revoked s
   await toggle(true);
   await run(2, begin(2));
   const { latest } = await status();
-  assert.deepEqual(latest, { kind: 'conversation', attempts: 1, elapsedMs: latest.elapsedMs, promptTokens: 42 });
+  assert.deepEqual(latest, { kind: 'conversation', attempts: 1, elapsedMs: latest.elapsedMs, promptTokens: 42, cacheReadTokens: 0, cacheHitPercent: 0 });
   assert.equal(typeof latest.elapsedMs, 'number');
+  await attempt(21, begin(21), session, 10, null, 30);
+  end(21, session);
+  assert.equal((await status()).latest.cacheHitPercent, 75);
+  await attempt(22, begin(22), session, 10, null, null);
+  end(22, session);
+  assert.equal((await status()).latest.cacheReadTokens, null);
+  assert.equal((await status()).latest.cacheHitPercent, undefined);
+  await run(23, begin(23));
+  const prior = (await status()).latest;
   await run(1, begin(1, bot), bot);
-  assert.deepEqual((await status()).latest, latest, 'Bot observation requires its own switch');
+  assert.deepEqual((await status()).latest, prior, 'Bot observation requires its own switch');
   assert.equal((await visit({ includeBots: true })).status, 200);
   await run(2, begin(2, bot, { kind: 'heartbeat' }), bot);
   assert.equal((await status()).latest, null);

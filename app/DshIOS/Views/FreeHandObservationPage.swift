@@ -20,6 +20,8 @@ struct FreeHandObservationPage: View {
             let attempts: Int
             let elapsedMs: Int
             let promptTokens: Int?
+            let cacheReadTokens: Int?
+            let cacheHitPercent: Int?
             let route: Route?
         }
         let available: Bool
@@ -70,6 +72,10 @@ struct FreeHandObservationPage: View {
                     LabeledContent("模型请求次数", value: latest.attempts.formatted())
                     LabeledContent("模型耗时", value: Duration.milliseconds(latest.elapsedMs).formatted(.units(allowed: [.seconds, .milliseconds], maximumUnitCount: 2)))
                     LabeledContent("最后一次请求的输入 Token", value: latest.promptTokens?.formatted() ?? String(localized: "未知"))
+                    LabeledContent("最后一次请求的缓存读取 Token", value: latest.cacheReadTokens?.formatted() ?? String(localized: "未知"))
+                    if let percent = latest.cacheHitPercent {
+                        LabeledContent("缓存读取占输入比例", value: "\(percent)%")
+                    }
                     if let route = latest.route {
                         LabeledContent("模型", value: "\(route.model) · \(route.provider)")
                         Button("排除此模型线路") { Task { await update(["excludeRoute": .string(route.id)]) } }

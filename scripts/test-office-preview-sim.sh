@@ -44,6 +44,8 @@ for ext in docx xlsx pptx; do
   fi
   cp "$marker" "$evidence/preview-$ext.mounted"
   sleep 3
+  xcrun simctl io "$device" screenshot "$evidence/early-$ext.png"
+  sleep 12
   xcrun simctl io "$device" screenshot "$evidence/preview-$ext.png"
 done
 verify_copies

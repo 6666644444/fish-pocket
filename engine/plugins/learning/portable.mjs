@@ -158,6 +158,11 @@ export function importLibrary(store, data) {
   return store.transaction(() => {
     if (data.settings) {
       const known = Object.fromEntries(Object.entries(data.settings).filter(([key, value]) => ['injectMemories', 'appleEmbedding', 'researchWeb'].includes(key) && typeof value === 'boolean'));
+      // Restore explicit opt-outs into a fresh library. An imported file cannot
+      // grant automatic proposal consent or override a local choice.
+      if (store.taskEndSkillProposalPreference() === null && data.settings.taskEndSkillProposals === false) {
+        known.taskEndSkillProposals = false;
+      }
       if (Object.keys(known).length) store.updateSettings(known);
     }
     const books = list(data.notebooks).map((b) => Number(db.prepare('INSERT INTO notebooks(title, created_at, updated_at) VALUES (?, ?, ?)')

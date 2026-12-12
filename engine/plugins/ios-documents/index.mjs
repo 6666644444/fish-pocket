@@ -182,6 +182,33 @@ export function documentTool(ctx, allowed, readWorkbook = inspectXlsx, writeWork
   });
 }
 
+// Only a read-only PDF surface for a live private learner turn. Never expose
+// workspace_document's editing operations to a Bot.
+export function botPdfTool(ctx, admitted) {
+  if (!capabilities()?.vision?.includes('pdf-page')) return null;
+  return defineTool({
+    name: 'render_pdf_page',
+    deferLoading: true,
+    description: 'Render one PDF page as an image for this private conversation. Requires image input. For text-only models use text extraction instead.',
+    parameters: {
+      path: { type: 'string', required: true, description: 'PDF path relative to this workspace.' },
+      page: { type: 'integer', required: true, description: 'One-based page number.' },
+      dpi: { type: 'integer', description: '36–300, default 144.' },
+      format: { type: 'string', enum: ['png', 'jpeg'] },
+    },
+    output: { schema: { type: 'json' }, render: (_args, { image, ...details }) =>
+      [{ type: 'text', text: JSON.stringify(details) }, { type: 'image', attachment: image }] },
+    async execute({ path, page, dpi, format }, exec) {
+      const owner = admitted(exec.agent);
+      if (!owner) refuse('a current private user turn is required.');
+      const cwd = exec.agent.session.header.cwd;
+      const renderer = documentTool(ctx, () => admitted(exec.agent) === owner && exec.agent.session.header.cwd === cwd);
+      return renderer.execute({ action: 'render_pdf', path, page, ...(dpi != null && { dpi }),
+        ...(format && { format }) }, exec);
+    },
+  });
+}
+
 export default class WorkspaceDocuments {
   static inject = ['fs', 'tools'];
 

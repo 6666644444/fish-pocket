@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { Context } from '@deepseek-ai/cordis';
 import { SandboxedFileSystem } from '@deepseek-ai/dsh-fs-sandbox';
-import { documentTool } from '../plugins/ios-documents/index.mjs';
+import { botPdfTool, documentTool } from '../plugins/ios-documents/index.mjs';
 
 test('PDF page images follow the actual model route and stay off text-only requests', async (t) => {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'firefly-pdf-tool-'));
@@ -62,5 +62,19 @@ test('PDF page images follow the actual model route and stay off text-only reque
   assert.equal(rendered, 1);
   assert.equal(saved, 1);
   assert.deepEqual(routes, [['current', 'text'], ['current', 'vision']]);
+  let owner = {};
+  const pdf = botPdfTool({ fs, get: name => providers[name] }, () => owner);
+  const page = { path: 'sample.pdf', page: 1 };
+  assert.equal(pdf.parameters.properties.output, undefined);
+  assert.equal(pdf.parameters.properties.action, undefined);
+  await assert.rejects(pdf.execute({ ...page, path: '../sample.pdf' }, exec), /workspace-relative/);
+  const reply = await pdf.execute(page, exec);
+  assert.deepEqual(pdf.output.render(page, reply)[1], { type: 'image', attachment });
+  const pending = pdf.execute(page, exec);
+  owner = {};
+  await assert.rejects(pending, /workspace conversation/);
+  owner = null;
+  await assert.rejects(pdf.execute(page, exec), /private user turn/);
+  assert.equal(saved, 2);
   assert.deepEqual(await readFile(path.join(cwd, 'sample.pdf')), bytes);
 });
