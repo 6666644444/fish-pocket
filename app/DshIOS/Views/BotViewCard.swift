@@ -245,7 +245,7 @@ struct BotViewBody: View {
                         if asTable { chartTables.remove(path) } else { chartTables.insert(path) }
                     } label: { Label(asTable ? "看图表" : "看表格", systemImage: asTable ? "chart.bar" : "tablecells") }
                     .disabled(incomplete)
-                    Button { copyToPasteboard(Self.tsv(data)) } label: { Label("复制数据", systemImage: "doc.on.doc") }
+                    Button { copyToPasteboard(Self.tsv(data, literalLabels: inlineInputs != nil)) } label: { Label("复制数据", systemImage: "doc.on.doc") }
                     Button {
                         // Rendering the share bitmap is work for a tap, not every slider tick.
                         if let image = ImageRenderer(content: drawn.frame(width: 640, height: 360).padding(16).background(Color.white).environment(\.colorScheme, .light)).uiImage {
@@ -274,7 +274,8 @@ struct BotViewBody: View {
                             GridRow {
                                 Text(category).font(.footnote)
                                 ForEach(data.series, id: \.self) { series in
-                                    Text(data.points.first { $0.series == series && $0.category == category }?.value.formatted() ?? "—")
+                                    let value = data.points.first { $0.series == series && $0.category == category }?.value
+                                    Text(value.map { inlineInputs != nil ? IntelligentLayout.spreadsheetNumber($0) : $0.formatted() } ?? "—")
                                         .font(.footnote).monospacedDigit()
                                 }
                             }
@@ -289,11 +290,15 @@ struct BotViewBody: View {
     }
 
     /// The chart's numbers as tab-separated rows, for a spreadsheet.
-    private static func tsv(_ data: (categories: [String], series: [String], points: [Point])) -> String {
-        var rows = [([""] + data.series).joined(separator: "\t")]
+    private static func tsv(_ data: (categories: [String], series: [String], points: [Point]), literalLabels: Bool) -> String {
+        func label(_ value: String) -> String { literalLabels ? IntelligentLayout.spreadsheetLabel(value) : value }
+        var rows = [([""] + data.series.map(label)).joined(separator: "\t")]
         for category in data.categories {
-            let cells = data.series.map { series in data.points.first { $0.series == series && $0.category == category }?.value.formatted(.number.grouping(.never)) ?? "" }
-            rows.append(([category] + cells).joined(separator: "\t"))
+            let cells = data.series.map { series in
+                guard let value = data.points.first(where: { $0.series == series && $0.category == category })?.value else { return "" }
+                return literalLabels ? IntelligentLayout.spreadsheetNumber(value) : value.formatted(.number.grouping(.never))
+            }
+            rows.append(([label(category)] + cells).joined(separator: "\t"))
         }
         return rows.joined(separator: "\n")
     }
@@ -329,24 +334,29 @@ struct BotViewBody: View {
         let high = node["max"].double ?? max(low + 100, 100)
         let step = node["step"].double.flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
         let unit = node["unit"].string.map { " \($0)" } ?? ""
+        let label = node["label"].string ?? ""
         let value = Binding(get: { inputs[id]?.double ?? low }, set: {
             inputs[id] = .number(Self.steppedValue($0, low: low, high: high, step: step))
         })
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(node["label"].string ?? "").font(.subheadline)
+                Text(label).font(.subheadline)
                 Spacer()
                 Text(verbatim: "\(value.wrappedValue.formatted())\(unit)").font(.subheadline).monospacedDigit().foregroundStyle(Palette.secondary)
             }
-            if node["type"].string == "slider" {
-                if let step, step <= high - low {
-                    Slider(value: value, in: low...high, step: step)
+            Group {
+                if node["type"].string == "slider" {
+                    if let step, step <= high - low {
+                        Slider(value: value, in: low...high, step: step)
+                    } else {
+                        Slider(value: value, in: low...max(low, high))
+                    }
                 } else {
-                    Slider(value: value, in: low...max(low, high))
+                    Stepper(label, value: value, in: low...max(high, low), step: step ?? 1).labelsHidden()
                 }
-            } else {
-                Stepper("", value: value, in: low...max(high, low), step: step ?? 1).labelsHidden()
             }
+            .accessibilityLabel(Text(verbatim: label))
+            .accessibilityValue(Text(verbatim: "\(value.wrappedValue.formatted())\(unit)"))
         }
     }
 

@@ -41,12 +41,13 @@ struct MarkdownView: View {
         VStack(alignment: .leading, spacing: 10) {
             if useInlineUITextView {
                 let groups = Self.groupTextBlocks(blocks)
+                let hasSelectableProse = groups.contains { if case .text = $0 { true } else { false } }
                 ForEach(Array(groups.enumerated()), id: \.offset) { groupIndex, group in
                     switch group {
                     case .text(let run):
                         selectableTextGroup(run, groupIndex: groupIndex)
                     case .custom(let block, let index):
-                        view(for: block, useCache: true, blockIndex: index)
+                        view(for: block, useCache: true, blockIndex: index, addCardMenu: !hasSelectableProse)
                     }
                 }
             } else {
@@ -112,8 +113,25 @@ struct MarkdownView: View {
         return groups
     }
 
+    static func layoutShareSummary(_ code: String) -> String? {
+        guard let fallback = IntelligentLayout.cachedDecode(code)?.fallback else { return nil }
+        // A credential masked in ordinary prose must also be masked after JSON decoding.
+        return SecretMask.masked(fallback) ?? fallback
+    }
+
+    private func selectableLayoutSummary(_ summary: String) -> some View {
+        var menu = menuContext
+        if menu.fullText.isEmpty { menu.fullText = summary }
+        let font = UIFont.preferredFont(forTextStyle: .footnote)
+        return InlineSelectableTextView(
+            attributedText: NSAttributedString(string: summary, attributes: [.font: font, .foregroundColor: UIColor(Palette.secondary)]),
+            signature: "inline-summary|\(dynamicTypeSize)|\(colorScheme)|\(summary)",
+            menuContext: menu
+        )
+    }
+
     @ViewBuilder
-    private func view(for block: MarkdownBlock, useCache: Bool, blockIndex: Int) -> some View {
+    private func view(for block: MarkdownBlock, useCache: Bool, blockIndex: Int, addCardMenu: Bool = false) -> some View {
         switch block {
         case .heading(let level, let text):
             flowing(text, level == 1 ? .title2 : level == 2 ? .title3 : .headline, useCache: useCache)
@@ -144,8 +162,9 @@ struct MarkdownView: View {
             }
         case .intelligentLayout(let code, let closed, let endsAtEOF, let ordinal):
             if intelligentSummaries {
-                if let card = IntelligentLayout.cachedDecode(code) {
-                    Text(verbatim: card.fallback)
+                if let summary = Self.layoutShareSummary(code) {
+                    if addCardMenu { selectableLayoutSummary(summary) }
+                    else { Text(verbatim: summary) }
                 } else {
                     Text("此卡片无法显示，请参考回复中的文字。")
                 }
@@ -158,8 +177,12 @@ struct MarkdownView: View {
                     if closed, ordinal < 4, let root = card.root {
                         IntelligentLayoutCard(root: root, stateKey: persistIntelligentState ? "\(intelligentScope):\(blockIndex)" : nil)
                             .disabled(!persistIntelligentState)
+                        if addCardMenu && persistIntelligentState {
+                            selectableLayoutSummary(card.fallback)
+                        }
                     } else {
-                        Text(verbatim: card.fallback).textSelection(.enabled)
+                        if addCardMenu { selectableLayoutSummary(card.fallback) }
+                        else { Text(verbatim: card.fallback).textSelection(.enabled) }
                     }
                 } else {
                     Label("此卡片无法显示，请参考回复中的文字。", systemImage: "info.circle")

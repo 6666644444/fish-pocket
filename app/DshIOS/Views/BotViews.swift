@@ -399,8 +399,9 @@ struct BotHomeView: View {
                 chatPages[bot.id] = items
             }
             for (index, item) in (chatPages[bot.id] ?? []).enumerated() {
-                guard let kind = item["kind"].string, kind == "user" || kind == "bot", let text = item["text"].string,
-                      let range = text.range(of: words, options: .caseInsensitive) else { continue }
+                guard let kind = item["kind"].string, kind == "user" || kind == "bot", let raw = item["text"].string else { continue }
+                let text = kind == "bot" ? MarkdownBlock.replacingIntelligentLayouts(in: raw) { SecretMask.masked($0) ?? $0 } : raw
+                guard let range = text.range(of: words, options: .caseInsensitive) else { continue }
                 let from = text.index(range.lowerBound, offsetBy: -24, limitedBy: text.startIndex) ?? text.startIndex
                 let to = text.index(range.upperBound, offsetBy: 60, limitedBy: text.endIndex) ?? text.endIndex
                 let snippet = (from > text.startIndex ? "…" : "") + text[from..<to].replacingOccurrences(of: "\n", with: " ") + (to < text.endIndex ? "…" : "")

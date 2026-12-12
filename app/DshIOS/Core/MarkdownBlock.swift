@@ -12,9 +12,9 @@ enum MarkdownBlock {
     case rule
     /// `$$ … $$` or `\[ … \]` on lines of its own.
     case math(String)
-    /// The speech path needs the surrounding Markdown unchanged for its existing cleanup.
-    /// Scan only replies mentioning the special fence and never expand its raw JSON aloud.
-    static func replacingIntelligentLayoutsForSpeech(in source: String) -> String {
+    /// Replace presentation-only JSON in readable copies while preserving the surrounding
+    /// Markdown. Never use this path for raw Markdown export or session history.
+    static func replacingIntelligentLayouts(in source: String, transform: (String) -> String = { $0 }) -> String {
         guard source.contains(IntelligentLayout.language) else { return source }
         var output: [String] = []
         var fence: String?
@@ -26,7 +26,7 @@ enum MarkdownBlock {
                 if trimmed.hasPrefix(current) {
                     if layout {
                         if let summary = IntelligentLayout.cachedDecode(body.joined(separator: "\n"))?.fallback {
-                            output.append(summary.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "~", with: ""))
+                            output.append(transform(summary))
                         }
                         body.removeAll(keepingCapacity: true)
                     } else { output.append(line) }
@@ -41,9 +41,15 @@ enum MarkdownBlock {
             } else { output.append(line) }
         }
         if layout, let summary = IntelligentLayout.cachedDecode(body.joined(separator: "\n"))?.fallback {
-            output.append(summary.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "~", with: ""))
+            output.append(transform(summary))
         }
         return output.joined(separator: "\n")
+    }
+
+    static func replacingIntelligentLayoutsForSpeech(in source: String) -> String {
+        replacingIntelligentLayouts(in: source) {
+            $0.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "~", with: "")
+        }
     }
 
     /// `![alt](path)` naming a file, as the engine's prompt tells the model to show one.

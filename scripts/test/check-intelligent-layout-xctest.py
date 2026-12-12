@@ -20,11 +20,14 @@ required.update({
         "testChartAndDiagramOnlyAdmitUnderstoodBoundedData",
         "testChoiceIdentifiersCanDriveLocalFormula",
         "testSpeechIncludesLayoutSummaryButNotItsJSON",
+        "testReadableCopyAndSpreadsheetLabels",
     ),
     "IntelligentLayoutStateTests": (
         "testRestoreIsBoundToConversationBlockAndRootAndDoesNotSerializeStrings",
         "testTransientBadInputsAndUnreadableStorageFailClosed",
         "testBoundedHistoryEvictsOldestSavedCard",
+        "testTimelineOnlyCompletedTurnsEnableInlineControls",
+        "testShareSummaryMasksDecodedCredential",
         "testCanvasAndCardLayoutAtCompactWidthInBothAppearances",
     ),
 })

@@ -43,3 +43,12 @@
 2. 一次长答间插三个卡片，跟随滚动、停止生成、回到底部、杀 App 重进。旧会话、群聊和 Mini Apps 对照。确认无假成功或静默丢失；开启前后对照同样输入、线路、缓存、首字时间、帧间隔。
 3. iPhone 分别在浅深色、较大动态字体、VoiceOver、减弱动态效果下操作。调整控件，再退出重开；切换其他会话确认不串值。测试老用户覆盖安装，不卸载原 App。
 4. 回退优先关生成开关；若渲染层需回退，仅回退独立分支的代码提交。已有回复仍是 Markdown，旧版本可以用代码围栏读原文，原会话、Agent、记忆和插件数据不迁移、不删除。
+
+### Follow-up safety review
+
+- Only successfully completed turns enable persistent controls; stopped, failed, blocked, or token-truncated turns retain a readable fallback, not a live card. A layout moving into the tool-step disclosure keeps the same rendering policy rather than reverting to raw JSON.
+- Copy/quote and text shares use the readable fallback; raw Markdown export retains the original layout declaration. A card-only answer exposes the normal text actions through its selectable fallback. These summaries describe the initial answer, not any private slider adjustments.
+- Mask image-share fallbacks again after decoding JSON. Chart labels are copied as single-line literal spreadsheet cells on the inline surface; number cells remain numeric. No changes to provider selection, permissions, or chat history formats.
+
+- Rotated Bot archives and search results display a readable summary. Archives lack original per-block identity, so controls in archived Bot segments are deliberately read-only. Chart tables and clipboard exports preserve round-trip numeric precision, and inline formulas may only reference controls declared by that same card.
+- Complex inline cards also have an aggregate limit of six tables/charts/diagrams and 256 data cells, marks or shapes. Oversized output keeps its text fallback rather than changing timeline virtualization.

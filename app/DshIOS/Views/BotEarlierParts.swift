@@ -78,7 +78,13 @@ struct BotEarlierParts: View {
                 .padding(.leading, 60)
                 .textSelection(.enabled)
         case "bot":
-            MarkdownView(text: item["text"].string ?? "")
+            let text = item["text"].string ?? ""
+            // The rolled archive does not expose the original per-block state identity.
+            // Keep it readable, without rebinding old controls to a new Bot session.
+            MarkdownView(text: text, intelligentSummaries: true)
+                .environment(\.messageMenuContext, MessageMenuContext(
+                    fullText: MarkdownBlock.replacingIntelligentLayouts(in: text) { SecretMask.masked($0) ?? $0 }
+                ))
         case "post":
             let bot = item["botId"].string.flatMap(team.bot)
             let text = item["text"].string.map(Self.withoutLongNote) ?? item["texts"].array.compactMap(\.string).joined(separator: "\n\n")

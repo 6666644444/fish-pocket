@@ -65,13 +65,23 @@ final class IntelligentLayoutTests: XCTestCase {
     }
 
     func testChartAndDiagramOnlyAdmitUnderstoodBoundedData() {
-        let liveChart = payload(#"{"type":"chart","kind":"line","categories":["甲","乙"],"series":[{"name":"变化","values":[1,{"=":"n * 2"}]}]}"#)
+        let chart = #"{"type":"chart","kind":"line","categories":["甲","乙"],"series":[{"name":"变化","values":[1,{"=":"n * 2"}]}]}"#
+        XCTAssertNil(IntelligentLayout.decode(payload(chart))?.root)
+        let liveChart = payload(#"{"type":"stack","children":[\#(chart),{"type":"slider","id":"n","label":"倍数","min":1,"max":5,"step":1}]}"#)
         XCTAssertNotNil(IntelligentLayout.decode(liveChart)?.root)
         let diagram = payload(#"{"type":"diagram","summary":"斜线","shapes":[{"kind":"line","x":0,"y":0,"x2":1,"y2":1}],"animate":true}"#)
         XCTAssertNotNil(IntelligentLayout.decode(diagram)?.root)
         let badDiagram = diagram.replacingOccurrences(of: #""x2":1"#, with: #""x2":2"#)
         XCTAssertNil(IntelligentLayout.decode(badDiagram)?.root)
         XCTAssertNil(IntelligentLayout.decode(diagram.replacingOccurrences(of: #""y2":1"#, with: #""y2":1,"link":"https://example.org""#))?.root)
+        let row = "[0,0,0,0,0,0]"
+        let rows = Array(repeating: row, count: 12).joined(separator: ",")
+        let columns = Array(repeating: #"{"label":"N"}"#, count: 6).joined(separator: ",")
+        let table = #"{"type":"table","columns":[\#(columns)],"rows":[\#(rows)]}"#
+        let threeTables = Array(repeating: table, count: 3).joined(separator: ",")
+        let fourTables = Array(repeating: table, count: 4).joined(separator: ",")
+        XCTAssertNotNil(IntelligentLayout.decode(payload(#"{"type":"stack","children":[\#(threeTables)]}"#))?.root)
+        XCTAssertNil(IntelligentLayout.decode(payload(#"{"type":"stack","children":[\#(fourTables)]}"#))?.root)
     }
 
     func testChoiceIdentifiersCanDriveLocalFormula() throws {
@@ -92,6 +102,23 @@ final class IntelligentLayoutTests: XCTestCase {
         }
         let plain = "Plain `text` and a fenced block.\n```js\n42\n```"
         XCTAssertEqual(MarkdownBlock.replacingIntelligentLayoutsForSpeech(in: plain), plain)
+    }
+
+    func testReadableCopyAndSpreadsheetLabels() {
+        let plain = "Start\n~~~js\n7\n~~~"
+        let reply = plain + "\n~~~firefly-view\n" + payload(#"{"type":"text","text":"inside"}"#) + "\n~~~\nEnd"
+        XCTAssertEqual(MarkdownBlock.replacingIntelligentLayouts(in: reply) { "[\($0)]" },
+                       plain + "\n[可读说明]\nEnd")
+        XCTAssertEqual(IntelligentLayout.spreadsheetLabel("预计\t数值\r\n（元）"), "预计 数值 （元）")
+        XCTAssertEqual(IntelligentLayout.spreadsheetLabel("  =12+1"), "'  =12+1")
+        XCTAssertEqual(IntelligentLayout.spreadsheetLabel("@指标"), "'@指标")
+        XCTAssertEqual(IntelligentLayout.spreadsheetLabel("方案 A"), "方案 A")
+        XCTAssertEqual(IntelligentLayout.spreadsheetNumber(12), "12")
+        XCTAssertEqual(Double(IntelligentLayout.spreadsheetNumber(1.2345678901)), 1.2345678901)
+        XCTAssertEqual(Double(IntelligentLayout.spreadsheetNumber(1e-20)), 1e-20)
+        XCTAssertNil(IntelligentLayout.decode(payload(#"{"type":"metric","label":"X","value":{"=":"format(1e999,2)"}}"#))?.root)
+        XCTAssertNil(IntelligentLayout.decode(payload(#"{"type":"metric","label":"X","value":{"=":"missing * 2"}}"#))?.root)
+        XCTAssertNil(IntelligentLayout.decode(payload(#"{"type":"slider","id":"n","label":"X","min":999999999999,"max":999999999999.001,"step":0.000001}"#))?.root)
     }
 
     func testLegacySchemaFencesKeepTheirExistingRoute() {

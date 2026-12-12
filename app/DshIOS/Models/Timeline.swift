@@ -437,6 +437,8 @@ struct Deliverable: Hashable {
 struct TurnInfo: Hashable {
     var startedAt: Date?
     var closedKind: String?
+    /// Only a completed reply may enable or persist new inline layout controls.
+    var inlineLayoutComplete = false
     /// The last assistant message with text: what is copied and rated (C-35, C-129).
     var closingTime: Date?
     var closingText = ""
@@ -802,6 +804,8 @@ struct TimelineBuilder {
         turnEndSeq[turn] = seq
         var changed = settleRetries(turn: turn)
         turnInfo[turn, default: TurnInfo()].closedKind = data["reason"]["kind"].string ?? "completed"
+        turnInfo[turn, default: TurnInfo()].inlineLayoutComplete = data["outcome"].string != "cancelled"
+            && (data["reason"].isNull || (data["reason"]["kind"].string ?? data["reason"].string) == "completed")
         // The last item of the turn closes it, even when a retry or notice came after it.
         if let index = items.lastIndex(where: { if case .assistant(let t, _, _, _) = $0 { return t == turn }; return false }),
            case .assistant(let t, var blocks, let started, _) = items[index] {

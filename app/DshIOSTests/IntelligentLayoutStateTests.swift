@@ -20,6 +20,36 @@ final class IntelligentLayoutStateTests: XCTestCase {
     private let edited: [String: JSON] = ["volume": 4, "enabled": true, "price": 7.5, "mode": "special"]
 
     @MainActor
+    func testShareSummaryMasksDecodedCredential() throws {
+        let code = #"{"version":1,"fallback":"示例 sk-\u0031abcdefghijabcdefghijabcdefghij","root":{"type":"text","text":"示例"}}"#
+        XCTAssertNil(SecretMask.masked(code))
+        let summary = try XCTUnwrap(MarkdownView.layoutShareSummary(code))
+        XCTAssertTrue(summary.contains("•"))
+        XCTAssertFalse(summary.contains("abcdefghij"))
+    }
+
+    func testTimelineOnlyCompletedTurnsEnableInlineControls() {
+        let variants: [(JSON, JSON, Bool)] = [
+            (["kind": "completed"], .null, true),
+            (["kind": "aborted"], .null, false),
+            (["kind": "interrupted"], .null, false),
+            (["kind": "error"], .null, false),
+            (["kind": "max-tokens"], .null, false),
+            (["kind": "blocked"], .null, false),
+            ("cancelled", .null, false),
+            (.null, "cancelled", false),
+            (["kind": "completed"], "cancelled", false),
+        ]
+        for (reason, outcome, expected) in variants {
+            var timeline = TimelineBuilder()
+            timeline.apply(["type": "turn/start", "seq": 1, "data": ["turn": 1]])
+            XCTAssertEqual(timeline.turnInfo[1]?.inlineLayoutComplete, false)
+            timeline.apply(["type": "turn/end", "seq": 2, "data": ["turn": 1, "reason": reason, "outcome": outcome]])
+            XCTAssertEqual(timeline.turnInfo[1]?.inlineLayoutComplete, expected)
+        }
+    }
+
+    @MainActor
     func testRestoreIsBoundToConversationBlockAndRootAndDoesNotSerializeStrings() throws {
         let domain = "layout-tests-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))

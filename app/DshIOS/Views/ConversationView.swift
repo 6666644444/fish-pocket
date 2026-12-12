@@ -1980,6 +1980,8 @@ struct AssistantTurnView: View {
     var body: some View {
         let finalStart = finalAnswerStart
         let finished = !inProgress && endedAt != nil
+        let layoutComplete = finished && info?.inlineLayoutComplete == true
+        let layoutSummaryOnly = finished && !layoutComplete
         let showWork = choice ?? stayOpen
         let ownChat = if case .bot? = botChat { true } else { false }
         // A Bot's own chat at work shows nothing of the turn: the Bot's line below says what it is
@@ -2046,7 +2048,9 @@ struct AssistantTurnView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(blocks.prefix(finalStart).enumerated()), id: \.element.id) { index, block in
                                 if bot?.hides(block) != true, !(botWords && Self.isText(block)) {
-                                    BlockView(block: block, live: isLive(index), deviceCards: bot?.room != true).equatable()
+                                    BlockView(block: block, live: isLive(index), deviceCards: bot?.room != true,
+                                              intelligentScope: layoutScope(block), persistIntelligentState: layoutComplete,
+                                              summarizeIntelligentLayout: layoutSummaryOnly).equatable()
                                 }
                             }
                             if let bot, bot.showsThinking, let turn, finished { BotThinkingTime(turn: turn) }
@@ -2072,7 +2076,8 @@ struct AssistantTurnView: View {
                             let pictures: Set<String> = botReply ? Set(madePictures.map(\.id)) : []
                             ForEach(Array(blocks.prefix(finalStart)), id: \.id) { block in
                                 switch block {
-                                case .text: BlockView(block: block, live: false, intelligentScope: layoutScope(block), persistIntelligentState: finished).equatable()
+                                case .text: BlockView(block: block, live: false, intelligentScope: layoutScope(block), persistIntelligentState: layoutComplete,
+                                                      summarizeIntelligentLayout: layoutSummaryOnly).equatable()
                                 case .tool(let call) where pictures.contains(call.id): ImageGenCard(call: call, live: false)
                                 case .tool(let call):
                                     BotTurnEvents(blocks: [block])
@@ -2085,7 +2090,8 @@ struct AssistantTurnView: View {
                             if case .tool(let call) = block {
                                 if VoiceMessageBubble.handles(call) { VoiceMessageBubble(call: call, live: isLive(index)) }
                             } else {
-                                BlockView(block: block, live: isLive(index), closing: finished, intelligentScope: layoutScope(block), persistIntelligentState: finished).equatable()
+                                BlockView(block: block, live: isLive(index), closing: finished, intelligentScope: layoutScope(block), persistIntelligentState: layoutComplete,
+                                                      summarizeIntelligentLayout: layoutSummaryOnly).equatable()
                                     .environment(\.fileMentions, finished ? mentions : [:])
                             }
                         }
@@ -2146,13 +2152,15 @@ struct AssistantTurnView: View {
         let forkAction: (() -> Void)? = if botChat == nil, let turn {
             { actions.fork(turn) }
         } else { nil }
+        let readable = bot?.room != true && linkScope?.isRemote == false
+            ? MarkdownBlock.replacingIntelligentLayouts(in: closing) : closing
         return MessageMenuContext(
-            fullText: closing,
+            fullText: readable,
             allowSelectAll: true,
-            quote: (!closing.isEmpty && !Self.cutShortKinds.contains(info?.closedKind ?? "")) ? actions.quote : nil,
+            quote: (!readable.isEmpty && !Self.cutShortKinds.contains(info?.closedKind ?? "")) ? actions.quote : nil,
             regenerate: regenAction,
-            shareText: (botChat != nil && !closing.isEmpty) ? closing : nil,
-            saveMarkdown: (botChat != nil && !closing.isEmpty) ? .init(name: String(closing.prefix(24)), text: closing) : nil,
+            shareText: (botChat != nil && !readable.isEmpty) ? readable : nil,
+            saveMarkdown: (botChat != nil && !closing.isEmpty) ? .init(name: String(readable.prefix(24)), text: closing) : nil,
             shareImage: shareImageAction,
             fork: forkAction,
             openBotDM: nil,
@@ -2310,6 +2318,7 @@ private struct BlockView: View, Equatable {
     var deviceCards = true
     var intelligentScope: String? = nil
     var persistIntelligentState = false
+    var summarizeIntelligentLayout = false
 
     var body: some View {
         switch block {
@@ -2317,7 +2326,8 @@ private struct BlockView: View, Equatable {
             ReasoningView(id: id, text: text, live: live)
         case .text(_, let text):
             MarkdownView(text: text, cached: !live, linksFiles: closing, selectable: !live,
-                         intelligentScope: intelligentScope, persistIntelligentState: persistIntelligentState)
+                         intelligentScope: intelligentScope, persistIntelligentState: persistIntelligentState,
+                         intelligentSummaries: intelligentScope != nil && summarizeIntelligentLayout)
         case .tool(let call):
             if ImageGenCard.handles(call) {
                 VStack(alignment: .leading, spacing: 4) {
