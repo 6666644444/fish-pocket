@@ -21,6 +21,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  dependency-audit:
+    name: Stable engine dependency advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/heads/${{ vars.FIREFLY_STABLE_BRANCH || 'stable/firefly-v3' }}
+          persist-credentials: false
+          sparse-checkout: |
+            engine/package.json
+            engine/package-lock.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24.20'
+      - name: Check production lockfile without installing packages
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          echo "Stable dependency audit: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          npm audit --omit=dev --audit-level=high --ignore-scripts --registry=https://registry.npmjs.org
+
   analyze:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -64,6 +87,7 @@ jobs:
             review|low-risk|up-to-date) ;;
             *) echo "::error::Unknown risk decision"; exit 1 ;;
           esac
+          node scripts/upstream-surfaces.mjs "$fork" "$upstream" upstream-report
           echo "decision=$decision" >> "$GITHUB_OUTPUT"
           { echo '~~~text'; head -c 55000 upstream-report/plan.md; printf '\n~~~\n'; } >> "$GITHUB_STEP_SUMMARY"
           if [[ "$decision" != low-risk || "$REPORT_ONLY" == true ]]; then
@@ -98,6 +122,7 @@ jobs:
           path: |
             upstream-report/plan.json
             upstream-report/plan.md
+            upstream-report/changes.json
           if-no-files-found: error
           retention-days: 30
       - name: Upload pinned candidate
@@ -121,7 +146,7 @@ jobs:
       contents: read
 
   publish-test:
-    needs: [analyze, validate]
+    needs: [analyze, validate, dependency-audit]
     if: success() && needs.analyze.outputs.decision == 'low-risk' && needs.validate.result == 'success' && needs.analyze.outputs.candidate != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -1,0 +1,74 @@
+name: Firefly candidate delivery
+on:
+  workflow_run:
+    workflows: ["iOS CI"]
+    types: [completed]
+    branches: ["sync/candidate-*"]
+  workflow_dispatch:
+    inputs:
+      acceptance_run:
+        description: "Preview only on main — standalone Firefly iOS CI run ID"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: firefly-handoff-${{ github.event.workflow_run.head_sha || inputs.acceptance_run }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      branch: ${{ steps.plan.outputs.branch }}
+      sha: ${{ steps.plan.outputs.sha }}
+      base: ${{ steps.plan.outputs.base }}
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -B scripts/test/test_firefly_delivery.py
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.acceptance_run }}
+          STABLE_BRANCH: ${{ vars.FIREFLY_STABLE_BRANCH || 'stable/firefly-v3' }}
+        run: python3 -B scripts/firefly-delivery.py
+
+  dispatch:
+    needs: check
+    if: github.event_name == 'workflow_run' && needs.check.outputs.sha != ''
+    permissions:
+      actions: write
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch the candidate's own exact-SHA IPA workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ needs.check.outputs.sha }}
+          BASE: ${{ needs.check.outputs.base }}
+          BRANCH: ${{ needs.check.outputs.branch }}
+          CI: ${{ needs.check.outputs.run }}
+          STABLE: ${{ vars.FIREFLY_STABLE_BRANCH || 'stable/firefly-v3' }}
+        run: |
+          set -euo pipefail
+          root="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$root/git/ref/heads/$BRANCH" --jq .object.sha)" = "$SOURCE"
+          test "$(gh api "$root/git/ref/heads/$STABLE" --jq .object.sha)" = "$BASE"
+          # The branch's existing packager checks SHA, CI attempt and both complete suites again.
+          gh api -X POST "$root/actions/workflows/ios-ipa.yml/dispatches" -f ref="$BRANCH" -f "inputs[acceptance_run]=$CI"
+          echo "Requested package for $SOURCE · [Builds]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/ios-ipa.yml)" >> "$GITHUB_STEP_SUMMARY"

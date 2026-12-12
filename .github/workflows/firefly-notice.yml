@@ -1,0 +1,36 @@
+name: Firefly package notice
+on:
+  workflow_run:
+    workflows: ["Unsigned IPA"]
+    types: [completed]
+    branches: ["sync/candidate-*"]
+  workflow_dispatch:
+    inputs:
+      package_run:
+        type: string
+        description: "Generate a summary for an existing acceptance IPA"
+        required: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  summary:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.event == 'workflow_dispatch'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Summarize the verified artifact without downloading or publishing its contents
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STABLE_BRANCH: ${{ vars.FIREFLY_STABLE_BRANCH || 'stable/firefly-v3' }}
+          PACKAGE_RUN: ${{ github.event.workflow_run.id || inputs.package_run }}
+        run: python3 -B scripts/firefly-package-notice.py
