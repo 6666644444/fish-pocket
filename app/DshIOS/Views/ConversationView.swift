@@ -1967,6 +1967,12 @@ struct AssistantTurnView: View {
     private var hasTools: Bool { bot?.room != true }
     @Environment(\.fileLinkScope) private var linkScope
 
+    private func layoutScope(_ block: AssistantBlock) -> String? {
+        guard bot?.room != true, let linkScope, !linkScope.isRemote else { return nil }
+        // Length-prefix the arbitrary session/block IDs; turn numbers may be reused in a different session.
+        return "\(linkScope.sessionId.utf8.count):\(linkScope.sessionId):\(turn ?? -1):\(block.id.utf8.count):\(block.id)"
+    }
+
     private var stayOpen: Bool {
         inProgress || info?.steered == true || ["aborted", "interrupted", "error"].contains(info?.closedKind ?? "")
     }
@@ -2066,7 +2072,7 @@ struct AssistantTurnView: View {
                             let pictures: Set<String> = botReply ? Set(madePictures.map(\.id)) : []
                             ForEach(Array(blocks.prefix(finalStart)), id: \.id) { block in
                                 switch block {
-                                case .text: BlockView(block: block, live: false).equatable()
+                                case .text: BlockView(block: block, live: false, intelligentScope: layoutScope(block), persistIntelligentState: finished).equatable()
                                 case .tool(let call) where pictures.contains(call.id): ImageGenCard(call: call, live: false)
                                 case .tool(let call):
                                     BotTurnEvents(blocks: [block])
@@ -2079,7 +2085,7 @@ struct AssistantTurnView: View {
                             if case .tool(let call) = block {
                                 if VoiceMessageBubble.handles(call) { VoiceMessageBubble(call: call, live: isLive(index)) }
                             } else {
-                                BlockView(block: block, live: isLive(index), closing: finished).equatable()
+                                BlockView(block: block, live: isLive(index), closing: finished, intelligentScope: layoutScope(block), persistIntelligentState: finished).equatable()
                                     .environment(\.fileMentions, finished ? mentions : [:])
                             }
                         }
@@ -2302,13 +2308,16 @@ private struct BlockView: View, Equatable {
     var closing = false
     /// What native commands did shows under their call (`DeviceCards`); not in a group chat.
     var deviceCards = true
+    var intelligentScope: String? = nil
+    var persistIntelligentState = false
 
     var body: some View {
         switch block {
         case .reasoning(let id, let text):
             ReasoningView(id: id, text: text, live: live)
         case .text(_, let text):
-            MarkdownView(text: text, cached: !live, linksFiles: closing, selectable: !live)
+            MarkdownView(text: text, cached: !live, linksFiles: closing, selectable: !live,
+                         intelligentScope: intelligentScope, persistIntelligentState: persistIntelligentState)
         case .tool(let call):
             if ImageGenCard.handles(call) {
                 VStack(alignment: .leading, spacing: 4) {

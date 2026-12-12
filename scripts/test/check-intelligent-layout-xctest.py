@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Require the actual layout and state tests to have passed in the simulator result."""
+import json
+import runpy
+import sys
+from pathlib import Path
+
+# Reuse XCResult tree and exactly-once checks from the existing V3 acceptance gate.
+checker = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-v3-native-tests.py"))
+verify = checker["verify"]
+required = verify.__globals__["REQUIRED"]
+required.clear()
+required.update({
+    "IntelligentLayoutTests": (
+        "testMixedLayoutAdmitsBoundedLocalCalculator",
+        "testInvalidOrUnknownPresentationFallsBackWithoutActions",
+        "testPayloadDepthAndBytesBoundBeforeDecoding",
+        "testFenceCompletesOnlyOnItsOwnLineAndKeepsAdjacentMarkdown",
+        "testLegacySchemaFencesKeepTheirExistingRoute",
+        "testChartAndDiagramOnlyAdmitUnderstoodBoundedData",
+        "testChoiceIdentifiersCanDriveLocalFormula",
+        "testSpeechIncludesLayoutSummaryButNotItsJSON",
+    ),
+    "IntelligentLayoutStateTests": (
+        "testRestoreIsBoundToConversationBlockAndRootAndDoesNotSerializeStrings",
+        "testTransientBadInputsAndUnreadableStorageFailClosed",
+        "testBoundedHistoryEvictsOldestSavedCard",
+        "testCanvasAndCardLayoutAtCompactWidthInBothAppearances",
+    ),
+})
+try:
+    verify(json.load(sys.stdin))
+except (AttributeError, KeyError, TypeError, ValueError) as error:
+    sys.exit(f"Intelligent Layout XCTest acceptance rejected: {error}")
+print(f"Verified {sum(map(len, required.values()))} required Intelligent Layout XCTest cases.")

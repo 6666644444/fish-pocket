@@ -11,6 +11,10 @@ struct MarkdownView: View {
     var linksFiles = false
     /// Off while streaming or rendering to a snapshot image; on in finished replies for Claude-style inline selection.
     var selectable = true
+    /// Passed only by trusted assistant timeline rows, never by user text or file previews.
+    var intelligentScope: String? = nil
+    var persistIntelligentState = false
+    var intelligentSummaries = false
     @Environment(\.fileMentions) private var fileMentions
     /// A remote session: code spans naming a file on the computer open it, as in its own clients.
     @Environment(\.fileLinkScope) private var linkScope
@@ -24,7 +28,7 @@ struct MarkdownView: View {
 
     private enum BlockGroup {
         case text([MarkdownBlock])
-        case custom(MarkdownBlock)
+        case custom(MarkdownBlock, Int)
     }
 
     private var useInlineUITextView: Bool {
@@ -41,13 +45,13 @@ struct MarkdownView: View {
                     switch group {
                     case .text(let run):
                         selectableTextGroup(run, groupIndex: groupIndex)
-                    case .custom(let block):
-                        view(for: block, useCache: true)
+                    case .custom(let block, let index):
+                        view(for: block, useCache: true, blockIndex: index)
                     }
                 }
             } else {
                 ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                    view(for: block, useCache: cached || index < lastIndex)
+                    view(for: block, useCache: cached || index < lastIndex, blockIndex: index)
                 }
             }
         }
@@ -93,7 +97,7 @@ struct MarkdownView: View {
                 buffer.removeAll(keepingCapacity: true)
             }
         }
-        for block in blocks {
+        for (index, block) in blocks.enumerated() {
             switch block {
             case .heading, .list, .quote:
                 buffer.append(block)
@@ -101,7 +105,7 @@ struct MarkdownView: View {
                 buffer.append(block)
             default:
                 flush()
-                groups.append(.custom(block))
+                groups.append(.custom(block, index))
             }
         }
         flush()
@@ -109,7 +113,7 @@ struct MarkdownView: View {
     }
 
     @ViewBuilder
-    private func view(for block: MarkdownBlock, useCache: Bool) -> some View {
+    private func view(for block: MarkdownBlock, useCache: Bool, blockIndex: Int) -> some View {
         switch block {
         case .heading(let level, let text):
             flowing(text, level == 1 ? .title2 : level == 2 ? .title3 : .headline, useCache: useCache)
@@ -137,6 +141,32 @@ struct MarkdownView: View {
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 1.5).fill(Palette.stroke).frame(width: 3)
                 flowing(text, useCache: useCache).foregroundStyle(Palette.secondary)
+            }
+        case .intelligentLayout(let code, let closed, let endsAtEOF, let ordinal):
+            if intelligentSummaries {
+                if let card = IntelligentLayout.cachedDecode(code) {
+                    Text(verbatim: card.fallback)
+                } else {
+                    Text("此卡片无法显示，请参考回复中的文字。")
+                }
+            } else if let intelligentScope, !drawnAsPicture {
+                if !cached && (!closed || endsAtEOF) {
+                    Label("正在整理可视内容", systemImage: "rectangle.3.group")
+                        .font(.footnote)
+                        .foregroundStyle(Palette.secondary)
+                } else if let card = IntelligentLayout.cachedDecode(code) {
+                    if closed, ordinal < 4, let root = card.root {
+                        IntelligentLayoutCard(root: root, stateKey: persistIntelligentState ? "\(intelligentScope):\(blockIndex)" : nil)
+                            .disabled(!persistIntelligentState)
+                    } else {
+                        Text(verbatim: card.fallback).textSelection(.enabled)
+                    }
+                } else {
+                    Label("此卡片无法显示，请参考回复中的文字。", systemImage: "info.circle")
+                        .font(.footnote).foregroundStyle(Palette.secondary)
+                }
+            } else {
+                CodeBlockView(language: IntelligentLayout.language, code: code)
             }
         case .code(let language, let code):
             if language == "schemaJson", let node = GenUIView.parse(code) {
@@ -548,150 +578,5 @@ struct SidewaysScroll<Content: View>: View {
         } else {
             ScrollView(.horizontal, showsIndicators: false) { content }
         }
-    }
-}
-
-enum MarkdownBlock {
-    struct Item { var text: String; var indent: Int; var checked: Bool?; var number: Int? }
-    case heading(Int, String)
-    case paragraph(String)
-    case list([Item], ordered: Bool)
-    case quote(String)
-    case code(String?, String)
-    case table([[String]])
-    case rule
-    /// `$$ … $$` or `\[ … \]` on lines of its own.
-    case math(String)
-    /// `![alt](path)` naming a file, as the engine's prompt tells the model to show one.
-    case image(alt: String, destination: String)
-
-    static func parse(_ source: String) -> [MarkdownBlock] {
-        var blocks: [MarkdownBlock] = []
-        var lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")[...]
-        var paragraph: [String] = []
-
-        func flush() {
-            if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: "\n"))) }
-            paragraph = []
-        }
-
-        while let line = lines.first {
-            lines = lines.dropFirst()
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                flush()
-                let fence = String(trimmed.prefix(3))
-                let language = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                var code: [String] = []
-                while let next = lines.first {
-                    lines = lines.dropFirst()
-                    if next.trimmingCharacters(in: .whitespaces).hasPrefix(fence) { break }
-                    code.append(next)
-                }
-                blocks.append(.code(language.isEmpty ? nil : language, code.joined(separator: "\n")))
-            } else if trimmed.isEmpty {
-                flush()
-            } else if let latex = MathSyntax.displayBlock(trimmed, &lines) {
-                flush()
-                blocks.append(.math(latex))
-            } else if let hashes = trimmed.firstIndex(where: { $0 != "#" }), trimmed.hasPrefix("#"), trimmed[hashes] == " ", trimmed.distance(from: trimmed.startIndex, to: hashes) <= 6 {
-                flush()
-                blocks.append(.heading(trimmed.distance(from: trimmed.startIndex, to: hashes), String(trimmed[hashes...]).trimmingCharacters(in: .whitespaces)))
-            } else if ["---", "***", "___"].contains(trimmed) {
-                flush()
-                blocks.append(.rule)
-            } else if trimmed.hasPrefix(">") {
-                flush()
-                var quote = [String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)]
-                while let next = lines.first, next.trimmingCharacters(in: .whitespaces).hasPrefix(">") {
-                    lines = lines.dropFirst()
-                    quote.append(String(next.trimmingCharacters(in: .whitespaces).dropFirst()).trimmingCharacters(in: .whitespaces))
-                }
-                blocks.append(.quote(quote.joined(separator: "\n")))
-            } else if trimmed.hasPrefix("|"), let next = lines.first, next.contains("---") && next.contains("|") {
-                flush()
-                lines = lines.dropFirst()
-                var rows = [cells(trimmed)]
-                while let row = lines.first, row.trimmingCharacters(in: .whitespaces).hasPrefix("|") {
-                    lines = lines.dropFirst()
-                    rows.append(cells(row))
-                }
-                blocks.append(.table(rows))
-            } else if let item = listItem(line) {
-                flush()
-                var items = [item.item]
-                let ordered = item.ordered
-                while let next = lines.first, let more = listItem(next) {
-                    lines = lines.dropFirst()
-                    items.append(more.item)
-                }
-                blocks.append(.list(items, ordered: ordered))
-            } else if line.contains("!["), let pieces = splitImages(line) {
-                for piece in pieces {
-                    if case .paragraph(let text) = piece { paragraph.append(text) } else { flush(); blocks.append(piece) }
-                }
-            } else {
-                paragraph.append(line)
-            }
-        }
-        flush()
-        return blocks
-    }
-
-    /// `![alt](path)`, `![alt](<path with spaces>)`, either with an optional "title".
-    private static let imagePattern = try! NSRegularExpression(pattern: #"!\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^()\s]+))(?:\s+"[^"\n]*")?\s*\)"#)
-
-    /// A paragraph line cut at the file images in it: `.paragraph` for the text around
-    /// them, `.image` for each. Nil when it has none. An image at a web address is left
-    /// as text, so nothing is fetched just because a reply names a URL; so is one inside
-    /// a code span, where the syntax is being quoted rather than used.
-    private static func splitImages(_ line: String) -> [MarkdownBlock]? {
-        let source = line as NSString
-        var pieces: [MarkdownBlock] = []
-        var cursor = 0
-        for match in imagePattern.matches(in: line, range: NSRange(location: 0, length: source.length)) {
-            let bracketed = match.range(at: 2)
-            let destination = source.substring(with: bracketed.location != NSNotFound ? bracketed : match.range(at: 3))
-            let scheme = destination.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*:"#, options: .regularExpression).map { destination[$0].lowercased() }
-            guard scheme == nil || scheme == "file:",
-                  source.substring(to: match.range.location).filter({ $0 == "`" }).count.isMultiple(of: 2) else { continue }
-            let before = source.substring(with: NSRange(location: cursor, length: match.range.location - cursor)).trimmingCharacters(in: .whitespaces)
-            if !before.isEmpty { pieces.append(.paragraph(before)) }
-            pieces.append(.image(alt: source.substring(with: match.range(at: 1)), destination: destination))
-            cursor = match.range.location + match.range.length
-        }
-        guard cursor > 0 else { return nil }
-        let rest = source.substring(from: cursor).trimmingCharacters(in: .whitespaces)
-        if !rest.isEmpty { pieces.append(.paragraph(rest)) }
-        return pieces
-    }
-
-    private static func cells(_ row: String) -> [String] {
-        var parts = row.trimmingCharacters(in: .whitespaces).split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
-        if parts.first == "" { parts.removeFirst() }
-        if parts.last == "" { parts.removeLast() }
-        return parts
-    }
-
-    private static func listItem(_ line: String) -> (item: Item, ordered: Bool)? {
-        let indent = line.prefix(while: { $0 == " " }).count / 2
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        var rest: Substring
-        var ordered = false
-        var number: Int?
-        if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") {
-            rest = trimmed.dropFirst(2)
-        } else if let dot = trimmed.firstIndex(of: "."), trimmed[..<dot].allSatisfy(\.isNumber), !trimmed[..<dot].isEmpty,
-                  trimmed.index(after: dot) < trimmed.endIndex, trimmed[trimmed.index(after: dot)] == " " {
-            rest = trimmed[trimmed.index(dot, offsetBy: 2)...]
-            ordered = true
-            number = Int(trimmed[..<dot])
-        } else {
-            return nil
-        }
-        var checked: Bool?
-        if rest.hasPrefix("[ ] ") { checked = false; rest = rest.dropFirst(4) }
-        else if rest.hasPrefix("[x] ") || rest.hasPrefix("[X] ") { checked = true; rest = rest.dropFirst(4) }
-        return (Item(text: String(rest), indent: indent, checked: checked, number: number), ordered)
     }
 }

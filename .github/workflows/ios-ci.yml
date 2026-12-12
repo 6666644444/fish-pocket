@@ -330,7 +330,7 @@ jobs:
           [ "$total" -gt 0 ] || { echo "no unit tests ran" >&2; exit 1; }
 
       - name: Verify Firefly native XCTest cases
-        if: github.ref == 'refs/heads/feat/firefly-v3' || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
+        if: (github.ref == 'refs/heads/feat/firefly-v3' || github.ref == 'refs/heads/feat/firefly-intelligent-layout') || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
         run: |
           set -o pipefail
           xcrun xcresulttool get test-results tests --path app/build/TestResults.xcresult --compact \
@@ -340,6 +340,13 @@ jobs:
       # The learning plugin's SQLite on the real NodeMobile in the simulator booted above:
       # node:sqlite, the trigram tokenizer and the store under /home/dsh (DECISIONS.md D1, D4).
       # A new script beside upstream's test-root-sim.sh, which stays untouched.
+      - name: Verify Intelligent Layout XCTest cases
+        if: github.ref == 'refs/heads/feat/firefly-intelligent-layout'
+        run: |
+          set -o pipefail
+          xcrun xcresulttool get test-results tests --path app/build/TestResults.xcresult --compact \
+            | python3 scripts/test/check-intelligent-layout-xctest.py
+
       - name: Learning SQLite on NodeMobile
         timeout-minutes: 10
         env:
@@ -358,7 +365,7 @@ jobs:
         run: bash scripts/test-python-sim.sh
 
       - name: Capture Office previews in Firefly
-        if: github.ref == 'refs/heads/feat/firefly-v3' || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
+        if: (github.ref == 'refs/heads/feat/firefly-v3' || github.ref == 'refs/heads/feat/firefly-intelligent-layout') || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
         timeout-minutes: 7
         env:
           SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
@@ -366,14 +373,14 @@ jobs:
         run: bash scripts/test-office-preview-sim.sh "$OFFICE_EVIDENCE"
 
       - name: Native engine and moved-container smoke test
-        if: github.ref == 'refs/heads/feat/firefly-v3' || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
+        if: (github.ref == 'refs/heads/feat/firefly-v3' || github.ref == 'refs/heads/feat/firefly-intelligent-layout') || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
         timeout-minutes: 10
         env:
           SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
         run: bash scripts/test-root-sim.sh
 
       - name: Engine and UI route smoke test
-        if: github.ref == 'refs/heads/feat/firefly-v3' || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
+        if: (github.ref == 'refs/heads/feat/firefly-v3' || github.ref == 'refs/heads/feat/firefly-intelligent-layout') || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != ''
         # This runs 17 separate simulator launches. Keep each launch check intact.
         timeout-minutes: 24
         env:
@@ -396,3 +403,14 @@ jobs:
             app/build/office-smoke/**
           retention-days: 5
           if-no-files-found: ignore
+
+
+  # Experimental build: both jobs above must succeed on this run's exact SHA.
+  # No branch or workflow outside this candidate gets an additional IPA build.
+  intelligent-layout-unsigned-ipa:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feat/firefly-intelligent-layout'
+    needs: [engine-tests, build-and-test]
+    uses: ./.github/workflows/ios-ipa.yml
+    permissions:
+      contents: read
+      actions: read

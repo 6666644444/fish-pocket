@@ -1,5 +1,7 @@
 import { learningOwner } from './dsbot.mjs';
 import { LearningError } from './store.mjs';
+import { onCall } from '../ios-call/index.mjs';
+import { isBotContext } from '../../runtime/bot-compatibility.mjs';
 import { clearClaimedTurnMessage, recordClaimedTurnMessage, registerMoodLearningGate } from '../../runtime/chat-plugin-support.mjs';
 
 const TONE_TOOLS = new Set(['fish_tone', 'fish_grammar', 'fish_judge', 'fish_flavor', 'fish_meme']);
@@ -11,8 +13,23 @@ const PERSONA_PREFIX = 'deployment:persona-prefix';
 const MEME_LOOKUP = 'search_meme_wiki';
 const MEME_FEEDBACK = 'feedback_meme_wiki';
 const BOT_MEMORY_WRITES = new Set(['bot_remember', 'bot_forget']);
-const OPTIONS = ['memePrefetch', 'toneOriginal'];
-const OPTION_DEFAULTS = { memePrefetch: true, toneOriginal: true };
+const OPTIONS = ['memePrefetch', 'toneOriginal', 'intelligentLayout'];
+const OPTION_DEFAULTS = { memePrefetch: true, toneOriginal: true, intelligentLayout: false };
+
+// Keep this small, constant and last. No extra tool, model call or dynamic
+// per-session values in the prompt prefix. See IntelligentLayout.swift.
+const LAYOUT_GUIDE = [
+  '默认用清晰的 Markdown，遵守用户指定格式。仅在图解、比较或试算明显更好时，正文中可插入一个独立的 firefly-view 围栏，如：',
+  '```firefly-view',
+  '{"version":1,"fallback":"每件 5 元，2 件 10 元","root":{"type":"stack","children":[{"type":"slider","id":"n","label":"件数","min":1,"max":10,"step":1,"value":2},{"type":"metric","label":"合计（元）","value":{"=":"n*5"}}]}}',
+  '```',
+  '严格 JSON，fallback 写出可独立阅读的结论。children 可用 text(text)、row(children)、progress(percent 0–100)、table(columns:[{label}],rows:[[值]])、chart(kind:bar/line/area/hbar/donut,categories:[名称],series:[{name,values:[等长数字]}])、diagram(summary,shapes:[{kind:"line",x,y,x2,y2}],animate:布尔，坐标 0–1)。',
+  '本地输入 id 唯一：number 同 slider，toggle(id,label,value:布尔)，choice(id,label,options:[{label,value:英文标识符}])；公式如 mode == \'special\' ? 8 : 10。禁止 HTML、脚本、敏感输入和发送操作；需提交时仅在可用时用已有 show_view。',
+].join('\n');
+
+// SessionModel.prompt sends a UUID; DSH preserves it as source.rpcId.
+// IM, API, handoffs and Mini Apps can also arrive as role=user.
+const COMPOSER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function softenBotPersonaPrefix(text) {
   if (typeof text !== 'string' || !text) return text;
@@ -132,20 +149,59 @@ export function installChatPluginPolicies(ctx, open, team, companion = null, pro
       && option('memePrefetch') && !learning(session.id));
   };
 
+  // DSH claims input before assembly and appends user/message afterwards.
+  // Track only provenance, never the text. A mixed delivery is not a private
+  // composer turn, even if one of the messages came from the local user.
+  const layoutTurns = new WeakMap();
+  const clearLayout = (session, turn) => {
+    if (turn === undefined || layoutTurns.get(session)?.turn === turn) layoutTurns.delete(session);
+  };
+  const layoutAllowed = (agent) => {
+    const session = agent?.session;
+    const claim = layoutTurns.get(session);
+    if (!claim?.direct || !claim.enabled || claim.agent !== agent || delegated(agent)) return false;
+    try {
+      const { id, header } = session;
+      if (!header?.cwd || /^\/home\/dsh\/apps(?:\/|$)/.test(header.cwd)
+        || onCall(id) || companion?.isHeartbeatEngineSession?.(agent)) return false;
+      const { known, owner } = team.resolveOwner(id);
+      if (!known) return false;
+      if (!owner) return !companion?.isFishSession?.(id) && !open().getSessionMode({ sessionId: id });
+      return owner.kind === 'bot' && (team.currentBotSession(owner.botId) ?? owner.botId) === id
+        && !open().getOwnerMode({ kind: 'bot', id: owner.botId });
+    } catch { return false; }
+  };
+
   ctx.on('agent/inbox/claimed', ({ agent, message, turn } = {}) => {
     recordClaimedTurnMessage(agent?.session?.id ?? agent?.id, message, turn);
+    const session = agent?.session;
+    if (!session?.id || !Number.isSafeInteger(turn)) return;
+    const previous = layoutTurns.get(session);
+    if (previous && previous.turn !== turn) layoutTurns.delete(session);
+    const source = message?.source;
+    if (message?.role !== 'user' || isBotContext(source)) return;
+    const direct = source?.kind === 'user' && source.principal === undefined && source.imOrigin === undefined
+      && !source.handoff && typeof source.rpcId === 'string' && COMPOSER_ID.test(source.rpcId)
+      && (previous?.turn !== turn || previous.direct);
+    // Preference changes take effect on the next direct turn, not between successive
+    // requests in the same tool chain. Other routing/ownership checks stay live.
+    const enabled = direct && (previous?.turn === turn ? previous.enabled : option('intelligentLayout'));
+    layoutTurns.set(session, { turn, agent, direct, enabled });
   });
   ctx.on('agent/turn-stopping', ({ agent, turn } = {}) => {
     clearClaimedTurnMessage(agent?.session?.id ?? agent?.id, turn);
+    clearLayout(agent?.session, turn);
   });
   // Aborted and failed turns can bypass agent/turn-stopping entirely.
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/end' && Number.isSafeInteger(event.data?.turn)) {
       clearClaimedTurnMessage(session.id, event.data.turn);
+      clearLayout(session, event.data.turn);
     }
   });
   ctx.on('agent/disposed', ({ agent } = {}) => {
     clearClaimedTurnMessage(agent?.session?.id ?? agent?.id);
+    clearLayout(agent?.session);
   });
 
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
@@ -158,7 +214,8 @@ export function installChatPluginPolicies(ctx, open, team, companion = null, pro
     const moodContext = accepted.contexts.some((entry) => entry.name === 'feiyu-mood');
     const prefetch = accepted.contexts.some((entry) => entry.name === 'memewiki:prefetch');
     const meme = ctx.tools.get(MEME_LOOKUP, agent, context.toolSet);
-    if (!voice && !flavor && !botParticipant && !moodContext && !prefetch && !meme) return accepted;
+    const layout = !context.signal?.aborted && layoutAllowed(agent);
+    if (!voice && !flavor && !botParticipant && !moodContext && !prefetch && !meme && !layout) return accepted;
     const allowTone = (voice || flavor) && tone(agent);
     const inLearning = learning(agent?.session?.id);
     const toneSections = [];
@@ -179,6 +236,7 @@ export function installChatPluginPolicies(ctx, open, team, companion = null, pro
       sections.push(...toneSections, { name: 'firefly:chat-voice-priority', text: VOICE_PRIORITY_PROMPT, interpolate: false });
     }
     if (meme && !inLearning && !delegated(agent) && !isHeartbeatEngine(agent)) sections.push({ name: 'firefly:memewiki', text: MEME_PROMPT, interpolate: false });
+    if (layout) sections.push({ name: 'firefly:intelligent-layout', text: LAYOUT_GUIDE, interpolate: false });
     const sessionId = agent?.session?.id;
     const liveMoodOwner = moodContext && sessionId ? moodOwner(sessionId) : undefined;
     const pauseMood = moodContext && (!liveMoodOwner || moodBlocked(sessionId, agent));

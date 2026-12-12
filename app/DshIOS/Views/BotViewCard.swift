@@ -68,9 +68,19 @@ struct BotShownView: View {
 /// an answer part's id and its values; nil for a view that answers nothing.
 struct BotViewBody: View {
     let root: JSON
+    /// Only the validated inline assistant card supplies this. A Bot's pending
+    /// form continues to own its ephemeral inputs and its explicit reply handler.
+    var inlineInputs: Binding<[String: JSON]>? = nil
     let send: ((String, JSON) -> Void)?
 
-    @State private var inputs: [String: JSON] = [:]
+    @State private var botInputs: [String: JSON] = [:]
+    private var inputs: [String: JSON] {
+        get { inlineInputs?.wrappedValue ?? botInputs }
+        nonmutating set {
+            if let inlineInputs { inlineInputs.wrappedValue = newValue } else { botInputs = newValue }
+        }
+    }
+
     @State private var fields: [String: String] = [:]
     @State private var picked: [String: Set<String>] = [:]
     @State private var chartTables: Set<String> = []
@@ -79,7 +89,7 @@ struct BotViewBody: View {
         // One scope per pass: every formula of the view reads the same inputs.
         let scope = ViewFormula.Scope(inputs: inputs, lets: root["let"])
         node(root, scope, path: "0")
-            .onAppear { seed(root) }
+            .onAppear { if inlineInputs == nil { seed(root) } }
     }
 
     // MARK: Nodes
@@ -87,12 +97,18 @@ struct BotViewBody: View {
     private func node(_ node: JSON, _ scope: ViewFormula.Scope, path: String) -> AnyView {
         switch node["type"].string ?? "" {
         case "stack":
-            return AnyView(VStack(alignment: .leading, spacing: 10) { children(node, scope, path) })
+            return AnyView(VStack(alignment: .leading, spacing: inlineInputs == nil ? 10 : 14) { children(node, scope, path) })
         case "row":
+            if inlineInputs != nil {
+                return AnyView(IntelligentLayoutRow { children(node, scope, path) })
+            }
             return AnyView(HStack(alignment: .top, spacing: 10) { children(node, scope, path) })
+        case "diagram" where inlineInputs != nil:
+            return AnyView(IntelligentLayoutDiagram(node: node))
         case "text":
-            return AnyView(Text(Self.display(node["text"], scope)).font(.subheadline)
-                .foregroundStyle(node["tone"].string == "muted" ? Palette.secondary : Palette.ink)
+            let usesTone = node["tone"].string == "muted" || (inlineInputs != nil && !node["tone"].isNull)
+            return AnyView(Text(Self.display(node["text"], scope)).font(inlineInputs == nil ? .subheadline : .body)
+                .foregroundStyle(usesTone ? Self.tone(node["tone"].string) : Palette.ink)
                 .textSelection(.enabled))
         case "metric":
             return AnyView(metric(node, scope))
@@ -106,7 +122,7 @@ struct BotViewBody: View {
             return AnyView(Text(Self.display(node["text"], scope)).font(.subheadline)
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Self.tone(node["tone"].string).opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous)))
-        case "sources":
+        case "sources" where inlineInputs == nil:
             return AnyView(VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(node["items"].array.enumerated()), id: \.offset) { _, item in
                     if let url = item["url"].string.flatMap(URL.init(string:)) {
@@ -114,7 +130,7 @@ struct BotViewBody: View {
                     }
                 }
             })
-        case "html":
+        case "html" where inlineInputs == nil:
             return AnyView(BotHTMLBlock(html: node["html"].string ?? "", summary: node["summary"].string ?? "", height: node["height"].double))
         case "slider", "number":
             return AnyView(numberInput(node))
@@ -206,6 +222,7 @@ struct BotViewBody: View {
         let points = node["series"].array.enumerated().flatMap { index, series in
             series["values"].array.enumerated().compactMap { offset, value -> Point? in
                 guard offset < categories.count, let number = Self.number(value, scope) else { return nil }
+                if inlineInputs != nil && (!number.isFinite || abs(number) > 1e12) { return nil }
                 return Point(series: names[index], category: categories[offset], value: number)
             }
         }
@@ -216,6 +233,7 @@ struct BotViewBody: View {
     private func chart(_ node: JSON, _ scope: ViewFormula.Scope, path: String) -> some View {
         let data = points(node, scope)
         let kind = node["kind"].string ?? "bar"
+        let incomplete = inlineInputs != nil && data.points.count != data.series.count * data.categories.count
         let asTable = chartTables.contains(path)
         let drawn = ChartPicture(kind: kind, points: data.points)
         VStack(alignment: .leading, spacing: 4) {
@@ -226,18 +244,25 @@ struct BotViewBody: View {
                     Button {
                         if asTable { chartTables.remove(path) } else { chartTables.insert(path) }
                     } label: { Label(asTable ? "看图表" : "看表格", systemImage: asTable ? "chart.bar" : "tablecells") }
+                    .disabled(incomplete)
                     Button { copyToPasteboard(Self.tsv(data)) } label: { Label("复制数据", systemImage: "doc.on.doc") }
-                    if let image = ImageRenderer(content: drawn.frame(width: 640, height: 360).padding(16).background(Color.white).environment(\.colorScheme, .light)).uiImage {
-                        Button { presentShareSheet([SharedImage(image, title: String(localized: "图表"))]) } label: {
-                            Label("保存或分享图片", systemImage: "square.and.arrow.up")
+                    Button {
+                        // Rendering the share bitmap is work for a tap, not every slider tick.
+                        if let image = ImageRenderer(content: drawn.frame(width: 640, height: 360).padding(16).background(Color.white).environment(\.colorScheme, .light)).uiImage {
+                            presentShareSheet([SharedImage(image, title: String(localized: "图表"))])
                         }
-                    }
+                    } label: { Label("保存或分享图片", systemImage: "square.and.arrow.up") }
+                    .disabled(incomplete)
                 } label: {
                     Image(systemName: "ellipsis").font(.caption.weight(.semibold)).foregroundStyle(Palette.secondary).hitTarget(32)
                 }
                 .accessibilityLabel("图表操作")
             }
-            if asTable {
+            if incomplete {
+                Label("部分数值无法计算，已切换为表格。", systemImage: "info.circle")
+                    .font(.footnote).foregroundStyle(Palette.secondary)
+            }
+            if asTable || incomplete {
                 ScrollView(.horizontal, showsIndicators: false) {
                     Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
                         GridRow {
@@ -275,13 +300,14 @@ struct BotViewBody: View {
 
     private func progress(_ node: JSON, _ scope: ViewFormula.Scope) -> some View {
         let fraction: Double = if let percent = Self.number(node["percent"], scope) { percent / 100 } else if let value = Self.number(node["value"], scope), let max = Self.number(node["max"], scope), max > 0 { value / max } else { 0 }
+        let percentLabel = Int(exactly: (fraction * 100).rounded()).map { "\($0)%" } ?? "—"
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 if !node["label"].isNull { Text(Self.display(node["label"], scope)).font(.caption) }
                 Spacer()
-                Text(node["valueLabel"].isNull ? "\(Int((fraction * 100).rounded()))%" : Self.display(node["valueLabel"], scope)).font(.caption).monospacedDigit().foregroundStyle(Palette.secondary)
+                Text(node["valueLabel"].isNull ? percentLabel : Self.display(node["valueLabel"], scope)).font(.caption).monospacedDigit().foregroundStyle(Palette.secondary)
             }
-            ProgressView(value: min(1, max(0, fraction))).tint(node["tone"].isNull ? Palette.ink : Self.tone(node["tone"].string))
+            ProgressView(value: fraction.isFinite ? min(1, max(0, fraction)) : 0).tint(node["tone"].isNull ? Palette.ink : Self.tone(node["tone"].string))
         }
     }
 
@@ -324,13 +350,20 @@ struct BotViewBody: View {
         }
     }
 
+    @ViewBuilder
     private func choiceInput(_ node: JSON) -> some View {
         let id = node["id"].string ?? ""
         let options = node["options"].array.map { (label: $0["label"].string ?? "", value: $0["value"].string ?? $0["label"].string ?? "") }
-        return Picker(node["label"].string ?? "", selection: Binding(get: { inputs[id]?.string ?? options.first?.value ?? "" }, set: { inputs[id] = .string($0) })) {
+        let picker = Picker(node["label"].string ?? "", selection: Binding(get: { inputs[id]?.string ?? options.first?.value ?? "" }, set: { inputs[id] = .string($0) })) {
             ForEach(options, id: \.value) { Text($0.label).tag($0.value) }
         }
         .font(.subheadline)
+        if inlineInputs != nil {
+            LabeledContent(node["label"].string ?? "") { picker.labelsHidden().pickerStyle(.menu) }
+                .font(.subheadline)
+        } else {
+            picker
+        }
     }
 
     // MARK: Answers

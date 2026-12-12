@@ -1,0 +1,134 @@
+import SwiftUI
+import XCTest
+@testable import DshIOS
+
+final class IntelligentLayoutStateTests: XCTestCase {
+    private let sample: JSON = [
+        "type": "stack", "title": "私密标签",
+        "children": [
+            ["type": "row", "children": [
+                ["type": "slider", "id": "volume", "label": "数量", "min": 1, "max": 100, "step": 1, "value": 2],
+                ["type": "toggle", "id": "enabled", "label": "启用"],
+            ]],
+            ["type": "number", "id": "price", "label": "单价", "min": 0, "max": 50, "step": 0.5],
+            ["type": "choice", "id": "mode", "label": "类型", "options": [
+                ["label": "常规", "value": "regular"], ["label": "其他", "value": "special"],
+            ]],
+            ["type": "metric", "label": "合计", "value": ["=": "volume * price"]],
+        ],
+    ]
+    private let edited: [String: JSON] = ["volume": 4, "enabled": true, "price": 7.5, "mode": "special"]
+
+    @MainActor
+    func testRestoreIsBoundToConversationBlockAndRootAndDoesNotSerializeStrings() throws {
+        let domain = "layout-tests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let id = "private-session:42:block:2"
+        let model = IntelligentLayoutState(root: sample, stateKey: id, defaults: defaults)
+        let original = model.inputs
+        XCTAssertEqual(original, ["volume": 2, "enabled": false, "price": 0, "mode": "regular"])
+        XCTAssertFalse(model.modified)
+        XCTAssertNil(defaults.data(forKey: IntelligentLayoutState.storageKey))
+        model.edit(edited)
+        model.flush()
+        let raw = try XCTUnwrap(defaults.data(forKey: IntelligentLayoutState.storageKey))
+        let document = String(decoding: raw, as: UTF8.self)
+        for secret in [id, "私密标签", "special", "enabled", "volume", "price", "mode"] {
+            XCTAssertFalse(document.contains(secret))
+        }
+        let restored = IntelligentLayoutState(root: sample, stateKey: id, defaults: defaults)
+        XCTAssertEqual(restored.inputs, edited)
+        let scope = ViewFormula.Scope(inputs: restored.inputs, lets: .null)
+        XCTAssertEqual(BotViewBody.number(sample["children"][3]["value"], scope), 30)
+        for key in ["another-session:42:block:2", "private-session:42:block:3", "", nil] as [String?] {
+            XCTAssertEqual(IntelligentLayoutState(root: sample, stateKey: key, defaults: defaults).inputs, original)
+        }
+        var replaced = sample.object
+        replaced["title"] = "重新生成"
+        XCTAssertEqual(IntelligentLayoutState(root: .object(replaced), stateKey: id, defaults: defaults).inputs, original)
+        restored.reset()
+        XCTAssertEqual(restored.inputs, original)
+        XCTAssertNil(defaults.data(forKey: IntelligentLayoutState.storageKey))
+    }
+
+    @MainActor
+    func testTransientBadInputsAndUnreadableStorageFailClosed() throws {
+        let domain = "layout-tests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let transient = IntelligentLayoutState(root: sample, stateKey: nil, defaults: defaults)
+        transient.edit(edited)
+        transient.flush()
+        XCTAssertNil(defaults.data(forKey: IntelligentLayoutState.storageKey))
+        defaults.set(Data("invalid".utf8), forKey: IntelligentLayoutState.storageKey)
+        let model = IntelligentLayoutState(root: sample, stateKey: "stable", defaults: defaults)
+        XCTAssertFalse(model.modified)
+        for (key, value) in [("mode", JSON.string("arbitrary")), ("volume", .number(400)), ("price", .number(.nan)), ("other", .bool(true))] {
+            var bad = edited
+            bad[key] = value
+            model.edit(bad)
+            XCTAssertFalse(model.modified)
+        }
+        model.edit(edited)
+        model.flush()
+        var records = try JSONDecoder().decode([JSON].self, from: XCTUnwrap(defaults.data(forKey: IntelligentLayoutState.storageKey)))
+        var broken = try XCTUnwrap(records.first).object
+        broken["positions"] = [4, 1, 7.5, 200]
+        records[0] = .object(broken)
+        defaults.set(try JSONEncoder().encode(records), forKey: IntelligentLayoutState.storageKey)
+        let restored = IntelligentLayoutState(root: sample, stateKey: "stable", defaults: defaults)
+        XCTAssertFalse(restored.modified, "No partial restoration on a damaged choice")
+    }
+
+    @MainActor
+    func testBoundedHistoryEvictsOldestSavedCard() throws {
+        let domain = "layout-tests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        for i in 0...IntelligentLayoutState.capacity {
+            let model = IntelligentLayoutState(root: sample, stateKey: String(i), defaults: defaults)
+            model.edit(edited)
+            model.flush()
+        }
+        XCTAssertFalse(IntelligentLayoutState(root: sample, stateKey: "0", defaults: defaults).modified)
+        XCTAssertTrue(IntelligentLayoutState(root: sample, stateKey: String(IntelligentLayoutState.capacity), defaults: defaults).modified)
+    }
+
+    @MainActor
+    func testCanvasAndCardLayoutAtCompactWidthInBothAppearances() throws {
+        let json = #"{"version":1,"fallback":"进度示意","root":{"type":"diagram","summary":"两端以线段连接","animate":true,"shapes":[{"kind":"line","x":0.1,"y":0.5,"x2":0.9,"y2":0.5},{"kind":"circle","x":0.1,"y":0.5,"radius":0.05},{"kind":"rect","x":0.85,"y":0.45,"width":0.1,"height":0.1,"tone":"good"}]}}"#
+        let diagram = try XCTUnwrap(IntelligentLayout.decode(json)?.root)
+        for root in [diagram, sample] {
+            for scheme in [ColorScheme.light, .dark] {
+                let content = IntelligentLayoutCard(root: root, stateKey: nil)
+                    .environment(\.colorScheme, scheme)
+                    .environment(\.dynamicTypeSize, .accessibility1)
+                let host = UIHostingController(rootView: content)
+                let fitting = host.sizeThatFits(in: CGSize(width: 320, height: 4000))
+                XCTAssertTrue(fitting.height.isFinite && fitting.height > 60 && fitting.height < 4000)
+                XCTAssertTrue(fitting.width.isFinite && fitting.width > 0 && fitting.width <= 321)
+
+                // Keep actual SwiftUI renderings as evidence, not mockups. ImageRenderer does
+                // not render every UIKit-backed control, so snapshot only the static Canvas.
+                if root == diagram {
+                    var still = diagram.object
+                    still["animate"] = false
+                    let preview = IntelligentLayoutCard(root: .object(still), stateKey: nil)
+                        .padding(12)
+                        .frame(width: 320)
+                        .background(Palette.background)
+                        .environment(\.colorScheme, scheme)
+                        .environment(\.dynamicTypeSize, .accessibility1)
+                    let renderer = ImageRenderer(content: preview)
+                    renderer.scale = 2
+                    let image = try XCTUnwrap(renderer.uiImage)
+                    let attachment = XCTAttachment(image: image)
+                    attachment.name = scheme == .dark ? "Firefly-Canvas-Dark" : "Firefly-Canvas-Light"
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                }
+            }
+        }
+    }
+}

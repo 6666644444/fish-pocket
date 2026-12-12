@@ -9,9 +9,11 @@ name: Unsigned IPA
 
 on:
   push:
-    branches: ["feat/**"]
+    branches: ["feat/**", "!feat/firefly-intelligent-layout"]
     paths: [".github/workflows/ios-ipa.yml"]
     tags: ["ipa-*"]
+  # The experiment branch is built only after its same-SHA iOS CI jobs succeed.
+  workflow_call:
   workflow_dispatch:
     inputs:
       acceptance_run:

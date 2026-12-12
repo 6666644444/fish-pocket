@@ -85,6 +85,14 @@ private struct SettingsList: View {
 
             KeepAliveSection()
 
+            if engineRunning {
+                Section {
+                    IntelligentLayoutPreferenceRow()
+                } footer: {
+                    Text("开启后，本机会话允许模型按需插入图表、表格和交互卡片。关闭后，新一轮不再添加生成指引；已有卡片仍可查看。")
+                }
+            }
+
             Section {
                 Toggle(isOn: $widgetTitles) { Label("显示会话标题", systemImage: "eye") }
             } header: {
@@ -183,6 +191,60 @@ private struct SettingsList: View {
         } catch {
             Haptics.error()
             app.showToast(describeFailure(error), duration: 5)
+        }
+    }
+}
+
+private struct IntelligentLayoutPreferenceRow: View {
+    @Environment(AppModel.self) private var app
+    @State private var value: Bool?
+    @State private var saving = false
+    @State private var loadFailed = false
+
+    var body: some View {
+        Group {
+            if value != nil {
+                Toggle(isOn: Binding(get: { value ?? false }, set: { enabled in
+                    guard !saving else { return }
+                    saving = true
+                    Task { await save(enabled) }
+                })) {
+                    Label("智能排版（试用）", systemImage: "rectangle.3.group")
+                }
+                .disabled(saving)
+            } else if loadFailed {
+                Button("重试读取智能排版设置") { Task { await load() } }
+            } else {
+                Label("正在读取智能排版设置", systemImage: "rectangle.3.group")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task { if value == nil { await load() } }
+    }
+
+    private func load() async {
+        do {
+            let result = try await LearningClient(engine: app.client).call("chatPlugins.preferences.get", as: JSON.self)
+            value = result["intelligentLayout"].bool ?? false
+            loadFailed = false
+        } catch {
+            loadFailed = !Task.isCancelled
+        }
+    }
+
+    private func save(_ enabled: Bool) async {
+        defer { saving = false }
+        do {
+            let result = try await LearningClient(engine: app.client).call(
+                "chatPlugins.preferences.set", ["key": "intelligentLayout", "enabled": .bool(enabled)], as: JSON.self
+            )
+            if let confirmed = result["intelligentLayout"].bool {
+                value = confirmed
+            } else {
+                app.showToast(String(localized: "引擎未确认智能排版设置"), tone: .warning)
+            }
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
         }
     }
 }

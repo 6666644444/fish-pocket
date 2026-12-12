@@ -340,7 +340,7 @@ struct ConversationShareCard: View {
                         .lineLimit(1)
                 }
                 if !text.isEmpty {
-                    MarkdownView(text: text, cached: false, selectable: false)
+                    MarkdownView(text: text, cached: false, selectable: false, intelligentSummaries: true)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

@@ -1,0 +1,45 @@
+# Firefly 智能排版 · 实验分支
+
+这不是 ChatGPT iOS 源码移植。最新版 ChatGPT 的闭源渲染器、真实字体参数、帧率、自动选择策略未公开且未实测。这里以 [ChatGPT Intelligent UI 官方行为说明](https://help.openai.com/en/articles/20001598-intelligent-ui-in-chatgpt) 为对照：简单回答优先用文字，复杂数据按需使用内联交互，卡片留在会话，不应改变对话或工具权限。
+
+## 实现路径
+
+- **输出一次**：设置中的试用开关给合适的本机对话增加固定版本的生成说明，无新服务、无额外推理、无工具重注册。开关仅在新一轮生效，不打断同一轮工具链。不再注入不等于删除支持 in-history 的供应商已经留在会话历史中的旧系统提示。普通回答不必添加卡片。
+- **同一原生消息**：模型可在 Markdown 文字之间发出封闭的 `firefly-view` 围栏。只有可信的本机助手时间线解释它；普通文件、原始 Markdown 预览、远程及群聊不启用这条原生交互路径。旧 `schemaJson`、Bot 卡片、Kit 下游扩展和公式不改协议。
+- **有界数据**：每段最多 4 个交互卡，单卡 12 KiB、32 个节点、深度 6，严格版本和属性白名单。本地 SwiftUI/Charts/Canvas 只收数据；不解释脚本、读取文件、联网、触发工具、不代用户提交。异常显示纯文字 fallback，损坏 JSON 不编造数据。
+- **流式稳定**：围栏尾部可能仍在生成时只显示占位，完整卡片可以在后续正文前出现。提交前控件禁用，避免一次点击丢在流式到历史切换中。已完成结构缓存有限，避免随每个 token 反复校验。卡片只落本机有界控件值，不写到模型上下文或会话文件。分享图片和朗读使用纯文字总结，不渲染控件；原始 Markdown 导出仍保留数据。
+- **渐进能力**：复用原有深卡片以及 Mini Apps。需要回传给 Agent 的表单继续走授权的 Bot `show_view`，自由 HTML、SVG、JavaScript 动画和交互画布继续走独立 Mini App/既有 Bot Web 容器，而不是将可执行内容塞进任何一条 Markdown 回答。
+
+## 能力对照
+
+| 能力 | 本分支 | 尚需验证或明确限制 |
+|---|---|---|
+| 自动选择排版 | 模型按说明选择 Markdown 或原生卡片 | 开关默认关；不代表所有模型会主动合理选择 |
+| 文字和图表混排 | 文本、标注、表格、指标、进度、横/纵柱状、折线、面积、圆环 | 小屏、大字体、深浅色和长篇滚动待真机 |
+| 表单、计算器 | 本机数字/滑杆/切换/选择，既有受限公式即时计算；Bot 的可提交表单仍走既有机制 | 内联不回传、不接受自由文本；不影响工具权限 |
+| 原生图形 | 有界 Canvas 数据图形、可选短入场动效 | 不是任意 HTML/JS/SVG 解释器 |
+| 流式 | 正文流式、闭合围栏逐块显现、无效回退 | 不预览半条 JSON 的复杂组件树 |
+| 历史与状态 | 原文随会话恢复；控件以本机、会话、消息、区块和内容隔离 | 不承诺跨设备同步；没有迁移或清理历史 |
+| 速度和成本 | 不加模型调用、无新的运行时依赖 | 卡片会多输出 token；开关可能造成已有前缀一次重新预热，模型选择与帧率实测不能用 CI 代替 |
+
+## 开源源码核查
+
+下列均为当次固定的提交；没有把上游实现整包搬进 Firefly，保留既有依赖和许可边界。
+
+| 源码 | 许可证/边界 | 结论 |
+|---|---|---|
+| [dsh-intelligent-ui @ c4920ad](https://github.com/yunyv/dsh-intelligent-ui/tree/c4920ad2327ee5dfdfb42744e4696286868d934e) | MIT | 工具展示元数据、React 客户端及 Worker DSL；不是原生 iOS 插件。借鉴结构版本和交互隔离。 |
+| [OpenUI @ d347e54](https://github.com/thesysdev/openui/tree/d347e541969ff2757e9f699977e5177bbfa3eb97) | MIT | 最新有 SwiftUI/流式语言模块，但整合 Swift 6.4 宏、依赖及新的布局语言有迁移成本。142 个 parser、134 个运行时测试可复跑。 |
+| [open-intelligent-ui @ 068982d](https://github.com/thesysdev/open-intelligent-ui/tree/068982d3135664386641faab7f2c31feebb1969f) | MIT | Next 演示，72 项库/图库及计算测试；不移植它的 Web 运行时、长提示词或历史策略。 |
+| [Disdjj demo @ 33297b8](https://github.com/Disdjj/intelligent-ui-demo/tree/33297b8629c82fa5b7cc15dcd157ce90821463f3) | 仓库 MIT；不复用抓包材料 | 11 项 DOM/流式集成及 9 项状态测试可跑；仅作为流式设计对照。 |
+| [OpenAI Apps SDK UI @ 0f00143](https://github.com/openai/apps-sdk-ui/tree/0f00143c7a639906f1621fe58e1b6be7b5bea46d) | MIT | Markdown directive 和 UI tokens；102 项库测试及额外真实 React DOM 交互验证，重挂载仍需自管状态。 |
+| [OpenAI ChatKit JS @ 2261384](https://github.com/openai/chatkit-js/tree/22613848a656077a408788f028c7727e38d10449) | 根 LICENSE Apache-2.0，两个包 manifest 标 MIT | 类型与 React 包装，不是 iOS 客户端。2 个包类型检查、16 项测试。 |
+| [pi-generative-ui @ d1abf2c](https://github.com/Michaelliv/pi-generative-ui/tree/d1abf2cb38fbf54c4b91d06677c700193d495887) | 包声明 MIT，无独立 LICENSE | macOS 独立窗口；32 项主机侧会话/协议测试，借鉴流结束时最后一次刷新，不使用抓取资料、脚本通道或 CDN。 |
+| [Vercel json-render @ bcf640a](https://github.com/vercel-labs/json-render/tree/bcf640a72b9bec62d43d340de8c38b4c1dddcb3e) | Apache-2.0 | SwiftUI 实现值得后续看；参考结构大小限制、状态差量与原生控件白名单；核心 227 项测试可复跑。 |
+
+## 验收和回退
+
+1. 在同版 IPA 启用「设置 → 智能排版（试用）」。同一个新会话分别测试一句简答、并排表格、柱状图、滑杆计算器、图形。至少两种已配置模型；观察模型是否该用时用、不该用时不用。
+2. 一次长答间插三个卡片，跟随滚动、停止生成、回到底部、杀 App 重进。旧会话、群聊和 Mini Apps 对照。确认无假成功或静默丢失；开启前后对照同样输入、线路、缓存、首字时间、帧间隔。
+3. iPhone 分别在浅深色、较大动态字体、VoiceOver、减弱动态效果下操作。调整控件，再退出重开；切换其他会话确认不串值。测试老用户覆盖安装，不卸载原 App。
+4. 回退优先关生成开关；若渲染层需回退，仅回退独立分支的代码提交。已有回复仍是 Markdown，旧版本可以用代码围栏读原文，原会话、Agent、记忆和插件数据不迁移、不删除。
