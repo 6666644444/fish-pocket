@@ -229,6 +229,8 @@ jobs:
       - name: Pick and boot simulator
         id: sim
         working-directory: app
+        env:
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           dests="$(xcodebuild -project DshIOS.xcodeproj -scheme DshIOS -showdestinations 2>/dev/null \
             | grep -F 'platform:iOS Simulator' | grep -F 'arch:arm64' | grep -F 'name:iPhone' | grep -vE 'name:iPhone (Duo|Fold)')"
@@ -240,6 +242,16 @@ jobs:
           while IFS= read -r line; do
             udid="$(echo "$line" | sed -nE 's/.*id:([0-9A-F-]{36}).*/\1/p')"
             [ -n "$udid" ] || continue
+            # The same binary and native assertions passed after a simulator erase
+            # in run 49087793027. Only reset disposable GitHub-hosted devices.
+            if [ "$CI_RUNNER_ENVIRONMENT" = github-hosted ]; then
+              echo "Resetting disposable hosted simulator $udid before XCTest"
+              xcrun simctl shutdown "$udid" || true
+              if ! xcrun simctl erase "$udid"; then
+                echo "Could not reset hosted simulator $udid" >&2
+                continue
+              fi
+            fi
             xcrun simctl boot "$udid" || true
             if xcrun simctl bootstatus "$udid" -b && \
                xcodebuild -project DshIOS.xcodeproj -scheme DshIOS -showdestinations 2>/dev/null | grep -F "id:$udid" >/dev/null; then
@@ -260,6 +272,7 @@ jobs:
         working-directory: app
         env:
           FIRST_DEVICE: ${{ steps.sim.outputs.udid }}
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           set -o pipefail
           # Let Xcode package simulator entitlements and sign the app and its nested
@@ -292,6 +305,14 @@ jobs:
             [ -n "$os" ] && [ "$os" != "$first_os" ] || continue
             udid="$(sed -nE 's/.*id:([0-9A-F-]{36}).*/\1/p' <<< "$line")"
             [ -n "$udid" ] || continue
+            if [ "$CI_RUNNER_ENVIRONMENT" = github-hosted ]; then
+              echo "Resetting disposable hosted simulator $udid before XCTest"
+              xcrun simctl shutdown "$udid" || true
+              if ! xcrun simctl erase "$udid"; then
+                echo "Could not reset hosted simulator $udid" >&2
+                continue
+              fi
+            fi
             xcrun simctl boot "$udid" || true
             if xcrun simctl bootstatus "$udid" -b; then
               echo "Retrying XCTest with a different runtime: $line"
