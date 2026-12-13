@@ -20,6 +20,7 @@ run_objc() {
   "$out/$name"
 }
 
+python3 scripts/test/check-cold-command-send.py
 run BrowserOwnershipTests app/DshIOS/Browser/BrowserOwnership.swift
 run FishPocketBillingTests app/DshIOS/Core/JSON.swift app/DshIOS/Models/FishPocketBilling.swift
 run BrowserPreviewSettingTests app/DshIOS/Browser/BrowserPreviewSetting.swift

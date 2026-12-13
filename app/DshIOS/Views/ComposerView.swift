@@ -700,7 +700,7 @@ struct ComposerView: View {
         Task { await context.loadCommands(model, app: app) }
     }
 
-    private func send(_ gesture: ComposerModel.Gesture, commandsRead: Bool = false) {
+    private func send(_ gesture: ComposerModel.Gesture) {
         let trimmed = composer.text.trimmingCharacters(in: .whitespacesAndNewlines)
         // The client's own commands, typed bare.
         if composer.attachments.isEmpty, trimmed == "/model" || trimmed == "/file" {
@@ -708,11 +708,16 @@ struct ComposerView: View {
             if trimmed == "/model" { showModels = true } else { showFiles = true }
             return
         }
-        // A `/` line sent before the catalog came: it is read first, so the command runs as one.
-        if trimmed.hasPrefix("/"), !context.commandsLoaded, !commandsRead {
+        // Reading the catalog must not submit a mutable draft from the completion handler.
+        // Let the next explicit Send use the catalog; failure must not turn a command into chat text.
+        if trimmed.hasPrefix("/"), !context.commandsLoaded {
+            let draft = composer.text
             Task {
                 await context.loadCommands(model, app: app)
-                send(gesture, commandsRead: true)
+                guard composer.text == draft else { return }
+                app.showToast(context.commandsLoaded
+                    ? String(localized: "命令列表已就绪，请再次发送")
+                    : String(localized: "未能读取命令列表，草稿已保留"))
             }
             return
         }
