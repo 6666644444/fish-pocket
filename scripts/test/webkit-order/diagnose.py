@@ -249,6 +249,8 @@ def measure():
 if __name__ == '__main__':
     require(os.getenv('GITHUB_ACTIONS') == 'true' and os.getenv('CI_RUNNER_ENVIRONMENT') == 'github-hosted',
             'Use only disposable GitHub-hosted runners')
-    require(os.getenv('GITHUB_REF') == 'refs/heads/' + BRANCH and output('git', 'rev-parse', 'HEAD^') == BASE,
-            'Unexpected branch or parent')
+    require(os.getenv('GITHUB_REF') == 'refs/heads/' + BRANCH
+            and output('git', 'rev-parse', 'HEAD^') == 'fb5c083ef6bb7c996e724595d9de9366d3c3d60c'
+            and output('git', 'rev-parse', 'HEAD~2') == 'e035ba64442c03a850076cca2bad9be64b458170'
+            and output('git', 'rev-parse', 'HEAD~3') == BASE, 'Unexpected branch or diagnostic ancestry')
     {'prepare': prepare, 'measure': measure}[sys.argv[1]]()
