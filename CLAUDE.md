@@ -1,5 +1,7 @@
 # Fish Pocket 开发说明
 
+Firefly 跨版本开发检查点、综合验收和任务恢复入口：[连续开发路线与恢复点](docs/firefly-development-roadmap.md)。专项规范和历史证据仍留在原文档。
+
 ## 架构图
 
 `docs/architecture.md` 是给合作开发者看的分层说明：总图（`docs/assets/architecture-*.svg`，README 也用）只画三层（App、DSH 引擎和插件、iOS 兼容层）和层间怎么连，每块的细节是下面的子图（`docs/assets/architecture/`）。子图和总图同一种画法，不用 Mermaid（用户嫌它丑）。
