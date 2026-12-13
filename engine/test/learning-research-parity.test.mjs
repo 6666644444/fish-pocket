@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { METHODS } from '../plugins/learning/index.mjs';
 import { LearningStore } from '../plugins/learning/store.mjs';
 import { extractPdfBuffer, MAX_PDF_BYTES, renderPdfView } from '../plugins/learning/pdf.mjs';
@@ -87,6 +93,34 @@ test('knowledge import can extract and index supplied PDF bytes, with unreadable
   assert.deepEqual(document.emptyPages, [2]);
   assert.equal(document.unprocessedPages, 0);
   assert.equal(store.searchKnowledge({ query: 'vertex' }).results[0].documentId, document.id);
+});
+
+test('study path: a PDF citation, mistake and checked note survive a fresh engine process', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-study-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const session = (phase, payload) => JSON.parse(execFileSync(process.execPath, [
+    fileURLToPath(new URL('./learning-study-session.mjs', import.meta.url)), phase, path.join(root, 'learning.db'),
+  ], { input: JSON.stringify(payload), encoding: 'utf8', timeout: 30_000 }));
+
+  // Real offline extraction in place of PDFKit. Only the import payload mimics Swift's local mode.
+  const sentence = 'Uniform motion: 12 m in 3 s.';
+  const original = makeMinimalPdf([sentence]);
+  const parsed = await extractPdfBuffer(Buffer.from(original));
+  t.diagnostic('study PDF backend: ' + parsed.backend);
+  assert.equal(parsed.pageCount, 1);
+  assert.deepEqual(parsed.pages.map(p => [p.page, p.text]), [[1, sentence]]);
+  const sourceToken = randomUUID();
+  fs.mkdirSync(path.join(root, 'pdf-imports'));
+  const staged = path.join(root, 'pdf-imports', sourceToken + '.pdf');
+  fs.writeFileSync(staged, original);
+  const receipt = session('study', {
+    title: '运动练习', kind: 'pdf', sourceName: 'motion.pdf', sourceToken, parser: 'local', markdown: false,
+    sections: parsed.pages.map(({ page, text }) => ({ pageStart: page, pageEnd: page, text })),
+  });
+  fs.unlinkSync(staged); // The writer has exited; the reader receives only IDs and the source revision.
+  const resumed = session('review', receipt);
+  assert.equal(resumed.text, sentence);
+  assert.deepEqual(Buffer.from(resumed.pdf, 'base64'), original);
 });
 
 test('PDF views distinguish unreadable and unprocessed pages from searched pages', async () => {
