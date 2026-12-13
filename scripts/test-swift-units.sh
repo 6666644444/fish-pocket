@@ -27,6 +27,7 @@ python3 scripts/test/check-regeneration-source.py
 python3 scripts/test/check-candidate-identity.py
 run SessionMentionDraftTests app/DshIOS/Models/SessionMentionDraft.swift
 run DraftQuoteRestoreTests app/DshIOS/Core/JSON.swift app/DshIOS/Models/MessageQuotes.swift
+run DraftReferenceRecordTests app/DshIOS/Core/JSON.swift app/DshIOS/Models/MessageQuotes.swift app/DshIOS/Models/SessionMentionDraft.swift app/DshIOS/Models/DraftReferenceRecord.swift
 run BrowserOwnershipTests app/DshIOS/Browser/BrowserOwnership.swift
 run FishPocketBillingTests app/DshIOS/Core/JSON.swift app/DshIOS/Models/FishPocketBilling.swift
 run BrowserPreviewSettingTests app/DshIOS/Browser/BrowserPreviewSetting.swift
