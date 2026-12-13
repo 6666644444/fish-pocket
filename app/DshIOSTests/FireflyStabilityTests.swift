@@ -81,11 +81,32 @@ final class FireflyStabilityTests: XCTestCase {
         page.attachIfDetached()
         let window = try XCTUnwrap(view.window)
         XCTAssertFalse(page.onScreen)
+        // Diagnostic only. Do not use the app mirror, elapsed time or a JS fallback to pass the native gate.
+        let observationStart = ProcessInfo.processInfo.systemUptime
+        var previousTick = observationStart
+        var longestGap = 0.0
+        var trace: [String] = []
+        var lastState = ""
+        @MainActor func sample(_ label: String) {
+            let now = ProcessInfo.processInfo.systemUptime
+            longestGap = max(longestGap, now - previousTick)
+            previousTick = now
+            let didCommit = page.consoleLog.contains { ($0["kind"] as? String) == "page" }
+            let state = "nativeURL=\(view.url != nil) nativeLoading=\(view.isLoading) nativeTitle=\(view.title == "Local capture") appLoading=\(page.loading) appTitle=\(page.title == "Local capture") commitRecorded=\(didCommit) mounted=\(view.window === window) parked=\(view.superview === window) error=\(page.loadFailure != nil)"
+            if label != "poll" || state != lastState {
+                trace.append("+\(Int((now - observationStart) * 1000))ms \(label) \(state)")
+                lastState = state
+            }
+        }
+        sample("beforeLoad")
         view.loadHTMLString("<title>Local capture</title><h1>Firefly</h1>", baseURL: origin)
         let deadline = Date().addingTimeInterval(8)
         while (view.isLoading || view.url == nil || view.title != "Local capture") && Date() < deadline {
+            sample("poll")
             try await Task.sleep(for: .milliseconds(50))
         }
+        sample("gate")
+        print("WebKit boot control: maxPollGapMs=\(Int(longestGap * 1000)) " + trace.joined(separator: "; "))
         XCTAssertEqual(view.title, "Local capture")
         if view.title != "Local capture" {
             // Failure-only diagnostics. Keep the original title gate and all capture assertions.
