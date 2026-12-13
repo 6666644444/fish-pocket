@@ -634,6 +634,7 @@ final class ComposerModel {
     /// Execute a command line (C-100). The draft stays until it is accepted, and comes
     /// back with a notice when the engine refuses it (C-91).
     private func execute(_ line: String, draft: String, clearField: @escaping @MainActor () -> Void) {
+        let submittedRevision = candidateDraftRevision
         let sent = attachments
         executing = true
         Task {
@@ -650,8 +651,12 @@ final class ComposerModel {
                     app.showToast(value["result"]["text"].string ?? String(localized: "指令执行失败"))
                     return
                 }
-                // The outcome renders as a command node in the timeline; the composer only clears.
-                if text == draft { clearField(); text = "" } else if text.hasPrefix(draft) { text = String(text.dropFirst(draft.count)) }
+                // A late ACK only clears the command that was submitted, never a later edit.
+                // In particular, the new draft can have the same prefix or even the same text.
+                if candidateDraftRevision == submittedRevision, text.utf8.elementsEqual(draft.utf8) {
+                    clearField()
+                    text = ""
+                }
                 let sentIds = Set(sent.map(\.id))
                 attachments.removeAll { sentIds.contains($0.id) }
                 for attachment in sent { attachment.removeCopy() }

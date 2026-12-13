@@ -22,6 +22,7 @@ run_objc() {
 
 python3 scripts/test/check-cold-command-send.py
 python3 scripts/test/check-failed-draft-isolation.py
+python3 scripts/test/check-command-draft-ack.py
 python3 scripts/test/check-regeneration-source.py
 python3 scripts/test/check-candidate-identity.py
 run SessionMentionDraftTests app/DshIOS/Models/SessionMentionDraft.swift
