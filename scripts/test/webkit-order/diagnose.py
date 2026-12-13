@@ -227,7 +227,8 @@ def measure():
                     '-destination', 'platform=iOS Simulator,id=' + build_device,
                     '-derivedDataPath', derived, '-skipPackagePluginValidation',
                     '-parallel-testing-enabled', 'NO', 'ARCHS=arm64', 'ONLY_ACTIVE_ARCH=YES',
-                    'CODE_SIGNING_ALLOWED=YES', 'CODE_SIGN_IDENTITY=-', 'build-for-testing', '-quiet'], check=True)
+                    'CODE_SIGNING_ALLOWED=YES', 'CODE_SIGN_IDENTITY=-',
+                    'COMPILATION_CACHE_ENABLE_CACHING=NO', 'build-for-testing', '-quiet'], check=True)
     products = derived / 'Build/Products'
     configs = list(products.glob('*.xctestrun'))
     require(len(configs) == 1, 'Expected a single xctestrun')

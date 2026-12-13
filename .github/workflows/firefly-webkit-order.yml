@@ -31,6 +31,18 @@ jobs:
           xcodebuild -version
           echo 'version=27.2' >> "$GITHUB_OUTPUT"
 
+      - name: Preflight SDK UIKit without compilation cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          header="$sdk/System/Library/Frameworks/UIKit.framework/Headers/UIApplication.h"
+          echo "WKSDK $(xcrun --sdk iphonesimulator --show-sdk-version)"
+          shasum -a 256 "$header"
+          printf '#import <UIKit/UIKit.h>\nvoid firefly_preflight(void) {}\n' | \
+            xcrun --sdk iphonesimulator clang -fsyntax-only -fno-modules -x objective-c \
+              -target arm64-apple-ios27.0-simulator -isysroot "$sdk" -
+
       - name: Cache nodejs-mobile
         id: nodejs-mobile
         uses: actions/cache/restore@v5
