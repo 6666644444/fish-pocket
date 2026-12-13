@@ -183,7 +183,13 @@ struct SessionMentionDraft: Sendable {
     }
 
     private static func indices(_ range: NSRange, in text: String) -> Range<String.Index>? {
-        guard contains(range, length: text.utf16.count) else { return nil }
-        return Range(range, in: text) // no surrogate, CRLF or grapheme splits
+        let units = text.utf16
+        guard contains(range, length: units.count) else { return nil }
+        // A UTF-16 or scalar position need not be a Swift Character boundary.
+        let lower = units.index(units.startIndex, offsetBy: range.location)
+        let upper = units.index(lower, offsetBy: range.length)
+        guard let start = String.Index(lower, within: text),
+              let end = String.Index(upper, within: text) else { return nil }
+        return start..<end
     }
 }
