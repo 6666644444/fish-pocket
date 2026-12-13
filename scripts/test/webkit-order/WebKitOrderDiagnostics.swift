@@ -1,3 +1,4 @@
+import CryptoKit
 import UIKit
 import WebKit
 import XCTest
@@ -7,24 +8,25 @@ import XCTest
 final class FireflyWebKitOrderDiagnostics: XCTestCase {
     @MainActor
     func testCounterbalancedStartup() async throws {
+        FileHandle.standardError.write(Data("WKPHASE entered\n".utf8))
         let started = ProcessInfo.processInfo.systemUptime
-        let arm = try XCTUnwrap(ProcessInfo.processInfo.environment["FIREFLY_WEBKIT_ORDER"])
-        guard arm == "eager-first" || arm == "lazy-first" else {
-            XCTFail("Unknown diagnostic order")
-            return
-        }
-        let origin = try XCTUnwrap(URL(string: "https://fixture.invalid/"))
+        let supplied = ProcessInfo.processInfo.environment["FIREFLY_WEBKIT_ORDER"]
+        let arm = supplied == "eager-first" ? "eager-first" :
+            (supplied == "lazy-first" ? "lazy-first" : "unknown")
         let trace = OrderTrace(arm: arm, epoch: started)
         var probes: [OrderProbe] = []
         defer {
-            for probe in probes { probe.close() }
             let lines = trace.entries.joined(separator: "\n") + "\n"
             print(lines)
             let attachment = XCTAttachment(string: lines)
             attachment.name = "Firefly-WebKit-order-" + arm
             attachment.lifetime = .keepAlways
             add(attachment)
+            for probe in probes { probe.close() }
         }
+        trace.phase("entry arm=\(arm) supplied=\(supplied != nil)")
+        guard arm != "unknown" else { XCTFail("WKFIX invalid test arm"); return }
+        let origin = try XCTUnwrap(URL(string: "https://fixture.invalid/"))
         trace.add("start wallMs=\(Int(Date().timeIntervalSince1970 * 1000))")
         let order = arm == "eager-first" ? ["eager", "lazy"] : ["lazy", "eager"]
         // Keep the first view mounted. Late KVO events remain observable,
@@ -34,7 +36,7 @@ final class FireflyWebKitOrderDiagnostics: XCTestCase {
             probes.append(probe)
             try await probe.measure(origin)
         }
-        trace.add("gates-frozen")
+        trace.phase("gates-frozen")
         for probe in probes { await probe.inspectAfterGates() }
         for probe in probes { await probe.inspectOverlay() }
         for probe in probes { probe.record("final") }
@@ -61,6 +63,18 @@ private final class OrderTrace {
     let epoch: TimeInterval
     var entries: [String] = []
     init(arm: String, epoch: TimeInterval) { self.arm = arm; self.epoch = epoch }
+
+    /// Durable even if an exception aborts Swift before the defer. No script
+    /// source, arbitrary environment value, page content or private path.
+    private var phases: [String] = []
+    func phase(_ line: String) {
+        add("phase=" + line)
+        let safe = "WKPHASE " + line
+        phases.append(safe)
+        FileHandle.standardError.write(Data((safe + "\n").utf8))
+        let path = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("tmp/firefly-wk-setup.txt")
+        try? Data((phases.joined(separator: "\n") + "\n").utf8).write(to: path, options: .atomic)
+    }
 
     func add(_ line: String) {
         let ms = Int((ProcessInfo.processInfo.systemUptime - epoch) * 1000)
@@ -108,32 +122,79 @@ private final class OrderProbe {
     private(set) var titleAtGate: String?
     private(set) var validMountAtGate = false
 
+    private static func digest(_ script: WKUserScript) -> String {
+        SHA256.hash(data: Data(script.source.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// WKUserScript has no public contentWorld getter. Compare object identity
+    /// against the originals, not just strings, so the bound worlds are kept.
+    private static func checkGraph(_ controller: WKUserContentController, expected: [WKUserScript],
+                                   primaryHash: String, name: String, trace: OrderTrace) throws {
+        let scripts = controller.userScripts
+        trace.phase("\(name) count=\(scripts.count)")
+        guard scripts.count == 3 else { throw BrowserAgentError("WKFIX script count \(name)") }
+        let hashes = [primaryHash, "4b1ea7e64d8da672e258e8a27a08fce3834ddc8f6ee96d8d6fa37f5b8c936baf",
+                      "1175a061e9e0e50675198a1eb9730892e976c04883252d87bbc516167116f18b"]
+        for i in 0..<3 {
+            let script = scripts[i]
+            let identity = script === expected[i]
+            let timing = script.injectionTime == (i == 0 ? .atDocumentEnd : .atDocumentStart)
+            let hash = digest(script)
+            let matches = hash == hashes[i]
+            let world = i == 2 ? "page" : "agent"
+            trace.add("graph=\(name) index=\(i) bound=\(world) identity=\(identity) timing=\(timing) main=\(script.isForMainFrameOnly) sha256=\(hash)")
+            guard identity, timing, script.isForMainFrameOnly, matches else {
+                trace.phase("\(name) index=\(i) identity=\(identity) timing=\(timing) main=\(script.isForMainFrameOnly) hashOK=\(matches)")
+                throw BrowserAgentError("WKFIX script binding \(name) index \(i)")
+            }
+        }
+    }
+
     init(kind: String, slot: Int, origin: URL, trace: OrderTrace) throws {
         self.trace = trace
         label = "slot=\(slot) kind=\(kind)"
         trace.add("slot=\(slot) kind=\(kind) event=create")
+        trace.phase("create slot=\(slot) kind=\(kind)")
         let app = BrowserPage(origin: origin, browser: nil)
         lazyMask = kind == "lazy"
         page = app
         view = app.webView
-        let content = view.configuration.userContentController
-        let scripts = content.userScripts
-        // browser=nil: only the three known built-ins. Reject any different graph.
-        guard scripts.count == 3,
-              scripts[0].source == BrowserPage.controllerScript?.source,
-              scripts[1].source == BrowserPage.desktopViewport.source,
-              scripts[2].source == BrowserPage.logScript.source
-        else { throw BrowserAgentError("Unexpected built-in scripts") }
+        let content = app.webView.configuration.userContentController
+        let agent = BrowserPage.agentWorld
+        let pageWorld = WKContentWorld.page
+        let builtin = try XCTUnwrap(BrowserPage.controllerScript, "WKFIX missing controller")
+        // Explicit, strongly held references. userScripts may wrap a live
+        // WKNSArray even when obtained as a Swift Array. Never subscript that
+        // collection after the content controller is mutated.
+        let retained = [builtin, BrowserPage.desktopViewport, BrowserPage.logScript]
+        try Self.checkGraph(content, expected: retained,
+                            primaryHash: "46ed8383047f0c062a4b06dc2a36c0e028211a5b46580917bc376e17d351e6ee",
+                            name: "original", trace: trace)
         let encoded = lazyMask ? "LAZY_PROBE_B64" : "EAGER_PROBE_B64"
-        let bytes = try XCTUnwrap(Data(base64Encoded: encoded))
-        let code = try XCTUnwrap(String(data: bytes, encoding: .utf8))
-        content.removeAllUserScripts()   // same order, timing and worlds; no handler changes
-        content.addUserScript(WKUserScript(source: code, injectionTime: .atDocumentEnd,
-                                           forMainFrameOnly: true, in: BrowserPage.agentWorld))
-        content.addUserScript(scripts[1])
-        content.addUserScript(scripts[2])
+        let hash = lazyMask ? "LAZY_PROBE_SHA256" : "EAGER_PROBE_SHA256"
+        let bytes = try XCTUnwrap(Data(base64Encoded: encoded), "WKFIX script encoding")
+        let code = try XCTUnwrap(String(data: bytes, encoding: .utf8), "WKFIX script decoding")
+        let probe = WKUserScript(source: code, injectionTime: .atDocumentEnd,
+                                 forMainFrameOnly: true, in: agent)
+        let old = content.userScripts
+        let wrapper = old as NSArray
+        trace.phase("preClear count=\(old.count) distinctWorlds=\(agent !== pageWorld)")
+        guard agent !== pageWorld else { throw BrowserAgentError("WKFIX content worlds") }
+        content.removeAllUserScripts()
+        let empty = content.userScripts.count
+        trace.phase("cleared count=\(empty) oldSwiftCount=\(old.count) oldObjCCount=\(wrapper.count)")
+        guard empty == 0 else { throw BrowserAgentError("WKFIX script clear") }
+        content.addUserScript(probe)
+        trace.phase("firstAdded oldSwiftCount=\(old.count) oldObjCCount=\(wrapper.count)")
+        content.addUserScript(retained[1])
+        content.addUserScript(retained[2])
+        try Self.checkGraph(content, expected: [probe, retained[1], retained[2]],
+                            primaryHash: hash, name: "installed", trace: trace)
+        withExtendedLifetime((retained, agent, pageWorld)) {}
+        trace.phase("attaching slot=\(slot)")
         app.attachIfDetached()
-        window = try XCTUnwrap(app.webView.window)
+        window = try XCTUnwrap(app.webView.window, "WKFIX missing parked window")
+        trace.phase("attached slot=\(slot) parked=\(app.webView.superview === app.webView.window)")
         page.orderFixtureEvent = { [weak self] name in self?.record(name) }
         observations = [
             view.observe(\.title) { [weak self] _, _ in

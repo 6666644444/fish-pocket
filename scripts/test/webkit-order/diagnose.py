@@ -63,6 +63,9 @@ def fixture():
               'Math.round(performance.now()-globalThis.__fireflyMaskProbe.start);')
         placeholder = label + '_PROBE_B64'
         require(source.count(placeholder) == 1, 'Expected one placeholder per variant')
+        signature = label + '_PROBE_SHA256'
+        require(source.count(signature) == 1, 'Missing instrumented bundle signature')
+        source = source.replace(signature, hashlib.sha256(js.encode()).hexdigest())
         source = source.replace(placeholder, base64.b64encode(js.encode()).decode())
     return source.encode()
 
@@ -72,6 +75,11 @@ def prepare():
     require(changed == {'.github/workflows/firefly-webkit-order.yml',
                         'scripts/test/webkit-order/diagnose.py',
                         'scripts/test/webkit-order/' + FIXTURE}, 'Unexpected diagnostic diff')
+    for path, expected in [
+        ('app/DshIOS/Browser/BrowserAgent.swift', '2ef4d11d2049ef77213c90a2d467c9170ab149ab'),
+        ('app/DshIOS/Browser/BrowserAbilities.swift', '69fc8d0f268fe68a62d22372bf503a3f092f8df4'),
+    ]:
+        require(output('git', 'hash-object', path) == expected, 'Unexpected world/script bindings')
     browser = Path('app/DshIOS/Views/BrowserView.swift')
     tests = Path('app/DshIOSTests')
     require(output('git', 'hash-object', browser) == '31b445360262704a0e3478ab80712d65dbab38a7', 'Browser drift')
@@ -118,8 +126,7 @@ def prepare():
           'instrumentedBrowser=' + output('git', 'hash-object', browser), flush=True)
 
 
-def configuration(src, arm):
-    tree = plistlib.loads(src.read_bytes())
+def test_target(tree):
     targets = [target for item in tree.get('TestConfigurations', [])
                for target in item.get('TestTargets', [])]
     if not targets:
@@ -127,10 +134,20 @@ def configuration(src, arm):
     chosen = [t for t in targets if t.get('BlueprintName') == 'DshIOSTests'
               or 'DshIOSTests.xctest' in str(t.get('TestBundlePath', ''))]
     require(len(chosen) == 1, 'Expected a single application-hosted test bundle')
-    for key in ('EnvironmentVariables', 'TestingEnvironmentVariables'):
-        chosen[0].setdefault(key, {})['FIREFLY_WEBKIT_ORDER'] = arm
+    return chosen[0]
+
+
+def configuration(src, arm):
+    tree = plistlib.loads(src.read_bytes())
+    selected = test_target(tree)
+    keys = ('EnvironmentVariables', 'TestingEnvironmentVariables')
+    for key in keys:
+        selected.setdefault(key, {})['FIREFLY_WEBKIT_ORDER'] = arm
     dst = src.with_name(arm + '.xctestrun')  # same __TESTROOT__ as the original
     dst.write_bytes(plistlib.dumps(tree))
+    restored = test_target(plistlib.loads(dst.read_bytes()))
+    require(all(restored[key]['FIREFLY_WEBKIT_ORDER'] == arm for key in keys), 'Arm not persisted')
+    print('WKCONFIG', arm, 'target=DshIOSTests bothEnvironmentKeys=true', flush=True)
     return dst
 
 
@@ -147,18 +164,146 @@ def pick_device(listing):
     return types[0], runtime, devices[0]['udid']
 
 
-def read_trace(folder, arm):
-    entries = []
-    for path in folder.rglob('*'):
-        if not path.is_file() or path.stat().st_size > 512_000:
+def save(path, value):
+    path.write_text(json.dumps(value, sort_keys=True, indent=2) + '\n')
+
+
+def failure_records(tree):
+    # Keep result metadata, not unbounded app messages, URLs, filesystem paths
+    # or environment variables. Only these synthetic fixture failures are public.
+    reasons = (
+        'WKFIX invalid test arm', 'WKFIX missing controller', 'WKFIX script encoding',
+        'WKFIX script decoding', 'WKFIX content worlds', 'WKFIX script clear',
+        'WKFIX missing parked window', 'WKFIX script count', 'WKFIX script binding',
+        'Mount points differ', 'native title not observed', 'full native predicate not observed',
+        'not foreground parked', 'overlay construction or activation unexpected',
+        'XCTAssertEqual failed', 'XCTUnwrap failed', 'XCTAssertTrue failed',
+        'Index out of range', 'NSRangeException', 'EXC_BREAKPOINT', 'EXC_BAD_ACCESS',
+        'SIGTRAP', 'SIGABRT', 'SIGILL', 'SIGKILL', 'signal', 'crash', 'timeout',
+        'timed out', 'unexpected exit', 'exited prematurely', 'uncaught exception',
+        'Fatal error', 'termination', 'threw error', 'restart', 'memory pressure')
+    found = []
+    def visit(value):
+        if isinstance(value, list):
+            for item in value:
+                visit(item)
+        elif isinstance(value, dict):
+            payload = value.get('failureText') or value.get('failureMessage')
+            if not payload and str(value.get('nodeType', '')).lower() == 'failure message':
+                payload = value.get('name')
+            if payload:
+                message = str(payload)
+                tags = [key for key in reasons if key.lower() in message.lower()]
+                # Known, bounded tokens only. A digest distinguishes unknowns.
+                tokens = re.findall(r'WebKitOrderDiagnostics\.swift:\d+|slot=[01]|kind=(?:lazy|eager)'
+                                    r'|(?:signal|code|line)[: ]+\d+|(?:original|installed) index [012]'
+                                    r'|[A-Z_]{3,40}Exception|\b(?:EXC|SIG)[A-Z_]{2,32}\b', message)
+                row = dict(tags=tags or ['unclassified'], tokens=tokens[:10],
+                           sha256=hashlib.sha256(message.encode()).hexdigest())
+                if row not in found:
+                    found.append(row)
+            for child in value.values():
+                visit(child)
+    visit(tree)
+    return found[:30]
+
+
+def markers(text):
+    return [m[0] for line in text.splitlines()
+            if (m := re.search(r'WKPHASE [A-Za-z0-9=_. -]{1,280}$', line))]
+
+
+def collect(arm, sim, out, bundle, result):
+    # Three independent channels. Missing or malformed attachments must not
+    # prevent reporting an XCTest crash or the last completed setup operation.
+    target = out / 'evidence' / arm
+    target.mkdir(parents=True, exist_ok=True)
+    report = {'arm': arm, 'exit': result.returncode, 'counts': None, 'errors': {}}
+    save(target / 'summary.json', report)
+    for part in ('summary', 'tests'):
+        try:
+            data = json.loads(output('xcrun', 'xcresulttool', 'get', 'test-results', part,
+                                     '--path', bundle, '--compact'))
+            failures = failure_records(data)
+            report[part + 'Failures'] = failures
+            if failures:
+                print('WKFAIL', arm, part, json.dumps(failures), flush=True)
+            if part == 'summary':
+                keys = ('totalTestCount', 'passedTests', 'failedTests', 'skippedTests')
+                counts = [data[k] for k in keys]
+                require(all(type(n) is int and n >= 0 for n in counts), 'Invalid test counts')
+                report['counts'] = counts
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.CalledProcessError) as error:
+            report['errors'][part] = type(error).__name__
+        save(target / 'summary.json', report)
+    print('WKRESULT', arm, 'exit=' + str(result.returncode), 'total/pass/fail/skip=', report['counts'],
+          'errors=', report['errors'], flush=True)
+    console = result.stdout or ''
+    phases = {'console': markers(console)}
+    # Only the synthetic marker file in this fresh simulator's app sandbox.
+    # This can survive a fatal XCTest failure that did not execute defer.
+    try:
+        root = Path(output('xcrun', 'simctl', 'get_app_container', sim, 'com.wsw.dsh-ios', 'data'))
+        f = root / 'tmp/firefly-wk-setup.txt'
+        if root.is_absolute() and f.is_file() and not f.is_symlink() and f.stat().st_size <= 65536:
+            phases['sandbox'] = markers(f.read_text())
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        pass
+    report['consoleFailures'] = failure_records([{'failureText': line} for line in console.splitlines()
+        if re.search(r'WKFIX|Fatal error:|EXC_|SIG(?:TRAP|ABRT|ILL|KILL)|NSRangeException|'
+                     r'WebKitOrderDiagnostics\.swift:\d+.*error:', line)])
+    print('WKPHASES', arm, json.dumps(phases), 'errors=', report['consoleFailures'], flush=True)
+    save(target / 'setup.json', phases)
+    save(target / 'summary.json', report)
+    folder = out / (arm + '-attachments')
+    try:
+        subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', bundle,
+                        '--output-path', folder], check=True, stdout=subprocess.DEVNULL)
+        report['exported'] = True
+    except (OSError, subprocess.CalledProcessError) as error:
+        report['errors']['export'] = type(error).__name__
+    # Index even a partial export. Console messages are not a fallback pass.
+    green = False
+    try:
+        green = read_trace(folder, arm, target)
+    except (OSError, ValueError, RuntimeError) as error:
+        report['errors']['trace'] = str(error) if isinstance(error, RuntimeError) else type(error).__name__
+        print('WKTRACEFAIL', arm, report['errors']['trace'], flush=True)
+    report['validTrace'] = green
+    save(target / 'summary.json', report)
+    return (result.returncode == 0 and report['counts'] == [1, 1, 0, 0] and green
+            and not report['errors'] and not report['summaryFailures'] and not report['testsFailures'])
+
+
+def read_trace(folder, arm, target=None):
+    entries, inventory, synthetic = [], [], []
+    for path in sorted(folder.rglob('*')):
+        if not path.is_file() or path.is_symlink():
             continue
-        for line in path.read_bytes().decode('utf-8-sig', errors='replace').splitlines():
-            if line.startswith('WKORDER arm=' + arm + ' ') and re.fullmatch(r'[A-Za-z0-9=_. -]+', line):
+        size = path.stat().st_size
+        info = {'size': size, 'lines': 0}
+        inventory.append(info)
+        if size > 512_000:
+            continue
+        raw = path.read_bytes()
+        info['sha256'] = hashlib.sha256(raw).hexdigest()
+        encoding = 'utf-16' if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8-sig'
+        for line in raw.decode(encoding, errors='replace').splitlines():
+            if not re.fullmatch(r'WKORDER arm=(?:lazy-first|eager-first|unknown) ms=\d+ [A-Za-z0-9=_. -]{1,512}', line):
+                continue
+            info['lines'] += 1
+            synthetic.append(line)
+            if line.startswith('WKORDER arm=' + arm + ' '):
                 print(line, flush=True)
                 entries.append(line)
+    print('WKATTACH', arm, 'files=', len(inventory), 'synthetic=', len(synthetic),
+          'matchingArm=', len(entries), 'gates=', sum(' event=gate ' in l for l in entries), flush=True)
+    if target is not None:
+        save(target / 'attachment-index.json', inventory)
+        (target / 'fixture-attachments.txt').write_text('\n'.join(synthetic) + '\n')
     expected = ['eager', 'lazy'] if arm == 'eager-first' else ['lazy', 'eager']
     gates = [line for line in entries if ' event=gate ' in line]
-    require(len(gates) == 2, 'Missing or duplicate gate snapshot')
+    require(len(gates) == 2, 'Missing or duplicate gate snapshot: ' + str(len(gates)))
     for slot, (gate, kind) in enumerate(zip(gates, expected)):
         require('slot=' + str(slot) + ' kind=' + kind + ' ' in gate, 'Wrong arm order')
     masks = [line for line in entries if ' event=mask ' in line]
@@ -190,18 +335,10 @@ def device_arm(arm, kind, runtime, config, out, seen):
         bundle = out / (arm + '.xcresult')
         cmd = ['xcodebuild', '-xctestrun', config, '-destination', 'platform=iOS Simulator,id=' + sim,
                '-only-testing:DshIOSTests/FireflyWebKitOrderDiagnostics/testCounterbalancedStartup',
-               '-resultBundlePath', bundle, '-parallel-testing-enabled', 'NO', 'test-without-building', '-quiet']
-        result = subprocess.run(cmd)
-        # Export even on failed assertions, before enforcing the exit status.
-        folder = out / (arm + '-attachments')
-        subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', bundle,
-                        '--output-path', folder], check=True, stdout=subprocess.DEVNULL)
-        snapshots_green = read_trace(folder, arm)
-        summary = json.loads(output('xcrun', 'xcresulttool', 'get', 'test-results', 'summary',
-                                    '--path', bundle, '--compact'))
-        counts = [summary[key] for key in ('totalTestCount', 'passedTests', 'failedTests', 'skippedTests')]
-        print('WKRESULT', arm, 'exit=' + str(result.returncode), 'total/pass/fail/skip=', counts, flush=True)
-        return result.returncode == 0 and counts == [1, 1, 0, 0] and snapshots_green
+               '-resultBundlePath', bundle, '-parallel-testing-enabled', 'NO', 'test-without-building']
+        # Filter before publishing. Never echo the app console or host environment.
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+        return collect(arm, sim, out, bundle, result)
     finally:
         subprocess.run(['xcrun', 'simctl', 'shutdown', sim], check=True)
 
@@ -223,6 +360,8 @@ def measure():
     derived = Path.cwd() / 'build/DerivedData'
     out = Path.cwd() / 'build/webkit-order'
     out.mkdir(parents=True, exist_ok=False)
+    (out / 'evidence').mkdir()
+    save(out / 'evidence' / 'run.json', {'base': BASE, 'commit': os.getenv('GITHUB_SHA'), 'order': ARMS})
     subprocess.run(['xcodebuild', '-project', 'DshIOS.xcodeproj', '-scheme', 'DshIOS',
                     '-destination', 'platform=iOS Simulator,id=' + build_device,
                     '-derivedDataPath', derived, '-skipPackagePluginValidation',
@@ -250,7 +389,8 @@ if __name__ == '__main__':
     require(os.getenv('GITHUB_ACTIONS') == 'true' and os.getenv('CI_RUNNER_ENVIRONMENT') == 'github-hosted',
             'Use only disposable GitHub-hosted runners')
     require(os.getenv('GITHUB_REF') == 'refs/heads/' + BRANCH
-            and output('git', 'rev-parse', 'HEAD^') == 'fb5c083ef6bb7c996e724595d9de9366d3c3d60c'
-            and output('git', 'rev-parse', 'HEAD~2') == 'e035ba64442c03a850076cca2bad9be64b458170'
-            and output('git', 'rev-parse', 'HEAD~3') == BASE, 'Unexpected branch or diagnostic ancestry')
+            and output('git', 'rev-parse', 'HEAD^') == '14a30df61d4c178f82bf599e563b9fc422fb7596'
+            and output('git', 'rev-parse', 'HEAD~2') == 'fb5c083ef6bb7c996e724595d9de9366d3c3d60c'
+            and output('git', 'rev-parse', 'HEAD~3') == 'e035ba64442c03a850076cca2bad9be64b458170'
+            and output('git', 'rev-parse', 'HEAD~4') == BASE, 'Unexpected branch or diagnostic ancestry')
     {'prepare': prepare, 'measure': measure}[sys.argv[1]]()

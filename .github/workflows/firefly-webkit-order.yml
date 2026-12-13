@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
       - name: Verify baseline and install test-only probes
         env:
@@ -117,6 +117,16 @@ jobs:
           key: spm-${{ runner.os }}-${{ hashFiles('app/project.yml') }}
 
       - name: Build once and compare overlay initialization on fresh matching devices
+        id: measure
         env:
           CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: python3 scripts/test/webkit-order/diagnose.py measure
+
+      - name: Preserve only synthetic WebKit failure evidence
+        if: failure() && steps.measure.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: webkit-overlay-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: app/build/webkit-order/evidence/
+          if-no-files-found: warn
+          retention-days: 3
