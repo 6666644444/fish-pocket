@@ -86,12 +86,16 @@ final class FireflyStabilityTests: XCTestCase {
         while (view.isLoading || view.url == nil || view.title != "Local capture") && Date() < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }
+        let nativeTitleReady = view.title == "Local capture"
         XCTAssertEqual(view.title, "Local capture")
-        if view.title != "Local capture" {
+        if !nativeTitleReady {
             // Failure-only diagnostics. Keep the original title gate and all capture assertions.
             // No network or user data: this page contains only the synthetic fixture above.
             let loading = view.isLoading
             let hasURL = view.url != nil
+            let appLoading = page.loading
+            let appTitleMatches = page.title == "Local capture"
+            let stillParked = view.superview === window
             let pageError = page.loadFailure.map { "\($0.domain):\($0.code)" } ?? "none"
             let dom: String
             do {
@@ -106,7 +110,7 @@ final class FireflyStabilityTests: XCTestCase {
             } catch {
                 dom = "DOM probe returned \(type(of: error))"
             }
-            print("WebKit fixture diagnostics: nativeLoading=\(loading) nativeHasURL=\(hasURL) loadError=\(pageError) DOM=\(dom)")
+            print("WebKit fixture diagnostics: nativeLoading=\(loading) nativeHasURL=\(hasURL) appLoading=\(appLoading) appTitleMatches=\(appTitleMatches) parked=\(stillParked) loadError=\(pageError) DOM=\(dom)")
         }
         func assertImage(_ reply: [String: Any]) throws {
             let image = try XCTUnwrap(reply["image"] as? [String: String])
@@ -140,5 +144,32 @@ final class FireflyStabilityTests: XCTestCase {
         } catch let failure as BrowserAgentError {
             XCTAssertTrue(failure.message.contains("load failed"))
         }
+        if !nativeTitleReady {
+            // Diagnostics only, after every existing assertion: compare the same HTML and
+            // parked mount in the same process without Firefly delegates/scripts, not a retry.
+            try await logBareWebKitControl(in: window, origin: origin, store: view.configuration.websiteDataStore)
+        }
+    }
+
+    @MainActor
+    private func logBareWebKitControl(in window: UIWindow, origin: URL, store: WKWebsiteDataStore) async throws {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store
+        let control = WKWebView(frame: window.bounds, configuration: configuration)
+        window.insertSubview(control, at: 0)
+        defer {
+            control.stopLoading()
+            control.removeFromSuperview()
+        }
+        control.loadHTMLString("<title>Local capture</title><h1>Firefly</h1>", baseURL: origin)
+        let deadline = Date().addingTimeInterval(8)
+        while (control.isLoading || control.url == nil || control.title != "Local capture") && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let titleMatches = control.title == "Local capture"
+        let loading = control.isLoading
+        let hasURL = control.url != nil
+        let parked = control.superview === window
+        print("Bare WebKit control: nativeLoading=\(loading) nativeHasURL=\(hasURL) nativeTitleMatches=\(titleMatches) parked=\(parked)")
     }
 }
