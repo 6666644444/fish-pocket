@@ -35,7 +35,16 @@ struct DshIOSApp: App {
             RootView(session: window?.session)
                 .environmentObject(engine)
                 .toggleStyle(.appSwitch)
-                .onAppear { engine.start() }
+                .onAppear {
+                    #if DEBUG && targetEnvironment(simulator)
+                    if let arm = ProcessInfo.processInfo.environment["FIREFLY_WEBKIT_STARTUP_ARM"] {
+                        print("Fixture startup arm: \(arm)")
+                        // Diagnostic branch only. Both arms still use the host window and native title assertion.
+                        if arm == "without-node-start" { return }
+                    }
+                    #endif
+                    engine.start()
+                }
         }
         .commands { ShellCommands() }
         .backgroundTask(.appRefresh(BackgroundKeeper.refreshIdentifier)) {

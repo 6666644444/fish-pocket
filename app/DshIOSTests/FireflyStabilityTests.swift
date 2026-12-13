@@ -78,6 +78,9 @@ final class FireflyStabilityTests: XCTestCase {
         let view = page.webView
         let container = UIView()
         defer { page.close(); container.removeFromSuperview() }
+        if let arm = ProcessInfo.processInfo.environment["FIREFLY_WEBKIT_STARTUP_ARM"] {
+            print("Fixture test arm: \(arm)")
+        }
         let start = ProcessInfo.processInfo.systemUptime
         page.pairedFixtureEvent = { [weak page] event in
             guard let page else { return }
