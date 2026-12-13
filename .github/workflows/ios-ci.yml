@@ -105,7 +105,9 @@ jobs:
     # 见 OPEN_QUESTIONS.md 第 1 条。默认改用上游 ios-build.yml 的 xcode-27；
     # 设置仓库变量 IOS_CI_RUNNER=macos-26 即可切回。不用 -xlarge。
     runs-on: ${{ vars.IOS_CI_RUNNER || 'xcode-27' }}
-    timeout-minutes: 60
+    # Cold hosted builds can finish every gate just before minute 60 but still
+    # need time for artifact/cache uploads and post-job cleanup (CI #339).
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
         with:
