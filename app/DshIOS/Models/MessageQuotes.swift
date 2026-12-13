@@ -90,22 +90,41 @@ enum DraftQuotes {
     /// The quotes back out of a stored draft, and the text without them. Spans that do not hold
     /// their blockquote are dropped and their text stays as it is.
     static func restore(text: String, quotes spans: [JSON]) -> (quotes: [String], text: String) {
-        var utf16 = Array(text.utf16)
-        var quotes: [(offset: Int, text: String)] = []
+        let stored = Array(text.utf16)
+        var candidates: [(range: Range<Int>, text: String)] = []
         for span in spans {
-            guard let offset = span["offset"].int, let length = span["length"].int, let quote = span["text"].string,
+            guard let offset = span["offset"].double.flatMap({ Int(exactly: $0) }),
+                  let length = span["length"].double.flatMap({ Int(exactly: $0) }),
+                  let quote = span["text"].string,
                   !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  offset >= 0, length > 0, offset + length <= utf16.count,
-                  String(decoding: utf16[offset..<offset + length], as: UTF16.self) == MessageQuotes.format(quote) else { continue }
-            quotes.append((offset, quote))
+                  offset >= 0, offset <= stored.count, length > 0, length <= stored.count - offset else { continue }
+            let range = offset..<(offset + length)
+            guard stored[range].elementsEqual(MessageQuotes.format(quote).utf16) else { continue }
+            candidates.append((range, quote))
         }
-        quotes.sort { $0.offset < $1.offset }
-        // Back to front, so the earlier offsets stay good; each takes the space after it along.
-        for quote in quotes.reversed() {
-            let end = quote.offset + MessageQuotes.format(quote.text).utf16.count
-            let through = end < utf16.count && utf16[end] == UInt16(UInt8(ascii: " ")) ? end + 1 : end
-            utf16.removeSubrange(quote.offset..<through)
+        candidates.sort { $0.range.lowerBound < $1.range.lowerBound }
+        if candidates.isEmpty { return ([], text) }
+
+        // Overlapping claims (including duplicate spans) are ambiguous. Leave
+        // that original text in the draft, even if each claim matches on its own.
+        var earlierEnd = 0
+        var cursor = 0
+        var output: [UInt16] = []
+        var quotes: [String] = []
+        for (index, candidate) in candidates.enumerated() {
+            let start = candidate.range.lowerBound
+            let end = candidate.range.upperBound
+            let overlapsEarlier = earlierEnd > start
+            earlierEnd = max(earlierEnd, end)
+            let next = index + 1
+            let overlapsLater = next < candidates.count && candidates[next].range.lowerBound < end
+            guard !overlapsEarlier, !overlapsLater else { continue }
+            output.append(contentsOf: stored[cursor..<start])
+            quotes.append(candidate.text)
+            let nextStart = next < candidates.count ? candidates[next].range.lowerBound : stored.count
+            cursor = end < nextStart && stored[end] == UInt16(UInt8(ascii: " ")) ? end + 1 : end
         }
-        return (quotes.map(\.text), String(decoding: utf16, as: UTF16.self))
+        output.append(contentsOf: stored[cursor..<stored.count])
+        return (quotes, String(decoding: output, as: UTF16.self))
     }
 }
