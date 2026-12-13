@@ -437,7 +437,9 @@ struct ConversationView: View {
         .environment(\.conversationActions, ConversationActions(actionsBox, .init(
             openChanges: { openWorkbench(.changes) },
             openBrowser: openBrowser,
-            regenerate: { text in Task { await model.send(text: text) } },
+            regenerate: { source in
+                Task { await model.regenerate(source) { self.model === model && self.inFront } }
+            },
             shareImage: { turn in sharing = ShareFocus(turn: turn) },
             fork: { turn in
                 Task { await app.fork(session: sessionId, atSeq: model.forkBoundary(turn: turn), from: .turn) }
@@ -1229,7 +1231,7 @@ struct ConversationActions: Equatable {
         var openChanges: () -> Void = {}
         /// The workbench's browser, which the agent's browser tool drives.
         var openBrowser: () -> Void = {}
-        var regenerate: (String) -> Void = { _ in }
+        var regenerate: (RegenerationSource) -> Void = { _ in }
         /// 「分享为图片」, starting from a reply's round; nil where the conversation offers none (a Bot's chat).
         var shareImage: ((Int?) -> Void)?
         var fork: (Int) -> Void = { _ in }
@@ -1524,7 +1526,8 @@ private struct TimelineList: View {
                         model: model,
                         isLast: isLast,
                         inProgress: false,
-                        prompt: isLast ? Self.prompt(before: row.index, in: items) : nil,
+                        regenerationSource: isLast && botChat == nil && !model.deskPetWorking
+                            ? RegenerationSource.resolve(replyIndex: row.index, in: items) : nil,
                         info: Self.turn(of: item).flatMap { model.turnInfo[$0] },
                         arrives: arrives(item)
                     )
@@ -1592,13 +1595,6 @@ private struct TimelineList: View {
         return nil
     }
 
-    /// The user message a reply answers, for 「重新生成」.
-    private static func prompt(before index: Int, in items: [TimelineItem]) -> String? {
-        for item in items[..<index].reversed() {
-            if case .user(_, let text, _, _) = item, !text.isEmpty { return text }
-        }
-        return nil
-    }
 }
 
 private struct LoadOlderTrigger: View {
@@ -1684,13 +1680,13 @@ private struct TimelineRow: View, Equatable {
     let model: SessionModel
     let isLast: Bool
     let inProgress: Bool
-    let prompt: String?
+    let regenerationSource: RegenerationSource?
     let info: TurnInfo?
     var arrives = false
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.item == rhs.item && lhs.model === rhs.model && lhs.isLast == rhs.isLast && lhs.inProgress == rhs.inProgress
-            && lhs.prompt == rhs.prompt && lhs.info == rhs.info && lhs.arrives == rhs.arrives
+            && lhs.regenerationSource == rhs.regenerationSource && lhs.info == rhs.info && lhs.arrives == rhs.arrives
     }
 
     var body: some View {
@@ -1698,7 +1694,7 @@ private struct TimelineRow: View, Equatable {
         case .user(_, let text, let attachments, let requestId):
             UserBubble(text: text, attachments: attachments, model: model, via: IMPlatform.via(requestId), arrives: arrives)
         case .assistant(let turn, let blocks, let started, let ended):
-            AssistantTurnView(blocks: blocks, turn: turn, inProgress: inProgress, startedAt: started, endedAt: ended, regeneratePrompt: inProgress ? nil : prompt, info: info)
+            AssistantTurnView(blocks: blocks, turn: turn, inProgress: inProgress, startedAt: started, endedAt: ended, regenerationSource: inProgress ? nil : regenerationSource, info: info)
         case .notice(let seq, let text, let isError):
             VStack(spacing: 10) {
                 Label(text, systemImage: isError ? "exclamationmark.triangle" : "info.circle")
@@ -1952,7 +1948,7 @@ struct AssistantTurnView: View {
     var liveCount = 0
     let startedAt: Date?
     let endedAt: Date?
-    var regeneratePrompt: String?
+    var regenerationSource: RegenerationSource?
     var info: TurnInfo?
     /// nil until the reader taps the line; then their choice holds for this turn.
     @State private var choice: Bool?
@@ -2148,8 +2144,8 @@ struct AssistantTurnView: View {
         guard finished else { return MessageMenuContext() }
         let closing = info?.closingText.isEmpty == false ? (info?.closingText ?? "") : answerText
         let usage = info?.usageBroken == true ? nil : info?.usage
-        let regenAction: (() -> Void)? = if botChat == nil, let prompt = regeneratePrompt {
-            { actions.regenerate(prompt) }
+        let regenAction: (() -> Void)? = if botChat == nil, let source = regenerationSource {
+            { actions.regenerate(source) }
         } else { nil }
         let shareImageAction: (() -> Void)? = if botChat == nil, let turn, let share = actions.shareImage {
             { share(turn) }

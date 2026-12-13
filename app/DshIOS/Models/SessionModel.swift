@@ -622,6 +622,39 @@ final class SessionModel {
         }
     }
 
+    @ObservationIgnored private var regenerating = false
+    @ObservationIgnored private var lastRegeneration: (source: RegenerationSource, requestID: String, accepted: Bool)?
+
+    func regenerate(_ source: RegenerationSource, isCurrent: () -> Bool) async {
+        guard !regenerating, isCurrent(), !deskPetWorking, source.matches(items) else { return }
+        guard source.attachments.isEmpty else {
+            toast(String(localized: "重新生成需要原附件，请重新添加附件后发送。"))
+            return
+        }
+        if lastRegeneration?.source == source, lastRegeneration?.accepted == true { return }
+        let requestID = lastRegeneration?.source == source
+            ? lastRegeneration?.requestID ?? UUID().uuidString.lowercased()
+            : UUID().uuidString.lowercased()
+        lastRegeneration = (source, requestID, false)
+        regenerating = true
+        defer { regenerating = false }
+        do {
+            try await prompt(content: [["type": "text", "text": .string(source.text)]],
+                             steer: false, requestId: requestID) {
+                // The route selection inside prompt suspends. A different input, reply,
+                // or selected session must not receive the captured prompt after it resumes.
+                guard isCurrent(), !deskPetWorking, source.matches(items) else { throw CancellationError() }
+            }
+            lastRegeneration?.accepted = true
+        } catch is CancellationError {
+            return
+        } catch let error as EngineError where error.code == "session/writer-held" {
+            toast(String(localized: "当前会话已被占用，可能是其他正在运行的 DSH 导致的（如其他 dsh web、桌面端），请退出其他正在运行的 DSH 后重试。"), duration: 6)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
     /// A model has answered here: a failed turn leaves no blocks.
     var hasReply: Bool {
         items.contains { if case .assistant(_, let blocks, _, _) = $0 { !blocks.isEmpty } else { false } }

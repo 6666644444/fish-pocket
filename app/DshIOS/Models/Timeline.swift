@@ -160,6 +160,46 @@ enum TimelineItem: Identifiable, Hashable {
     }
 }
 
+/// The exact persisted input of a completed reply. Never infer a prompt from
+/// a neighboring turn, current draft, or optimistic message bubble.
+struct RegenerationSource: Equatable {
+    let replyID: String
+    let userSeq: Int
+    let requestID: String?
+    let text: String
+    let attachments: [Attachment]
+
+    static func resolve(replyIndex: Int, in items: [TimelineItem]) -> Self? {
+        guard items.indices.contains(replyIndex),
+              case .assistant(let targetTurn, _, _, let endedAt) = items[replyIndex],
+              endedAt != nil else { return nil }
+        for item in items.dropFirst(replyIndex + 1) {
+            switch item {
+            case .user, .trigger, .questionReply, .moderated, .assistant: return nil
+            default: continue
+            }
+        }
+        for item in items.prefix(replyIndex).reversed() {
+            switch item {
+            case .user(let seq, let text, let attachments, let requestID):
+                guard !attachments.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                return Self(replyID: items[replyIndex].id, userSeq: seq, requestID: requestID,
+                            text: text, attachments: attachments)
+            case .assistant(let turn, _, _, _) where turn != targetTurn: return nil
+            case .trigger, .questionReply, .moderated: return nil
+            default: continue
+            }
+        }
+        return nil
+    }
+
+    /// Recheck the captured source against the current durable timeline before sending.
+    func matches(_ items: [TimelineItem]) -> Bool {
+        guard let index = items.lastIndex(where: { $0.id == replyID }) else { return false }
+        return Self.resolve(replyIndex: index, in: items) == self
+    }
+}
+
 /// The answer to a question that had already continued (C-118): a `user/message` whose text
 /// is `{kind:"answer_to_pending_question", questions, answers}`.
 struct QuestionReply: Hashable {
