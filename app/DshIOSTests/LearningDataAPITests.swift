@@ -26,6 +26,17 @@ final class LearningDataAPITests: XCTestCase {
         XCTAssertEqual(try LearningAPI.decode(LearningRestored.self, data: data(restored), status: 200).schemaVersion, 6)
     }
 
+    func testExportEvidenceReceiptMustMatchTheSelectedScope() throws {
+        let base = #"{"path":"folder","notebooks":0,"notes":0,"memories":1,"documents":0,"questions":0,"research":0"#
+        for field in ["", #","includesMemoryEvidence":false"#, #","includesMemoryEvidence":true"#] {
+            let result = try JSONDecoder().decode(LearningExport.self, from: data(base + field + "}"))
+            let included = field.hasSuffix("true")
+            XCTAssertTrue(result.matchesSelection(includeMemoryEvidence: included))
+            XCTAssertFalse(result.matchesSelection(includeMemoryEvidence: !included))
+        }
+        XCTAssertThrowsError(try JSONDecoder().decode(LearningExport.self, from: data(base + #","includesMemoryEvidence":"true"}"#)))
+    }
+
     func testAnImportIntoAFullLibraryKeepsTheEngineMessage() {
         let reply = #"{"error":{"kind":"conflict","message":"the learning library is not empty"}}"#
         XCTAssertThrowsError(try LearningAPI.decode(JSON.self, data: data(reply), status: 409)) { error in

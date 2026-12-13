@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { APPLICATION_ID, LearningError, LearningStore, SCHEMA_VERSION } from './store.mjs';
+import { APPLICATION_ID, LearningError, LearningStore, LIMITS, SCHEMA_VERSION } from './store.mjs';
 
 export const EXPORT_FORMAT = 'dsh-learning-export';
 export const EXPORT_VERSION = 2;
@@ -53,11 +53,28 @@ export function documentText(chunks) {
   return text;
 }
 
+function validMemoryEvidence(value) {
+  return Array.isArray(value) && value.length <= LIMITS.memoryEvidence &&
+    value.every((item) => typeof item === 'string' && item.length <= LIMITS.memoryEvidenceLength);
+}
+
+function readMemoryEvidence(raw, index) {
+  // JSON.parse errors can quote the private text. Reject before replacing any export folder.
+  let evidence;
+  try { evidence = JSON.parse(raw); } catch { /* report the record only */ }
+  if (!validMemoryEvidence(evidence)) {
+    throw new LearningError('invalid', `memories[${index}].evidence is unreadable. No export created; keep a database backup.`);
+  }
+  return evidence;
+}
+
 /**
  * Portable learning records as plain data, ids replaced by references within the dump, so
  * two libraries holding the same learning data dump the same.
  */
-export function dumpLibrary(store) {
+export function dumpLibrary(store, { includeMemoryEvidence } = {}) {
+  // Evidence labels are free text, sometimes direct quotes. Legacy callers never opted in.
+  const includesMemoryEvidence = includeMemoryEvidence === true;
   const db = store.db;
   const notebooks = db.prepare('SELECT * FROM notebooks ORDER BY created_at, id').all();
   const notes = db.prepare('SELECT * FROM notes ORDER BY created_at, id').all();
@@ -74,11 +91,17 @@ export function dumpLibrary(store) {
     format: EXPORT_FORMAT,
     version: EXPORT_VERSION,
     schemaVersion: store.version,
+    includesMemoryEvidence,
     settings,
     notebooks: notebooks.map((b) => ({ title: b.title, createdAt: b.created_at, updatedAt: b.updated_at })),
     notes: notes.map((n) => ({ notebook: book.get(n.notebook_id), title: n.title, body: n.body, createdAt: n.created_at, updatedAt: n.updated_at })),
-    memories: db.prepare('SELECT * FROM memories ORDER BY created_at, id').all()
-      .map((m) => ({ content: m.content, source: m.source, createdAt: m.created_at, updatedAt: m.updated_at })),
+    // Import assigns new ids. Keep their relative order: id breaks ties in memory selection,
+    // even when the device clock moved backwards between two inserts.
+    memories: db.prepare('SELECT * FROM memories ORDER BY id').all().map((m, i) => ({
+      content: m.content, source: m.source, createdAt: m.created_at, updatedAt: m.updated_at,
+      tier: m.tier, category: m.category, confidence: m.confidence,
+      ...(includesMemoryEvidence ? { evidence: readMemoryEvidence(m.evidence_json, i) } : {}),
+    })),
     sessionModes: db.prepare('SELECT * FROM session_modes ORDER BY session_id').all()
       .map((s) => ({ sessionId: s.session_id, mode: s.mode, updatedAt: s.updated_at, endedAt: s.ended_at ?? null, hidden: Boolean(s.hidden) })),
     // Learning modes of Bots and groups (schema 8); which Session was told what is not kept.
@@ -152,6 +175,34 @@ export function isEmpty(store) {
   return TABLES.every((table) => store.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get() === undefined);
 }
 
+// Both v1 and v2 wrote the source, but older exports omitted the other metadata.
+// Never promote a missing source to 'user' or give an old agent inference new certainty.
+function importMemories(db, records, includesMemoryEvidence) {
+  if (records === undefined && includesMemoryEvidence === undefined) return;
+  if (!Array.isArray(records) || (includesMemoryEvidence !== undefined && typeof includesMemoryEvidence !== 'boolean')) {
+    throw new LearningError('invalid', 'invalid learning memory list or evidence scope');
+  }
+  const insert = db.prepare(
+    'INSERT INTO memories(content, source, tier, category, confidence, evidence_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  for (const [i, record] of records.entries()) {
+    const { content, source, createdAt, updatedAt, tier = 'L2', category = 'general',
+      confidence = source === 'agent' ? 0 : 0.8, evidence = [] } = record ?? {};
+    if (source !== 'user' && source !== 'agent') {
+      throw new LearningError('invalid', `memories[${i}].source is missing or unknown. Nothing imported; keep the original and retry with a verified copy.`);
+    }
+    if ((includesMemoryEvidence !== undefined && Object.hasOwn(record, 'evidence') !== includesMemoryEvidence) ||
+        typeof content !== 'string' || !content.trim() || [...content].length > LIMITS.memory ||
+        !Number.isSafeInteger(createdAt) || !Number.isSafeInteger(updatedAt) ||
+        !['L1', 'L2', 'L3'].includes(tier) || typeof category !== 'string' || !category.trim() ||
+        [...category].length > LIMITS.memoryCategory || !Number.isFinite(confidence) || confidence < 0 || confidence > 1 ||
+        !validMemoryEvidence(evidence)) {
+      throw new LearningError('invalid', `memories[${i}] is invalid. Nothing imported; keep the original and retry with a verified copy.`);
+    }
+    insert.run(content, source, tier, category, confidence, JSON.stringify(evidence), createdAt, updatedAt);
+  }
+}
+
 /**
  * Put an export's data.json into an empty library, in one transaction. Documents are
  * chunked again (vectors are made again by the app or the engine); research comes back as
@@ -179,9 +230,7 @@ export function importLibrary(store, data) {
       if (books[n.notebook] === undefined) throw new LearningError('invalid', 'a note refers to a notebook that is not in the export');
       db.prepare('INSERT INTO notes(notebook_id, title, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(books[n.notebook], n.title ?? '', n.body ?? '', n.createdAt, n.updatedAt);
     }
-    for (const m of list(data.memories)) {
-      db.prepare('INSERT INTO memories(content, source, created_at, updated_at) VALUES (?, ?, ?, ?)').run(m.content, m.source === 'agent' ? 'agent' : 'user', m.createdAt, m.updatedAt);
-    }
+    importMemories(db, data.memories, data.includesMemoryEvidence);
     for (const s of list(data.sessionModes)) {
       db.prepare('INSERT INTO session_modes(session_id, mode, updated_at, ended_at, hidden) VALUES (?, ?, ?, ?, ?)')
         .run(s.sessionId, s.mode, s.updatedAt, Number.isInteger(s.endedAt) ? s.endedAt : null, s.hidden === true ? 1 : 0);
@@ -263,15 +312,16 @@ export function importLibrary(store, data) {
  * export folders go first: each is only a copy made to be shared, and the newest one is all
  * the app offers.
  */
-export function exportLibrary(store, dir, now = Date.now(), { local } = {}) {
-  const data = dumpLibrary(store);
+export function exportLibrary(store, dir, now = Date.now(), { local, includeMemoryEvidence } = {}) {
+  const data = dumpLibrary(store, { includeMemoryEvidence });
   const exports = path.join(dir, 'exports');
   if (fs.existsSync(exports)) {
     for (const name of fs.readdirSync(exports)) {
       if (name.startsWith('learning-export-')) fs.rmSync(path.join(exports, name), { recursive: true, force: true });
     }
   }
-  const root = path.join(exports, `learning-export-${stamp(now, local)}`);
+  // A pending ordinary share must never resolve to a private export made in the same second.
+  const root = path.join(exports, `learning-export-${stamp(now, local)}${data.includesMemoryEvidence ? '-private' : ''}`);
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const used = new Set();
   const notesDir = path.join(root, 'notes');
@@ -299,10 +349,13 @@ export function exportLibrary(store, dir, now = Date.now(), { local } = {}) {
     '- `notes/`: every notebook as a folder, every note as a Markdown file.',
     '- `research/`: finished research reports.',
     '- `data.json`: portable notes, memories, document text and collections, questions and research reports. Settings → Learning → Import reads it into an empty library.',
+    data.includesMemoryEvidence
+      ? '- Private transfer: memory evidence may contain private text. Evidence labels are historical, not links to imported records.'
+      : '- Memory evidence was omitted. Other private learning content is still included; review before sharing.',
     '- Use a learning database backup for original PDF files, indexes and in-progress research. This export is not a complete database backup.', '',
   ].join('\n'));
   return {
-    path: root,
+    path: root, includesMemoryEvidence: data.includesMemoryEvidence,
     notebooks: data.notebooks.length, notes: data.notes.length, memories: data.memories.length,
     documents: data.documents.length, questions: data.questions.length, research: data.research.length,
   };

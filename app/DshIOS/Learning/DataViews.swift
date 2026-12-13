@@ -24,6 +24,12 @@ struct LearningExport: Codable, Sendable {
     let documents: Int
     let questions: Int
     let research: Int
+    /// Older engines always omitted evidence and returned no flag.
+    let includesMemoryEvidence: Bool?
+
+    func matchesSelection(includeMemoryEvidence: Bool) -> Bool {
+        (includesMemoryEvidence ?? false) == includeMemoryEvidence
+    }
 }
 
 struct LearningBackup: Codable, Identifiable, Hashable, Sendable {
@@ -59,7 +65,15 @@ struct LearningRestored: Codable, Sendable {
 
 extension LearningClient {
     func dataSummary() async throws -> LearningDataSummary { try await call("data.summary") }
-    func exportData() async throws -> LearningExport { try await call("data.export", ["local": .string(LearningStamp.now())]) }
+    func exportData(includeMemoryEvidence: Bool = false) async throws -> LearningExport {
+        let result: LearningExport = try await call("data.export", [
+            "local": .string(LearningStamp.now()), "includeMemoryEvidence": .bool(includeMemoryEvidence),
+        ])
+        guard result.matchesSelection(includeMemoryEvidence: includeMemoryEvidence) else {
+            throw LearningError(kind: "conflict", message: String(localized: "导出范围与选择不符，未提供分享链接。"), status: 409)
+        }
+        return result
+    }
     /// Import the contents of an export's data.json into an empty library.
     func importData(_ data: JSON) async throws { _ = try await call("data.import", ["data": data], as: JSON.self) }
     func createBackup() async throws -> LearningBackup { try await call("backup.create", ["local": .string(LearningStamp.now())]) }
@@ -87,7 +101,8 @@ struct LearningDataPage: View {
     @State private var summary: LearningDataSummary?
     @State private var backups: [LearningBackup] = []
     @State private var working = false
-    @State private var exported: URL?
+    @State private var exported: LearningExport?
+    @State private var choosingExport = false
     @State private var importing = false
     @State private var restoring: LearningBackup?
     @State private var deleting: LearningBackup?
@@ -101,18 +116,25 @@ struct LearningDataPage: View {
         List {
             Section {
                 // A second tap folds the share row away again; the next tap after that exports anew.
-                Button("导出全部学习数据") {
-                    if exported != nil { withAnimation { exported = nil } } else { Task { await export() } }
+                Button("导出学习数据") {
+                    if exported != nil { withAnimation { exported = nil } } else { choosingExport = true }
                 }
                 .disabled(working)
                 if let exported {
-                    ShareLink(item: exported) { Label("分享或存到「文件」", systemImage: "square.and.arrow.up") }
+                    ShareLink(item: EnginePaths.real(exported.path)) {
+                        if exported.includesMemoryEvidence == true {
+                            Label("分享或保存（含记忆依据）", systemImage: "square.and.arrow.up")
+                        } else {
+                            Label("分享或保存（不含记忆依据）", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    .disabled(working)
                 }
                 Button("从导出导入（data.json）") { importing = true }.disabled(working)
             } header: {
                 Text("导出与导入")
             } footer: {
-                Text("导出是一个文件夹：笔记是 Markdown，研究报告是 Markdown，其余数据在 data.json 里。导入只能导入到空的学习库。")
+                Text("笔记和研究报告会导出为 Markdown，可迁移的数据保存在 data.json 中。只能导入空的学习库。")
             }
             Section {
                 Button("立即备份") { confirmingBackup = true }.disabled(working)
@@ -142,6 +164,13 @@ struct LearningDataPage: View {
         .overlay { if working { ProgressView() } }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             if case .success(let url) = result { Task { await importFile(url) } }
+        }
+        .confirmationDialog("要附上学习记忆的依据吗？", isPresented: $choosingExport, titleVisibility: .visible) {
+            Button("普通导出（不附依据）") { Task { await export(includeMemoryEvidence: false) } }
+            Button("个人迁移（附依据）") { Task { await export(includeMemoryEvidence: true) } }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("两种导出都可能含私人资料。记忆依据还可能包含对话原文，请只存到自己的设备。完整备份请用「立即备份」。")
         }
         .confirmationDialog(
             "用这份备份替换当前学习库？",
@@ -213,10 +242,9 @@ struct LearningDataPage: View {
         do { try await work() } catch { app.showToast(error.localizedDescription, tone: .warning) }
     }
 
-    private func export() async {
+    private func export(includeMemoryEvidence: Bool) async {
         await run {
-            let result = try await client.exportData()
-            exported = EnginePaths.real(result.path)
+            exported = try await client.exportData(includeMemoryEvidence: includeMemoryEvidence)
             Haptics.select()
         }
     }
@@ -227,6 +255,7 @@ struct LearningDataPage: View {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let data = try JSON.parse(try Data(contentsOf: url))
             try await client.importData(data)
+            exported = nil
             await load()
             app.showToast(String(localized: "已导入学习数据"))
         }
@@ -242,6 +271,7 @@ struct LearningDataPage: View {
     private func restore(_ item: LearningBackup) async {
         await run {
             _ = try await client.restoreBackup(item.name)
+            exported = nil
             await load()
             app.showToast(String(localized: "已恢复备份"))
         }

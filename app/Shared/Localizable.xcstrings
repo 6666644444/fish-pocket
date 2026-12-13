@@ -1,6 +1,312 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "导出学习数据" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export learning data"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exportar datos de aprendizaje"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "学習データを書き出す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "학습 데이터 내보내기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出學習資料"
+          }
+        }
+      }
+    },
+    "要附上学习记忆的依据吗？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Include the evidence behind learning memories?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Incluir las evidencias de la memoria de aprendizaje?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "学習メモリの根拠も含めますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "학습 메모리의 근거도 포함할까요?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要附上學習記憶的依據嗎？"
+          }
+        }
+      }
+    },
+    "普通导出（不附依据）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard export (without evidence)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exportación normal (sin evidencias)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通常の書き出し（根拠なし）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일반 내보내기(근거 제외)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一般匯出（不附依據）"
+          }
+        }
+      }
+    },
+    "个人迁移（附依据）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personal transfer (with evidence)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transferencia personal (con evidencias)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自分用のデータ移行（根拠あり）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개인 데이터 이전(근거 포함)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "個人移轉（附依據）"
+          }
+        }
+      }
+    },
+    "两种导出都可能含私人资料。记忆依据还可能包含对话原文，请只存到自己的设备。完整备份请用「立即备份」。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Both exports may contain private information. Evidence may include excerpts from chats. Save it only on your own devices. For a full backup, use “Back up now”."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ambas exportaciones pueden incluir datos privados. Las evidencias pueden contener fragmentos de conversaciones. Guárdalas solo en tus dispositivos. Para una copia completa, usa «Hacer copia ahora»."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "どちらにも個人情報が含まれる場合があります。根拠には会話の原文が含まれることがあるため、ご自身のデバイスにのみ保存してください。完全なバックアップには「今すぐバックアップ」を使ってください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "두 방식 모두 개인 정보가 포함될 수 있어요. 메모리의 근거에는 대화 원문이 포함될 수 있으니 본인 기기에만 저장하세요. 전체 백업은 ‘지금 백업’을 이용하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兩種匯出都可能含私人資料。記憶依據還可能包含對話原文，請只儲存到自己的裝置。完整備份請用「立即備份」。"
+          }
+        }
+      }
+    },
+    "分享或保存（含记忆依据）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share or save (with memory evidence)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compartir o guardar (con evidencias de la memoria)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共有または保存（メモリの根拠あり）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "공유 또는 저장(메모리 근거 포함)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分享或儲存（含記憶依據）"
+          }
+        }
+      }
+    },
+    "分享或保存（不含记忆依据）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share or save (without memory evidence)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compartir o guardar (sin evidencias de la memoria)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共有または保存（メモリの根拠なし）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "공유 또는 저장(메모리 근거 제외)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分享或儲存（不含記憶依據）"
+          }
+        }
+      }
+    },
+    "导出范围与选择不符，未提供分享链接。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The export did not match your selection, so sharing is unavailable."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La exportación no coincide con tu selección. No se puede compartir."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書き出した内容が選択と一致しないため、共有できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내보낸 범위가 선택한 범위와 달라 공유할 수 없어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出範圍與選擇不符，未提供分享連結。"
+          }
+        }
+      }
+    },
+    "笔记和研究报告会导出为 Markdown，可迁移的数据保存在 data.json 中。只能导入空的学习库。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notes and research reports are exported as Markdown. Transferable data is saved in data.json. You can import it only into an empty learning library."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las notas y los informes de investigación se exportan en Markdown. Los datos transferibles se guardan en data.json. Solo puedes importarlos en una biblioteca de aprendizaje vacía."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ノートと研究レポートは Markdown 形式で、移行可能なデータは data.json に保存されます。読み込み先は空の学習ライブラリに限られます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "노트와 연구 보고서는 Markdown 형식으로 내보내고, 이전할 수 있는 데이터는 data.json에 저장해요. 빈 학습 라이브러리로만 가져올 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "筆記和研究報告會匯出為 Markdown，可移轉的資料儲存在 data.json 中。只能匯入空的學習資料庫。"
+          }
+        }
+      }
+    },
     "请先确认草稿里的会话引用" : {
       "localizations" : {
         "en" : {

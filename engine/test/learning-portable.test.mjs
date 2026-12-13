@@ -6,6 +6,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import Learning, { ROUTE } from '../plugins/learning/index.mjs';
+import { pickMemories } from '../plugins/learning/modes.mjs';
 import {
   EXPORT_FORMAT, BEFORE_RESTORE, backupLibrary, documentText, dumpLibrary, exportLibrary, importExport, importLibrary, inspectBackup,
   isEmpty, listBackups, restoreLibrary, safeName, stamp,
@@ -190,6 +191,173 @@ test('export then import into an empty library gives the same data', () => {
   assert.deepEqual(comparable(dumpLibrary(target)), before);
   source.close();
   target.close();
+});
+
+test('portable memory fields survive a real data.json round trip, not just a comparison of two dumps', (t) => {
+  const dir = temp('learning-memory-roundtrip-');
+  const source = new LearningStore(':memory:', { now: () => 42 });
+  const target = new LearningStore(':memory:');
+  t.after(() => { source.close(); target.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  source.createMemory({ content: '待核对', source: 'agent', tier: 'L3', category: '观察',
+    confidence: 0.01, evidence: ['note#37', '仅一次观察，尚未确认'] });
+  source.createMemory({ content: '目标', source: 'user', tier: 'L1', category: 'goal', confidence: 1 });
+  target.updateSettings({ injectMemories: false, researchWeb: false });
+  importExport(target, exportLibrary(source, dir, 42, { includeMemoryEvidence: true }).path);
+  const records = (store) => store.listMemories().map(({ id, ...fields }) => fields);
+  assert.deepEqual(records(target), records(source));
+  assert.equal(target.getSettings().injectMemories, false);
+  assert.equal(target.getSettings().researchWeb, false);
+});
+
+test('portable memory evidence requires explicit true on each export, not a string, a number or an old request', async (t) => {
+  const home = fakeHome();
+  const { post, tools } = plugin(home);
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const privateText = 'synthetic private dialogue — not an id';
+  const tool = tools.get('learning_memory');
+  await tool.execute({ action: 'write', content: '学习线索', category: '观察', confidence: 0.01, evidence: [privateText] });
+  const backup = (await post('backup.create')).body.result;
+  const local = '2026-11-27-01-00-00';
+  const paths = new Map();
+  for (const choice of [undefined, true, false, 'true', 1, null]) {
+    const result = await post('data.export', { local, includeMemoryEvidence: choice });
+    assert.equal(result.status, 200);
+    const included = choice === true;
+    const folder = result.body.result.path;
+    paths.set(included, folder);
+    const json = fs.readFileSync(path.join(folder, 'data.json'), 'utf8');
+    assert.equal(json.includes(privateText), included);
+    assert.equal(result.body.result.includesMemoryEvidence, included);
+    const data = JSON.parse(json);
+    assert.equal(data.includesMemoryEvidence, included);
+    assert.equal(Object.hasOwn(data.memories[0], 'evidence'), included);
+    const copy = new LearningStore(':memory:');
+    try {
+      importExport(copy, folder);
+      const [m] = copy.listMemories();
+      assert.equal(m.source, 'agent');
+      assert.equal(m.confidence, 0.01);
+      assert.equal(m.category, '观察');
+      assert.deepEqual(m.evidence, included ? [privateText] : []);
+    } finally { copy.close(); }
+  }
+  assert.notEqual(paths.get(false), paths.get(true), 'a stale share item must not alias a private export in the same second');
+  assert.equal(fs.existsSync(paths.get(true)), false);
+  await post('memories.clear');
+  assert.equal((await post('backup.restore', { name: backup.name })).status, 200);
+  assert.deepEqual((await post('memories.list')).body.result[0].evidence, [privateText]);
+});
+
+test('portable memory preserves old null/empty confidence behavior and cuts evidence at a scalar boundary', () => {
+  const store = new LearningStore(':memory:');
+  try {
+    for (const confidence of [null, '', undefined]) {
+      assert.equal(store.createMemory({ content: '未指定', confidence }).confidence, 0.8);
+    }
+    const evidence = ['文'.repeat(299) + '🪁', '文'.repeat(298) + '🪁'];
+    const row = store.createMemory({ content: '分隔', source: 'agent', evidence });
+    assert.deepEqual(row.evidence, ['文'.repeat(299), evidence[1]]);
+    assert.equal(Object.hasOwn(dumpLibrary(store).memories.at(-1), 'evidence'), false);
+  } finally { store.close(); }
+});
+
+test('portable memory refuses unreadable private evidence without echoing it or replacing a prior export', (t) => {
+  const dir = temp('learning-memory-corrupt-');
+  const store = new LearningStore(':memory:');
+  t.after(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  store.createMemory({ content: '普通记忆', source: 'agent', evidence: ['original'] });
+  const prior = path.join(exportLibrary(store, dir, 0, { includeMemoryEvidence: true }).path, 'data.json');
+  const original = fs.readFileSync(prior);
+  for (const raw of ['secret', '{"secret":true}', '[1]', JSON.stringify(['secret'.repeat(51)])]) {
+    store.db.prepare('UPDATE memories SET evidence_json = ?').run(raw);
+    assert.throws(() => exportLibrary(store, dir, 1, { includeMemoryEvidence: true }), (error) =>
+      error.kind === 'invalid' && error.message.includes('memories[0].evidence') && !error.message.includes('secret'));
+    assert.deepEqual(fs.readFileSync(prior), original);
+    assert.equal(Object.hasOwn(dumpLibrary(store).memories[0], 'evidence'), false);
+  }
+  assert.ok(fs.existsSync(exportLibrary(store, dir, 2).path), 'ordinary export still works');
+});
+
+test('portable memory refuses contradictory evidence scope instead of silently discarding data', () => {
+  const store = new LearningStore(':memory:');
+  try {
+    const record = { content: '核验', source: 'agent', createdAt: 1, updatedAt: 2 };
+    const data = { format: EXPORT_FORMAT, version: 2, collections: [], memories: [record] };
+    assert.throws(() => importLibrary(store, { ...data, includesMemoryEvidence: true }), { kind: 'invalid' });
+    assert.throws(() => importLibrary(store, { ...data, includesMemoryEvidence: 'false' }), { kind: 'invalid' });
+    assert.throws(() => importLibrary(store, { ...data, includesMemoryEvidence: false, memories: [{ ...record, evidence: ['x'] }] }), { kind: 'invalid' });
+    assert.ok(isEmpty(store));
+  } finally { store.close(); }
+});
+
+test('portable memory confidence zero is not silently replaced by the creation default', () => {
+  const source = new LearningStore(':memory:');
+  const target = new LearningStore(':memory:');
+  try {
+    assert.equal(source.createMemory({ content: '未证实', source: 'agent', confidence: 0 }).confidence, 0);
+    importLibrary(target, comparable(dumpLibrary(source)));
+    assert.equal(target.listMemories()[0].confidence, 0);
+  } finally { source.close(); target.close(); }
+});
+
+test('portable memory keeps tie order for retrieval when creation clocks run backwards', () => {
+  let now = 20;
+  const source = new LearningStore(':memory:', { now: () => now });
+  const target = new LearningStore(':memory:');
+  try {
+    const a = source.createMemory({ content: 'first', source: 'agent', confidence: 0.01 });
+    now = 10;
+    const b = source.createMemory({ content: 'second', source: 'user' });
+    now = 30;
+    for (const row of [a, b]) source.updateMemory(row);
+    const pick = (store) => pickMemories(store.recentMemories(), '').map((m) => m.text);
+    assert.deepEqual(pick(source), ['second']);
+    importLibrary(target, comparable(dumpLibrary(source)));
+    assert.deepEqual(pick(target), pick(source));
+  } finally { source.close(); target.close(); }
+});
+
+test('portable memory accepts old v1/v2 records without inventing confidence for agent observations', () => {
+  for (const version of [1, 2]) {
+    const target = new LearningStore(':memory:');
+    try {
+      const record = { content: '旧记录', createdAt: 4, updatedAt: 5 };
+      importLibrary(target, { format: EXPORT_FORMAT, version, ...(version === 2 ? { collections: [] } : {}),
+        memories: [{ ...record, source: 'user' }, { ...record, source: 'agent' }] });
+      const [agent, user] = target.listMemories();
+      assert.equal(user.source, 'user');
+      assert.deepEqual(agent, { id: 2, ...record, source: 'agent', tier: 'L2', category: 'general', confidence: 0, evidence: [] });
+    } finally { target.close(); }
+  }
+});
+
+test('portable memory refuses ambiguous provenance atomically, keeping the original for a verified retry', (t) => {
+  const dir = temp('learning-memory-retry-');
+  const file = path.join(dir, 'data.json');
+  const target = new LearningStore(':memory:');
+  t.after(() => { target.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  target.updateSettings({ researchWeb: false });
+  const record = { content: '原文不应进入错误提示', createdAt: 1, updatedAt: 2 };
+  const good = { ...record, source: 'user' };
+  const data = { format: EXPORT_FORMAT, version: 1, settings: { injectMemories: false, researchWeb: true },
+    notebooks: [{ title: '笔记本', createdAt: 1, updatedAt: 2 }],
+    notes: [{ notebook: 0, title: '笔记', body: '内容', createdAt: 1, updatedAt: 2 }], memories: [good, record] };
+  const bytes = JSON.stringify(data);
+  fs.writeFileSync(file, bytes);
+  assert.throws(() => importExport(target, file), { kind: 'invalid', message: /memories\[1\].*source/ });
+  assert.equal(fs.readFileSync(file, 'utf8'), bytes);
+  for (const invalid of [{ source: 'other' }, { confidence: null }, { confidence: 1.1 }, { confidence: '0' },
+    { tier: 'L0' }, { category: 7 }, { evidence: [{}] }, { evidence: 'bad' }]) {
+    assert.throws(() => importLibrary(target, { ...data, memories: [good, { ...good, ...invalid }] }), { kind: 'invalid' });
+  }
+  assert.throws(() => importLibrary(target, { ...data, memories: {} }), { kind: 'invalid' });
+  assert.ok(isEmpty(target), 'notes, notebooks and earlier memories all rolled back');
+  assert.equal(target.hasExplicitSetting('injectMemories'), false);
+  assert.equal(target.getSettings().researchWeb, false);
+  importLibrary(target, { ...data, memories: [good, { ...record, source: 'agent' }] });
+  assert.equal(target.listMemories().length, 2);
+  assert.equal(target.getSettings().injectMemories, false);
+  assert.equal(target.getSettings().researchWeb, false);
 });
 
 test('import refuses what is not an export, a newer format, and broken references, writing nothing', () => {

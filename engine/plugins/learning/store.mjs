@@ -31,6 +31,7 @@ const SETTING_KEYS = Object.freeze({
 const MAX_KB_PDF_BYTES = 64 * 1024 * 1024;
 export const LIMITS = {
   title: 200, body: 1_000_000, memory: 4_000, query: 200, page: 200,
+  memoryCategory: 60, memoryEvidence: 12, memoryEvidenceLength: 300,
   // M3: one imported document, a model name, a vector, one vectors.put call.
   document: 5_000_000, model: 200, dims: 4_096, vectorBatch: 256,
 };
@@ -955,9 +956,11 @@ export class LearningStore {
     if (!value) throw new LearningError('invalid', 'content is empty');
     if (!['user', 'agent'].includes(source)) throw new LearningError('invalid', "source must be 'user' or 'agent'");
     const tierVal = ['L1', 'L2', 'L3'].includes(tier) ? tier : 'L2';
-    const catVal = text(String(category || 'general'), 'category', 60).trim() || 'general';
-    const confVal = Math.max(0, Math.min(1, Number(confidence) || 0.8));
-    const evList = Array.isArray(evidence) ? evidence.slice(0, 12).map((e) => String(e).slice(0, 300)) : [];
+    const catVal = text(String(category || 'general'), 'category', LIMITS.memoryCategory).trim() || 'general';
+    const confVal = confidence === 0 ? 0 : Math.max(0, Math.min(1, Number(confidence) || 0.8));
+    // Keep the existing UTF-16 limit without creating a lone high surrogate for Swift to repair.
+    const evList = Array.isArray(evidence) ? evidence.slice(0, LIMITS.memoryEvidence).map((e) =>
+      String(e).slice(0, LIMITS.memoryEvidenceLength).replace(/[\uD800-\uDBFF]$/, '')) : [];
     const now = this.now();
     const { lastInsertRowid } = this.db.prepare(
       'INSERT INTO memories(content, source, tier, category, confidence, evidence_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',

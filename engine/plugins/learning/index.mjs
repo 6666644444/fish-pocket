@@ -579,7 +579,9 @@ export default class Learning {
       }
     };
     const portable = {
-      export: (p) => exportLibrary(open(), learningDir(), Date.now(), { local: p?.local }),
+      export: (p) => exportLibrary(open(), learningDir(), Date.now(), {
+        local: p?.local, includeMemoryEvidence: p?.includeMemoryEvidence,
+      }),
       import: (p) => (p?.data !== undefined ? importLibrary(open(), p.data) : importExport(open(), String(p?.path ?? ''))),
       backup: (p) => publicBackup(backupLibrary(open(), learningDir(), Date.now(), { local: p?.local })),
       listBackups: () => listBackups(learningDir()).map(publicBackup),
