@@ -6,6 +6,7 @@ import { Readable } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { checkHeartbeatAuthorization } from './test/heartbeat-authorization.mjs';
 import { seedChatPlugins } from '../engine/runtime/chat-plugin-install.mjs';
 import { patchInstalledModule } from '../engine/runtime/package-compatibility.mjs';
 import { createCompanionBridge } from '../engine/plugins/learning/companion-bridge.mjs';
@@ -21,6 +22,7 @@ const cases = [
   ['dsh-fish-tone-flavor', 'lib/index.js', 'function matchingMemes('],
   ['dsh-memewiki', 'lib/index.js', 'const claimed = currentTurnUserText('],
   ['@ssamurias/dsh-fish', 'lib/turns.js', "'ds-bot-memory-recall'"],
+  ['@kanadego/dsh-heartbeat', 'dist/chunk-77UYDI2A.js', 'trackHeartbeatGrants'],
   ['@kanadego/dsh-heartbeat', 'dist/chunk-ABFO4QII.js', '.startsWith("ds-bot-")', 'if (leftover) fs5.rmSync'],
   ['@kanadego/dsh-heartbeat', 'dist/index.js', 'const hasHostTime'],
 ];
@@ -271,6 +273,7 @@ try {
     const unknown = { format: 'module', source: installed.toString() + '\n// different package contents' };
     assert.ok(patchInstalledModule(url, unknown) === unknown, `${name} ${entry}: unknown package changed`);
   }
+  await checkHeartbeatAuthorization(await realpath(path.join(profile, 'node_modules', '@kanadego/dsh-heartbeat')));
   const fish = await realpath(path.join(profile, 'node_modules', '@ssamurias', 'dsh-fish', 'lib'));
   await checkFishBotTools(fish);
   console.log('Verified live Fish binding, host tool permissions, segment rotation, restart and standalone scope.');
@@ -331,7 +334,7 @@ try {
   assert.equal((await recall({ id: revised.id })).found, false);
   assert.equal((await recall({ id: other.id })).found, true);
   console.log('Verified pinned Fish review authentication, writes, duplicate requests, derivation, recall and restoration.');
-  console.log('Verified six bundled chat plugins and seven compatibility modules before and after installation.');
+  console.log('Verified six bundled chat plugins and ' + cases.length + ' compatibility modules before and after installation.');
 } finally {
   await rm(home, { force: true, recursive: true });
 }

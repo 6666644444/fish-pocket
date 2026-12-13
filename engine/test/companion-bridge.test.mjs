@@ -12,6 +12,7 @@ import { installChatPluginPolicies, setTonePreference } from '../plugins/learnin
 import { indexTeam } from '../plugins/learning/dsbot.mjs';
 import { LearningStore } from '../plugins/learning/store.mjs';
 import { moodPaused } from '../runtime/chat-plugin-support.mjs';
+import { heartbeatGrant } from '../runtime/heartbeat-authorization.mjs';
 
 test('fish binding preserves all files if a binding input is unreadable as an object', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'firefly-fish-bind-invalid-'));
@@ -60,6 +61,10 @@ test('companion bridge isolates heartbeat engine rooms, protects fish voice, arb
   await fs.writeFile(path.join(fishHome, 'home.json'), JSON.stringify({ sessionId: 'session-fish-home' }));
   await fs.writeFile(path.join(hbHome, 'ledger.md'), '# 账本\n- 记得买牛奶\n');
 
+  await fs.mkdir(path.join(hbHome, 'settings'));
+  await fs.writeFile(path.join(hbHome, 'settings', 'bindings.json'), JSON.stringify({
+    bindings: [{ sessionId: 'session-bot-main', deliver: true, observe: false, addedAt: '2026-01-01T00:00:00Z' }],
+  }));
   const store = new LearningStore(':memory:');
   const indexed = indexTeam({
     bots: { main: { id: 'main', name: '大肥鱼', sessionId: 'session-bot-main' } },
@@ -396,4 +401,83 @@ test('binding dsh-fish to a Bot updates home/config, hides standalone room, and 
   assert.equal(homeRestored.sessionId, 'session-fish-standalone');
   assert.equal(homeRestored.boundBotId, undefined);
   assert.equal(homeRestored.boundBotName, undefined);
+});
+
+test('a revoked Heartbeat wake cannot schedule a native notification; Fish and continuously authorized wakes still work', async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'firefly-heartbeat-wakes-'));
+  const previous = process.env.HEARTBEAT_DATA_DIR;
+  process.env.HEARTBEAT_DATA_DIR = home;
+  const ctx = new Context();
+  const sent = [];
+  ctx.provide('iosNative');
+  ctx.set('iosNative', { invoke: async (cap, op, args) => {
+    sent.push([cap, op, args.body]);
+    return { id: 'fixture' };
+  } });
+  const bridge = createCompanionBridge(ctx, { team: { ownerOf: () => ({ kind: 'bot', botId: 'bot' }) } });
+  t.after(async () => {
+    bridge.dispose();
+    if (previous === undefined) delete process.env.HEARTBEAT_DATA_DIR; else process.env.HEARTBEAT_DATA_DIR = previous;
+    await fs.rm(home, { recursive: true, force: true });
+  });
+  bridge.setLifecycle({ state: 'background' });
+  const session = { id: 'session-1' };
+  const current = { sessionId: session.id, addedAt: '2026-01-01T00:00:00.000Z', deliver: true, observe: true };
+  const file = path.join(home, 'settings', 'bindings.json');
+  await fs.mkdir(path.dirname(file));
+  const bind = (...rows) => fs.writeFile(file, JSON.stringify({ bindings: rows }));
+  const emit = (type, data) => ctx.emit('session/event', session, { type, data });
+  function start(turn, kind = 'heartbeat', extra = {}) {
+    emit('turn/start', { turn });
+    emit('user/message', { source: kind === 'fish-wake' ? { kind } : {
+      kind, plugin: 'heartbeat', form: 'snapshot', sections: [{ name: 'heartbeat', text: 'expression' }], ...extra,
+    } });
+    emit('assistant/message', { turn, step: 1, text: 'reply ' + turn });
+  }
+  const end = turn => emit('turn/end', { turn, reason: { kind: 'completed' } });
+  await bind(current);
+  start(1);
+  await bind();
+  assert.equal(ctx.bail('dsh-fish/busy', session.id), undefined, 'revocation must not block Fish');
+  end(1);
+  start(2, 'fish-wake');
+  end(2);
+  await bind(current);
+  start(3);
+  await bind({ ...current, deliver: false });
+  end(3);
+  await bind(current);
+  start(4);
+  await bind({ ...current, addedAt: '2026-01-02T00:00:00.000Z' });
+  end(4);
+  await bind(current);
+  start(5);
+  await bind({ ...current, observe: false });
+  end(5);
+  start(6);
+  await fs.writeFile(file, '{');
+  end(6);
+  await bind(current, current);
+  start(7);
+  end(7);
+  await bind();
+  start(8);
+  await bind(current);
+  end(8);
+  start(9);
+  end(9);
+  const first = { ...current, fireflyDeliverEpoch: 'first' };
+  const next = { ...current, fireflyDeliverEpoch: 'next' };
+  const stamp = row => ({ fireflyDeliveryGrant: heartbeatGrant(row, 'deliver') });
+  await bind(first);
+  start(10, 'heartbeat', stamp(first));
+  await bind(next);
+  end(10);
+  start(11, 'heartbeat', stamp(first));
+  end(11);
+  start(12, 'heartbeat', stamp(next));
+  end(12);
+  start(13);
+  end(13);
+  assert.deepEqual(sent, [2, 5, 9, 12].map(turn => ['notify', 'schedule', 'reply ' + turn]));
 });

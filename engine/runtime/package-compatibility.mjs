@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
 const support = JSON.stringify(new URL('./chat-plugin-support.mjs', import.meta.url).href);
@@ -312,6 +313,140 @@ function patchFishTurns(source) {
   ].join('\n'));
 }
 
+// The authorization hooks cooperate across the RPC, registry and orchestrator.
+// Only apply them to a complete, recognized, Firefly-managed 2.3.0 installation.
+const heartbeatSupport = JSON.stringify(new URL('./heartbeat-authorization.mjs', import.meta.url).href);
+const heartbeatPackage = '@kanadego/dsh-heartbeat';
+const heartbeatModules = {
+  'chunk-77UYDI2A.js': patchHeartbeatRegistry,
+  'chunk-ABFO4QII.js': patchHeartbeatBoundary,
+  'index.js': patchHeartbeatRPC,
+};
+
+function managedHeartbeat(url) {
+  const root = new URL('../', url);
+  if (!root.pathname.endsWith('/.firefly-chat/node_modules/@kanadego/dsh-heartbeat/')) return false;
+  try {
+    const pkg = JSON.parse(readFileSync(new URL('package.json', root), 'utf8'));
+    return pkg.name === heartbeatPackage && pkg.version === '2.3.0' && Object.keys(heartbeatModules).every(file => {
+      const text = readFileSync(new URL('dist/' + file, root), 'utf8').replace(/\r\n/g, '\n');
+      return patches[heartbeatPackage + '/dist/' + file][0].includes(createHash('sha256').update(text).digest('hex'));
+    });
+  } catch { return false; }
+}
+
+function patchHeartbeatRegistry(source) {
+  // Keep the read-only plugin's safe empty fallback, but never use a failed read
+  // to authorize an overwrite or as proof that an RPC found no bindings.
+  source = replace(source, 'function loadBindings(guard, settingsDir) {', 'function loadBindings(guard, settingsDir, strict = false) {');
+  source = replace(source, '    return { bindings: Array.isArray(raw.bindings) ? raw.bindings : [] };\n  } catch {', [
+    '    const seen = new Set();',
+    '    if (!Array.isArray(raw?.bindings) || raw.bindings.some(b => {',
+    '      if (typeof b?.sessionId !== "string" || !b.sessionId || seen.has(b.sessionId)) return true;',
+    '      seen.add(b.sessionId);',
+    '      return [b.deliver, b.observe].some(v => v !== undefined && typeof v !== "boolean");',
+    '    })) throw new Error("Invalid heartbeat bindings");',
+    '    return { bindings: raw.bindings };',
+    '  } catch (error) {',
+    '    if (strict && error?.code !== "ENOENT") throw new Error("Heartbeat bindings unavailable");',
+  ].join('\n'));
+  const read = 'const data = loadBindings(guard, settingsDir);';
+  if (source.split(read).length !== 3) throw new Error('expected two binding mutations');
+  source = source.replaceAll(read, 'const data = loadBindings(guard, settingsDir, true);');
+  source = replace(source, '    existing.deliver = opts.deliver', '    const prior = { ...existing };\n    existing.deliver = opts.deliver');
+  source = replace(source, '    saveBindings(guard, settingsDir, data);\n    return existing;',
+    '    trackHeartbeatGrants(existing, prior, opts.fireflyObserveSeq);\n    saveBindings(guard, settingsDir, data);\n    return existing;');
+  source = replace(source, '  data.bindings.push(binding);',
+    '  trackHeartbeatGrants(binding, null, opts.fireflyObserveSeq);\n  data.bindings.push(binding);');
+  return 'import { trackHeartbeatGrants } from ' + heartbeatSupport + ';\n' + source;
+}
+
+function patchHeartbeatRPC(source) {
+  source = replace(source, 'function buildEndpoints(deps, isLive) {', 'function buildEndpoints(deps, isLive, seqOf) {');
+  source = replace(source, 'Object.entries(buildEndpoints(deps, isLive))',
+    'Object.entries(buildEndpoints(deps, isLive, id => remoteCtx.agents.get(id)?.session?.seq))');
+  source = replace(source, '      observe: p.observe === true', '      observe: p.observe === true,\n        fireflyObserveSeq: () => seqOf(id)');
+  return replace(source, '"bindings.get": () => ok(loadBindings(guard, paths.settingsDir))',
+    '"bindings.get": () => ok(loadBindings(guard, paths.settingsDir, true))');
+}
+
+function patchHeartbeatBoundary(source) {
+  const edit = (before, after) => { source = replace(source, before, after); };
+  edit('async function autoRemoveBinding(deps, sessionId, reason) {', [
+    'function fireflyStillBound(deps, row, permission) {',
+    '  const data = loadBindings(deps.guard, deps.paths.settingsDir);',
+    '  const grant = heartbeatGrant(row, permission);',
+    '  return grant !== null && activeHeartbeatGrant(data.bindings, row.sessionId, permission) === grant;',
+    '}',
+    'async function autoRemoveBinding(deps, sessionId, reason, row) {',
+  ].join('\n'));
+  edit('    if (removeBinding(deps.guard, deps.paths.settingsDir, sessionId)) {', [
+    '    const current = loadBindings(deps.guard, deps.paths.settingsDir).bindings.find(b => b.sessionId === sessionId);',
+    '    if (!current || row?.sessionId !== sessionId || !row.addedAt || current.addedAt !== row.addedAt ||',
+    '        ["deliver", "observe"].some(k => heartbeatGrant(current, k) !== heartbeatGrant(row, k))) return;',
+    '    if (removeBinding(deps.guard, deps.paths.settingsDir, sessionId)) {',
+  ].join('\n'));
+  edit('function gateBoundTarget(deps, sessionId, session)', 'function gateBoundTarget(deps, sessionId, session, b)');
+  edit('await autoRemoveBinding(deps, sessionId, verdict.reason);', 'await autoRemoveBinding(deps, sessionId, verdict.reason, b);');
+  source = source.replaceAll('await autoRemoveBinding(deps, b.sessionId, verdict.reason);', 'await autoRemoveBinding(deps, b.sessionId, verdict.reason, b);');
+  edit('await autoRemoveBinding(deps, b.sessionId, "unreachable");', 'await autoRemoveBinding(deps, b.sessionId, "unreachable", b);');
+
+  edit('return { sessions, discardedLegacy: false };', 'return { sessions, epochs: raw.epochs, discardedLegacy: false };');
+  edit('      if (!await gateBoundTarget(deps, b.sessionId, agent.session)) continue;\n      const cursor = Math.max(cursors[b.sessionId] ?? 0, 0);', [
+    '      if (!fireflyStillBound(deps, b, "observe") || !await gateBoundTarget(deps, b.sessionId, agent.session, b)) continue;',
+    '      throwIfAborted(bc.signal, "observe");',
+    '      if (!fireflyStillBound(deps, b, "observe") || (agent.session?.id ?? agent.session?.header?.id) !== b.sessionId) continue;',
+    '      const cursor = heartbeatCursor(loaded, b, sessionEventCount(agent.session));',
+    '      if (cursor === null) continue;',
+  ].join('\n'));
+  edit('      if (seq > (cursors[b.sessionId] ?? 0)) {', [
+    '      const saved = loaded.epochs?.[b.sessionId];',
+    '      const epoch = b.fireflyObserveEpoch;',
+    '      if (seq > (cursors[b.sessionId] ?? 0) || (epoch && (saved?.epoch !== epoch || saved?.seq !== seq))) {',
+    '        if (epoch) loaded.epochs = { ...loaded.epochs, [b.sessionId]: { epoch, seq } };',
+  ].join('\n'));
+  edit('atomicWriteJsonSync(cursorFile, { version: 2, sessions: cursors });',
+    'atomicWriteJsonSync(cursorFile, { version: 2, sessions: cursors, epochs: loaded.epochs });');
+  edit('const cursors = loadCursors(path12.join(deps.paths.dataDir, "cursors.json")).sessions;',
+    'const cursors = loadCursors(path12.join(deps.paths.dataDir, "cursors.json"));');
+  edit('      const from = Math.max(cursors[b.sessionId] ?? 0, count - TOKEN_SAVER_ACTIVITY_SCAN);', [
+    '      const cursor = heartbeatCursor(cursors, b, count);',
+    '      if (cursor === null) continue;',
+    '      const from = Math.max(cursor, count - TOKEN_SAVER_ACTIVITY_SCAN);',
+  ].join('\n'));
+
+  edit('async function hostUserMessage(text, label) {', 'async function hostUserMessage(text, label, grant) {');
+  edit('the producer names its own kind.\n    source: { kind: "heartbeat", plugin: "heartbeat", form: "snapshot", sections: [{ name: "heartbeat", text: label }] }',
+    'the producer names its own kind.\n    source: { kind: "heartbeat", plugin: "heartbeat", form: "snapshot", ...(grant ? { fireflyDeliveryGrant: grant } : {}), sections: [{ name: "heartbeat", text: label }] }');
+  edit('async function agentTurn(deps, agent, prompt, label, idleWaitMs = IDLE_WAIT_TIMEOUT_MS, signal) {',
+    'async function agentTurn(deps, agent, prompt, label, idleWaitMs = IDLE_WAIT_TIMEOUT_MS, signal, binding) {');
+  edit('  agent.followup(await hostUserMessage(prompt, label));', [
+    '  const message = await hostUserMessage(prompt, label, heartbeatGrant(binding, "deliver"));',
+    '  throwIfAborted(signal, label);',
+    '  if (binding && (!fireflyStillBound(deps, binding, "deliver") || (agent.session?.id ?? agent.session?.header?.id) !== binding.sessionId)) return null;',
+    '  agent.followup(message);',
+  ].join('\n'));
+  edit('    const acquired = await acquireTargetAgent(deps, b.sessionId);', [
+    '    if (!fireflyStillBound(deps, b, "deliver")) continue;',
+    '    const acquired = await acquireTargetAgent(deps, b.sessionId);',
+    '    if (!fireflyStillBound(deps, b, "deliver")) { acquired?.release(); continue; }',
+  ].join('\n'));
+  edit('liveTarget = { sessionId: b.sessionId, ...acquired };', 'liveTarget = { sessionId: b.sessionId, binding: b, ...acquired };');
+  edit('  if (!liveTarget && candidates.length > 0) {', [
+    '  if (!liveTarget && candidates.some(b => !fireflyStillBound(deps, b, "deliver"))) return;',
+    '  if (!liveTarget && candidates.length > 0) {',
+  ].join('\n'));
+  edit('      spokenRaw = await agentTurn(bc.deps, voiceAgent, phrasePrompt, "expression", EXPRESSION_IDLE_WAIT_MS, bc.signal);', [
+    '      spokenRaw = await agentTurn(bc.deps, voiceAgent, phrasePrompt, "expression", EXPRESSION_IDLE_WAIT_MS, bc.signal, liveTarget?.binding);',
+    '      if (spokenRaw === null) return;',
+  ].join('\n'));
+  edit('      const late = spokeTextSince(voiceAgent.session, beforeSeq);',
+    '      if (liveTarget && !fireflyStillBound(deps, liveTarget.binding, "deliver")) return;\n      const late = spokeTextSince(voiceAgent.session, beforeSeq);');
+  edit('    const concludedThisTurn = wasConcludeRequested();',
+    '    if (liveTarget && !fireflyStillBound(deps, liveTarget.binding, "deliver")) return;\n    const concludedThisTurn = wasConcludeRequested();');
+  return 'import { activeHeartbeatGrant, heartbeatGrant, heartbeatCursor } from ' + heartbeatSupport + ';\n' + source;
+}
+
 function patchHeartbeatObserve(source) {
   const before = 'if (d?.source && (d.source.kind === "heartbeat" || d.source.kind === "plugin" || d.source.plugin === "heartbeat")) continue;';
   const after = 'if (d?.source && (d.source.kind === "heartbeat" || d.source.kind === "plugin" || d.source.kind === "fish-wake" || d.source.kind === "learning-context" || String(d.source.kind || "").startsWith("ds-bot-") || d.source.plugin === "heartbeat")) continue;';
@@ -460,6 +595,7 @@ const patches = {
   '@deepseek-ai/dsh-llm/lib/index.js': [['1ed664800193b1ee9906fdb6fb79971a5a2817c20b939d151bc0ec596c5827d2'], patchCarryPreparedRoute],
   '@deepseek-ai/dsh-llm-pi-ai/lib/index.js': [['e956da3d7300e1426e13e14f47e6f981dd1ca345633a406568ee5058ad93e9d8'], patchPreparedRoute],
   '@ssamurias/dsh-fish/lib/turns.js': [['af3f05080c33186cb9515246b20d9c8c6c0427f32c3b907b0d8e15632974b644'], patchFishTurns],
+  '@kanadego/dsh-heartbeat/dist/chunk-77UYDI2A.js': [['2c85782b2adf696f7b35e2a26e02cbdc11f1ac1d1ed8f5e8827b21acfaab4ce3'], text => text],
   '@kanadego/dsh-heartbeat/dist/chunk-ABFO4QII.js': [[
     'bf6a12c226ed51c5de0cf086d89f37ab59833f9f03f7faecc24d77442ce0b715',
     'cfa3170c523a79413c4b223fa04c321dc96bc52e67f65a8083666b1061b5b181',
@@ -477,7 +613,11 @@ export function patchInstalledModule(url, result) {
   const source = bytes.toString().replace(/\r\n/g, '\n');
   if (!expected.includes(createHash('sha256').update(source).digest('hex'))) return result;
   try {
-    return { ...result, source: apply(source) };
+    let patched = apply(source);
+    if (match[1] === heartbeatPackage && managedHeartbeat(url)) {
+      patched = heartbeatModules[match[2].slice('dist/'.length)](patched);
+    }
+    return patched === source ? result : { ...result, source: patched };
   } catch (error) {
     console.warn('[firefly] Unable to apply compatibility fix for ' + key + ': ' + error.message);
     return result;

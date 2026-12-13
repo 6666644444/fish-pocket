@@ -14,6 +14,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { FISH_BINDING_FILE, fishRootDir, readBindingInput, recoverFishBinding, saveFishBinding } from '../../runtime/fish-binding-store.mjs';
 import { chatPluginStatus } from '../../runtime/chat-plugin-install.mjs';
+import { activeHeartbeatGrant } from '../../runtime/heartbeat-authorization.mjs';
 
 const SILENT_RE = /^\s*(?:本轮沉默[。.!！]?|\[silent\]|\(silent\))\s*$/i;
 const PROACTIVE_TTL_MS = 10 * 60_000;
@@ -63,6 +64,13 @@ function liveFishPackage() {
     if (pkg?.name !== fishPackage || pkg.version !== '1.1.7') return { reason: 'user-version' };
     return { dir };
   } catch { return { reason: 'missing' }; }
+}
+
+function heartbeatDelivery(sessionId) {
+  const status = chatPluginStatus.get('@kanadego/dsh-heartbeat');
+  if (['disabled', 'removed', 'missing', 'repair-failed'].includes(status)) return null;
+  const data = readJsonSafe(path.join(heartbeatDataDir(), 'settings', 'bindings.json'));
+  return activeHeartbeatGrant(data?.bindings, sessionId, 'deliver');
 }
 
 function extractText(data) {
@@ -442,7 +450,8 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     const offBusy = ctx.on('dsh-fish/busy', (sessionId) => {
       pruneStaleProactive();
       const active = activeProactive.get(sessionId);
-      return active?.kind === 'heartbeat' ? true : undefined;
+      return active?.kind === 'heartbeat' && !active.suppressed && active.grant === heartbeatDelivery(sessionId)
+        ? true : undefined;
     });
     if (typeof offBusy === 'function') disposers.push(offBusy);
 
@@ -506,6 +515,12 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
         // Do not send that turn's text to the lock screen, even if more wakes arrive.
         if (!kind || (active.kind && active.kind !== kind)) active.suppressed = true;
         else if (!active.suppressed) active.kind = kind;
+        if (kind === 'heartbeat' && !active.suppressed) {
+          const grant = heartbeatDelivery(sessionId);
+          if (!grant || ((grant.startsWith('2:') || source.fireflyDeliveryGrant !== undefined) && source.fireflyDeliveryGrant !== grant)
+              || (active.grant && active.grant !== grant)) active.suppressed = true;
+          else active.grant = grant;
+        }
         if (active.suppressed) active.text = '';
         return;
       }
@@ -520,6 +535,8 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
       if (type === 'turn/end' && data?.turn === active.turn) {
         activeProactive.delete(sessionId);
         if (data.reason?.kind !== 'completed' || !active.kind || active.suppressed) return;
+        // Native notifications are independent of the plugin's desktop hint.
+        if (active.kind === 'heartbeat' && active.grant !== heartbeatDelivery(sessionId)) return;
         notifyProactive(sessionId, owner?.owner, active.kind, active.text);
       }
     });
