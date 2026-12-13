@@ -1075,49 +1075,30 @@ export async function resolveResearchRuntime({ store, credentials, get, agent, j
   }
   if (candidates.length > 1) llmCall = withFallbackModels(candidates, signal, now);
 
-  // Pre-resolve configured dedicated search keys so multi-provider fallback works cleanly.
+  // A stored key is not consent to send the query there. Only auto may try other providers.
+  const selected = SEARCH_API_PROVIDERS.includes(cfg.searchMode) ? cfg.searchMode : null;
   const configuredSearchKeys = {};
   for (const provider of SEARCH_API_PROVIDERS) {
+    if (cfg.searchMode !== 'auto' && provider !== selected) continue;
     const k = await resolveSecret(credentials, searchKeyRef(provider));
     if (k) configuredSearchKeys[provider] = k;
   }
 
-  const orderedDedicatedProviders = (query, primary = null) => {
+  const orderedDedicatedProviders = (query) => {
     const isCjk = CJK_RE.test(query);
     const base = isCjk ? ['bocha', 'tavily', 'exa', 'brave'] : ['exa', 'tavily', 'brave', 'bocha'];
-    const list = primary ? [primary, ...base.filter((p) => p !== primary)] : base;
-    return list.filter((p) => Boolean(configuredSearchKeys[p]));
+    return base.filter((p) => Boolean(configuredSearchKeys[p]));
   };
 
   const nativeCache = new Map();
-  const web = get('web');
+  const web = selected ? null : get('web');
   const search = async (query) => {
-    if (SEARCH_API_PROVIDERS.includes(cfg.searchMode)) {
-      const primary = cfg.searchMode;
-      const primaryKey = configuredSearchKeys[primary];
-      if (!primaryKey) {
-        // Explicit provider has no key configured: surface clear configuration error.
-        return { results: await searchDedicatedApi(primary, '', query, 5, signal, fetchImpl) };
-      }
-      let firstError = null;
-      for (const provider of orderedDedicatedProviders(query, primary)) {
-        try {
-          const rows = await searchDedicatedApi(provider, configuredSearchKeys[provider], query, 5, signal, fetchImpl);
-          if (rows.length) return { results: rows };
-        } catch (err) {
-          if (signal?.aborted) throw err;
-          firstError ??= err;
-        }
-      }
-      if (web) {
-        try {
-          const result = await web.search({ query, maxResults: 5 }, signal);
-          const rows = (result?.sources ?? []).map((s) => ({ title: s.title ?? s.url, url: s.url, snippet: s.snippet ?? s.summary ?? '' }));
-          if (rows.length) return { results: rows };
-        } catch { /* fall through */ }
-      }
-      if (firstError) throw firstError;
-      return { results: [] };
+    if (selected) {
+      signal?.throwIfAborted();
+      // Keep the query and key on the selected origin, including across HTTP redirects.
+      const rows = await searchDedicatedApi(selected, configuredSearchKeys[selected], query, 5, signal,
+        (url, init) => fetchProfile(fetchImpl, url, init));
+      return { results: rows };
     }
     if (cfg.searchMode === 'app-web') {
       if (!web) throw new Error('web search service is unavailable');

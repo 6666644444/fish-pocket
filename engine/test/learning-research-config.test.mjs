@@ -351,3 +351,78 @@ test('model lists and custom prompts do not forward API keys or request bodies a
   const same = await fetchApiModels({ api, apiKey, baseURL: baseURL + '/local' });
   assert.deepEqual(same.models, ['local']);
 });
+
+test('research search: selected routes restrict both the query and credential reads', async (t) => {
+  const hosts = {
+    'api.bochaai.com': 'bocha', 'api.tavily.com': 'tavily',
+    'api.search.brave.com': 'brave', 'api.exa.ai': 'exa',
+  };
+  const providers = Object.values(hosts);
+  const hit = { title: 'Fixture', name: 'Fixture', url: 'https://fixture.invalid/result' };
+
+  for (const [mode, outcome, expected, query = '合成检索'] of [
+    ...providers.map((provider) => [provider, 'success', [provider]]),
+    ['bocha', 'empty', ['bocha']],
+    ['bocha', '503', ['bocha']],
+    ['bocha', '503-no-alternate', ['bocha']],
+    ['bocha', 'missing', []],
+    ['bocha', 'abort', ['bocha']],
+    ['bocha', 'already-aborted', []],
+    ['tavily', 'redirect', ['tavily']],
+    ['app-web', 'success', ['global']],
+    ['auto', '503', ['bocha', 'tavily']],
+    ['auto', 'empty', ['exa', 'tavily'], 'synthetic query'],
+  ]) {
+    await t.test(mode + ': ' + outcome, async (t) => {
+      const db = new DatabaseSync(':memory:');
+      t.after(() => db.close());
+      db.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+      // Missing keys must stay missing even if the host has a research environment override.
+      if (outcome === 'missing' || outcome === '503-no-alternate') t.mock.property(process, 'env', {});
+      const credentials = fakeCredentials();
+      for (const provider of providers) {
+        if (outcome === 'missing' && provider === mode) continue;
+        if (outcome === '503-no-alternate' && provider !== mode) continue;
+        credentials.map.set(searchKeyRef(provider), 'fixture-' + provider);
+      }
+      await updateResearchConfig({ db }, credentials, { searchMode: mode });
+      const reads = [], requests = [];
+      const resolve = credentials.resolve;
+      credentials.resolve = (ref) => { reads.push(ref); return resolve(ref); };
+      const controller = new AbortController();
+      const web = { search: async ({ query }) => {
+        requests.push(['global', query]);
+        return { sources: [hit] };
+      } };
+      const runtime = await resolveResearchRuntime({
+        store: { db }, credentials, signal: controller.signal,
+        job: { target: { provider: 'fixture', model: 'fixture' } },
+        get: (service) => ({ llm: {}, web })[service],
+        fetchImpl: async (url, init) => {
+          const dest = new URL(url);
+          const provider = hosts[dest.hostname];
+          requests.push([provider, init.body ? JSON.parse(init.body).query : dest.searchParams.get('q')]);
+          if (outcome === 'abort') { controller.abort(); init.signal.throwIfAborted(); }
+          if (outcome === 'redirect') {
+            assert.equal(init.redirect, 'manual');
+            return new Response(null, { status: 307, headers: { location: 'https://other.invalid/' } });
+          }
+          if (requests.length === 1 && outcome.startsWith('503')) return jsonResponse({ error: 'busy' }, 503);
+          const rows = requests.length === 1 && outcome === 'empty' ? [] : [hit];
+          return jsonResponse({ webPages: { value: rows }, web: { results: rows }, results: rows });
+        },
+      });
+      if (outcome === 'already-aborted') controller.abort();
+      const result = await runtime.search(query).catch((error) => ({ error }));
+      assert.deepEqual(requests, expected.map((provider) => [provider, query]));
+      const allowed = mode === 'app-web' ? [] : mode === 'auto' ? providers : [mode];
+      assert.deepEqual(reads.sort(), allowed.map(searchKeyRef).sort());
+      if (outcome.includes('abort')) assert.equal(result.error?.name, 'AbortError');
+      else if (outcome === 'missing') assert.match(result.error?.message, /bocha/i);
+      else if (outcome === 'redirect') assert.match(result.error?.message, /cross-origin/i);
+      else if (mode !== 'auto' && outcome.startsWith('503')) assert.match(result.error?.message, /503/);
+      else if (mode !== 'auto' && outcome === 'empty') assert.deepEqual(result.results, []);
+      else assert.deepEqual(result.results.map((row) => row.url), [hit.url]);
+    });
+  }
+});
