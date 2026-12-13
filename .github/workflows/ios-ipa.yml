@@ -249,17 +249,16 @@ jobs:
           ACCEPTANCE_RUN: ${{ inputs.acceptance_run }}
         run: |
           set -euo pipefail
-          group_args=()
+          # macOS Bash 3.2 treats an empty array as unbound under set -u.
+          # Start with required arguments so both automatic and manual builds are safe.
+          verify_args=(--bundle-id "$IPA_FREE_BUNDLE_ID" --source-ref "$GITHUB_SHA")
           if [ -n "$IPA_FREE_APP_GROUP" ]; then
-            group_args=(--app-group "$IPA_FREE_APP_GROUP")
+            verify_args+=(--app-group "$IPA_FREE_APP_GROUP")
           fi
-          acceptance_args=()
           if [ -n "$ACCEPTANCE_RUN" ]; then
-            acceptance_args=(--acceptance-run "$ACCEPTANCE_RUN" --acceptance-attempt "${VERIFIED_ACCEPTANCE_ATTEMPT:?}")
+            verify_args+=(--acceptance-run "$ACCEPTANCE_RUN" --acceptance-attempt "${VERIFIED_ACCEPTANCE_ATTEMPT:?}")
           fi
-          python3 scripts/verify-freehand-ipa.py app/Firefly-*-free-apple-id.ipa \
-            --bundle-id "$IPA_FREE_BUNDLE_ID" --source-ref "$GITHUB_SHA" "${group_args[@]}" \
-            "${acceptance_args[@]}" \
+          python3 scripts/verify-freehand-ipa.py app/Firefly-*-free-apple-id.ipa "${verify_args[@]}" \
             | tee app/Firefly-ipa-verification.json
 
       - name: Upload IPA
