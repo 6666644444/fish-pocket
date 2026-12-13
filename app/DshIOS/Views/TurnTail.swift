@@ -7,7 +7,7 @@ struct TurnMenu: ViewModifier {
     let turn: Int?
     let info: TurnInfo?
     let fallbackText: String
-    var regeneratePrompt: String?
+    var regenerateSource: RegenerationSource?
     @Environment(\.conversationActions) private var actions
     /// A Bot's chat or a group: a reply is the Bot's word, not a draft to redo or branch from.
     @Environment(\.botComposer) private var bot
@@ -48,8 +48,8 @@ struct TurnMenu: ViewModifier {
                 ReadAloud.shared.speaking ? Label("停止朗读", systemImage: "speaker.slash") : Label("朗读", systemImage: "speaker.wave.2")
             }
         }
-        if let regeneratePrompt, bot == nil {
-            Button { actions.regenerate(regeneratePrompt) } label: { Label("重新生成", systemImage: "arrow.clockwise") }
+        if let regenerateSource, bot == nil {
+            Button { actions.regenerate(regenerateSource) } label: { Label("重新生成", systemImage: "arrow.clockwise") }
         }
         if let turn, bot == nil, let share = actions.shareImage {
             Button { share(turn) } label: { Label("分享为图片", systemImage: "photo.on.rectangle") }
