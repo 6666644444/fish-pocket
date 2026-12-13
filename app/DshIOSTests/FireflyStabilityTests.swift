@@ -87,6 +87,27 @@ final class FireflyStabilityTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertEqual(view.title, "Local capture")
+        if view.title != "Local capture" {
+            // Failure-only diagnostics. Keep the original title gate and all capture assertions.
+            // No network or user data: this page contains only the synthetic fixture above.
+            let loading = view.isLoading
+            let hasURL = view.url != nil
+            let pageError = page.loadFailure.map { "\($0.domain):\($0.code)" } ?? "none"
+            let dom: String
+            do {
+                let body = """
+                    return JSON.stringify({
+                        readyState: document.readyState,
+                        titleMatchesFixture: document.title === 'Local capture',
+                        headingMatchesFixture: document.querySelector('h1')?.textContent === 'Firefly'
+                    })
+                    """
+                dom = try await page.run(body, in: .page, timeout: 2) as? String ?? "no DOM result"
+            } catch {
+                dom = "DOM probe returned \(type(of: error))"
+            }
+            print("WebKit fixture diagnostics: nativeLoading=\(loading) nativeHasURL=\(hasURL) loadError=\(pageError) DOM=\(dom)")
+        }
         func assertImage(_ reply: [String: Any]) throws {
             let image = try XCTUnwrap(reply["image"] as? [String: String])
             XCTAssertEqual(image["mediaType"], "image/jpeg")
