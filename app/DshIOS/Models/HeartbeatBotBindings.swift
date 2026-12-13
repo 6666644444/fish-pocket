@@ -93,6 +93,9 @@ final class HeartbeatBotBindings {
         var sessions: Set<String> = []
         var stamps: [String: String] = [:]
         var removalReceipts: Set<String> = []
+        // Optional for pre-existing v2 ledgers. A retry cannot adopt an intervening
+        // permission generation just because it kept the original addedAt.
+        var removalLeases: [String: JSON]?
     }
 
     private(set) var rules: [String: BotRule] = [:]
@@ -273,6 +276,27 @@ final class HeartbeatBotBindings {
         return rows
     }
 
+    // Upstream 2.3.0 has four required fields. Firefly epochs are additive;
+    // never interpret a partial marker, a new schema or a missing stamp as a lease.
+    private static func removable(_ row: JSON) -> Bool {
+        let fields = row.object
+        let supported: Set<String> = ["sessionId", "addedAt", "deliver", "observe",
+                                      "fireflyDeliverEpoch", "fireflyObserveEpoch", "fireflyObserveFrom"]
+        guard supported.isSuperset(of: fields.keys),
+              let id = row["sessionId"].string, id.hasPrefix("session-"), id.count > 8,
+              let stamp = row["addedAt"].string, !stamp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              row["deliver"].bool != nil, row["observe"].bool != nil,
+              (fields["fireflyObserveEpoch"] != nil) == (fields["fireflyObserveFrom"] != nil)
+        else { return false }
+        for name in ["fireflyDeliverEpoch", "fireflyObserveEpoch"] where fields[name] != nil {
+            guard let epoch = row[name].string, !epoch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        }
+        if let value = fields["fireflyObserveFrom"], !value.isNull {
+            guard let n = value.double, n >= 0, n <= 9_007_199_254_740_991, n.rounded() == n else { return false }
+        }
+        return true
+    }
+
     func inspect(engine: EngineClient) async throws {
         let token = generation
         let reply = try await engine.heartbeatRPC("bindings.get")
@@ -337,7 +361,16 @@ final class HeartbeatBotBindings {
                 record.stamps[sid] = row["addedAt"].string
                 record.removalReceipts.remove(sid)
                 record.verifiedOff = false
-                if desired[id] != sid { removals[sid] = id }
+                if desired[id] != sid {
+                    guard Self.removable(row), record.removalLeases?[sid] == nil || record.removalLeases?[sid] == row else {
+                        failed = true; continue
+                    }
+                    if record.removalLeases == nil { record.removalLeases = [:] }
+                    record.removalLeases?[sid] = row
+                    removals[sid] = id
+                } else {
+                    record.removalLeases?.removeValue(forKey: sid)
+                }
             }
             records[id] = record
         }
@@ -353,11 +386,17 @@ final class HeartbeatBotBindings {
             }
             let latest = try Self.rows(await rpc("bindings.get"))
             for (sid, id) in removals {
-                guard home.string != sid, latest[sid] == before[sid] else { failed = true; continue }
+                guard home.string != sid, let expected = records[id]?.removalLeases?[sid], latest[sid] == expected
+                else { failed = true; continue }
                 do {
-                    let reply = try await rpc("bindings.remove", ["sessionId": .string(sid)])
+                    // Only this endpoint supports conditional removal. A legacy plugin must
+                    // leave the local opt-out pending rather than receive an unconditional delete.
+                    let reply = try await rpc("bindings.removeIfCurrent", [
+                        "sessionId": .string(sid), "expected": expected, "homeSessionId": home,
+                    ])
                     try check(token)
-                    guard reply["removed"].bool == true, reply["homeReset"].bool == false else {
+                    guard reply["removed"].bool == true, reply["homeReset"].bool == false,
+                          reply["receipt"] == expected else {
                         failed = true; continue
                     }
                     records[id]?.removalReceipts.insert(sid)
@@ -379,6 +418,7 @@ final class HeartbeatBotBindings {
             for sid in record.removalReceipts where after[sid] == nil && desired[id] != sid {
                 record.sessions.remove(sid)
                 record.stamps.removeValue(forKey: sid)
+                record.removalLeases?.removeValue(forKey: sid)
                 record.removalReceipts.remove(sid)
                 if record.disabled && record.sessions.isEmpty { record.verifiedOff = true }
             }

@@ -338,7 +338,7 @@ function managedHeartbeat(url) {
 function patchHeartbeatRegistry(source) {
   // Keep the read-only plugin's safe empty fallback, but never use a failed read
   // to authorize an overwrite or as proof that an RPC found no bindings.
-  source = replace(source, 'function loadBindings(guard, settingsDir) {', 'function loadBindings(guard, settingsDir, strict = false) {');
+  source = replace(source, 'function loadBindings(guard, settingsDir) {', 'function loadBindings(guard, settingsDir, strict = false, preserve = false) {');
   source = replace(source, '    return { bindings: Array.isArray(raw.bindings) ? raw.bindings : [] };\n  } catch {', [
     '    const seen = new Set();',
     '    if (!Array.isArray(raw?.bindings) || raw.bindings.some(b => {',
@@ -346,7 +346,7 @@ function patchHeartbeatRegistry(source) {
     '      seen.add(b.sessionId);',
     '      return [b.deliver, b.observe].some(v => v !== undefined && typeof v !== "boolean");',
     '    })) throw new Error("Invalid heartbeat bindings");',
-    '    return { bindings: raw.bindings };',
+    '    return preserve ? raw : { bindings: raw.bindings };',
     '  } catch (error) {',
     '    if (strict && error?.code !== "ENOENT") throw new Error("Heartbeat bindings unavailable");',
   ].join('\n'));
@@ -366,6 +366,17 @@ function patchHeartbeatRPC(source) {
   source = replace(source, 'Object.entries(buildEndpoints(deps, isLive))',
     'Object.entries(buildEndpoints(deps, isLive, id => remoteCtx.agents.get(id)?.session?.seq))');
   source = replace(source, '      observe: p.observe === true', '      observe: p.observe === true,\n        fireflyObserveSeq: () => seqOf(id)');
+  source = replace(source, '    "bindings.remove"(p) {', [
+    '    "bindings.removeIfCurrent"(p) {',
+    '      try {',
+    '        const receipt = removeHeartbeatIfCurrent(deps, p, { loadBindings, saveBindings, vault: fireflyVault });',
+    '        return receipt ? ok({ removed: true, homeReset: false, receipt }) : err("conflict", "Heartbeat binding or home changed");',
+    '      } catch { return err("unavailable", "Heartbeat removal not confirmed"); }',
+    '    },',
+    '    "bindings.remove"(p) {',
+  ].join('\n'));
+  source = 'import { removeHeartbeatIfCurrent } from ' + heartbeatSupport + ';\n' +
+    'import * as fireflyVault from "./chunk-GOLMRQRW.js";\nimport { saveBindings } from "./chunk-77UYDI2A.js";\n' + source;
   return replace(source, '"bindings.get": () => ok(loadBindings(guard, paths.settingsDir))',
     '"bindings.get": () => ok(loadBindings(guard, paths.settingsDir, true))');
 }

@@ -15,6 +15,8 @@ export async function checkHeartbeatAuthorization(bundle) {
   const dist = path.join(root, 'dist');
   const previous = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
+  const previousHeartbeat = process.env.HEARTBEAT_DATA_DIR;
+  process.env.HEARTBEAT_DATA_DIR = home;
   try {
     await cp(bundle, root, { recursive: true });
     const load = name => import(pathToFileURL(path.join(dist, name)).href);
@@ -208,7 +210,66 @@ export async function checkHeartbeatAuthorization(bundle) {
     await restart.observeBoundSessions(bc);
     check('cold cursor resumes after recovery', seen, ['after-recovery']);
     const file = path.join(paths.settingsDir, 'bindings.json');
+    // Exercise the actual local RPC route, not a mock of the new endpoint.
+    const legacy = { sessionId: id, deliver: true, observe: true, addedAt: '2026-01-01T00:00:00.000Z' };
+    const current = { ...legacy, fireflyDeliverEpoch: 'delivery', fireflyObserveEpoch: 'watch', fireflyObserveFrom: 5 };
+    const other = { ...legacy, sessionId: 'session-other', note: 'unrelated' };
+    const gate = path.join(home, 'gate.json');
+    const document = row => JSON.stringify({ metadata: { preserved: true }, bindings: [other, row] });
+    const guarded = (expected, homeSessionId = null) => rpc('bindings.removeIfCurrent', { expected, homeSessionId });
+    for (const row of [legacy, current]) {
+      await writeFile(file, document(row));
+      const result = await guarded(row);
+      check('guarded receipt ' + (row === legacy ? 'legacy' : 'current'), result.value, {
+        removed: true, homeReset: false, receipt: row,
+      });
+      check('other records and top-level metadata survive', JSON.parse(await readFile(file, 'utf8')),
+        { metadata: { preserved: true }, bindings: [other] });
+      check('replay has no positive receipt', (await guarded(row)).ok, false);
+    }
+    for (const [label, delta] of [
+      ['different delivery epoch', { fireflyDeliverEpoch: 'new' }],
+      ['different observation epoch', { fireflyObserveEpoch: 'new' }],
+      ['different floor', { fireflyObserveFrom: null }],
+      ['different permission', { deliver: false }],
+      ['new owner', { addedAt: 'new' }],
+      ['different ID', { sessionId: other.sessionId }],
+    ]) {
+      await writeFile(file, document(current));
+      const denied = await guarded({ ...current, ...delta });
+      check(label, [denied.ok, await readFile(file, 'utf8') === document(current)], [false, true]);
+    }
+    for (const key of ['addedAt', 'deliver', 'observe', 'fireflyObserveEpoch', 'fireflyObserveFrom']) {
+      const invalid = { ...current };
+      delete invalid[key];
+      await writeFile(file, document(invalid));
+      check('missing ' + key, [(await guarded(invalid)).ok, await readFile(file, 'utf8') === document(invalid)], [false, true]);
+    }
+    await writeFile(file, document(current));
+    check('no expected row', (await rpc('bindings.removeIfCurrent', { homeSessionId: null })).ok, false);
+    check('home preflight missing', (await rpc('bindings.removeIfCurrent', { expected: current })).ok, false);
+    for (const data of [JSON.stringify({ sessionId: id }), JSON.stringify({ sessionId: 'session-new' }), '{}', '{invalid']) {
+      await writeFile(gate, data);
+      check('home protected or unreadable', [(await guarded(current)).ok, await readFile(file, 'utf8') === document(current),
+        await readFile(gate, 'utf8') === data], [false, true, true]);
+    }
+    const vault = await load('chunk-GOLMRQRW.js');
+    vault.initWorkspace({ dataDir: home });
+    const expectedHome = 'session-unrelated-home';
+    vault.saveJson(guard, gate, { sessionId: expectedHome });
+    const encrypted = await readFile(gate);
+    const valid = await guarded(current, expectedHome);
+    check('real encrypted home remains untouched', [valid.value?.removed, (await readFile(gate)).equals(encrypted)], [true, true]);
+    await writeFile(file, document(current));
+    await writeFile(gate, encrypted.subarray(0, 12));
+    check('bad encrypted home is not a missing home', [(await guarded(current, expectedHome)).ok,
+      await readFile(file, 'utf8') === document(current)], [false, true]);
+    await rm(gate);
+    await writeFile(file, document(current));
+    const pair = await Promise.all([guarded(current), guarded(current)]);
+    check('same event loop: exactly one conditional removal', pair.filter(r => r.ok).length, 1);
     await writeFile(file, '{invalid');
+    check('unreadable data denies guarded remove', (await guarded(current)).ok, false);
     try { add(true, true); } catch {}
     check('read errors must not become destructive writes', await readFile(file, 'utf8'), '{invalid');
     check('corruption is not an empty read receipt', (await rpc('bindings.get')).ok, false);
@@ -219,6 +280,7 @@ export async function checkHeartbeatAuthorization(bundle) {
     console.log('Pinned heartbeat authorization: ' + checks + ' passed');
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previous;
+    if (previousHeartbeat === undefined) delete process.env.HEARTBEAT_DATA_DIR; else process.env.HEARTBEAT_DATA_DIR = previousHeartbeat;
     await rm(home, { recursive: true, force: true });
   }
 }

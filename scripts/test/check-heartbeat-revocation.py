@@ -33,10 +33,11 @@ import Observation
     var hold: String?, pause: CheckedContinuation<Void, Never>?
     var reject = false, loseACK = false, falseACK = false, retain = false
     var failReadback = false, reads = 0
+    var oldServer = false, missingReceipt = false, wrongReceipt = false, unsafeDeletes = 0
     var readFailure = false, corrupt = false, empty = false, duplicate = false
     func heartbeatRPC(_ name: String, args: [String: JSON] = [:]) async throws -> JSON {
         let target = args["sessionId"]?.string ?? ""
-        if hold == name {
+        if hold == name || (hold == "remove-flight" && name.hasPrefix("bindings.remove")) {
             hold = nil
             await withCheckedContinuation { pause = $0 }
         }
@@ -55,14 +56,22 @@ import Observation
             rows[target] = .object(binding)
             if loseACK { throw URLError(.timedOut) }
             return .object(binding)
-        case "bindings.remove":
+        case "bindings.remove", "bindings.removeIfCurrent":
+            if name == "bindings.remove" { unsafeDeletes += 1 }
+            else {
+                guard !oldServer, home.string != target, args["homeSessionId"] == home,
+                      let expected = args["expected"], rows[target] == expected else { throw URLError(.badServerResponse) }
+            }
+            let receipt = rows[target]
             deletes.append(target)
             if reject { throw URLError(.notConnectedToInternet) }
             let found = rows[target] != nil
             if failReadback { readFailure = true }
             if !retain { rows.removeValue(forKey: target) }
             if loseACK { throw URLError(.timedOut) }
-            return ["removed": .bool(!falseACK && found), "homeReset": .bool(home.string == target)]
+            var reply: [String: JSON] = ["removed": .bool(!falseACK && found), "homeReset": .bool(home.string == target)]
+            if !missingReceipt { reply["receipt"] = wrongReceipt ? .string("other") : receipt }
+            return .object(reply)
         default: preconditionFailure("unexpected RPC \(name)")
         }
     }
@@ -92,7 +101,8 @@ extension HeartbeatBotBindings {
         BotInfo(json: ["id": .string(id), "sessionId": .string(target), "parts": .array(parts.map(JSON.string))])
     }
     static func row(_ target: String) -> JSON {
-        ["sessionId": .string(target), "deliver": true, "observe": true]
+        // A genuine pre-epoch Heartbeat 2.3.0 row still has addedAt.
+        ["sessionId": .string(target), "deliver": true, "observe": true, "addedAt": "original"]
     }
     static var checks = 0, failed = 0
     static func expect(_ ok: Bool, _ label: String) {
@@ -389,6 +399,62 @@ extension HeartbeatBotBindings {
             expect(outdatedState(older, requested: 2, current: 4), "out-of-order team refresh cannot revert a rotation")
             expect(!outdatedState(older, requested: 4, current: 4), "restored store may have a lower revision")
             expect(!outdatedState(older, requested: 1, current: 2), "a genuinely newer team must be applied")
+        }
+        for mode in ["epoch", "home", "replacement", "legacy-server", "unknown-field", "missing-stamp", "missing-flag",
+                     "missing-epoch", "wrong-receipt", "missing-receipt"] {
+            let (h, rpc) = pair()
+            _ = await write(h, rpc, all)
+            rpc.rows[b.sessionId] = row(b.sessionId)
+            let other = rpc.rows[b.sessionId]
+            var prior = rpc.rows[a.sessionId]!.object
+            prior["fireflyDeliverEpoch"] = "old-delivery"
+            prior["fireflyObserveEpoch"] = "old-observation"
+            prior["fireflyObserveFrom"] = .null
+            if mode == "unknown-field" { prior["other"] = true }
+            if mode == "missing-stamp" { prior.removeValue(forKey: "addedAt") }
+            if mode == "missing-flag" { prior.removeValue(forKey: "deliver") }
+            if mode == "missing-epoch" { prior.removeValue(forKey: "fireflyObserveEpoch") }
+            rpc.rows[a.sessionId] = .object(prior)
+            rpc.oldServer = mode == "legacy-server"
+            rpc.missingReceipt = mode == "missing-receipt"
+            rpc.wrongReceipt = mode == "wrong-receipt"
+            let race = ["epoch", "home", "replacement"].contains(mode)
+            if race { rpc.hold = "remove-flight" }
+            let stop = Task { await write(h, rpc, off) }
+            if race {
+                await rpc.waitForHold()
+                if mode == "home" { rpc.home = .string(a.sessionId) }
+                if mode == "epoch" { prior["fireflyDeliverEpoch"] = "re-enabled" }
+                if mode == "replacement" { prior["addedAt"] = "new-owner" }
+                rpc.rows[a.sessionId] = .object(prior)
+                rpc.release()
+            }
+            let ok = await stop.value
+            let missing = rpc.missingReceipt || rpc.wrongReceipt
+            let protected = missing ? rpc.rows[a.sessionId] == nil : rpc.rows[a.sessionId] == .object(prior)
+            expect(!ok && h.pending && h.rules.isEmpty && protected && rpc.rows[b.sessionId] == other && rpc.unsafeDeletes == 0,
+                   "conditional revocation fails closed: \(mode)")
+            let next = H()
+            next.synchronize([a,b], engine: rpc); await next.drain()
+            expect(next.pending && next.rules.isEmpty && rpc.rows[b.sessionId] == other &&
+                (missing || rpc.rows[a.sessionId] == .object(prior)), "do not re-adopt changed binding on restart: \(mode)")
+            if rpc.oldServer {
+                rpc.oldServer = false
+                next.synchronize([a,b], engine: rpc, retry: true); await next.drain()
+                expect(!next.pending && rpc.rows[a.sessionId] == nil && rpc.rows[b.sessionId] == other,
+                       "old server stays pending until a compatible server supports exact removal")
+            }
+        }
+        do {
+            Suite.reset()
+            let key = "dsh.chat.heartbeat.bindingLedger.v2"
+            let legacy = #"{"a":{"disabled":true,"verifiedOff":false,"sessions":["session-a"],"stamps":{"session-a":"original"},"removalReceipts":[]}}"#
+            Suite.defaults.set(Data(legacy.utf8), forKey: key)
+            let h = H(), rpc = EngineClient()
+            rpc.rows = [a.sessionId: row(a.sessionId), b.sessionId: row(b.sessionId)]
+            h.synchronize([a,b], engine: rpc); await h.drain()
+            expect(h.readable && !h.pending && rpc.rows[a.sessionId] == nil && rpc.rows[b.sessionId] == row(b.sessionId)
+                && !H().pending && rpc.unsafeDeletes == 0, "v2 ledger without leases migrates in place")
         }
         print("Heartbeat bindings: \(checks - failed)/\(checks) passed")
         if failed != 0 { exit(1) }
