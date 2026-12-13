@@ -135,13 +135,15 @@ export function dumpLibrary(store) {
 }
 
 const TABLES = ['research_claims', 'research_citations', 'research_steps', 'research_blocks', 'research_jobs',
-  'quiz_mistakes', 'quiz_attempts', 'quiz_questions', 'kb_vectors', 'kb_chunks', 'kb_documents',
-  'learning_owner_sessions', 'learning_owners', 'session_modes', 'notes', 'notebooks', 'memories',
+  'research_usage', 'quiz_mistakes', 'quiz_attempts', 'quiz_questions', 'quiz_review_events', 'kb_vectors',
+  'kb_chunks', 'kb_documents', 'kb_collections', 'kb_pdf_sources',
+  'learning_owner_sessions', 'learning_owners', 'session_modes', 'notes', 'notebooks', 'note_flashcards',
+  'memories', 'memory_traces', 'memory_syntheses', 'mastery_paths', 'mastery_nodes', 'learning_visuals',
   'companion_episodes', 'companion_traits', 'companion_moods', 'companion_reaches', 'companion_cursors'];
 
 /** Whether the library holds any learning data (settings do not count). */
 export function isEmpty(store) {
-  return TABLES.every((table) => store.db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n === 0);
+  return TABLES.every((table) => store.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get() === undefined);
 }
 
 /**
@@ -157,11 +159,11 @@ export function importLibrary(store, data) {
   const db = store.db;
   return store.transaction(() => {
     if (data.settings) {
-      const known = Object.fromEntries(Object.entries(data.settings).filter(([key, value]) => ['injectMemories', 'appleEmbedding', 'researchWeb'].includes(key) && typeof value === 'boolean'));
-      // Restore explicit opt-outs into a fresh library. An imported file cannot
-      // grant automatic proposal consent or override a local choice.
-      if (store.taskEndSkillProposalPreference() === null && data.settings.taskEndSkillProposals === false) {
-        known.taskEndSkillProposals = false;
+      // A portable file can carry opt-outs into a fresh library. It cannot
+      // grant an opt-in or replace a choice already made on this device.
+      const known = {};
+      for (const key of ['injectMemories', 'appleEmbedding', 'researchWeb', 'taskEndSkillProposals']) {
+        if (data.settings[key] === false && !store.hasExplicitSetting(key)) known[key] = false;
       }
       if (Object.keys(known).length) store.updateSettings(known);
     }

@@ -20,6 +20,13 @@ import { DAY_MS, MASTERY, QuizError, SM2_RATINGS, dayStart, grade, letter, nextM
 
 /** `PRAGMA application_id`: 'LRN1'. DSH's session search uses 1146308689; this must differ. */
 export const APPLICATION_ID = 0x4c524e31;
+
+const SETTING_KEYS = Object.freeze({
+  injectMemories: 'inject_memories',
+  appleEmbedding: 'kb_apple_embedding',
+  researchWeb: 'research_web',
+  taskEndSkillProposals: 'task_end_skill_proposals',
+});
 /** Limits on what one request may store. */
 const MAX_KB_PDF_BYTES = 64 * 1024 * 1024;
 export const LIMITS = {
@@ -1039,20 +1046,22 @@ export class LearningStore {
     };
   }
 
+  /** Stored local choice, distinct from a default or an absent setting. */
+  hasExplicitSetting(name) {
+    return Object.hasOwn(SETTING_KEYS, name)
+      && this.db.prepare('SELECT 1 FROM meta WHERE key = ?').get(SETTING_KEYS[name]) !== undefined;
+  }
+
   /** Change the settings given; the rest keep their value. */
   updateSettings({ injectMemories, appleEmbedding, researchWeb, taskEndSkillProposals }) {
-    const changes = [
-      ['inject_memories', injectMemories, 'injectMemories'],
-      ['kb_apple_embedding', appleEmbedding, 'appleEmbedding'],
-      ['research_web', researchWeb, 'researchWeb'],
-      ['task_end_skill_proposals', taskEndSkillProposals, 'taskEndSkillProposals'],
-    ].filter(([, value]) => value !== undefined);
+    const changes = Object.entries({ injectMemories, appleEmbedding, researchWeb, taskEndSkillProposals })
+      .filter(([, value]) => value !== undefined);
     if (!changes.length) throw new LearningError('invalid', 'nothing to change: pass injectMemories, appleEmbedding, researchWeb or taskEndSkillProposals');
-    for (const [, value, name] of changes) {
+    for (const [name, value] of changes) {
       if (typeof value !== 'boolean') throw new LearningError('invalid', `${name} must be true or false`);
     }
     const put = this.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)');
-    for (const [key, value] of changes) put.run(key, value ? 'on' : 'off');
+    for (const [name, value] of changes) put.run(SETTING_KEYS[name], value ? 'on' : 'off');
     return this.getSettings();
   }
 

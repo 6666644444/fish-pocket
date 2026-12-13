@@ -479,3 +479,49 @@ test('portable data never grants automatic drafts or replaces an explicit local 
     } finally { from.close(); to.close(); }
   }
 });
+
+test('a portable learning import respects local privacy and device preferences', () => {
+  const store = new LearningStore(':memory:');
+  try {
+    store.updateSettings({ injectMemories: false, appleEmbedding: true, researchWeb: false, taskEndSkillProposals: false });
+    assert.equal(isEmpty(store), true, 'settings do not by themselves block an import');
+    importLibrary(store, {
+      format: EXPORT_FORMAT, version: 1,
+      settings: { injectMemories: true, appleEmbedding: false, researchWeb: true, taskEndSkillProposals: true },
+      memories: [{ content: '高考物理复习', source: 'user', createdAt: 1, updatedAt: 2 }],
+    });
+    assert.deepEqual(store.getSettings(), {
+      injectMemories: false, appleEmbedding: true, researchWeb: false, taskEndSkillProposals: false,
+    });
+    assert.equal(dumpLibrary(store).memories[0].content, '高考物理复习');
+  } finally { store.close(); }
+});
+
+test('a fresh library migrates opt-outs, but an imported true does not write an opt-in', () => {
+  const store = new LearningStore(':memory:');
+  try {
+    importLibrary(store, {
+      format: EXPORT_FORMAT, version: 1,
+      settings: { injectMemories: false, appleEmbedding: true, researchWeb: false, taskEndSkillProposals: false },
+    });
+    assert.deepEqual(store.getSettings(), {
+      injectMemories: false, appleEmbedding: true, researchWeb: false, taskEndSkillProposals: false,
+    });
+    assert.equal(store.db.prepare("SELECT value FROM meta WHERE key = 'kb_apple_embedding'").get(), undefined);
+  } finally { store.close(); }
+});
+
+test('collections without documents still make a learning library nonempty', () => {
+  const store = new LearningStore(':memory:');
+  try {
+    store.createCollection({ name: '春考复习资料' });
+    assert.equal(isEmpty(store), false);
+    assert.throws(() => importLibrary(store, {
+      format: EXPORT_FORMAT, version: 1,
+      settings: { injectMemories: false },
+      memories: [{ content: 'should not merge', createdAt: 1, updatedAt: 2 }],
+    }), { kind: 'conflict' });
+    assert.equal(store.listCollections()[0].name, '春考复习资料');
+    assert.deepEqual(dumpLibrary(store).memories, []);
+  } finally { store.close(); }
+});
