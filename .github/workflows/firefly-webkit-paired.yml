@@ -1,0 +1,159 @@
+# Disposable comparison only. No IPA and no changes to the acceptance workflow.
+name: Firefly WebKit paired diagnosis
+on:
+  push:
+    branches: ["diagnostics/firefly-webkit-paired"]
+permissions:
+  contents: read
+jobs:
+  build-and-test:
+    # 原定 macos-26，但它连续三次排队 15 分钟都没有机器接单（GitHub 提示 macOS arm64 容量不足），
+    # 见 OPEN_QUESTIONS.md 第 1 条。默认改用上游 ios-build.yml 的 xcode-27；
+    # 设置仓库变量 IOS_CI_RUNNER=macos-26 即可切回。不用 -xlarge。
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: engine/package-lock.json
+
+      # 选镜像里版本号最高的 Xcode。ios-build.yml 注释提到旧编译器会拒绝部分 SwiftUI 代码，
+      # 所以尽量用最新的；实际选中的版本打印在日志里，缓存键也带上它。
+      - name: Xcode
+        id: xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          latest="$(ls -d /Applications/Xcode_*.app | sed -E 's#.*/Xcode_([0-9.]+)\.app#\1#' | grep -E '^[0-9.]+$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)"
+          sudo xcode-select -s "/Applications/Xcode_${latest}.app"
+          xcodebuild -version
+          echo "version=$latest" >> "$GITHUB_OUTPUT"
+
+      - name: Swift unit tests without the app
+        run: bash scripts/test-swift-units.sh
+
+      - name: Cache nodejs-mobile
+        id: nodejs-mobile
+        uses: actions/cache@v5
+        with:
+          path: |
+            vendor/nodejs-mobile/ios
+            vendor/nodejs-mobile/rooted
+          key: nodejs-mobile-${{ hashFiles('scripts/fetch-nodejs-mobile.sh') }}
+
+      - name: Fetch nodejs-mobile
+        if: steps.nodejs-mobile.outputs.cache-hit != 'true'
+        run: scripts/fetch-nodejs-mobile.sh
+
+      - name: Cache Python
+        id: python
+        uses: actions/cache@v5
+        with:
+          path: |
+            vendor/python/ios
+            vendor/python/rooted
+          key: python-${{ hashFiles('scripts/fetch-python.sh', 'scripts/build-python-packages.sh') }}
+
+      - name: Fetch Python
+        if: steps.python.outputs.cache-hit != 'true'
+        run: scripts/fetch-python.sh
+
+      - name: Check NodeMobile imports
+        run: scripts/check-root-imports.sh
+
+      # 只缓存安装产物和 xcframework，源码和中间构建目录不进缓存。libgit2 用 clang 编译，键带 Xcode 版本。
+      - name: Cache libgit2
+        id: libgit2
+        uses: actions/cache@v5
+        with:
+          path: |
+            vendor/libgit2/Libgit2.xcframework
+            vendor/libgit2/ios-arm64
+            vendor/libgit2/ios-arm64-simulator
+            vendor/libgit2/macos
+          key: libgit2-${{ runner.os }}-xcode${{ steps.xcode.outputs.version }}-${{ hashFiles('scripts/build-libgit2.sh') }}
+
+      - name: Build libgit2
+        if: steps.libgit2.outputs.cache-hit != 'true'
+        run: scripts/build-libgit2.sh
+
+      - name: Cache FFmpeg
+        id: ffmpeg
+        uses: actions/cache@v5
+        with:
+          path: vendor/ffmpeg/FFmpeg.xcframework
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('scripts/fetch-ffmpeg.sh', 'scripts/build-ffmpeg.sh', 'native/ffmpeg/**') }}
+
+      - name: Fetch FFmpeg
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: scripts/fetch-ffmpeg.sh
+
+      - name: Assemble engine
+        run: scripts/build-engine.sh
+
+      - name: Install xcodegen
+        run: command -v xcodegen >/dev/null || brew install xcodegen
+
+      - name: Generate project
+        working-directory: app
+        run: xcodegen generate --quiet
+
+      # SwiftPM 依赖（SwiftTerm、SwiftMath）：版本钉在 project.yml 里，按它缓存。
+      - name: Cache SwiftPM
+        uses: actions/cache@v5
+        with:
+          path: app/build/DerivedData/SourcePackages
+          key: spm-${{ runner.os }}-${{ hashFiles('app/project.yml') }}
+
+      # 找一台可用的 iPhone 模拟器（arm64），测试需要具体设备，generic 目的地跑不了测试。
+      # Prefer regular iPhone models on the oldest available runtime. The preview
+      # runner exposed iOS 27.2 during discovery, then lost it before tests started
+      # (run 47661933259); the same runner still listed iOS 27.0 phones.
+      - name: Pick and boot simulator
+        id: sim
+        working-directory: app
+        run: |
+          dests="$(xcodebuild -project DshIOS.xcodeproj -scheme DshIOS -showdestinations 2>/dev/null \
+            | grep -F 'platform:iOS Simulator' | grep -F 'arch:arm64' | grep -F 'name:iPhone' | grep -vE 'name:iPhone (Duo|Fold)')"
+          echo "$dests"
+          candidates="$(echo "$dests" | awk -F'OS:' 'NF>1 {
+            split($2,a,","); split(a[1], v, ".");
+            printf "%04d%04d%04d\t%d\t%s\n", v[1], v[2], v[3], ($0 !~ /name:iPhone [0-9]+( Pro)? *\}/), $0
+          }' | sort | cut -f3-)"
+          while IFS= read -r line; do
+            udid="$(echo "$line" | sed -nE 's/.*id:([0-9A-F-]{36}).*/\1/p')"
+            [ -n "$udid" ] || continue
+            xcrun simctl boot "$udid" || true
+            if xcrun simctl bootstatus "$udid" -b && \
+               xcodebuild -project DshIOS.xcodeproj -scheme DshIOS -showdestinations 2>/dev/null | grep -F "id:$udid" >/dev/null; then
+              echo "picked: $line"
+              echo "udid=$udid" >> "$GITHUB_OUTPUT"
+              echo "$candidates" > build/simulator-candidates.txt
+              exit 0
+            fi
+          done <<< "$candidates"
+          echo "no booted iPhone simulator still accepted by xcodebuild" >&2
+          exit 1
+
+      - name: Compare both pinned revisions on the same erased simulator
+        env:
+          DIAGNOSTIC_DEVICE: ${{ steps.sim.outputs.udid }}
+        run: |
+          cp scripts/test/webkit-paired-ci.sh "$RUNNER_TEMP/firefly-webkit-paired-ci.sh"
+          bash "$RUNNER_TEMP/firefly-webkit-paired-ci.sh"
+
+      - name: Upload the paired native results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firefly-webkit-paired-results
+          path: app/build/paired-webkit/
+          retention-days: 5
+          if-no-files-found: error

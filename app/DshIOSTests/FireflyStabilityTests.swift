@@ -78,7 +78,15 @@ final class FireflyStabilityTests: XCTestCase {
         let view = page.webView
         let container = UIView()
         defer { page.close(); container.removeFromSuperview() }
+        let start = ProcessInfo.processInfo.systemUptime
+        page.pairedFixtureEvent = { [weak page] event in
+            guard let page else { return }
+            let web = page.webView
+            let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+            print("Fixture timeline: +\(ms)ms \(event) nativeLoading=\(web.isLoading) nativeURL=\(web.url != nil) nativeTitle=\(web.title == "Local capture") appLoading=\(page.loading) appTitle=\(page.title == "Local capture") mounted=\(web.window != nil) visible=\(page.onScreen)")
+        }
         page.attachIfDetached()
+        page.pairedFixtureEvent?("parked")
         let window = try XCTUnwrap(view.window)
         XCTAssertFalse(page.onScreen)
         view.loadHTMLString("<title>Local capture</title><h1>Firefly</h1>", baseURL: origin)
@@ -86,6 +94,7 @@ final class FireflyStabilityTests: XCTestCase {
         while (view.isLoading || view.url == nil || view.title != "Local capture") && Date() < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }
+        page.pairedFixtureEvent?("titleGate")
         XCTAssertEqual(view.title, "Local capture")
         if view.title != "Local capture" {
             // Failure-only diagnostics. Keep the original title gate and all capture assertions.
@@ -118,6 +127,7 @@ final class FireflyStabilityTests: XCTestCase {
         container.frame = window.bounds
         window.addSubview(container)
         container.addSubview(view)
+        page.pairedFixtureEvent?("remounted")
         XCTAssertTrue(page.onScreen)
         try assertImage(try await page.agentScreenshot())
         let full = try await page.agentFullPageScreenshot()

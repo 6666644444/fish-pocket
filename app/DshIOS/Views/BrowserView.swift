@@ -45,6 +45,8 @@ final class BrowserPage: NSObject {
 
     @ObservationIgnored let webView: WKWebView
     @ObservationIgnored var abortCapture: ((String) -> Void)?
+    // Disposable paired CI instrumentation; unset for every other tab.
+    @ObservationIgnored var pairedFixtureEvent: ((String) -> Void)?
     @ObservationIgnored let origin: URL
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     /// Why the last load failed, as WebKit said it, for the agent; `failure` is the user's sentence.
@@ -95,13 +97,14 @@ final class BrowserPage: NSObject {
         observations = [
             webView.observe(\.canGoBack) { [weak self] view, _ in MainActor.assumeIsolated { self?.canGoBack = view.canGoBack } },
             webView.observe(\.canGoForward) { [weak self] view, _ in MainActor.assumeIsolated { self?.canGoForward = view.canGoForward } },
-            webView.observe(\.isLoading) { [weak self] view, _ in MainActor.assumeIsolated { self?.loading = view.isLoading } },
-            webView.observe(\.url) { [weak self] view, _ in MainActor.assumeIsolated { self?.navigated(to: view.url) } },
+            webView.observe(\.isLoading) { [weak self] view, _ in MainActor.assumeIsolated { self?.loading = view.isLoading; self?.pairedFixtureEvent?("KVO.loading") } },
+            webView.observe(\.url) { [weak self] view, _ in MainActor.assumeIsolated { self?.navigated(to: view.url); self?.pairedFixtureEvent?("KVO.url") } },
             webView.observe(\.title) { [weak self] view, _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     let title = view.title?.trimmed ?? ""
                     self.title = title.isEmpty ? nil : title
+                    self.pairedFixtureEvent?("KVO.title")
                     self.changed?()
                 }
             },
@@ -333,6 +336,7 @@ final class BrowserPage: NSObject {
         if error.domain == "WebKitErrorDomain", error.code == 102 { return }
         abortCapture?("Navigation failed during browser capture.")
         loadFailure = error
+        pairedFixtureEvent?("delegate.failure")
         failure = String(localized: "页面加载失败 (\(error.code)): \(error.localizedDescription)")
     }
 
@@ -396,6 +400,7 @@ final class BrowserPage: NSObject {
 extension BrowserPage: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         clearFailure()
+        pairedFixtureEvent?("delegate.commit")
         desktop = navigation.effectiveContentMode == .desktop
         recordPageLoad(webView.url)
     }
@@ -438,14 +443,17 @@ extension BrowserPage: WKNavigationDelegate, WKUIDelegate {
         download.delegate = self
     }
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        pairedFixtureEvent?("delegate.start")
         abortCapture?("The page navigated during capture. Wait for it to load and retry.")
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        pairedFixtureEvent?("delegate.contentTerminated")
         abortCapture?("WebKit stopped the page process. Reload the tab before retrying.")
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        pairedFixtureEvent?("delegate.finish")
         sendEffects()
         looksChanged()
     }
