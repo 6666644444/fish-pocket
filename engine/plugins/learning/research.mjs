@@ -304,7 +304,7 @@ const PROMPTS = {
  *   tools:{ search?:(q:string)=>Promise<{results:{title:string,url:string,snippet:string}[]}>,
  *     fetch?:(url:string)=>Promise<{title?:string,url:string,text:string}>,
  *     kb?:(q:string)=>Promise<{results:{label:string,excerpt:string,documentTitle:string,chunkId:number}[]}> },
- *   language?:string, onProgress?:(line:string)=>void, signal?:AbortSignal, sleep?:typeof sleep,
+ *   language?:string, onProgress?:(line:string)=>void, signal?:AbortSignal, checkAuthorization?:()=>void, sleep?:typeof sleep,
  *   maxRetries?:number, maxRetryDelay?:number }} deps
  */
 export async function runResearch(store, jobId, deps) {
@@ -326,6 +326,7 @@ export async function runResearch(store, jobId, deps) {
     deps.onProgress?.(line);
   };
   const checkCancel = () => {
+    deps.checkAuthorization?.();
     if (deps.signal?.aborted) throw new ResearchCancelled('stopped');
     if (store.getResearchJob({ id: jobId }).cancelRequested) throw new ResearchCancelled('cancelled');
   };
@@ -364,6 +365,7 @@ export async function runResearch(store, jobId, deps) {
       checkCancel();
       try {
         const output = await deps.llm({ ...prompt, maxTokens: limit }, { stepKey: key, phase: previous?.phase ?? currentPhase });
+        checkCancel();
         if (previous) progress(previous.phase, previous.progress);
         store.putResearchStep({ jobId, key, kind: 'llm', output: String(output ?? '') });
         return String(output ?? '');
@@ -405,7 +407,8 @@ export async function runResearch(store, jobId, deps) {
       checkCancel();
       value = { error: String(error?.message ?? error) };
     }
-    if (value?.error) checkCancel(); // Some adapters return errors instead of throwing.
+    // A result arriving after withdrawal is not admitted as a completed step.
+    checkCancel();
     store.putResearchStep({ jobId, key, kind: 'tool', output: JSON.stringify(value ?? null) });
     return value;
   };

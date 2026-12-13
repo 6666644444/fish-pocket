@@ -1975,6 +1975,7 @@ export class LearningStore {
 
   confirmResearchOutline({ id: jobId, subtopics }) {
     const job = this.getResearchJob({ id: jobId, withReport: false });
+    if (job.status !== 'paused' || !job.awaitingOutline || job.cancelRequested) throw new LearningError('conflict', 'this research is not awaiting outline confirmation');
     const list = Array.isArray(subtopics) && subtopics.length ? subtopics : (job.outline ?? []);
     if (!list.length) throw new LearningError('invalid', 'outline has no subtopics');
     return this.transaction(() => {
@@ -2004,6 +2005,7 @@ export class LearningStore {
 
   confirmResearchClarification({ id: jobId, answers = '', refinedTopic = '' }) {
     const job = this.getResearchJob({ id: jobId, withReport: false });
+    if (job.status !== 'paused' || !job.awaitingClarification || job.cancelRequested) throw new LearningError('conflict', 'this research is not awaiting clarification');
     const prev = job.clarification ?? { questions: [] };
     const cleanAnswers = String(answers ?? '').trim().slice(0, 2_000);
     const cleanRefined = String(refinedTopic ?? '').trim().slice(0, 2_000);

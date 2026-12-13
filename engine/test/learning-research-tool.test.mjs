@@ -32,7 +32,7 @@ const web = {
   fetch: async ({ url }) => ({ url, statusCode: 200, body: { kind: 'html', content: '<p>Hello <b>world</b></p>' }, truncated: false }),
 };
 
-function plugin({ withJobs = true } = {}) {
+function plugin({ withJobs = true, webService = web } = {}) {
   const routes = new Map();
   const tools = [];
   const started = [];
@@ -53,7 +53,7 @@ function plugin({ withJobs = true } = {}) {
     tools: { register: (tool, options) => { tools.push({ tool, options }); return () => {}; } },
   };
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-learning-rtool-')), 'learning', 'learning.db');
-  const instance = new Learning(ctx, { file, embedder: null, callModel: cannedModel, services: { llm: {}, web, jobs: withJobs ? jobs : undefined } });
+  const instance = new Learning(ctx, { file, embedder: null, callModel: cannedModel, services: { llm: {}, web: webService, jobs: withJobs ? jobs : undefined } });
   const post = async (method, body) => {
     const response = await routes.get(`${ROUTE}/${method}`).fetch(new Request(`http://x${ROUTE}/${method}`, { method: 'POST', body: JSON.stringify(body ?? {}) }));
     return { status: response.status, body: await response.json() };
@@ -489,4 +489,113 @@ test('the app can still resume a paused research from its page', async () => {
   p.instance.backgroundTurns.add('sess-r');
   assert.equal((await p.post('research.resume', { id: paused.id })).body.result.started, true, 'the research page is the user');
   p.dispose();
+});
+
+test('turning off research web also blocks app and tool resume without changing old work', async (t) => {
+  const attempts = [];
+  const p = plugin({ webService: { ...web, search: (...args) => { attempts.push(args); return web.search(...args); } } });
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const job = store.createResearchJob({ topic: 'Abacus resume', depth: 'quick', sources: ['web'], sessionId: 'sess-r' });
+  store.setResearchTarget({ id: job.id, target: sessionTarget(agent) });
+  store.setResearchStatus({ id: job.id, status: 'paused', phase: 'researching' });
+  const before = store.getResearchJob({ id: job.id });
+  assert.equal((await p.post('settings.update', { researchWeb: false })).body.result.researchWeb, false);
+  const ui = (await p.post('research.resume', { id: job.id })).body.result;
+  assert.equal(ui.started, false);
+  assert.match(ui.reason, /关闭/);
+  const mdl = await p.research.tool.execute({ action: 'resume', id: job.id }, { agent });
+  assert.equal(mdl.started, false);
+  assert.deepEqual(store.getResearchJob({ id: job.id }), before);
+  assert.equal(attempts.length, 0);
+  assert.equal(p.started.length, 0);
+});
+
+for (const researchWeb of [true, false]) {
+  test(`explicit knowledge-only same-topic research never reuses a web job (web ${researchWeb})`, async (t) => {
+    const attempts = [];
+    const p = plugin({ webService: { ...web, search: (...args) => { attempts.push(args); return web.search(...args); } } });
+    t.after(p.dispose);
+    const store = new LearningStore(p.file);
+    t.after(() => store.close());
+    store.importDocument({ title: 'Part one', kind: 'txt', text: 'Part one is a synthetic example about an abacus.' });
+    const old = store.createResearchJob({ topic: 'Abacus history', depth: 'quick', sources: ['web'], sessionId: 'sess-r' });
+    store.setResearchStatus({ id: old.id, status: 'paused' });
+    await p.post('settings.update', { researchWeb });
+    const result = await p.research.tool.execute({ action: 'start', topic: old.topic, depth: 'quick', sources: ['kb'] }, { agent });
+    assert.equal(result.started, true);
+    assert.notEqual(result.job.id, old.id);
+    assert.deepEqual(result.job.sources, ['kb']);
+    await p.started.at(-1).hooks.done;
+    assert.equal(store.getResearchJob({ id: old.id }).status, 'paused');
+    assert.equal(store.getResearchJob({ id: result.job.id }).status, 'done');
+    assert.ok(store.listCitations({ jobId: result.job.id }).some((cite) => cite.tool === 'kb'));
+    assert.equal(attempts.length, 0);
+  });
+}
+
+test('cancelled or merely background research cannot confirm an old outline', async (t) => {
+  const p = plugin();
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const draft = [{ title: 'Part one', overview: 'Original.' }];
+  const build = (suffix) => {
+    const job = store.createResearchJob({ topic: 'Abacus ' + suffix, depth: 'quick', sources: ['web'], sessionId: 'sess-r' });
+    store.setResearchTarget({ id: job.id, target: sessionTarget(agent) });
+    store.setResearchStatus({ id: job.id, status: 'paused', phase: 'outline-review' });
+    store.setResearchOutline({ id: job.id, outline: draft });
+    return job.id;
+  };
+  const cancelled = build('cancelled');
+  store.cancelResearch({ id: cancelled });
+  const state = store.getResearchJob({ id: cancelled });
+  const stale = await p.post('research.confirmOutline', { id: cancelled, subtopics: [{ title: 'Should not replace' }] });
+  assert.equal(stale.status, 409);
+  assert.deepEqual(store.getResearchJob({ id: cancelled }), state);
+  const waiting = build('waiting');
+  await p.turn('sess-r', [{ role: 'user', source: { kind: 'tool-jobs' } }]);
+  const result = await p.research.tool.execute({ action: 'confirm_outline', id: waiting, subtopics: draft }, { agent });
+  assert.equal(result.started, false);
+  assert.equal(store.getResearchJob({ id: waiting }).awaitingOutline, true);
+  assert.equal(p.started.length, 0);
+  await p.post('settings.update', { researchWeb: false });
+  const denied = (await p.post('research.confirmOutline', { id: waiting, subtopics: draft })).body.result;
+  assert.equal(denied.started, false);
+  assert.equal(store.getResearchJob({ id: waiting }).awaitingOutline, true);
+  await p.post('settings.update', { researchWeb: true });
+  // An actual app confirmation for a still-waiting job remains valid.
+  const allowed = (await p.post('research.confirmOutline', { id: waiting, subtopics: draft })).body.result;
+  assert.equal(allowed.started, true);
+  await p.instance.research.running.get(waiting)?.settled;
+  assert.equal(store.getResearchJob({ id: waiting }).status, 'done');
+});
+
+test('closing the setting aborts an in-flight search and drops its late results', { timeout: 5000 }, async (t) => {
+  const entered = Promise.withResolvers();
+  const returnResult = Promise.withResolvers();
+  const p = plugin({
+    webService: { ...web, selectSearchProvider: () => ({ id: 'synthetic' }), search: async (_query, signal) => {
+      entered.resolve(signal);
+      return returnResult.promise;
+    } },
+  });
+  t.after(() => { returnResult.resolve({ sources: [] }); p.dispose(); });
+  const start = await p.research.tool.execute({ action: 'start', topic: 'Abacus history', depth: 'quick', sources: ['web'] }, { agent });
+  const signal = await entered.promise;
+  assert.equal(signal.aborted, false);
+  await p.post('settings.update', { researchWeb: false });
+  const aborted = signal.aborted;
+  await p.post('settings.update', { researchWeb: true }); // Re-enabling never revives the withdrawn run.
+  returnResult.resolve({ sources: [{ url: 'https://example.invalid/abacus', title: 'Abacus', snippet: 'Late synthetic search result.' }] });
+  await p.started[0].hooks.done;
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const after = store.getResearchJob({ id: start.job.id });
+  assert.equal(aborted, true);
+  assert.equal(after.status, 'paused');
+  assert.equal(after.cancelRequested, false);
+  assert.deepEqual(store.listCitations({ jobId: start.job.id }), []);
+  assert.ok(store.getResearchStep({ jobId: start.job.id, key: 'plan' }), 'completed work is retained');
 });

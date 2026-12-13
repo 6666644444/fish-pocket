@@ -364,6 +364,11 @@ export function backgroundOnly(messages) {
  * Runs research jobs: at most one run per job at a time, each inside a dsh-jobs job when
  * the composition has them (else in the background of the engine).
  */
+const WEB_REVOKED_MESSAGE = '深度研究的联网搜索已关闭。已保留原进度。';
+const includesWeb = (job) => job.sources.includes('web');
+const webAllowed = (store) => store.getSettings().researchWeb !== false;
+const sourceKey = (sources) => [...new Set(sources)].sort().join(',');
+
 export class ResearchRunner {
   /** @param {{ open:()=>object, get:(name:string)=>any, embedder?:object|null, logger?:object, callModel?:Function, fetchImpl?:Function }} deps */
   constructor({ open, get, embedder = null, logger, callModel: call = callModel, fetchImpl }) {
@@ -395,7 +400,9 @@ export class ResearchRunner {
     if (this.running.has(jobId)) return { started: false, reason: 'already running' };
     const store = this.open();
     const job = store.getResearchJob({ id: jobId, withReport: false });
-    if (job.status === 'done' || job.status === 'cancelled') return { started: false, reason: job.status };
+    if (job.status === 'done' || job.status === 'cancelled' || job.cancelRequested) return { started: false, reason: job.status };
+    if (includesWeb(job) && !webAllowed(store)) return { started: false, reason: WEB_REVOKED_MESSAGE };
+    if (job.awaitingOutline || job.awaitingClarification) return { started: false, reason: 'confirm the pending research step before resuming' };
     const owner = agent?.session?.id ?? job.sessionId ?? undefined;
     const other = this.runningIn(owner);
     if (other !== undefined) return { started: false, reason: `research #${other} is already running in this conversation; one runs at a time` };
@@ -428,6 +435,10 @@ export class ResearchRunner {
     const shouldClarify = typeof clarify === 'boolean' ? clarify : Boolean(cfg.clarifyBeforeRun);
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, this.stopped.signal]);
+    const checkAuthorization = () => {
+      if (includesWeb(job) && !webAllowed(store)) controller.abort();
+      signal.throwIfAborted();
+    };
     const run = async (progress) => {
       const runtime = await resolveResearchRuntime({
         store,
@@ -478,6 +489,7 @@ export class ResearchRunner {
         maxRetries: 5,
         maxRetryDelay: 300_000,
         reportTokenLimit: runtime.config.reportTokenLimit,
+        checkAuthorization,
         confirmOutline,
         clarify: shouldClarify,
         signal,
@@ -510,8 +522,25 @@ export class ResearchRunner {
     done ??= run(() => {});
     const settled = Promise.resolve(done).catch((error) => this.logger?.warn?.(`learning: research #${jobId}: ${error?.message ?? error}`))
       .finally(() => this.running.delete(jobId));
-    this.running.set(jobId, { controller, settled, sessionId: typeof owner === 'string' ? owner : undefined });
+    this.running.set(jobId, { controller, settled, usesWeb: includesWeb(job), sessionId: typeof owner === 'string' ? owner : undefined });
     return { started: true };
+  }
+
+  /** Closing the setting pauses web-enabled jobs without deleting their progress. */
+  pauseWebRuns() {
+    for (const entry of this.running.values()) if (entry.usesWeb) entry.controller.abort();
+  }
+
+  confirmStep(kind, params, options = {}) {
+    const store = this.open();
+    const job = store.getResearchJob({ id: params.id, withReport: false });
+    if (includesWeb(job) && !webAllowed(store)) return { started: false, reason: WEB_REVOKED_MESSAGE, job };
+    const owner = options.agent?.session?.id ?? job.sessionId ?? undefined;
+    if (this.running.has(job.id) || this.runningIn(owner) !== undefined) {
+      return { started: false, reason: 'a research job is already running in this conversation', job };
+    }
+    const confirmed = kind === 'outline' ? store.confirmResearchOutline(params) : store.confirmResearchClarification(params);
+    return { ...this.start(confirmed.id, { ...options, clarify: false }), job: confirmed };
   }
 
   /** Mark a job cancelled: a running one stops after the step in progress (PLAN §10). */
@@ -571,7 +600,7 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
       const agent = exec?.agent;
       if (args.action === 'list') return { jobs: store.listResearchJobs({ limit: 10 }) };
       // A turn no one asked for (a job's completion notice) never spends on research.
-      if ((args.action === 'start' || args.action === 'resume') && backgroundTurn(agent?.session?.id)) {
+      if (['start', 'resume', 'confirm_clarification', 'confirm_outline'].includes(args.action) && backgroundTurn(agent?.session?.id)) {
         const reason = 'not started: this turn was opened by a background job ending, not by the user. Tell the user what happened; research starts or continues only when they ask';
         const known = Number.isInteger(args.id) ? (() => { try { return store.getResearchJob({ id: args.id, withReport: false }); } catch { return undefined; } })() : undefined;
         return known ? { started: false, reason, job: known } : { started: false, reason, refused: true };
@@ -583,16 +612,19 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
         if (running !== undefined) {
           return { started: false, reason: `research #${running} is already running in this conversation; wait for it or cancel it first`, job: store.getResearchJob({ id: running, withReport: false }) };
         }
-        // A paused job on the same question in this conversation is resumed, not started over.
         const topic = String(args.topic ?? '');
+        let sources = Array.isArray(args.sources) && args.sources.length ? args.sources : ['web', 'kb'];
+        if (!webAllowed(store)) sources = sources.filter((source) => source !== 'web');
+        if (!sources.length) throw new Error(`${TOOL}: web search for research is turned off in Settings → Learning, and no other source was chosen`);
+        // Never substitute a previous job whose source permissions differ from this request.
+        const sameSources = sourceKey(sources);
         const paused = typeof sessionId === 'string' && topic.trim()
-          ? store.listResearchJobs({ limit: 50 }).find((j) => j.sessionId && runner.keyOf(j.sessionId) === runner.keyOf(sessionId) && (j.status === 'paused' || j.status === 'planned') && topicSimilarity(j.topic, topic) >= 0.6)
+          ? store.listResearchJobs({ limit: 50 }).find((j) => j.sessionId && runner.keyOf(j.sessionId) === runner.keyOf(sessionId)
+            && (j.status === 'paused' || j.status === 'planned') && !j.cancelRequested
+            && !j.awaitingOutline && !j.awaitingClarification && sourceKey(j.sources) === sameSources
+            && topicSimilarity(j.topic, topic) >= 0.6)
           : undefined;
         if (paused) return { ...runner.start(paused.id, { agent, toolCall: exec?.toolCall }), resumed: true, job: store.getResearchJob({ id: paused.id, withReport: false }) };
-        const allowWeb = store.getSettings().researchWeb !== false;
-        let sources = Array.isArray(args.sources) && args.sources.length ? args.sources : ['web', 'kb'];
-        if (!allowWeb) sources = sources.filter((s) => s !== 'web');
-        if (!sources.length) throw new Error(`${TOOL}: web search for research is turned off in Settings → Learning, and no other source was chosen`);
         const cfg = readResearchConfig(store);
         const mode = RESEARCH_MODES.includes(args.mode) ? args.mode : (cfg.defaultMode || 'report');
         const job = store.createResearchJob({ topic: args.topic ?? '', depth: args.depth ?? 'standard', mode, sources, sessionId: typeof sessionId === 'string' ? sessionId : undefined });
@@ -600,12 +632,11 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
       }
       if (!Number.isInteger(args.id)) throw new Error(`${TOOL}: ${args.action} needs the job id`);
       if (args.action === 'confirm_clarification') {
-        const confirmed = store.confirmResearchClarification({ id: args.id, answers: args.answers ?? '', refinedTopic: args.refinedTopic ?? '' });
-        return { ...runner.start(confirmed.id, { agent, toolCall: exec?.toolCall, clarify: false }), job: confirmed };
+        return runner.confirmStep('clarification', { id: args.id, answers: args.answers ?? '', refinedTopic: args.refinedTopic ?? '' },
+          { agent, toolCall: exec?.toolCall });
       }
       if (args.action === 'confirm_outline') {
-        const confirmed = store.confirmResearchOutline({ id: args.id, subtopics: args.subtopics });
-        return { ...runner.start(confirmed.id, { agent, toolCall: exec?.toolCall, clarify: false }), job: confirmed };
+        return runner.confirmStep('outline', { id: args.id, subtopics: args.subtopics }, { agent, toolCall: exec?.toolCall });
       }
       if (args.action === 'save_to_notebook') {
         const job = store.getResearchJob({ id: args.id, withReport: true });

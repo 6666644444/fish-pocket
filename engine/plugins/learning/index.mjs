@@ -113,8 +113,9 @@ export const METHODS = {
   'visuals.create': ({ store }, p) => store.saveVisual(p),
   'visuals.delete': ({ store }, p) => store.deleteVisual(p),
   'settings.get': ({ store }) => store.getSettings(),
-  'settings.update': ({ store, index }, p) => {
+  'settings.update': ({ store, index, runner }, p) => {
     const settings = store.updateSettings(p);
+    if (p.researchWeb === false) runner.pauseWebRuns();
     if (p.appleEmbedding === true) index();
     return settings;
   },
@@ -222,14 +223,8 @@ export const METHODS = {
   'research.get': ({ store }, p) => researchResult(store, p.id),
   'research.claims': ({ store }, p) => store.listClaims({ jobId: store.getResearchJob({ id: p.id, withReport: false }).id }),
   'research.resume': ({ store, runner }, p) => ({ ...runner.start(store.getResearchJob({ id: p.id, withReport: false }).id), job: store.getResearchJob({ id: p.id, withReport: false }) }),
-  'research.confirmClarification': ({ store, runner }, p) => {
-    const job = store.confirmResearchClarification(p);
-    return { ...runner.start(job.id, { clarify: false }), job };
-  },
-  'research.confirmOutline': ({ store, runner }, p) => {
-    const job = store.confirmResearchOutline(p);
-    return { ...runner.start(job.id, { clarify: false }), job };
-  },
+  'research.confirmClarification': ({ runner }, p) => runner.confirmStep('clarification', p),
+  'research.confirmOutline': ({ runner }, p) => runner.confirmStep('outline', p),
   'research.saveToNotebook': ({ store }, p) => {
     const job = store.getResearchJob({ id: p.id, withReport: true });
     if (!job.report) throw new LearningError('conflict', 'research report is not ready yet');
