@@ -84,12 +84,46 @@ final class HeartbeatBotBindings {
     private static let storageKey = "dsh.chat.heartbeat.botBindings.v1"
     private static let seededKey = "dsh.chat.heartbeat.autoBoundMain.v1"
 
-    private(set) var rules: [String: BotRule] = {
-        guard let data = UserDefaults.standard.data(forKey: storageKey),
-              let decoded = try? JSONDecoder().decode([String: BotRule].self, from: data)
-        else { return [:] }
-        return decoded
-    }()
+    // Keep v1 as the source of enabled permissions for older builds. The ledger remembers
+    // explicit OFF and sessions we might have enabled, even across a lost response or rotation.
+    private static let ledgerKey = "dsh.chat.heartbeat.bindingLedger.v2"
+    private struct Record: Codable, Equatable {
+        var disabled = false
+        var verifiedOff = false
+        var sessions: Set<String> = []
+        var stamps: [String: String] = [:]
+        var removalReceipts: Set<String> = []
+    }
+
+    private(set) var rules: [String: BotRule] = [:]
+    private(set) var pending = false
+    private(set) var saving = false
+    private(set) var engineSessions: Set<String>?
+    @ObservationIgnored private var records: [String: Record] = [:]
+    @ObservationIgnored private(set) var readable = true
+
+    init() {
+        let defaults = UserDefaults.standard
+        do {
+            if defaults.object(forKey: Self.ledgerKey) != nil {
+                records = try JSONDecoder().decode([String: Record].self, from: defaults.data(forKey: Self.ledgerKey) ?? Data())
+            }
+            if defaults.object(forKey: Self.storageKey) != nil {
+                let saved = try JSONDecoder().decode([String: BotRule].self, from: defaults.data(forKey: Self.storageKey) ?? Data())
+                for (id, rule) in saved where records[id]?.disabled != true {
+                    if rule.deliver || rule.observe { rules[id] = rule }
+                    else { records[id, default: Record()].disabled = true }
+                }
+                // A previous build may have been installed and switched off a v1 rule.
+                for id in records.keys where rules[id] == nil { records[id]?.disabled = true }
+            }
+            pending = !rules.isEmpty || records.values.contains { $0.disabled && !$0.verifiedOff || !$0.removalReceipts.isEmpty }
+        } catch {
+            // An unreadable old preference is not a new install. Do not overwrite or re-seed it.
+            readable = false
+            pending = true
+        }
+    }
 
     /// Engine-room sessions belonging to Heartbeat (excluded from normal chat lists).
     private(set) var hiddenEngineSessionIds: Set<String> = []
@@ -99,45 +133,111 @@ final class HeartbeatBotBindings {
     /// Primary session ID of `@ssamurias/dsh-fish` if active.
     private(set) var fishHomeSessionId: String?
 
-    @ObservationIgnored private var lastSyncedTargets: [String: String] = [:]
-    @ObservationIgnored private var syncTask: Task<Void, Never>?
-    @ObservationIgnored private var metaTask: Task<Void, Never>?
+    private struct Target: Equatable {
+        let id: String
+        let active: String
+        let parts: [String]
+        let hidden: Bool
 
-    func setRule(_ rule: BotRule?, for botId: String, bots: [BotInfo], engine: EngineClient) async throws {
-        var next = rules
-        if let rule, rule.deliver || rule.observe {
-            next[botId] = rule
-        } else {
-            next.removeValue(forKey: botId)
+        init(_ bot: BotInfo) {
+            id = bot.id; active = bot.sessionId; parts = bot.parts; hidden = bot.hidden
         }
-        try await pushSync(rules: next, bots: bots, engine: engine, removedBotId: rule == nil ? botId : nil)
-        rules = next
-        persist()
     }
 
-    func synchronize(_ team: [BotInfo], engine: EngineClient) {
+    // One local engine per process. A replacement model also waits for the old request already
+    // on the wire; cancelling its URLSession would not guarantee that the plugin cancelled it.
+    private static var lastWriter: Task<Void, Error>?
+    @ObservationIgnored private var syncTask: Task<Void, Error>?
+    @ObservationIgnored private var metaTask: Task<Void, Never>?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var retired = false
+    @ObservationIgnored private var lastTeam: [Target]?
+    @ObservationIgnored private var retryAfter: ContinuousClock.Instant?
+
+    func invalidate() {
+        retired = true
+        saving = false
+        generation += 1
+        metaTask?.cancel()
+    }
+
+    func setRule(_ rule: BotRule?, for botId: String, bots: [BotInfo], engine: EngineClient) async throws {
+        guard !retired, !botId.isEmpty else { throw CancellationError() }
+        guard readable else { throw URLError(.cannotDecodeContentData) }
+        let enabled = rule.flatMap { $0.deliver || $0.observe ? $0 : nil }
+        if enabled != nil && !bots.contains(where: { $0.id == botId && !$0.sessionId.isEmpty }) {
+            throw URLError(.resourceUnavailable)
+        }
+        // Record the user's intent synchronously. A network failure must never restore permission.
+        let bot = bots.first { $0.id == botId }
+        if records[botId] == nil, rules[botId] != nil, let bot, !bot.sessionId.isEmpty,
+           bots.filter({ $0.chatSessions.contains(bot.sessionId) }).count == 1 {
+            // A v1 rule may be switched off while offline and lose its segment on restart.
+            records[botId] = Record(sessions: [bot.sessionId])
+        }
+        rules[botId] = enabled
+        records[botId, default: Record()].disabled = enabled == nil
+        if enabled != nil || engineSessions?.isDisjoint(with: bot?.chatSessions ?? []) == false {
+            records[botId]?.verifiedOff = false
+        }
+        try persist()
+        let task = enqueue(bots.map(Target.init), engine: engine)
+        let token = generation
+        try await task.value
+        try check(token)
+    }
+
+    func synchronize(_ team: [BotInfo], engine: EngineClient, retry: Bool = false) {
+        guard !retired else { return }
         refreshCompanionMeta(engine: engine)
-        guard syncTask == nil, !team.isEmpty else { return }
-        syncTask = Task {
-            defer { syncTask = nil }
-            await autoBindMainIfNeeded(team, engine: engine)
-            guard !rules.isEmpty else { return }
-            let desired = Dictionary(uniqueKeysWithValues: rules.keys.compactMap { botId -> (String, String)? in
-                guard let bot = team.first(where: { $0.id == botId }), !bot.sessionId.isEmpty else { return nil }
-                return (botId, bot.sessionId)
-            })
-            guard !desired.isEmpty, desired != lastSyncedTargets else { return }
+        guard readable else { return }
+        let targets = team.map(Target.init)
+        guard !rules.isEmpty || !records.isEmpty || (canSeed && !targets.isEmpty) else { return }
+        if targets == lastTeam {
+            guard syncTask == nil, pending, retry || retryAfter.map({ .now >= $0 }) != false else { return }
+        }
+        enqueue(targets, engine: engine)
+    }
+
+    private var canSeed: Bool {
+        rules.isEmpty && records.isEmpty && !UserDefaults.standard.bool(forKey: Self.seededKey)
+            && UserDefaults.standard.object(forKey: Self.storageKey) == nil
+    }
+
+    @discardableResult
+    private func enqueue(_ team: [Target], engine: EngineClient) -> Task<Void, Error> {
+        generation += 1
+        let token = generation
+        let previous = Self.lastWriter
+        lastTeam = team
+        saving = true
+        pending = true
+        let task = Task<Void, Error> { @MainActor in
+            _ = await previous?.result
+            try check(token)
+            defer {
+                if generation == token { saving = false; syncTask = nil }
+            }
             do {
-                try await pushSync(rules: rules, bots: team, engine: engine, removedBotId: nil)
-                lastSyncedTargets = desired
+                try await reconcile(team, engine: engine, token: token)
+                try check(token)
+                pending = false
             } catch {
-                // Plugin may still be booting; next team refresh retries.
+                if token == generation { retryAfter = .now.advanced(by: .seconds(15)) }
+                throw error
             }
         }
+        syncTask = task
+        Self.lastWriter = task
+        return task
+    }
+
+    private func check(_ token: Int) throws {
+        guard !retired, token == generation else { throw CancellationError() }
     }
 
     func refreshCompanionMeta(engine: EngineClient) {
-        guard metaTask == nil else { return }
+        guard !retired, metaTask == nil else { return }
         metaTask = Task {
             defer { metaTask = nil }
             do {
@@ -147,6 +247,7 @@ final class HeartbeatBotBindings {
                    let homeId = status["homeSessionId"].string, !homeId.isEmpty {
                     hidden.insert(homeId)
                 }
+                guard !retired else { return }
                 if hidden != hiddenEngineSessionIds { hiddenEngineSessionIds = hidden }
                 let fishHiddenSessions = Set(meta["hiddenFishSessionIds"].array.compactMap(\.string))
                 if fishHiddenSessions != hiddenFishSessionIds { hiddenFishSessionIds = fishHiddenSessions }
@@ -160,71 +261,184 @@ final class HeartbeatBotBindings {
         }
     }
 
-    private func autoBindMainIfNeeded(_ team: [BotInfo], engine: EngineClient) async {
-        guard !UserDefaults.standard.bool(forKey: Self.seededKey), rules.isEmpty else { return }
-        guard let mainBot = team.first(where: { !$0.hidden && !$0.sessionId.isEmpty }) else { return }
-        do {
-            let current = try await engine.heartbeatRPC("bindings.get")
-            let existing = current["bindings"].array
-            if existing.isEmpty {
-                let rule = BotRule(deliver: true, observe: true)
-                _ = try await engine.heartbeatRPC("bindings.add", args: [
-                    "sessionId": .string(mainBot.sessionId),
-                    "deliver": .bool(true),
-                    "observe": .bool(true),
-                ])
-                rules = [mainBot.id: rule]
-                lastSyncedTargets = [mainBot.id: mainBot.sessionId]
-                persist()
+    private static func rows(_ reply: JSON) throws -> [String: JSON] {
+        guard case .array(let list) = reply["bindings"] else { throw URLError(.badServerResponse) }
+        var rows: [String: JSON] = [:]
+        for row in list {
+            guard let id = row["sessionId"].string, !id.isEmpty, rows[id] == nil else {
+                throw URLError(.badServerResponse)
             }
-            UserDefaults.standard.set(true, forKey: Self.seededKey)
-        } catch {
-            // Heartbeat plugin may not be ready yet; retry on next sync.
+            rows[id] = row
         }
+        return rows
     }
 
-    private func pushSync(
-        rules targetRules: [String: BotRule], bots: [BotInfo], engine: EngineClient, removedBotId: String?
-    ) async throws {
-        let current = try await engine.heartbeatRPC("bindings.get")
-        let bound = current["bindings"].array
-        let bySession = Dictionary(uniqueKeysWithValues: bound.compactMap { row -> (String, JSON)? in
-            guard let id = row["sessionId"].string else { return nil }
-            return (id, row)
-        })
-
-        // Remove stale parts or explicitly unbound bot sessions.
-        if let removedBotId, let removedBot = bots.first(where: { $0.id == removedBotId }) {
-            for sid in removedBot.chatSessions where bySession[sid] != nil {
-                _ = try? await engine.heartbeatRPC("bindings.remove", args: ["sessionId": .string(sid)])
-            }
-        }
-
-        for (botId, rule) in targetRules {
-            guard let bot = bots.first(where: { $0.id == botId }), !bot.sessionId.isEmpty else { continue }
-            let active = bot.sessionId
-            let existing = bySession[active]
-            let matches = existing != nil
-                && existing?["deliver"].bool == rule.deliver
-                && existing?["observe"].bool == rule.observe
-            if !matches {
-                _ = try await engine.heartbeatRPC("bindings.add", args: [
-                    "sessionId": .string(active),
-                    "deliver": .bool(rule.deliver),
-                    "observe": .bool(rule.observe),
-                ])
-            }
-            // Clean up older segments of this bot so Heartbeat follows the live part only.
-            for oldPart in bot.parts where oldPart != active && bySession[oldPart] != nil {
-                _ = try? await engine.heartbeatRPC("bindings.remove", args: ["sessionId": .string(oldPart)])
-            }
-        }
+    func inspect(engine: EngineClient) async throws {
+        let token = generation
+        let reply = try await engine.heartbeatRPC("bindings.get")
+        guard !retired, token == generation, !saving else { return }
+        engineSessions = Set(try Self.rows(reply).keys)
     }
 
-    private func persist() {
-        if let encoded = try? JSONEncoder().encode(rules) {
-            UserDefaults.standard.set(encoded, forKey: Self.storageKey)
+    private func reconcile(_ team: [Target], engine: EngineClient, token: Int) async throws {
+        func rpc(_ name: String, _ args: [String: JSON] = [:]) async throws -> JSON {
+            try check(token)
+            let result = try await engine.heartbeatRPC(name, args: args)
+            try check(token)
+            return result
         }
+        func matches(_ row: JSON?, _ id: String, _ rule: BotRule) -> Bool {
+            row?["sessionId"].string == id && row?["deliver"].bool == rule.deliver && row?["observe"].bool == rule.observe
+        }
+
+        let before = try Self.rows(await rpc("bindings.get"))
+        try check(token)
+        engineSessions = Set(before.keys)
+        if canSeed, let main = team.first(where: { !$0.hidden && !$0.id.isEmpty && !$0.active.isEmpty }) {
+            if before.isEmpty {
+                rules[main.id] = BotRule(deliver: true, observe: true)
+                try persist()
+            } else {
+                UserDefaults.standard.set(true, forKey: Self.seededKey)
+            }
+        }
+
+        var owners: [String: Set<String>] = [:]
+        for bot in team {
+            for sid in bot.parts + [bot.active] { owners[sid, default: []].insert(bot.id) }
+        }
+        for (id, record) in records {
+            for sid in record.sessions { owners[sid, default: []].insert(id) }
+        }
+        var desired: [String: String] = [:]
+        var removals: [String: String] = [:]
+        var failed = false
+        let oldRecords = records
+        for id in Set(rules.keys).union(records.keys) {
+            let bots = team.filter { $0.id == id }
+            guard !id.isEmpty, bots.count <= 1 else { failed = true; continue }
+            let bot = bots.first
+            if rules[id] != nil {
+                guard let active = bot?.active, active.hasPrefix("session-"), owners[active] == [id] else {
+                    failed = true; continue
+                }
+                desired[id] = active
+            }
+            var record = records[id] ?? Record()
+            let candidates = Set((bot?.parts ?? []) + [bot?.active ?? ""]).union(record.sessions)
+            for sid in candidates {
+                guard let row = before[sid] else { continue }
+                // addedAt changes on a new binding, not on a permission update.
+                guard !record.verifiedOff, sid.hasPrefix("session-"), owners[sid] == [id],
+                      record.stamps[sid] == nil || record.stamps[sid] == row["addedAt"].string else {
+                    failed = true; continue
+                }
+                record.sessions.insert(sid)
+                record.stamps[sid] = row["addedAt"].string
+                record.removalReceipts.remove(sid)
+                record.verifiedOff = false
+                if desired[id] != sid { removals[sid] = id }
+            }
+            records[id] = record
+        }
+        if records != oldRecords { try persist() }
+
+        // Removing the Heartbeat home would also reset its engine room. Only remove observed,
+        // exclusively owned bindings; positively acknowledge each, then independently read back.
+        var after = before
+        if !removals.isEmpty {
+            let status = try await rpc("status")
+            guard let home = status.object["homeSessionId"], home.isNull || home.string != nil else {
+                throw URLError(.badServerResponse)
+            }
+            let latest = try Self.rows(await rpc("bindings.get"))
+            for (sid, id) in removals {
+                guard home.string != sid, latest[sid] == before[sid] else { failed = true; continue }
+                do {
+                    let reply = try await rpc("bindings.remove", ["sessionId": .string(sid)])
+                    try check(token)
+                    guard reply["removed"].bool == true, reply["homeReset"].bool == false else {
+                        failed = true; continue
+                    }
+                    records[id]?.removalReceipts.insert(sid)
+                    try persist()
+                } catch {
+                    try check(token)
+                    failed = true
+                }
+            }
+            after = try Self.rows(await rpc("bindings.get"))
+            try check(token)
+            engineSessions = Set(after.keys)
+            guard Set(before.keys).subtracting(removals.keys).isSubset(of: after.keys) else {
+                throw URLError(.badServerResponse)
+            }
+        }
+        // 2.3.0 also returns [] on a storage read error. Absence alone is not a receipt.
+        for (id, var record) in records {
+            for sid in record.removalReceipts where after[sid] == nil && desired[id] != sid {
+                record.sessions.remove(sid)
+                record.stamps.removeValue(forKey: sid)
+                record.removalReceipts.remove(sid)
+                if record.disabled && record.sessions.isEmpty { record.verifiedOff = true }
+            }
+            if record.disabled && !record.verifiedOff { failed = true }
+            if record.sessions.contains(where: { $0 != desired[id] }) { failed = true }
+            records[id] = record
+        }
+        if records != oldRecords { try persist() }
+
+        var added: Set<String> = []
+        for (id, sid) in desired {
+            guard let rule = rules[id], !matches(after[sid], sid, rule) else { continue }
+            // Never duplicate a reminder when the previous one's removal is unconfirmed.
+            // Do not replace an ambiguous empty read or a different lease with a fresh add.
+            if let record = records[id],
+               (after[sid] == nil && record.sessions.contains(where: { $0 != sid })
+                || record.stamps[sid] != nil && record.stamps[sid] != after[sid]?["addedAt"].string) {
+                failed = true; continue
+            }
+            // Persist the potential target before sending. A lost ACK must not lose the target.
+            records[id]?.sessions.insert(sid)
+            records[id]?.removalReceipts.remove(sid)
+            try persist()
+            added.insert(id)
+            do {
+                let reply = try await rpc("bindings.add", [
+                    "sessionId": .string(sid), "deliver": .bool(rule.deliver), "observe": .bool(rule.observe),
+                ])
+                try check(token)
+                if !matches(reply, sid, rule) { failed = true }
+            } catch {
+                try check(token)
+                failed = true
+            }
+        }
+        if !added.isEmpty {
+            let confirmed = try Self.rows(await rpc("bindings.get"))
+            try check(token)
+            engineSessions = Set(confirmed.keys)
+            guard Set(after.keys).isSubset(of: confirmed.keys) else { throw URLError(.badServerResponse) }
+            for id in added {
+                guard let sid = desired[id], let rule = rules[id], matches(confirmed[sid], sid, rule),
+                      records[id]?.stamps[sid] == nil || records[id]?.stamps[sid] == confirmed[sid]?["addedAt"].string
+                else { failed = true; continue }
+                records[id]?.stamps[sid] = confirmed[sid]?["addedAt"].string
+            }
+            try persist()
+            after = confirmed
+        }
+        for (sid, ids) in owners where after[sid] != nil {
+            if ids.contains(where: { records[$0] != nil && desired[$0] != sid }) { failed = true }
+        }
+        if failed { throw URLError(.cannotParseResponse) }
+    }
+
+    private func persist() throws {
+        let defaults = UserDefaults.standard
+        defaults.set(true, forKey: Self.seededKey)
+        defaults.set(try JSONEncoder().encode(records), forKey: Self.ledgerKey)
+        defaults.set(try JSONEncoder().encode(rules), forKey: Self.storageKey)
     }
 }
 

@@ -91,16 +91,28 @@ final class EngineConnection {
 
     func connect(to url: URL, generation current: Int) async {
         guard current != generation else { return }
+        app?.heartbeatBindings.invalidate()
+        connecting?.heartbeatBindings.invalidate()
         app?.fishBindings.invalidate()
         connecting?.fishBindings.invalidate()
         generation = current
         let model = AppModel(launchURL: url)
         connecting = model
         await model.connect()
-        guard current == generation else { model.fishBindings.invalidate(); return }
+        guard current == generation else {
+            model.heartbeatBindings.invalidate()
+            model.fishBindings.invalidate()
+            return
+        }
         connecting = nil
         app = model
+        if model.heartbeatBindings.pending && model.heartbeatBindings.rules.isEmpty {
+            model.heartbeatBindings.synchronize(model.botTeam.bots, engine: model.client)
+        }
         CompanionLifecycleSync.shared.engineConnected { state in
+            if state == "foreground" && model.heartbeatBindings.pending {
+                model.heartbeatBindings.synchronize(model.botTeam.bots, engine: model.client, retry: true)
+            }
             _ = try await LearningClient(engine: model.client).call(
                 "companion.lifecycle", ["state": .string(state)], as: JSON.self
             )

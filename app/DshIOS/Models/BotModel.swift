@@ -759,7 +759,15 @@ final class BotModel {
         }
     }
 
+    // Only discard a lower revision if a concurrent read actually advanced the team while
+    // this request was suspended. A restored database can legitimately start lower.
+    private static func outdatedState(_ value: JSON, requested: Double?, current: Double?) -> Bool {
+        guard let current, let incoming = value["revision"].double else { return false }
+        return requested != current && incoming < current
+    }
+
     func refreshState() async {
+        let requestedRevision = revision
         var payload: [String: JSON] = ["locale": .string(AppLanguage.isChinese ? "zh-CN" : AppLanguage.primary)]
         if let revision { payload["since"] = .number(revision) }
         if let liveKey { payload["live"] = .string(liveKey) }
@@ -769,6 +777,7 @@ final class BotModel {
             let value = try await call("state", .object(payload))
             // A reply fading into the chat on screen is not stalled by what its turn's end changed here.
             await app.arrivalLanded()
+            guard !Self.outdatedState(value, requested: requestedRevision, current: revision) else { return }
             // Each write tells every view that reads it, so only a change is written.
             if !reachable { reachable = true }
             if value["unchanged"].bool != true, team != value {
@@ -801,7 +810,8 @@ final class BotModel {
             if ChatPlugin.mood.enabled(in: app.plugins) || !app.moodBindings.bots.isEmpty {
                 app.moodBindings.synchronize(bots, engine: app.client)
             }
-            if ChatPlugin.heartbeat.enabled(in: app.plugins) || !app.heartbeatBindings.rules.isEmpty {
+            if ChatPlugin.heartbeat.enabled(in: app.plugins) || !app.heartbeatBindings.rules.isEmpty
+                || app.heartbeatBindings.pending {
                 app.heartbeatBindings.synchronize(bots, engine: app.client)
             }
             if ChatPlugin.fish.enabled(in: app.plugins) || app.fishBindings.boundBotId != nil {

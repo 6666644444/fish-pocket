@@ -5,7 +5,6 @@ struct ChatHeartbeatSettings: View {
     @Environment(AppModel.self) private var app
     @State private var status: JSON?
     @State private var config: JSON?
-    @State private var bindings: [JSON] = []
     @State private var focus: JSON?
     @State private var bili: JSON?
     @State private var loading = true
@@ -32,6 +31,8 @@ struct ChatHeartbeatSettings: View {
                     Button("重试") { Task { await load() } }
                 }
                 .groupedRow()
+                // A failed optional RPC must not hide the local opt-out controls.
+                botBindingsSection
             } else if loading {
                 Section { ProgressView().frame(maxWidth: .infinity) }.groupedRow()
             } else {
@@ -119,21 +120,31 @@ struct ChatHeartbeatSettings: View {
             )
         }
         .buttonStyle(.plain)
-        .disabled(busy)
     }
 
     private var botBindingsSection: some View {
         let bots = app.botTeam.bots.filter { !$0.hidden }
+        let model = app.heartbeatBindings
         return Section {
+            if !model.readable {
+                Text("本机绑定设置无法读取，已暂停自动修改并保留旧设置。")
+            } else if model.saving {
+                ProgressView("正在核对引擎绑定…")
+            } else if model.pending {
+                Text("开关显示的是本机选择。引擎尚未确认，之前的观察或主动消息可能仍在继续。")
+                    .font(.footnote)
+                Button("重新核对绑定") {
+                    model.synchronize(app.botTeam.bots, engine: app.client, retry: true)
+                }
+            }
             if bots.isEmpty {
                 Text("暂无可绑定的 Bot。").font(.footnote).foregroundStyle(.secondary)
             } else {
                 ForEach(bots) { bot in
-                    let rule = app.heartbeatBindings.rules[bot.id]
-                    let active = rule != nil
+                    let rule = model.rules[bot.id]
                     VStack(alignment: .leading, spacing: 10) {
                         Toggle(bot.name, isOn: Binding(
-                            get: { active },
+                            get: { model.rules[bot.id] != nil },
                             set: { on in
                                 let next = on ? HeartbeatBotBindings.BotRule(deliver: true, observe: true) : nil
                                 Task { await setBotRule(next, for: bot.id) }
@@ -142,22 +153,34 @@ struct ChatHeartbeatSettings: View {
                         if let rule {
                             HStack(spacing: 10) {
                                 rulePill("主动开口", active: rule.deliver) {
-                                    var copy = rule; copy.deliver.toggle()
-                                    Task { await setBotRule(copy, for: bot.id) }
+                                    Task {
+                                        guard var copy = model.rules[bot.id] else { return }
+                                        copy.deliver.toggle()
+                                        await setBotRule(copy, for: bot.id)
+                                    }
                                 }
                                 rulePill("观察画像", active: rule.observe) {
-                                    var copy = rule; copy.observe.toggle()
-                                    Task { await setBotRule(copy, for: bot.id) }
+                                    Task {
+                                        guard var copy = model.rules[bot.id] else { return }
+                                        copy.observe.toggle()
+                                        await setBotRule(copy, for: bot.id)
+                                    }
                                 }
                             }
                             .padding(.top, 2)
+                        } else if !model.saving, let sessions = model.engineSessions,
+                                  !sessions.isDisjoint(with: bot.chatSessions) {
+                            // v1 sometimes dropped the local rule without removing the binding.
+                            Button("移除引擎中仍存在的绑定") { Task { await setBotRule(nil, for: bot.id) } }
+                                .buttonStyle(.borderless)
                         }
                     }
+                    .disabled(!model.readable)
                     .padding(.vertical, 4)
                 }
             }
-            if !bindings.isEmpty {
-                LabeledContent("当前引擎绑定会话数", value: "\(bindings.count)")
+            if let sessions = model.engineSessions, !sessions.isEmpty {
+                LabeledContent("上次读取到的引擎绑定会话数", value: "\(sessions.count)")
             }
         } header: {
             Text("陪伴绑定（自动跟随 Bot 换段）")
@@ -247,14 +270,13 @@ struct ChatHeartbeatSettings: View {
         do {
             async let s = app.client.heartbeatRPC("status")
             async let c = app.client.heartbeatRPC("config.get")
-            async let b = app.client.heartbeatRPC("bindings.get")
+            async let b: Void = app.heartbeatBindings.inspect(engine: app.client)
             async let f = app.client.heartbeatRPC("focus.status")
             async let bl = app.client.heartbeatRPC("bili.status")
             await app.botTeam.refreshState()
-            let (sv, cv, bv, fv, blv) = try await (s, c, b, f, bl)
+            let (sv, cv, _, fv, blv) = try await (s, c, b, f, bl)
             status = sv
             config = cv
-            bindings = bv["bindings"].array
             focus = fv
             bili = blv
             syncFormFromConfig(cv)
@@ -295,8 +317,12 @@ struct ChatHeartbeatSettings: View {
     }
 
     private func setBotRule(_ rule: HeartbeatBotBindings.BotRule?, for botId: String) async {
-        await runAction {
+        do {
             try await app.heartbeatBindings.setRule(rule, for: botId, bots: app.botTeam.bots, engine: app.client)
+        } catch is CancellationError {
+            // A newer switch or engine generation owns the outcome.
+        } catch {
+            app.showToast("心跳绑定尚未确认，请检查引擎状态。", tone: .warning)
         }
     }
 

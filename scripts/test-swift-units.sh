@@ -20,6 +20,7 @@ run_objc() {
   "$out/$name"
 }
 
+python3 scripts/test/check-heartbeat-revocation.py
 python3 scripts/test/check-cold-command-send.py
 python3 scripts/test/check-failed-draft-isolation.py
 python3 scripts/test/check-reference-model.py
