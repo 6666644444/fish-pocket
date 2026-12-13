@@ -363,7 +363,7 @@ export function inspectBackup(file) {
  * @param {string} backupFile - a file under backups/ (or anywhere the engine can read).
  * @param {() => object} snapshot - backs the current library up; returns its info.
  */
-export function restoreLibrary(libraryFile, backupFile, snapshot, storeOptions) {
+export function restoreLibrary(libraryFile, backupFile, snapshot, storeOptions, { keepDisabled = {} } = {}) {
   const staging = fs.mkdtempSync(path.join(path.dirname(libraryFile), '.restore-'));
   const copy = path.join(staging, 'learning.db');
   try {
@@ -391,6 +391,9 @@ export function restoreLibrary(libraryFile, backupFile, snapshot, storeOptions) 
       if (columns(canonical.db).some(({ tbl, col, type }) => !actual.has(JSON.stringify([tbl, col, type])))
           || candidate.db.prepare('PRAGMA foreign_key_check').get()) {
         throw new LearningError('invalid', 'the learning library backup has an incomplete or inconsistent schema');
+      }
+      if (Object.keys(keepDisabled).length) {
+        candidate.transaction(() => candidate.updateSettings(keepDisabled));
       }
       // Move one standalone file only: switch out of WAL after migration so its
       // committed pages cannot be left behind in the temporary directory.

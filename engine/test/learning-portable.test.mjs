@@ -525,3 +525,33 @@ test('collections without documents still make a learning library nonempty', () 
     assert.deepEqual(dumpLibrary(store).memories, []);
   } finally { store.close(); }
 });
+
+test('SQLite restore recovers study data without reviving explicitly disabled permissions', async (t) => {
+  const home = fakeHome();
+  const { post } = plugin(home);
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  assert.equal((await post('settings.update', {
+    injectMemories: true, researchWeb: true, taskEndSkillProposals: true,
+  })).status, 200);
+  await post('notebooks.create', { title: '复习笔记' });
+  const backup = (await post('backup.create')).body.result;
+  const source = listBackups(path.join(home, 'learning')).find((b) => b.name === backup.name);
+  const original = fs.readFileSync(source.path);
+  await post('notebooks.create', { title: '较新的笔记' });
+  await post('settings.update', { injectMemories: false, researchWeb: false, taskEndSkillProposals: false });
+
+  const restored = await post('backup.restore', { name: backup.name });
+  assert.equal(restored.status, 200);
+  assert.deepEqual((await post('notebooks.list')).body.result.map((row) => row.title), ['复习笔记']);
+  const settings = (await post('settings.get')).body.result;
+  assert.equal(settings.injectMemories, false);
+  assert.equal(settings.researchWeb, false);
+  assert.equal(settings.taskEndSkillProposals, false);
+  assert.deepEqual(fs.readFileSync(source.path), original, 'the selected backup is unchanged');
+  const snapshot = listBackups(path.join(home, 'learning')).find((b) => b.name === restored.body.result.previous);
+  const safety = new LearningStore(snapshot.path);
+  try {
+    assert.equal(safety.listNotebooks().length, 2);
+    assert.equal(safety.getSettings().researchWeb, false);
+  } finally { safety.close(); }
+});

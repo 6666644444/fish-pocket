@@ -568,11 +568,17 @@ export default class Learning {
         const found = listBackups(learningDir()).find((b) => b.name === name);
         if (!found) throw new LearningError('not-found', `no backup named ${name}`);
         const current = open();
-        const result = await replacing(() => restoreLibrary(libraryPath(), found.path, () => {
-          const safety = backupLibrary(current, learningDir(), Date.now(), { local: p?.local, tag: BEFORE_RESTORE });
-          closeLibrary();
-          return safety;
-        }, config.storeOptions));
+        const result = await replacing(() => {
+          // A backup is a data operation, not permission to re-enable anything
+          // the user explicitly turned off on the receiving device.
+          const keepDisabled = Object.fromEntries(Object.entries(current.getSettings())
+            .filter(([key, value]) => value === false && current.hasExplicitSetting(key)));
+          return restoreLibrary(libraryPath(), found.path, () => {
+            const safety = backupLibrary(current, learningDir(), Date.now(), { local: p?.local, tag: BEFORE_RESTORE });
+            closeLibrary();
+            return safety;
+          }, config.storeOptions, { keepDisabled });
+        });
         open();
         return result;
       },
