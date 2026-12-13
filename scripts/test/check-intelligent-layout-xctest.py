@@ -28,6 +28,8 @@ required.update({
         "testBoundedHistoryEvictsOldestSavedCard",
         "testTimelineOnlyCompletedTurnsEnableInlineControls",
         "testShareSummaryMasksDecodedCredential",
+        "testBotMenuTextMasksOnlyDecodedCardFallback",
+        "testSelectableLinksRespectScopeAndSameCountMapping",
         "testCanvasAndCardLayoutAtCompactWidthInBothAppearances",
     ),
 })

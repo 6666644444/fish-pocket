@@ -804,8 +804,12 @@ struct TimelineBuilder {
         turnEndSeq[turn] = seq
         var changed = settleRetries(turn: turn)
         turnInfo[turn, default: TurnInfo()].closedKind = data["reason"]["kind"].string ?? "completed"
-        turnInfo[turn, default: TurnInfo()].inlineLayoutComplete = data["outcome"].string != "cancelled"
-            && (data["reason"].isNull || (data["reason"]["kind"].string ?? data["reason"].string) == "completed")
+        // Missing or contradictory terminal metadata keeps cards as readable fallback.
+        // Preserve the legacy closedKind above for non-card behaviour.
+        let reason = data["reason"]["kind"].string ?? data["reason"].string
+        let outcome = data["outcome"]
+        turnInfo[turn, default: TurnInfo()].inlineLayoutComplete = reason == "completed"
+            && (outcome.isNull || outcome.string == "completed")
         // The last item of the turn closes it, even when a retry or notice came after it.
         if let index = items.lastIndex(where: { if case .assistant(let t, _, _, _) = $0 { return t == turn }; return false }),
            case .assistant(let t, var blocks, let started, _) = items[index] {

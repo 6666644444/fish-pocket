@@ -2139,6 +2139,11 @@ struct AssistantTurnView: View {
 
     private static let cutShortKinds: Set<String> = ["aborted", "interrupted", "error"]
 
+    static func readableMenuText(_ closing: String) -> String {
+        // JSON escapes can conceal credentials until the fallback is decoded.
+        MarkdownBlock.replacingIntelligentLayouts(in: closing) { SecretMask.masked($0) ?? $0 }
+    }
+
     private func turnMenuContext(finished: Bool) -> MessageMenuContext {
         guard finished else { return MessageMenuContext() }
         let closing = info?.closingText.isEmpty == false ? (info?.closingText ?? "") : answerText
@@ -2153,7 +2158,7 @@ struct AssistantTurnView: View {
             { actions.fork(turn) }
         } else { nil }
         let readable = bot?.room != true && linkScope?.isRemote == false
-            ? MarkdownBlock.replacingIntelligentLayouts(in: closing) : closing
+            ? Self.readableMenuText(closing) : closing
         return MessageMenuContext(
             fullText: readable,
             allowSelectAll: true,

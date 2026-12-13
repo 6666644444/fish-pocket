@@ -120,6 +120,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
     let attributedText: NSAttributedString
     let signature: String
     let menuContext: MessageMenuContext
+    var renderInputs: SelectableMarkdownBuilder.RenderInputs? = nil
     var expandToProposedWidth: Bool = true
     var lineLimit: Int? = nil
     var selectionTint: UIColor? = nil
@@ -162,6 +163,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
         view.setContentHuggingPriority(.required, for: .vertical)
         view.attributedText = attributedText
         coordinator.lastSignature = signature
+        coordinator.lastRenderInputs = renderInputs
         return view
     }
 
@@ -181,9 +183,10 @@ struct InlineSelectableTextView: UIViewRepresentable {
         }
         // Only rewrite `attributedText` when the rendered content or appearance actually changed,
         // so active selection handles and the Liquid Glass edit menu never reset or stutter mid-drag.
-        if context.coordinator.lastSignature != signature {
+        if context.coordinator.lastSignature != signature || context.coordinator.lastRenderInputs != renderInputs {
             ActiveTextSelectionCoordinator.shared.clearSelection(in: view)
             context.coordinator.lastSignature = signature
+            context.coordinator.lastRenderInputs = renderInputs
             context.coordinator.cachedSize = nil
             view.attributedText = attributedText
             view.invalidateIntrinsicContentSize()
@@ -198,6 +201,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
         guard let width, width.isFinite, width > 0 else { return nil }
         if let cached = coordinator.cachedSize,
            cached.signature == signature,
+           cached.renderInputs == renderInputs,
            cached.width == width,
            cached.expand == expandToProposedWidth {
             return cached.size
@@ -207,7 +211,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
             width: expandToProposedWidth ? width : min(ceil(fitted.width), width),
             height: ceil(fitted.height)
         )
-        coordinator.cachedSize = (signature, width, expandToProposedWidth, size)
+        coordinator.cachedSize = (signature, renderInputs, width, expandToProposedWidth, size)
         return size
     }
 
@@ -261,7 +265,8 @@ struct InlineSelectableTextView: UIViewRepresentable {
         var menuContext: MessageMenuContext
         var onOpenURL: ((URL) -> Void)?
         var lastSignature: String = ""
-        var cachedSize: (signature: String, width: CGFloat, expand: Bool, size: CGSize)?
+        var lastRenderInputs: SelectableMarkdownBuilder.RenderInputs?
+        var cachedSize: (signature: String, renderInputs: SelectableMarkdownBuilder.RenderInputs?, width: CGFloat, expand: Bool, size: CGSize)?
 
         init(menuContext: MessageMenuContext, onOpenURL: ((URL) -> Void)?) {
             self.menuContext = menuContext
@@ -403,9 +408,20 @@ struct InlineSelectableTextView: UIViewRepresentable {
 /// seamlessly across multiple paragraphs of a reply, just like Claude iOS.
 @MainActor
 enum SelectableMarkdownBuilder {
+    /// The lookup bucket may collide. Equality must still verify the text, the effective
+    /// file mapping and its owner before reusing attributed links or UIKit state.
+    struct RenderInputs: Equatable {
+        let source: String
+        let linksFiles: Bool
+        let fileMentions: [String: String]
+        let scope: FileLinkScope?
+        let dark: Bool
+    }
+
     struct BuiltResult {
         let attributed: NSAttributedString
         let signature: String
+        let inputs: RenderInputs
     }
 
     private final class CacheBox: NSObject {
@@ -421,14 +437,20 @@ enum SelectableMarkdownBuilder {
 
     static func buildCached(
         cacheKey: String,
+        source: String,
         blocks: [MarkdownBlock],
         dark: Bool,
         linksFiles: Bool,
         fileMentions: [String: String],
-        isRemote: Bool
+        scope: FileLinkScope?
     ) -> BuiltResult {
+        let isRemote = scope?.isRemote == true
+        let inputs = RenderInputs(
+            source: source, linksFiles: linksFiles, fileMentions: linksFiles ? fileMentions : [:],
+            scope: (linksFiles || isRemote) ? scope : nil, dark: dark
+        )
         let key = cacheKey as NSString
-        if let hit = cache.object(forKey: key) {
+        if let hit = cache.object(forKey: key), hit.result.inputs == inputs {
             return hit.result
         }
         var attachments = 0
@@ -443,7 +465,7 @@ enum SelectableMarkdownBuilder {
             pendingIcons: &pendingIcons
         )
         let signature = "\(cacheKey)|\(attributed.length)|\(attachments)"
-        let built = BuiltResult(attributed: attributed, signature: signature)
+        let built = BuiltResult(attributed: attributed, signature: signature, inputs: inputs)
         if !pendingIcons {
             cache.setObject(CacheBox(built), forKey: key)
         }

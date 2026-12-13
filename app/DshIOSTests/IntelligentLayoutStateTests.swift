@@ -28,9 +28,76 @@ final class IntelligentLayoutStateTests: XCTestCase {
         XCTAssertFalse(summary.contains("abcdefghij"))
     }
 
+    @MainActor
+    func testSelectableLinksRespectScopeAndSameCountMapping() throws {
+        let input = "文档 `report.txt`"
+        let bucket = "forced-same-bucket-" + UUID().uuidString
+        let a = FileLinkScope(sessionId: "scopeA", root: "A")
+        let b = FileLinkScope(sessionId: "scopeB", root: "B")
+        @MainActor func build(_ scope: FileLinkScope, _ paths: [String], linksFiles: Bool = true) -> SelectableMarkdownBuilder.BuiltResult {
+            SelectableMarkdownBuilder.buildCached(
+                cacheKey: bucket,
+                source: input,
+                blocks: MarkdownBlock.parse(input), dark: false,
+                linksFiles: linksFiles, fileMentions: FileMentions.make(paths), scope: scope
+            )
+        }
+        @MainActor func check(_ value: SelectableMarkdownBuilder.BuiltResult, _ path: String?, line: UInt = #line) throws {
+            let s = value.attributed
+            let r = (s.string as NSString).range(of: "report.txt")
+            XCTAssertNotEqual(r.location, NSNotFound, line: line)
+            guard r.location != NSNotFound else { return }
+            let raw = s.attribute(.link, at: r.location, effectiveRange: nil)
+            if let path {
+                let url = try XCTUnwrap(raw as? URL, line: line)
+                XCTAssertEqual(url, LinkTarget.fileURL(path), line: line)
+            } else {
+                XCTAssertNil(raw, line: line)
+            }
+        }
+        let first = build(a, ["A/report.txt"])
+        try check(first, "A/report.txt")
+        let second = build(b, ["B/report.txt"])
+        try check(second, "B/report.txt")
+        try check(build(a, ["A/report.txt"]), "A/report.txt")
+        try check(build(a, ["C/report.txt"]), "C/report.txt")
+        try check(build(a, ["A/budget.txt"]), nil)
+        try check(build(b, ["B/report.txt"], linksFiles: false), nil)
+        try check(build(a, ["A/report.txt", "B/report.txt"]), nil)
+        try check(build(a, []), nil)
+        XCTAssertNotEqual(first.inputs, second.inputs)
+        // The same source and path can be interpreted by a different session/device.
+        let samePathAnotherScope = build(b, ["A/report.txt"])
+        XCTAssertNotEqual(first.inputs, samePathAnotherScope.inputs)
+        try check(samePathAnotherScope, "A/report.txt")
+        try check(first, "A/report.txt")
+    }
+
+    @MainActor
+    func testBotMenuTextMasksOnlyDecodedCardFallback() {
+        let code = #"{"version":1,"fallback":"示例 sk-\u0031abcdefghijabcdefghijabcdefghij","root":{"type":"text","text":"示例"}}"#
+        let source = ["开头", "```firefly-view", code, "```", "结尾"].joined(separator: "\n")
+        XCTAssertNil(SecretMask.masked(source))
+        let actual = AssistantTurnView.readableMenuText(source)
+        XCTAssertEqual(actual, ["开头", MarkdownView.layoutShareSummary(code), "结尾"].compactMap { $0 }.joined(separator: "\n"))
+        XCTAssertTrue(actual.contains("•"))
+        XCTAssertFalse(actual.contains("abcdefghij"))
+        XCTAssertEqual(AssistantTurnView.readableMenuText("普通回复"), "普通回复")
+        XCTAssertTrue(source.contains("\\u0031")) // Export source remains separate and unmodified.
+    }
+
     func testTimelineOnlyCompletedTurnsEnableInlineControls() {
         let variants: [(JSON, JSON, Bool)] = [
             (["kind": "completed"], .null, true),
+            (["kind": "completed"], "completed", true),
+            ("completed", .null, true), // Legacy explicit reason spelling.
+            (.null, .null, false),
+            (.null, "completed", false),
+            (.null, "failed", false),
+            (["kind": "completed"], "failed", false),
+            (["kind": "completed"], "unknown", false),
+            (["kind": "completed"], ["kind": "completed"], false),
+            (["kind": "aborted"], "completed", false),
             (["kind": "aborted"], .null, false),
             (["kind": "interrupted"], .null, false),
             (["kind": "error"], .null, false),

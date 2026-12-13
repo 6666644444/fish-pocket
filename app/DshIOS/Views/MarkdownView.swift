@@ -66,15 +66,17 @@ struct MarkdownView: View {
     private func selectableTextGroup(_ blocks: [MarkdownBlock], groupIndex: Int) -> some View {
         let dark = colorScheme == .dark
         let isRemote = linkScope?.isRemote == true
-        let mentionsCount = linksFiles ? fileMentions.count : 0
-        let cacheKey = "\(text.hashValue)|\(text.utf8.count)|\(groupIndex)|\(blocks.count)|\(dark)|\(dynamicTypeSize)|\(mentionsCount)|\(isRemote)"
+        let mentionsHash = linksFiles ? fileMentions.hashValue : 0
+        let scopeHash = (linksFiles || isRemote) ? (linkScope?.sessionId.hashValue ?? 0) : 0
+        let cacheKey = "\(text.hashValue)|\(text.utf8.count)|\(groupIndex)|\(blocks.count)|\(dark)|\(dynamicTypeSize)|\(linksFiles)|\(mentionsHash)|\(scopeHash)|\(isRemote)"
         let built = SelectableMarkdownBuilder.buildCached(
             cacheKey: cacheKey,
+            source: text,
             blocks: blocks,
             dark: dark,
             linksFiles: linksFiles,
             fileMentions: fileMentions,
-            isRemote: isRemote
+            scope: linkScope
         )
         var effectiveMenu = menuContext
         if effectiveMenu.fullText.isEmpty {
@@ -84,6 +86,7 @@ struct MarkdownView: View {
             attributedText: built.attributed,
             signature: built.signature,
             menuContext: effectiveMenu,
+            renderInputs: built.inputs,
             expandToProposedWidth: true,
             onOpenURL: { url in openURL(url) }
         )
