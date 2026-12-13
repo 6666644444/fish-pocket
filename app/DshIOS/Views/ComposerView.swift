@@ -343,6 +343,14 @@ struct ComposerView: View {
                     .padding(.horizontal, 13)
                     .padding(.top, composer.quotes.isEmpty ? 0 : 6)
             }
+            if voice.phase == .idle, composer.failedDraftCount > 0 {
+                Button("恢复未发送草稿（\(composer.failedDraftCount)）") {
+                    composer.restoreNextFailedDraft()
+                }
+                .font(.footnote)
+                .disabled(!composer.canRestoreFailedDraft)
+                .padding(.horizontal, 13)
+            }
             if let hint = commandHint {
                 Text(hint).font(.footnote).foregroundStyle(Palette.secondary)
                     .padding(.horizontal, 17)

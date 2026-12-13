@@ -228,7 +228,9 @@ final class SessionModel {
             events = frame["records"].array.map { $0["event"] }
             // A message sent as the stream dropped comes back in the snapshot, not as an event:
             // its echo is done with here, or its bubble would show twice.
-            if !composer.pending.isEmpty { for event in events { composer.observe(event) } }
+            if !composer.pending.isEmpty || composer.failedDraftCount > 0 {
+                for event in events { composer.observe(event) }
+            }
             hasMoreHistory = frame["hasMore"].bool ?? false
             // A long turn's start can lie before the window: the session list still knows it runs.
             refold(running: app.sessions[sessionId]?.running ?? false)

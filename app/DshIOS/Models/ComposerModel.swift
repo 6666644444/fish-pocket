@@ -267,9 +267,19 @@ final class ComposerModel {
     /// Cleared here; hidden until the projection catches up.
     private var clearedGoalId: String?
 
-    @ObservationIgnored private var failedDrafts: [(seq: Int, text: String, quotes: [String])] = []
-    @ObservationIgnored private var restoredText: String?
-    @ObservationIgnored private var restoredQuotes: [String] = []
+    private struct FailedDraft {
+        let requestId: String
+        let seq: Int
+        let text: String
+        let quotes: [String]
+        let attachments: [DraftAttachment]
+        let mentions: [String: String]
+        let assets: [UUID: String]
+    }
+
+    private var failedDrafts: [FailedDraft] = []
+    var failedDraftCount: Int { failedDrafts.count }
+    var canRestoreFailedDraft: Bool { isEmpty && !executing && pending.isEmpty }
     @ObservationIgnored private var sendSeq = 0
     @ObservationIgnored private var uploadTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var uploadQueue: [UUID] = []
@@ -527,19 +537,17 @@ final class ComposerModel {
     /// Send a written question at once (询问 AI). Whatever the reader had typed or attached in
     /// this conversation stays in the input; a refused question comes back there to send again.
     func send(prompt: String) {
-        let draft = text, kept = attachments
-        attachments = []
-        sendMessage(prompt, quotes: [], steer: false, running: session?.running ?? false)
-        text = draft
-        attachments = kept
+        sendMessage(prompt, quotes: [], steer: false, running: session?.running ?? false, takingDraft: false)
     }
 
     /// Quotes keep their own place in the draft and join the text only here, the way the web
     /// serializes its quote nodes: what the echo shows is what the engine receives.
-    private func sendMessage(_ draft: String, quotes sentQuotes: [String], steer: Bool, running: Bool) {
-        let trimmed = MessageQuotes.compose(quotes: sentQuotes, text: expandMentions(draft))
+    private func sendMessage(_ draft: String, quotes sentQuotes: [String], steer: Bool, running: Bool, takingDraft: Bool = true) {
+        let trimmed = MessageQuotes.compose(quotes: sentQuotes, text: takingDraft ? expandMentions(draft) : draft)
         let shown = MessageQuotes.compose(quotes: sentQuotes, text: draft)
-        let sent = attachments
+        let sent = takingDraft ? attachments : []
+        let sentMentions = takingDraft ? mentions : [:]
+        let sentAssets = takingDraft ? libraryAssets : [:]
         let requestId = UUID().uuidString.lowercased()
         let stored = sent.compactMap(\.stored)
         let submission = PendingSubmission(
@@ -561,16 +569,16 @@ final class ComposerModel {
         }
         pending.append(submission)
         if PetDefaults.isEnabled { session?.clearDeskPetCompletion() }
-        // Sending the restored text consumes the failures it held.
-        if restoredText != nil { failedDrafts.removeAll(); restoredText = nil; restoredQuotes = [] }
         sendSeq += 1
         let seq = sendSeq
-        text = ""
-        // Written only when there is something to clear: an attachment is not comparable, so even an
-        // empty list written over an empty one redraws everything that reads it.
-        if !attachments.isEmpty { attachments = [] }
-        libraryAssets = [:]
-        if !sentQuotes.isEmpty { quotes = [] }
+        if takingDraft {
+            // Clear only the draft used for this request. A later ACK must not touch a newer draft.
+            mentions = [:]
+            text = ""
+            if !attachments.isEmpty { attachments = [] }
+            libraryAssets = [:]
+            if !sentQuotes.isEmpty { quotes = [] }
+        }
         Task {
             do {
                 guard let session else { throw CancellationError() }
@@ -578,35 +586,43 @@ final class ComposerModel {
                 if !trimmed.isEmpty { content.append(["type": "text", "text": .string(trimmed)]) }
                 try await session.prompt(content: content, steer: steer, requestId: requestId)
                 ShareSuggestions.didSend(in: sessionId, app: app)
-                mentions = [:]
                 // The Host has the bytes now: the private copies are done with.
                 for attachment in sent { attachment.removeCopy() }
                 // A safety net: the message or its queue row normally retires the echo first.
                 try? await Task.sleep(for: .seconds(30))
                 retire(requestId)
             } catch {
+                // If the durable message already arrived, this request was accepted despite the RPC error.
+                guard pending.contains(where: { $0.id == requestId }) else {
+                    for attachment in sent { attachment.removeCopy() }
+                    return
+                }
                 retire(requestId)
-                restoreFailed(seq: seq, draft: draft, quotes: sentQuotes, attachments: sent)
+                restoreFailed(FailedDraft(requestId: requestId, seq: seq, text: draft, quotes: sentQuotes,
+                                           attachments: sent, mentions: sentMentions, assets: sentAssets))
                 Haptics.error()
                 app.showToast(errorText(error))
             }
         }
     }
 
-    /// Failed drafts come back in send order, joined by blank lines, only into an
-    /// empty input (or one still holding the last restore); attachments always return.
-    private func restoreFailed(seq: Int, draft: String, quotes failed: [String], attachments sent: [DraftAttachment]) {
-        attachments = sent + attachments
-        failedDrafts.append((seq, draft, failed))
-        guard text.isEmpty || text == restoredText, quotes.isEmpty || quotes == restoredQuotes else { return }
-        let ordered = failedDrafts.sorted { $0.seq < $1.seq }
-        let joined = ordered.map(\.text).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n\n")
-        var restored: [String] = []
-        for quote in ordered.flatMap(\.quotes) where !restored.contains(quote) { restored.append(quote) }
-        text = joined
-        quotes = restored
-        restoredText = joined
-        restoredQuotes = restored
+    /// Never join independent failures or add their attachments to the live draft.
+    private func restoreFailed(_ draft: FailedDraft) {
+        let wasEmpty = failedDrafts.isEmpty
+        failedDrafts.append(draft)
+        failedDrafts.sort { $0.seq < $1.seq }
+        if wasEmpty { restoreNextFailedDraft() }
+    }
+
+    /// Move one failed request back into a vacant composer without submitting it.
+    func restoreNextFailedDraft() {
+        guard canRestoreFailedDraft, !failedDrafts.isEmpty else { return }
+        let draft = failedDrafts.removeFirst()
+        mentions = draft.mentions
+        text = draft.text
+        quotes = draft.quotes
+        attachments = draft.attachments
+        libraryAssets = draft.assets
     }
 
     /// Execute a command line (C-100). The draft stays until it is accepted, and comes
@@ -720,6 +736,12 @@ final class ComposerModel {
         let source = event["data"]["source"]
         guard source["kind"].string == "user", let rpc = source["rpcId"].string ?? source["requestId"].string else { return }
         retire(rpc)
+        // A delayed durable acknowledgement can supersede a queued failure.
+        // Never clear a draft already restored for editing.
+        if let index = failedDrafts.firstIndex(where: { $0.requestId == rpc }) {
+            let accepted = failedDrafts.remove(at: index)
+            for attachment in accepted.attachments { attachment.removeCopy() }
+        }
     }
 
     private func retire(_ requestId: String) {

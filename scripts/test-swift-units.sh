@@ -21,6 +21,7 @@ run_objc() {
 }
 
 python3 scripts/test/check-cold-command-send.py
+python3 scripts/test/check-failed-draft-isolation.py
 run BrowserOwnershipTests app/DshIOS/Browser/BrowserOwnership.swift
 run FishPocketBillingTests app/DshIOS/Core/JSON.swift app/DshIOS/Models/FishPocketBilling.swift
 run BrowserPreviewSettingTests app/DshIOS/Browser/BrowserPreviewSetting.swift
