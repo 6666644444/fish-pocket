@@ -1,5 +1,27 @@
 import SwiftUI
 
+/// Treat the result and its provenance as one value. An empty matching result
+/// means the query completed; a stale result is indistinguishable from loading.
+private struct ReferenceLookup: Equatable {
+    let model: ObjectIdentifier
+    let sessionID: String
+    let loaded: Bool
+    let bot: BotComposer?
+    let quoted: Bool
+    let query: [UInt16]
+    let generation: UInt64
+}
+
+private struct ReferenceResult {
+    let id = UUID()
+    let lookup: ReferenceLookup
+    let rows: [CandidatePanel.Row]
+
+    func rows(for current: ReferenceLookup?) -> [CandidatePanel.Row]? {
+        lookup == current ? rows : nil
+    }
+}
+
 /// What picking a candidate does: run the `/` row's decision, or put text in place
 /// of the token (`keepOpen`: a directory drill, the menu continues one level down).
 enum Candidate {
@@ -23,8 +45,20 @@ struct CandidatePanel: View {
     let onReturn: (ReturnChoice) -> Void
     @Environment(AppModel.self) private var app
     @Environment(\.botComposer) private var bot
-    @State private var references: [Row] = []
-    @State private var searched = false
+    @State private var referenceResult: ReferenceResult?
+    private var lookup: ReferenceLookup? {
+        guard hit.trigger == "@" else { return nil }
+        return ReferenceLookup(model: ObjectIdentifier(model), sessionID: model.sessionId,
+                               loaded: model.loaded, bot: bot, quoted: hit.quoted,
+                               query: Array(hit.query.utf16), generation: 0)
+    }
+    private struct ReturnFingerprint: Equatable {
+        let hit: TriggerHit
+        let command: Bool
+        let settled: Bool
+        let rowIDs: [String]
+        let lookup: ReferenceLookup?
+    }
 
     /// Rows that fit without covering the timeline; 「全部」 takes the last place when there are more.
     private static let limit = 4
@@ -51,10 +85,13 @@ struct CandidatePanel: View {
     }
 
     var body: some View {
-        let rows = hit.trigger == "/" ? commandRows : references
+        let request = lookup
+        let matching = referenceResult?.rows(for: request)
+        let rows = hit.trigger == "/" ? commandRows : matching ?? []
+        let settled = hit.trigger == "/" || matching != nil
         VStack(alignment: .leading, spacing: 0) {
             if rows.isEmpty {
-                if hit.trigger == "/" || searched {
+                if settled {
                     Text(hit.trigger == "/" ? "没有匹配的指令" : "没有匹配的文件或对话")
                         .font(.subheadline).foregroundStyle(Palette.secondary)
                         .padding(.horizontal, 16)
@@ -84,15 +121,16 @@ struct CandidatePanel: View {
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Palette.grouped, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .onChange(of: rows.map(\.id) + [String(hit.trigger), String(searched)], initial: true) {
+        .onChange(of: ReturnFingerprint(hit: hit, command: hit.trigger == "/", settled: settled,
+                                        rowIDs: rows.map(\.id), lookup: request), initial: true) {
             if let first = rows.first { onReturn(.pick(first.candidate)) }
-            else { onReturn(hit.trigger == "/" || searched ? .send : .wait) }
+            else { onReturn(settled ? .send : .wait) }
         }
-        .task(id: hit.trigger == "@" ? "\(model.loaded)\(hit.quoted)\(hit.query)" : nil) {
-            guard hit.trigger == "@", model.loaded else { return }
-            guard let rows = await Self.loadReferences(app: app, model: model, query: hit.query, quoted: hit.quoted, bot: bot) else { return }
-            references = rows
-            searched = true
+        .task(id: request) {
+            guard let request, request.loaded else { return }
+            guard let rows = await Self.loadReferences(app: app, model: model, query: hit.query, quoted: hit.quoted, bot: bot),
+                  !Task.isCancelled else { return }
+            referenceResult = ReferenceResult(lookup: request, rows: rows)
         }
     }
 
@@ -239,9 +277,9 @@ struct CandidateList: View {
     var leading = true
     let pick: (Candidate) -> Void
     @State private var query: String
+    @State private var lookupGeneration: UInt64 = 0
     @State private var quoted: Bool
-    @State private var references: [CandidatePanel.Row] = []
-    @State private var searched = false
+    @State private var referenceResult: ReferenceResult?
     @Environment(AppModel.self) private var app
     @Environment(\.botComposer) private var bot
 
@@ -255,8 +293,16 @@ struct CandidateList: View {
         _quoted = State(initialValue: quoted)
     }
 
+    private var lookup: ReferenceLookup? {
+        guard trigger == "@" else { return nil }
+        return ReferenceLookup(model: ObjectIdentifier(model), sessionID: model.sessionId,
+                               loaded: model.loaded, bot: bot, quoted: quoted,
+                               query: Array(query.utf16), generation: lookupGeneration)
+    }
+
     private var rows: [CandidatePanel.Row] {
-        trigger == "/" ? CandidatePanel.commandRows(context, query: query, leading: leading, bot: bot) : references
+        trigger == "/" ? CandidatePanel.commandRows(context, query: query, leading: leading, bot: bot)
+                       : referenceResult?.rows(for: lookup) ?? []
     }
 
     /// Neighbouring rows of one section.
@@ -270,9 +316,13 @@ struct CandidateList: View {
     }
 
     var body: some View {
-        List {
+        let request = lookup
+        let searchText = query
+        let isQuoted = quoted
+        let resultID = referenceResult?.rows(for: request) == nil ? nil : referenceResult?.id
+        return List {
             if rows.isEmpty {
-                if trigger == "/" || searched {
+                if trigger == "/" || referenceResult?.rows(for: request) != nil {
                     Text(trigger == "/" ? "没有匹配的指令" : "没有匹配的文件或对话").foregroundStyle(Palette.secondary).groupedRow()
                 } else {
                     ProgressView().frame(maxWidth: .infinity).groupedRow()
@@ -281,7 +331,15 @@ struct CandidateList: View {
             ForEach(sections, id: \.rows.first?.id) { section in
                 Section {
                     ForEach(section.rows) { row in
-                        CandidateRowView(row: row, pick: pick, descend: descend)
+                        CandidateRowView(row: row, pick: { candidate in
+                            guard request == lookup,
+                                  request == nil || (resultID != nil && resultID == referenceResult?.id) else { return }
+                            pick(candidate)
+                        }, descend: { candidate in
+                            guard request == lookup,
+                                  request == nil || (resultID != nil && resultID == referenceResult?.id) else { return }
+                            descend(candidate)
+                        })
                             .listRowInsets(EdgeInsets())
                     }
                 } header: {
@@ -291,23 +349,31 @@ struct CandidateList: View {
             }
         }
         .groupedList()
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: trigger == "/" ? "搜索指令" : "搜索文件或对话")
+        .searchable(text: Binding(get: { query }, set: { setSearch($0, quoted: quoted) }), placement: .navigationBarDrawer(displayMode: .always), prompt: trigger == "/" ? "搜索指令" : "搜索文件或对话")
         .navigationTitle(trigger == "/" ? "指令" : "引用文件或对话")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: trigger == "@" ? "\(quoted)\(query)" : nil) {
-            guard trigger == "@" else { return }
-            guard let rows = await CandidatePanel.loadReferences(app: app, model: model, query: query, quoted: quoted, bot: bot) else { return }
-            references = rows
-            searched = true
+        .task(id: request) {
+            guard let request else { return }
+            guard let rows = await CandidatePanel.loadReferences(app: app, model: model, query: searchText, quoted: isQuoted, bot: bot),
+                  !Task.isCancelled else { return }
+            referenceResult = ReferenceResult(lookup: request, rows: rows)
         }
+    }
+
+    private func setSearch(_ value: String, quoted: Bool) {
+        if self.quoted != quoted || !query.utf16.elementsEqual(value.utf16) {
+            lookupGeneration &+= 1
+            referenceResult = nil
+        }
+        self.quoted = quoted
+        query = value
     }
 
     /// The folder's mention is a live token: its query lists the folder.
     private func descend(_ candidate: Candidate) {
         guard case .insert(let mention, _) = candidate, let next = TriggerHit.detect(in: mention) else { return }
         Haptics.select()
-        quoted = next.quoted
-        query = next.query
+        setSearch(next.query, quoted: next.quoted)
     }
 }
 

@@ -205,7 +205,13 @@ final class ComposerModel {
     @ObservationIgnored let sessionId: String
     @ObservationIgnored let app: AppModel
 
-    var text: String { didSet { if text != oldValue { persistDraft() } } }
+    private(set) var candidateDraftRevision: UInt64 = 0
+    var text: String {
+        didSet {
+            candidateDraftRevision &+= 1
+            if text != oldValue { persistDraft() }
+        }
+    }
     private(set) var kuroCatStroke = KuroCatStroke()
     private(set) var deskPetInputRevision = 0
 

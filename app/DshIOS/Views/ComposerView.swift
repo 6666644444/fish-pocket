@@ -124,9 +124,22 @@ struct ComposerView: View {
     @State private var tall = false
     @State private var confirmingPermission: String?
     /// The token whose 「全部」 sheet is open.
-    @State private var browsing: TriggerHit?
-    /// What Return does while the candidate panel is up; the panel keeps it current.
-    @State private var panelReturn: CandidatePanel.ReturnChoice = .wait
+    @State private var browsing: CandidateBrowse?
+    @State private var visibleCandidateComposer: ObjectIdentifier?
+    @State private var panelReturn: (origin: CandidateDraftOrigin, choice: CandidatePanel.ReturnChoice)?
+
+    private struct CandidateDraftOrigin: Equatable {
+        let composer: ObjectIdentifier
+        let revision: UInt64
+        let loaded: Bool
+        let bot: BotComposer?
+        let hit: TriggerHit
+    }
+
+    private struct CandidateBrowse: Identifiable {
+        let id = UUID()
+        let origin: CandidateDraftOrigin
+    }
     /// Runs once the open sheet is gone: the next picker can only present then.
     @State private var afterSheet: (() -> Void)?
     /// The keyboard comes back when the open sheet or picker closes: it was up when ＋ opened
@@ -155,7 +168,17 @@ struct ComposerView: View {
             }
             // A call or the app leaving the foreground ends the hold without a touch-up.
             .onChange(of: scenePhase) { _, phase in if phase != .active { voice.cancel() } }
-            .onDisappear { voice.cancel() }
+            .onAppear { visibleCandidateComposer = ObjectIdentifier(composer) }
+            .onChange(of: ObjectIdentifier(composer)) { _, new in
+                visibleCandidateComposer = new
+            }
+            .onDisappear {
+                voice.cancel()
+                if visibleCandidateComposer == ObjectIdentifier(composer) {
+                    visibleCandidateComposer = nil
+                    panelReturn = nil
+                }
+            }
             .onChange(of: pickerUp) { _, open in pickerChanged(open) }
             // Read the commands on demand, then keep the catalog and preferences current.
             .onChange(of: app.commandsRevision) { if context.commandsLoaded { Task { await context.loadCommands(model, app: app) } } }
@@ -192,8 +215,21 @@ struct ComposerView: View {
         let trigger = activeTrigger
         return VStack(alignment: .leading, spacing: 8) {
             if let trigger {
-                CandidatePanel(model: model, context: context, hit: trigger, pick: { pick($0, over: trigger) }, showAll: { refocus = true; browsing = trigger },
-                               onReturn: { panelReturn = $0 })
+                let origin = candidateOrigin(for: trigger)
+                CandidatePanel(model: model, context: context, hit: trigger, pick: { candidate in
+                    guard currentCandidate(origin), activeTrigger == trigger else { return }
+                    pick(candidate, over: trigger)
+                }, showAll: {
+                    guard currentCandidate(origin), activeTrigger == trigger else { return }
+                    refocus = true
+                    browsing = CandidateBrowse(origin: origin)
+                }, onReturn: { choice in
+                    // The child may publish before the parent's initial visibility
+                    // callback. Actual Return still requires the active composer.
+                    guard candidateOrigin(for: trigger) == origin, activeTrigger == trigger else { return }
+                    panelReturn = (origin, choice)
+                })
+                .id(origin.revision)
             }
             field
                 // While held, the bar's own fill over the surface: the waveform's ink, red to cancel.
@@ -287,9 +323,13 @@ struct ComposerView: View {
                 showEditor = false
             }
         }
-        .sheet(item: $browsing, onDismiss: sheetClosed) { hit in
-            CandidateSheet(model: model, context: context, hit: hit) { candidate in
-                afterSheet = { pick(candidate, over: hit) }
+        .sheet(item: $browsing, onDismiss: sheetClosed) { page in
+            CandidateSheet(model: model, context: context, hit: page.origin.hit) { candidate in
+                guard browsing?.id == page.id, currentCandidate(page.origin) else { return }
+                afterSheet = {
+                    guard currentCandidate(page.origin) else { return }
+                    pick(candidate, over: page.origin.hit)
+                }
                 browsing = nil
             }
         }
@@ -402,7 +442,9 @@ struct ComposerView: View {
             // whatever the send button would do, and with nothing to send, nothing.
             sendOnReturn: {
                 if let trigger = activeTrigger {
-                    switch panelReturn {
+                    guard let panelReturn, panelReturn.origin == candidateOrigin(for: trigger),
+                          currentCandidate(panelReturn.origin) else { return }
+                    switch panelReturn.choice {
                     case .pick(let candidate): return pick(candidate, over: trigger)
                     case .wait: return
                     case .send: break
@@ -747,6 +789,16 @@ struct ComposerView: View {
 
     // MARK: Candidates (C-98…C-103)
 
+    private func candidateOrigin(for hit: TriggerHit) -> CandidateDraftOrigin {
+        CandidateDraftOrigin(composer: ObjectIdentifier(composer), revision: composer.candidateDraftRevision,
+                             loaded: model.loaded, bot: botComposer, hit: hit)
+    }
+
+    private func currentCandidate(_ origin: CandidateDraftOrigin) -> Bool {
+        visibleCandidateComposer == origin.composer && candidateOrigin(for: origin.hit) == origin
+            && TriggerHit.detect(in: composer.text) == origin.hit
+    }
+
     /// `hit`: the token the choice replaces; nil (the ＋ tray) adds to the draft.
     private func pick(_ candidate: Candidate, over hit: TriggerHit?) {
         Haptics.select()
@@ -797,8 +849,9 @@ struct ComposerView: View {
     /// A sheet is gone: run what it left behind; the keyboard returns if `refocus` says so and no picker took over.
     private func sheetClosed() {
         sheetUp.wrappedValue = false
-        afterSheet?()
+        let next = afterSheet
         afterSheet = nil
+        next?()
         // A picker that took over decides when it closes.
         guard !pickerUp else { return }
         if refocus && !showPermissions { focused = true }
