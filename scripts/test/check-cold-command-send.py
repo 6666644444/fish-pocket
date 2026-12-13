@@ -24,11 +24,16 @@ extension String {
 @MainActor final class ComposerModel {
     enum Gesture { case preferred }
     var text = "/compact"
+    var referenceDraftNeedsReview = false
     var attachments = [String]()
     var issued = [String]()
     func submit(_ gesture: Gesture, context: ComposerContext, clearField: @escaping @MainActor () -> Void) {
         issued.append((context.resolve(line: text) != nil ? "command:" : "prompt:") + text)
     }
+}
+@MainActor final class Probe {
+    var ready = true
+    func allows(_ composer: ComposerModel, requireTail: Bool = false) -> Bool { ready }
 }
 @MainActor final class App {
     var reports = [String]()
@@ -62,6 +67,8 @@ enum Haptics { static func tap() {} }
     let composer = ComposerModel()
     let context = ComposerContext()
     let app = App()
+    let editorProbe = Probe()
+    @StateStub var showEditor = false
     let model = 1
     @StateStub var showModels = false
     @StateStub var showFiles = false
@@ -132,6 +139,23 @@ enum Haptics { static func tap() {} }
         plain.composer.text = "plain text"
         plain.tapSend()
         expect(plain.composer.issued == ["prompt:plain text"], "ordinary text sends without a catalog")
+        let blocked = Driver()
+        blocked.context.commandsLoaded = true
+        blocked.editorProbe.ready = false
+        blocked.tapSend()
+        expect(blocked.composer.issued.isEmpty && blocked.composer.text == "/compact", "marked/pending editor cannot submit")
+        blocked.editorProbe.ready = true
+        blocked.composer.referenceDraftNeedsReview = true
+        blocked.tapSend()
+        expect(blocked.composer.issued.isEmpty, "unverified references cannot run a command")
+        blocked.composer.text = "/model"
+        blocked.tapSend()
+        expect(!blocked.showModels && blocked.composer.text == "/model", "review also precedes local command consumption")
+        blocked.composer.referenceDraftNeedsReview = false
+        blocked.showEditor = true
+        blocked.composer.text = "edited in the sheet"
+        blocked.tapSend()
+        expect(blocked.composer.issued.isEmpty, "underlying composer cannot submit through an open editor")
         exit(failures == 0 ? 0 : 1)
     }
 }

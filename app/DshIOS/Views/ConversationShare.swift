@@ -6,29 +6,30 @@ import UniformTypeIdentifiers
 /// The reader picks the rounds it holds; the picture has the questions and the replies, the work
 /// in between as one line per reply, secrets drawn as dots, and the AI label at its foot.
 struct ConversationShareSheet: View {
-    let title: String
-    let rounds: [ShareRound]
+    let snapshot: ShareFocus
     @Environment(AppModel.self) private var app
     @Environment(\.locale) private var locale
-    @State private var selected: Set<String>
-    /// The round a reply's menu opened on, scrolled to at once.
-    private let focus: String?
-    @State private var image: UIImage?
+    @State private var selection: ShareSelection
+    @State private var showAll = false
+    @State private var rendered: (revision: UUID, image: UIImage)?
     @State private var drawing = false
     @State private var saving = false
 
-    /// `focus` is the one round to start with (a reply's menu); nil starts with all of them.
-    init(title: String, rounds: [ShareRound], focus: String? = nil) {
-        self.title = title
-        self.rounds = rounds
-        let focus = focus.flatMap { id in rounds.contains { $0.id == id } ? id : nil }
-        self.focus = focus
-        _selected = State(initialValue: Set(focus.map { [$0] } ?? rounds.map(\.id)))
+    init(snapshot: ShareFocus) {
+        self.snapshot = snapshot
+        _selection = State(initialValue: ShareSelection(ids: snapshot.initial))
     }
 
-    private var chosen: [ShareRound] { rounds.filter { selected.contains($0.id) } }
+    private var image: UIImage? { rendered?.revision == selection.revision ? rendered?.image : nil }
+    private var title: String { snapshot.title(for: selection.ids) }
+    private var chosen: [ShareRound] { snapshot.rounds.filter { selection.ids.contains($0.id) } }
 
     var body: some View {
+        let revision = selection.revision
+        let rounds = snapshot.rounds
+        let picker = showAll || !snapshot.isReply
+        let visible = snapshot.visible(showAll: showAll)
+        let binding = Binding(get: { selection.ids }, set: { selection.replace(with: $0) })
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
             ScrollView {
@@ -37,8 +38,10 @@ struct ConversationShareSheet: View {
                         .font(.callout)
                         .foregroundStyle(Palette.secondary)
                         .padding(.top, 80)
+                } else if visible.isEmpty {
+                    Button("查看全部") { showAll = true }.padding(.top, 80)
                 } else {
-                    ConversationShareCard(title: title, rounds: rounds, selection: $selected)
+                    ConversationShareCard(title: title, rounds: visible, selection: binding)
                         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Palette.stroke) }
                         .frame(maxWidth: ConversationShareCard.width + 44)
@@ -46,44 +49,59 @@ struct ConversationShareSheet: View {
                         .frame(maxWidth: .infinity)
                 }
             }
-            .onAppear { if let focus { proxy.scrollTo(focus, anchor: .top) } }
+            .onChange(of: showAll) { _, _ in
+                if let focus = snapshot.initial.first { proxy.scrollTo(focus, anchor: .top) }
             }
-            actions
-                .padding(.horizontal, 20)
-                .padding(.top, 10)
-                .padding(.bottom, 16)
+            }
+            if !visible.isEmpty {
+                actions
+                    .padding(.horizontal, 20)
+                    .padding(.top, 10)
+                    .padding(.bottom, 16)
+            }
         }
         .background(Palette.grouped)
         .navigationTitle("分享为图片")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if rounds.count > 1 {
+            if rounds.count > 1 && !visible.isEmpty {
                 ToolbarItem(placement: .topBarLeading) {
-                    let all = selected.count == rounds.count
-                    Button(all ? LocalizedStringKey("全不选") : "全选") { selected = all ? [] : Set(rounds.map(\.id)) }
+                    if picker {
+                        let all = selection.ids.count == rounds.count
+                        Button(all ? LocalizedStringKey("全不选") : "全选") {
+                            selection.replace(with: all ? [] : Set(rounds.map(\.id)))
+                        }
+                    } else {
+                        Button("查看全部") { showAll = true }
+                    }
                 }
             }
         }
         // Drawn again a moment after the choice settles, so tapping through rounds stays quick.
-        .task(id: selected) {
-            image = nil
-            guard !selected.isEmpty else { return }
+        .task(id: revision) {
+            guard revision == selection.revision else { return }
+            rendered = nil
+            guard !selection.ids.isEmpty else { return }
             try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, revision == selection.revision else { return }
             drawing = true
             defer { drawing = false }
-            image = ConversationShareCard.draw(title: title, rounds: chosen, locale: locale)
+            if let picture = ConversationShareCard.draw(title: title, rounds: chosen, locale: locale),
+               !Task.isCancelled, revision == selection.revision {
+                rendered = (revision, picture)
+            }
         }
     }
 
     private var actions: some View {
-        VStack(spacing: 8) {
-            Text(selected.isEmpty ? String(localized: "点左边的圆圈选择要分享的对话") : String(localized: "已选 \(selected.count) 轮对话"))
+        let revision = selection.revision
+        return VStack(spacing: 8) {
+            Text(selection.ids.isEmpty ? String(localized: "点左边的圆圈选择要分享的对话") : String(localized: "已选 \(selection.ids.count) 轮对话"))
                 .font(.footnote)
                 .foregroundStyle(Palette.secondary)
             HStack(spacing: 10) {
                 Button {
-                    guard let image else { return }
+                    guard revision == selection.revision, let image else { return }
                     saving = true
                     Task {
                         defer { saving = false }
@@ -92,8 +110,11 @@ struct ConversationShareSheet: View {
                 } label: { Label("保存到相册", systemImage: "square.and.arrow.down") }
                     .buttonStyle(.capsule(.secondary))
                     .disabled(image == nil || saving)
-                if let image {
-                    ShareButton({ SharedPicture(name: title, image: image).shareItems }) {
+                if image != nil {
+                    ShareButton({
+                        guard revision == selection.revision, let image else { return [] }
+                        return SharedPicture(name: title, image: image).shareItems
+                    }) {
                         Label("分享", systemImage: "square.and.arrow.up")
                     }
                     .buttonStyle(.capsule())
@@ -122,8 +143,12 @@ struct SharedPicture {
     /// The PNG file, written to the temporary folder when shared; the bare image if it cannot be written.
     var shareItems: [Any] {
         let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(safe.isEmpty ? "Firefly" : String(safe.prefix(60))).appendingPathExtension("png")
-        guard let data = image.pngData(), (try? data.write(to: url, options: .atomic)) != nil else { return [image] }
+        // A second share with the same title must not overwrite a receiver's still-pending file.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let url = folder.appendingPathComponent(safe.isEmpty ? "Firefly" : String(safe.prefix(60))).appendingPathExtension("png")
+        guard let data = image.pngData(),
+              (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)) != nil,
+              (try? data.write(to: url, options: .atomic)) != nil else { return [image] }
         return [url]
     }
 }
@@ -142,20 +167,27 @@ struct ShareRound: Identifiable, Hashable {
 
     let id: String
     var entries: [Entry]
-    /// The assistant turns in it, to start from the one a reply's menu was opened on.
-    var turns: [Int] = []
+    /// Earlier fragments of a steered turn are not the completed reply the menu belongs to.
+    private var completedTurn: Int?
+
+    static func initialSelection(in rounds: [ShareRound], turn: Int?) -> Set<String> {
+        guard let turn else { return Set(rounds.map(\.id)) }
+        let matches = rounds.filter { $0.completedTurn == turn }
+        guard matches.count == 1, let id = matches.first?.id,
+              rounds.filter({ $0.id == id }).count == 1 else { return [] }
+        return [id]
+    }
 
     /// The rounds of a loaded timeline. A reply still being written is left out.
-    @MainActor
-    static func rounds(of model: SessionModel) -> [ShareRound] {
+    static func rounds(items: [TimelineItem], running: Bool) -> [ShareRound] {
         var rounds: [ShareRound] = []
-        func append(_ entry: Entry, id: String) {
-            if rounds.isEmpty { rounds.append(ShareRound(id: id, entries: [])) }
-            rounds[rounds.count - 1].entries.append(entry)
-        }
-        for item in model.items {
+        var replyTurn: Int?
+        var separated = false
+        for item in items {
             switch item {
             case .user(_, let text, let attachments, _):
+                replyTurn = nil
+                separated = false
                 let plain = SessionMention.plain(text)
                 rounds.append(ShareRound(id: item.id, entries: [.user(
                     text: SecretMask.masked(plain) ?? plain,
@@ -163,16 +195,37 @@ struct ShareRound: Identifiable, Hashable {
                     files: attachments.filter { !$0.isImage }.map { $0.name ?? String(localized: "附件") }
                 )]))
             case .questionReply(let reply):
-                append(.user(text: SecretMask.masked(reply.copyText) ?? reply.copyText, images: 0, files: []), id: item.id)
-            case .trigger(let trigger) where !trigger.post:
+                replyTurn = nil
+                separated = false
+                rounds.append(ShareRound(id: item.id, entries: [
+                    .user(text: SecretMask.masked(reply.copyText) ?? reply.copyText, images: 0, files: [])
+                ]))
+            case .moderated:
+                separated = true
+            case .trigger(let trigger):
+                replyTurn = nil
+                separated = trigger.post
+                if separated { continue }
                 rounds.append(ShareRound(id: item.id, entries: [.trigger(title: trigger.title, symbol: trigger.symbol)]))
             case .assistant(let turn, let blocks, _, let ended):
-                if ended == nil && model.running { continue }
+                // A later turn without a visible prompt cannot borrow the previous question.
+                if let replyTurn, replyTurn != turn { separated = true }
+                replyTurn = turn
+                if ended == nil && running { continue }
                 let text = closingText(blocks)
                 let calls = blocks.compactMap { if case .tool(let call) = $0 { call } else { nil } }
                 guard !text.isEmpty || !calls.isEmpty else { continue }
-                append(.reply(text: SecretMask.masked(text) ?? text, work: calls.isEmpty ? nil : StepKind.title(calls: calls)), id: item.id)
-                rounds[rounds.count - 1].turns.append(turn)
+                if rounds.isEmpty || separated {
+                    rounds.append(ShareRound(id: item.id, entries: []))
+                    separated = false
+                }
+                rounds[rounds.count - 1].entries.append(.reply(
+                    text: SecretMask.masked(text) ?? text, work: calls.isEmpty ? nil : StepKind.title(calls: calls)
+                ))
+                if ended != nil {
+                    rounds[rounds.count - 1].completedTurn = turn
+                    separated = true
+                }
             default: break
             }
         }
@@ -194,6 +247,55 @@ struct ShareRound: Identifiable, Hashable {
         if !closing.isEmpty { return closing }
         return blocks.compactMap { if case .text(_, let text) = $0 { text } else { nil } }
             .joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Capture content at the tap. A missing/replaced reply is not a request to share the conversation.
+struct ShareFocus: Identifiable {
+    enum Origin { case conversation, reply(TimelineItem?) }
+    let id = UUID()
+    let rounds: [ShareRound]
+    let initial: Set<String>
+    let isReply: Bool
+    private let conversationTitle: String
+
+    init(title: String, items: [TimelineItem], running: Bool, origin: Origin) {
+        conversationTitle = title
+        rounds = ShareRound.rounds(items: items, running: running)
+        switch origin {
+        case .conversation:
+            isReply = false
+            initial = ShareRound.initialSelection(in: rounds, turn: nil)
+        case .reply(let source):
+            isReply = true
+            guard let source, case .assistant(let turn, _, _, .some) = source,
+                  items.filter({ if case .assistant(turn, _, _, .some) = $0 { true } else { false } }) == [source] else {
+                initial = []
+                return
+            }
+            initial = ShareRound.initialSelection(in: rounds, turn: turn)
+        }
+    }
+
+    func visible(showAll: Bool) -> [ShareRound] {
+        showAll || !isReply ? rounds : rounds.filter { initial.contains($0.id) }
+    }
+
+    /// Auto-titles may quote an unselected question. This is also the exported filename.
+    func title(for selected: Set<String>) -> String {
+        !isReply && selected == initial ? conversationTitle : String(localized: "分享为图片")
+    }
+}
+
+/// Re-selecting A after A → B must never revive the first rendering of A.
+struct ShareSelection {
+    private(set) var ids: Set<String>
+    private(set) var revision = UUID()
+
+    mutating func replace(with next: Set<String>) {
+        guard ids != next else { return }
+        ids = next
+        revision = UUID()
     }
 }
 

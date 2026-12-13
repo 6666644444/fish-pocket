@@ -179,6 +179,14 @@ struct ConversationView: View {
         held = true
     }
 
+    private func voiceInFront(of model: SessionModel) -> Bool {
+        guard held, inFront, self.model === model, model.sessionId == sessionId else { return false }
+        guard bot == nil ? selection == sessionId : selection == nil || selection == sessionId else { return false }
+        return headerSheet == nil && sharing == nil && detail == nil && fullBrowser == nil
+            && !showTurns && !showDeepSeekImport && !showNewWorkspace
+            && presentedInteractionId(model) == nil && (!workbenchOpen || workbenchBeside)
+    }
+
     /// On the next pass, once the new rows have their heights.
     private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
         Task { @MainActor in
@@ -329,7 +337,8 @@ struct ConversationView: View {
                         consumeFocus: { app.pendingFocus.remove(sessionId) },
                         openLogExport: { headerSheet = .logExport },
                         focusChanged: { composerFocused = $0 },
-                        sheetUp: $inputSheetUp
+                        sheetUp: $inputSheetUp,
+                        voiceInFront: { voiceInFront(of: model) }
                     )
                     .allowsHitTesting(presentedInteractionId(model) == nil)
                 }
@@ -351,6 +360,12 @@ struct ConversationView: View {
         }
         .modifier(DeskPetTouchTracking())
         .modifier(ComposerDrop(composer: model.composer, enabled: model.subagentReadOnly(parentAvailable: parentAvailable(model)) == nil))
+    }
+
+    private func showShare(_ model: SessionModel, from origin: ShareFocus.Origin) {
+        guard self.model === model, inFront else { return }
+        sharing = ShareFocus(title: app.durableTitle(of: sessionId) ?? model.title ?? String(localized: "新会话"),
+                             items: model.items, running: model.running, origin: origin)
     }
 
     @ViewBuilder
@@ -409,7 +424,7 @@ struct ConversationView: View {
                             sessionId: sessionId, streamTitle: model.title, catalog: presets, crowded: true,
                             modelSummary: context.modelSummary(model),
                             chooseModel: { headerSheet = .model },
-                            shareImage: { sharing = ShareFocus(turn: nil) },
+                            shareImage: { showShare(model, from: .conversation) },
                             chooseVoice: { headerSheet = .voice },
                             chooseUsageObservation: { headerSheet = .usageObservation }
                         ) { headerSheet = .logExport }
@@ -440,7 +455,7 @@ struct ConversationView: View {
             regenerate: { source in
                 Task { await model.regenerate(source) { self.model === model && self.inFront } }
             },
-            shareImage: { turn in sharing = ShareFocus(turn: turn) },
+            shareImage: { source in showShare(model, from: .reply(source)) },
             fork: { turn in
                 Task { await app.fork(session: sessionId, atSeq: model.forkBoundary(turn: turn), from: .turn) }
             },
@@ -541,13 +556,8 @@ struct ConversationView: View {
             .sheetNotices()
         }
         .sheet(item: $sharing) { focus in
-            let rounds = ShareRound.rounds(of: model)
             SheetStack {
-                ConversationShareSheet(
-                    title: app.durableTitle(of: sessionId) ?? model.title ?? String(localized: "新会话"),
-                    rounds: rounds,
-                    focus: focus.turn.flatMap { turn in rounds.first { $0.turns.contains(turn) }?.id }
-                )
+                ConversationShareSheet(snapshot: focus).id(focus.id)
             }
             .sheetNotices()
         }
@@ -1233,7 +1243,7 @@ struct ConversationActions: Equatable {
         var openBrowser: () -> Void = {}
         var regenerate: (RegenerationSource) -> Void = { _ in }
         /// 「分享为图片」, starting from a reply's round; nil where the conversation offers none (a Bot's chat).
-        var shareImage: ((Int?) -> Void)?
+        var shareImage: ((TimelineItem?) -> Void)?
         var fork: (Int) -> Void = { _ in }
         /// Quote text into the composer (`MessageQuotes`); nil where nothing can be sent (a read-only child).
         var quote: ((String) -> Void)?
@@ -1275,12 +1285,6 @@ struct ConversationActions: Equatable {
     subscript<Value>(dynamicMember keyPath: KeyPath<Handlers, Value>) -> Value { box.handlers[keyPath: keyPath] }
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.box === rhs.box && lhs.quotes == rhs.quotes && lhs.shares == rhs.shares }
-}
-
-/// Which round the share sheet starts with: a reply's, or (nil) all of them.
-struct ShareFocus: Identifiable {
-    let turn: Int?
-    let id = UUID()
 }
 
 /// What a row of the timeline opens.
@@ -2148,7 +2152,7 @@ struct AssistantTurnView: View {
             { actions.regenerate(source) }
         } else { nil }
         let shareImageAction: (() -> Void)? = if botChat == nil, let turn, let share = actions.shareImage {
-            { share(turn) }
+            { share(.assistant(turn: turn, blocks: blocks, startedAt: startedAt, endedAt: endedAt)) }
         } else { nil }
         let forkAction: (() -> Void)? = if botChat == nil, let turn {
             { actions.fork(turn) }

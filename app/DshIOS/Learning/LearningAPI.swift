@@ -11,6 +11,8 @@ struct LearningNotebook: Codable, Identifiable, Hashable, Sendable {
     var noteCount: Int
     let createdAt: Double
     var updatedAt: Double
+    let editIdentity: String?
+    let editRevision: String?
 }
 
 struct LearningNote: Codable, Identifiable, Hashable, Sendable {
@@ -20,6 +22,7 @@ struct LearningNote: Codable, Identifiable, Hashable, Sendable {
     var body: String
     let createdAt: Double
     var updatedAt: Double
+    let editRevision: String?
 }
 
 struct LearningSearchHit: Codable, Identifiable, Hashable, Sendable {
@@ -28,6 +31,21 @@ struct LearningSearchHit: Codable, Identifiable, Hashable, Sendable {
     let title: String
     let excerpt: String
     let updatedAt: Double
+    let editRevision: String?
+}
+
+/// Capture the original target at presentation, never by fetching today's row with an old integer ID.
+struct LearningNoteDraft: Identifiable, Sendable {
+    let id = UUID()
+    let notebook: LearningNotebook
+    let note: LearningNote?
+
+    func saveRequest(title: String, body: String) -> (method: String, params: [String: JSON]) {
+        var params = note.map { LearningAPI.editTarget($0.id, $0.editRevision) } ?? LearningAPI.noteParent(notebook)
+        params["title"] = .string(title)
+        params["body"] = .string(body)
+        return (note == nil ? "notes.createChecked" : "notes.updateChecked", params)
+    }
 }
 
 struct LearningSearchResult: Codable, Sendable {
@@ -260,6 +278,15 @@ struct LearningError: LocalizedError, Equatable, Sendable {
 
 /// The wire format, without any networking, so it can be tested on its own.
 enum LearningAPI {
+    // Old readers may omit revisions. A missing tag must never become an unconditional write.
+    static func editTarget(_ id: Int, _ revision: String?) -> [String: JSON] {
+        ["id": .number(Double(id)), "expectedRevision": revision.map(JSON.string) ?? .null]
+    }
+
+    static func noteParent(_ book: LearningNotebook) -> [String: JSON] {
+        ["notebookId": .number(Double(book.id)), "expectedNotebook": book.editIdentity.map(JSON.string) ?? .null]
+    }
+
     static func path(_ method: String) -> String { "api/learning/\(method)" }
 
     static func body(_ params: [String: JSON]) throws -> Data {
@@ -304,29 +331,33 @@ struct LearningClient: Sendable {
     func createNotebook(title: String) async throws -> LearningNotebook {
         try await call("notebooks.create", ["title": .string(title)])
     }
-    func renameNotebook(_ id: Int, title: String) async throws -> LearningNotebook {
-        try await call("notebooks.update", ["id": .number(Double(id)), "title": .string(title)])
+    func renameNotebook(_ book: LearningNotebook, title: String) async throws -> LearningNotebook {
+        var params = LearningAPI.editTarget(book.id, book.editRevision)
+        params["title"] = .string(title)
+        return try await call("notebooks.updateChecked", params)
     }
-    func deleteNotebook(_ id: Int) async throws {
-        _ = try await call("notebooks.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
+    func deleteNotebook(_ book: LearningNotebook) async throws {
+        _ = try await call("notebooks.deleteChecked", LearningAPI.editTarget(book.id, book.editRevision), as: LearningDeleted.self)
     }
 
-    func notes(in notebookId: Int) async throws -> [LearningNote] {
-        try await call("notes.list", ["notebookId": .number(Double(notebookId)), "limit": 200])
+    func notes(in book: LearningNotebook) async throws -> [LearningNote] {
+        var params = LearningAPI.noteParent(book)
+        params["limit"] = 200
+        return try await call("notes.list", params)
     }
-    func note(_ id: Int) async throws -> LearningNote { try await call("notes.get", ["id": .number(Double(id))]) }
-    func createNote(in notebookId: Int, title: String, body: String) async throws -> LearningNote {
-        try await call("notes.create", ["notebookId": .number(Double(notebookId)), "title": .string(title), "body": .string(body)])
+    func note(_ hit: LearningSearchHit) async throws -> LearningNote {
+        try await call("notes.get", LearningAPI.editTarget(hit.id, hit.editRevision))
     }
-    func updateNote(_ id: Int, title: String, body: String) async throws -> LearningNote {
-        try await call("notes.update", ["id": .number(Double(id)), "title": .string(title), "body": .string(body)])
+    func saveNote(_ draft: LearningNoteDraft, title: String, body: String) async throws -> LearningNote {
+        let request = draft.saveRequest(title: title, body: body)
+        return try await call(request.method, request.params)
     }
-    func deleteNote(_ id: Int) async throws {
-        _ = try await call("notes.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
+    func deleteNote(_ note: LearningNote) async throws {
+        _ = try await call("notes.deleteChecked", LearningAPI.editTarget(note.id, note.editRevision), as: LearningDeleted.self)
     }
-    func search(_ query: String, in notebookId: Int?) async throws -> LearningSearchResult {
-        var params: [String: JSON] = ["query": .string(query)]
-        if let notebookId { params["notebookId"] = .number(Double(notebookId)) }
+    func search(_ query: String, in book: LearningNotebook?) async throws -> LearningSearchResult {
+        var params = book.map(LearningAPI.noteParent) ?? [:]
+        params["query"] = .string(query)
         return try await call("notes.search", params)
     }
 

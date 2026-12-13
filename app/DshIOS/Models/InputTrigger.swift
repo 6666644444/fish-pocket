@@ -51,6 +51,17 @@ struct TriggerHit: Equatable {
         return true
     }
 
+    /// The picker replaces only a live suffix of this exact body. The detector
+    /// measured Characters, not UIKit's UTF-16 units. Do not normalize a query.
+    func replacementRange(in draft: String) -> NSRange? {
+        guard let current = Self.detect(in: draft), current == self,
+              current.query.utf8.elementsEqual(query.utf8), start >= 0,
+              let i = draft.index(draft.startIndex, offsetBy: start, limitedBy: draft.endIndex) else { return nil }
+        let token = String(trigger) + (quoted ? "\"" : "") + query
+        guard draft[i...].utf8.elementsEqual(token.utf8) else { return nil }
+        return NSRange(i..<draft.endIndex, in: draft)
+    }
+
     /// Replace the token (trigger to end of draft) with `replacement`.
     func replacing(in draft: String, with replacement: String) -> String {
         String(Array(draft).prefix(start)) + replacement

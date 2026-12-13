@@ -205,13 +205,46 @@ final class ComposerModel {
     @ObservationIgnored let sessionId: String
     @ObservationIgnored let app: AppModel
 
-    private(set) var candidateDraftRevision: UInt64 = 0
+    // Independent of the candidate panel: the whole sendable draft, including ABA edits.
+    @ObservationIgnored private(set) var voiceDraftRevision: UInt64 = 0
+    private var referenceState: DraftReferenceRecord.Recovered = .ready(SessionMentionDraft(text: ""))
+    var referenceDraft: SessionMentionDraft { referenceState.draft }
+    var referenceDraftNeedsReview: Bool { referenceState.needsReview }
+    var candidateDraftRevision: UInt64 { referenceDraft.revision }
+
     var text: String {
-        didSet {
-            candidateDraftRevision &+= 1
-            if text != oldValue { persistDraft() }
+        get { referenceDraft.text }
+        set {
+            // This is an unstructured write. Never guess which occurrence of a
+            // title survived. Native/user edits that know the range use adopt.
+            let previous = referenceDraft
+            let uncertain = !newValue.isEmpty && (referenceDraftNeedsReview || !previous.spans.isEmpty)
+            _ = adoptReferenceDraft(SessionMentionDraft(text: newValue, revision: previous.revision &+ 1),
+                                   at: previous.revision, needsReview: uncertain, userEdit: false)
         }
     }
+
+    @discardableResult
+    func adoptReferenceDraft(_ next: SessionMentionDraft, at expected: UInt64,
+                             needsReview: Bool, userEdit: Bool) -> Bool {
+        guard expected == candidateDraftRevision, expected != .max, next.revision == expected + 1 else { return false }
+        let uncertain = !next.text.isEmpty && (needsReview || referenceDraftNeedsReview || !next.hasSeparatedSpans)
+        referenceState = uncertain ? .review(next) : .ready(next)
+        voiceDraftRevision &+= 1
+        persistDraft()
+        if userEdit { recordDeskPetInput() }
+        return true
+    }
+
+    func useDraftAsPlainText() {
+        guard referenceDraftNeedsReview, candidateDraftRevision != .max else { return }
+        // Explicit conversion only. Keep the visible draft; do not submit it.
+        referenceState = .ready(SessionMentionDraft(text: text, revision: candidateDraftRevision + 1))
+        voiceDraftRevision &+= 1
+        persistDraft()
+    }
+
+    private func replaceSentDraftWithEmpty() { text = "" }
     private(set) var kuroCatStroke = KuroCatStroke()
     private(set) var deskPetInputRevision = 0
 
@@ -240,14 +273,16 @@ final class ComposerModel {
     }
 
     func editDraft(_ value: String) {
-        guard value != text else { return }
+        guard !value.utf8.elementsEqual(text.utf8) else { return }
         text = value
         recordDeskPetInput()
     }
     /// Text quoted from the conversation, in the order added. Each is sent as a blockquote ahead of
     /// the text (`MessageQuotes.compose`) and kept with the draft (C-92).
-    private(set) var quotes: [String] = [] { didSet { if quotes != oldValue { persistDraft() } } }
-    private(set) var attachments: [DraftAttachment] = []
+    private(set) var quotes: [String] = [] {
+        didSet { voiceDraftRevision &+= 1; if quotes != oldValue { persistDraft() } }
+    }
+    private(set) var attachments: [DraftAttachment] = [] { didSet { voiceDraftRevision &+= 1 } }
     /// The library photo each attachment picked there came from (its asset identifier), so the ＋
     /// tray's photo row shows it ticked while it is in the draft (`RecentPhotos`). Not kept with
     /// the draft.
@@ -279,7 +314,7 @@ final class ComposerModel {
         let text: String
         let quotes: [String]
         let attachments: [DraftAttachment]
-        let mentions: [String: String]
+        let references: DraftReferenceRecord.Recovered
         let assets: [UUID: String]
     }
 
@@ -300,9 +335,8 @@ final class ComposerModel {
         sessionId = session.sessionId
         self.app = app
         let draft = Self.loadDraft(session.sessionId)
-        text = draft.text
+        referenceState = draft.references
         quotes = draft.quotes
-        mentions = draft.mentions
         if draft.dropped {
             DraftStore.shared.write(nil, for: sessionId)
             app.showToast(String(localized: "上次的草稿太长，没有放回输入框"))
@@ -441,19 +475,6 @@ final class ComposerModel {
 
     // MARK: Draft (C-92)
 
-    /// What a reference shows in the field, against what the engine reads: `@标题`, not `@[标题](dsh-session:…)`.
-    private var mentions: [String: String] = [:]
-
-    func addMention(title: String, raw: String) -> String {
-        let token = "@\(title)"
-        mentions[token] = raw
-        return token
-    }
-
-    private func expandMentions(_ text: String) -> String {
-        mentions.keys.sorted { $0.count > $1.count }.reduce(text) { $0.replacingOccurrences(of: $1, with: mentions[$1] ?? $1) }
-    }
-
     /// Text this long joins as a file (`addLongText`) instead of going into the input. The input
     /// grows with what it holds, and SwiftUI works its height out by laying all of it out on the
     /// main thread: two megabytes pasted held the app for 20 s, and 8 s on each key after.
@@ -463,21 +484,26 @@ final class ComposerModel {
     /// the app on a device: it could not be opened again.
     static let draftLimit = 100_000
 
-    /// The stored draft, in the shape of the web's `dsh.conversation.<sid>` store:
-    /// `{draft: {text, references, mentions, quotes}}`. It is kept by `DraftStore`.
-    private static func loadDraft(_ sessionId: String) -> (text: String, quotes: [String], mentions: [String: String], dropped: Bool) {
+    /// Restore the body before assessing reference offsets. The quote rail is
+    /// only a prefix in the interoperable on-disk representation.
+    private static func loadDraft(_ sessionId: String) -> (references: DraftReferenceRecord.Recovered, quotes: [String], dropped: Bool) {
+        let empty = DraftReferenceRecord.Recovered.ready(SessionMentionDraft(text: ""))
         guard let data = DraftStore.shared.read(sessionId),
-              let stored = try? JSONDecoder().decode(JSON.self, from: data) else { return ("", [], [:], false) }
-        let text = stored["draft"]["text"].string ?? stored["draft"].string ?? ""
-        guard text.utf16.count <= draftLimit else { return ("", [], [:], true) }
-        let restored = DraftQuotes.restore(text: text, quotes: stored["draft"]["quotes"].array)
-        return (restored.text, restored.quotes, stored["draft"]["mentions"].object.compactMapValues(\.string), false)
+              let stored = try? JSONDecoder().decode(JSON.self, from: data) else { return (empty, [], false) }
+        let entry = stored["draft"]
+        let text = entry["text"].string ?? entry.string ?? ""
+        guard text.utf16.count <= draftLimit else { return (empty, [], true) }
+        let restored = DraftQuotes.restore(text: text, quotes: entry["quotes"].array)
+        return (DraftReferenceRecord.restore(fields: entry.object, owner: sessionId, body: restored.text, revision: 0),
+                restored.quotes, false)
     }
 
     private func persistDraft() {
         guard !text.isEmpty || !quotes.isEmpty, text.utf16.count <= Self.draftLimit else { DraftStore.shared.write(nil, for: sessionId); return }
         let draft = DraftQuotes.store(quotes: quotes, text: text)
-        var fields: [String: JSON] = ["text": .string(draft.text), "references": [], "mentions": .object(mentions.mapValues { .string($0) })]
+        var fields = DraftReferenceRecord.encode(referenceDraft, owner: sessionId, needsReview: referenceDraftNeedsReview)
+        fields["text"] = .string(draft.text)
+        fields["references"] = []
         if !draft.quotes.isEmpty { fields["quotes"] = .array(draft.quotes) }
         if let data = try? JSONEncoder().encode(JSON.object(["draft": .object(fields)])) { DraftStore.shared.write(data, for: sessionId) }
     }
@@ -517,8 +543,13 @@ final class ComposerModel {
                 : String(localized: "文件还在上传，请等待上传完成后发送"))
             return
         }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("/"), let (descriptor, line) = context.resolve(line: trimmed) {
+        let draft = referenceDraft
+        guard !referenceDraftNeedsReview, let expanded = try? draft.expanded() else {
+            app.showToast(String(localized: "请先确认草稿里的会话引用"))
+            return
+        }
+        let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("/"), let (descriptor, _) = context.resolve(line: trimmed) {
             let bare = !trimmed.contains(where: \.isWhitespace)
             // A bare command or one taking arguments executes; arguments after an argument-less command make a message.
             if bare || descriptor.hint != nil {
@@ -526,7 +557,14 @@ final class ComposerModel {
                     app.showToast(String(localized: "/\(String(trimmed.dropFirst().prefix { !$0.isWhitespace })) 不接受附件，请先移除附件"))
                     return
                 }
-                execute(expandMentions(line), draft: text, clearField: clearField)
+                // Alias normalization can change offsets. Expand against the
+                // captured body first, then insist on the same command identity.
+                guard let (resolved, line) = context.resolve(line: expanded.trimmingCharacters(in: .whitespacesAndNewlines)),
+                      resolved.definitionId == descriptor.definitionId, resolved.name == descriptor.name else {
+                    app.showToast(String(localized: "请先确认草稿里的会话引用"))
+                    return
+                }
+                execute(line, draft: draft.text, clearField: clearField)
                 return
             }
         }
@@ -537,7 +575,26 @@ final class ComposerModel {
         case .preferred: running && context.busyEnter == "steer"
         }
         clearField()
-        sendMessage(text, quotes: quotes, steer: steer, running: running)
+        guard draft.matches(body: text, revision: candidateDraftRevision) else { return }
+        sendMessage(draft.text, quotes: quotes, steer: steer, running: running, expandedBody: expanded)
+    }
+
+    /// The microphone is offered only for an empty text field. Never treat speech as an
+    /// executable slash command, substitute old @ bindings, or merge it into later edits.
+    func submitVoice(_ transcript: String, revision: UInt64, context: ComposerContext, maySend: @escaping () -> Bool) {
+        guard voiceDraftRevision == revision, maySend(), !executing, !uploadsPending,
+              text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !transcript.hasPrefix("/") else {
+            sendSeq += 1
+            restoreFailed(FailedDraft(requestId: UUID().uuidString, seq: sendSeq, text: transcript,
+                                      quotes: [], attachments: [], references: .ready(SessionMentionDraft(text: transcript)),
+                                      assets: [:]), automatically: false)
+            app.showToast(String(localized: "语音未发送，可在原会话恢复未发送草稿"))
+            return
+        }
+        Haptics.tap()
+        let running = session?.running ?? false
+        sendMessage(transcript, quotes: quotes, steer: running && context.busyEnter == "steer",
+                    running: running, voiceMaySend: maySend)
     }
 
     /// Send a written question at once (询问 AI). Whatever the reader had typed or attached in
@@ -548,11 +605,13 @@ final class ComposerModel {
 
     /// Quotes keep their own place in the draft and join the text only here, the way the web
     /// serializes its quote nodes: what the echo shows is what the engine receives.
-    private func sendMessage(_ draft: String, quotes sentQuotes: [String], steer: Bool, running: Bool, takingDraft: Bool = true) {
-        let trimmed = MessageQuotes.compose(quotes: sentQuotes, text: takingDraft ? expandMentions(draft) : draft)
+    private func sendMessage(_ draft: String, quotes sentQuotes: [String], steer: Bool, running: Bool,
+                             takingDraft: Bool = true, voiceMaySend: (() -> Bool)? = nil, expandedBody: String? = nil) {
+        let trimmed = MessageQuotes.compose(quotes: sentQuotes, text: expandedBody ?? draft)
         let shown = MessageQuotes.compose(quotes: sentQuotes, text: draft)
         let sent = takingDraft ? attachments : []
-        let sentMentions = takingDraft ? mentions : [:]
+        let sentReferences: DraftReferenceRecord.Recovered = expandedBody == nil
+            ? .ready(SessionMentionDraft(text: draft)) : referenceState
         let sentAssets = takingDraft ? libraryAssets : [:]
         let requestId = UUID().uuidString.lowercased()
         let stored = sent.compactMap(\.stored)
@@ -579,18 +638,32 @@ final class ComposerModel {
         let seq = sendSeq
         if takingDraft {
             // Clear only the draft used for this request. A later ACK must not touch a newer draft.
-            mentions = [:]
-            text = ""
+            replaceSentDraftWithEmpty()
             if !attachments.isEmpty { attachments = [] }
             libraryAssets = [:]
             if !sentQuotes.isEmpty { quotes = [] }
         }
+        // Optimistic clearing was intentional. Revalidate this exact pending submission
+        // after asynchronous model adoption, not the revision from before that clear.
+        let authorize: (() throws -> Void)?
+        if let voiceMaySend {
+            let cleared = voiceDraftRevision
+            authorize = { [weak self] in
+                guard let self, self.voiceDraftRevision == cleared, self.sendSeq == seq,
+                      self.pending.contains(where: { $0.id == requestId }), voiceMaySend() else {
+                    throw CancellationError()
+                }
+            }
+        } else {
+            authorize = nil
+        }
         Task {
             do {
                 guard let session else { throw CancellationError() }
+                try authorize?()
                 var content = try Self.content(for: sent)
                 if !trimmed.isEmpty { content.append(["type": "text", "text": .string(trimmed)]) }
-                try await session.prompt(content: content, steer: steer, requestId: requestId)
+                try await session.prompt(content: content, steer: steer, requestId: requestId, authorize: authorize)
                 ShareSuggestions.didSend(in: sessionId, app: app)
                 // The Host has the bytes now: the private copies are done with.
                 for attachment in sent { attachment.removeCopy() }
@@ -605,27 +678,35 @@ final class ComposerModel {
                 }
                 retire(requestId)
                 restoreFailed(FailedDraft(requestId: requestId, seq: seq, text: draft, quotes: sentQuotes,
-                                           attachments: sent, mentions: sentMentions, assets: sentAssets))
+                                           attachments: sent, references: sentReferences, assets: sentAssets),
+                              automatically: authorize == nil)
                 Haptics.error()
-                app.showToast(errorText(error))
+                app.showToast(authorize != nil && error is CancellationError
+                    ? String(localized: "语音未发送，可在原会话恢复未发送草稿")
+                    : errorText(error))
             }
         }
     }
 
     /// Never join independent failures or add their attachments to the live draft.
-    private func restoreFailed(_ draft: FailedDraft) {
+    private func restoreFailed(_ draft: FailedDraft, automatically: Bool = true) {
         let wasEmpty = failedDrafts.isEmpty
         failedDrafts.append(draft)
         failedDrafts.sort { $0.seq < $1.seq }
-        if wasEmpty { restoreNextFailedDraft() }
+        if automatically, wasEmpty { restoreNextFailedDraft() }
     }
 
     /// Move one failed request back into a vacant composer without submitting it.
     func restoreNextFailedDraft() {
         guard canRestoreFailedDraft, !failedDrafts.isEmpty else { return }
         let draft = failedDrafts.removeFirst()
-        mentions = draft.mentions
-        text = draft.text
+        // Reissue with an unused live generation: stale editor callbacks may
+        // still arrive after a failed request returns the same visible body.
+        let next = candidateDraftRevision &+ 1
+        let saved = DraftReferenceRecord.encode(draft.references.draft, owner: sessionId, needsReview: draft.references.needsReview)
+        referenceState = DraftReferenceRecord.restore(fields: saved, owner: sessionId, body: draft.text, revision: next)
+        voiceDraftRevision &+= 1
+        persistDraft()
         quotes = draft.quotes
         attachments = draft.attachments
         libraryAssets = draft.assets

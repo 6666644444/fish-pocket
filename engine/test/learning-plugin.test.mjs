@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { LearningStore } from '../plugins/learning/store.mjs';
 import Learning, { METHODS, ROUTE, call } from '../plugins/learning/index.mjs';
 
 /** A context that keeps the routes and the pre-step handler the plugin registers. */
@@ -89,4 +90,155 @@ test('a library that cannot be opened answers 409 or 503, not a crash', async ()
   dispose();
   const unknown = call(() => { throw new Error('never'); }, 'nope', {});
   assert.equal(unknown.status, 404);
+});
+
+const expected = (row) => ({ id: row.id, expectedRevision: row.editRevision });
+const inBook = (book) => ({ notebookId: book.id, expectedNotebook: book.editIdentity });
+
+async function editorLibrary(t) {
+  const file = library();
+  const { routes, dispose } = fakeContext({ file, storeOptions: { now: () => 1234 } });
+  t.after(dispose);
+  const send = (method, params) => post(routes, method, params);
+  const ok = async (method, params) => {
+    const reply = await send(method, params);
+    assert.equal(reply.status, 200, JSON.stringify(reply.body.error));
+    return reply.body.result;
+  };
+  const conflict = async (method, params) => {
+    const reply = await send(method, params);
+    assert.deepEqual([reply.status, reply.body.error?.kind], [409, 'conflict'], method);
+  };
+  const seed = async () => {
+    const b = await ok('notebooks.create', { title: '物理' });
+    await ok('notes.create', { notebookId: b.id, title: '速度', body: '匀速直线运动' });
+    const [book] = await ok('notebooks.list');
+    const [note] = await ok('notes.list', inBook(book));
+    return { book, note };
+  };
+  return { file, ok, conflict, seed, ...await seed() };
+}
+
+test('a stale editor and search result cannot overwrite or delete a newer same-millisecond note', async (t) => {
+  const { ok, conflict, book, note } = await editorLibrary(t);
+  const [hit] = (await ok('notes.search', { ...inBook(book), query: '直线运动' })).results;
+  const opened = await ok('notes.get', expected(hit));
+  assert.equal(opened.editRevision, note.editRevision);
+  const newer = await ok('notes.update', { id: note.id, body: '其他渠道已更新' });
+  assert.equal(newer.updatedAt, note.updatedAt);
+  await conflict('notes.updateChecked', { ...expected(note), body: '过期草稿' });
+  await conflict('notes.deleteChecked', expected(note));
+  await conflict('notes.get', expected(hit));
+  await conflict('notebooks.deleteChecked', expected(book));
+  const current = await ok('notes.get', { id: note.id });
+  assert.equal(current.body, newer.body);
+  const saved = await ok('notes.updateChecked', { ...expected(current), body: '✅ 已复习' });
+  assert.equal(saved.body, '✅ 已复习');
+  await conflict('notes.updateChecked', { ...expected(current), body: '重复提交' });
+  await ok('notes.deleteChecked', expected(saved));
+  assert.deepEqual(await ok('notes.list', inBook(book)), []);
+});
+
+test('recreated identical note and notebook IDs are not the targets of discarded drafts', async (t) => {
+  const { ok, conflict, book, note, seed } = await editorLibrary(t);
+  await ok('notebooks.delete', { id: book.id });
+  const replacement = await seed();
+  assert.equal(replacement.note.id, note.id);
+  assert.equal(replacement.book.id, book.id);
+  assert.equal(replacement.note.body, note.body);
+  assert.equal(replacement.note.createdAt, note.createdAt);
+  await conflict('notes.createChecked', { ...inBook(book), body: '新建旧草稿' });
+  await conflict('notes.updateChecked', { ...expected(note), title: '旧草稿' });
+  await conflict('notes.list', inBook(book));
+  await conflict('notes.search', { ...inBook(book), query: '直线' });
+  await conflict('notebooks.updateChecked', { ...expected(book), title: '旧名称' });
+  await conflict('notebooks.deleteChecked', expected(book));
+  assert.deepEqual(await ok('notes.list', inBook(replacement.book)), [replacement.note]);
+  const renamed = await ok('notebooks.updateChecked', { ...expected(replacement.book), title: '复习' });
+  assert.equal(renamed.title, '复习');
+  await ok('notebooks.deleteChecked', expected(renamed));
+  assert.deepEqual(await ok('notebooks.list'), []);
+});
+
+test('checked writes require the exact target, not just a valid revision from the open library', async (t) => {
+  const { ok, conflict, book, note } = await editorLibrary(t);
+  const other = await ok('notes.createChecked', { ...inBook(book), title: '另一条' });
+  for (const expectedRevision of [undefined, null, '', other.editRevision, book.editIdentity, book.editRevision]) {
+    await conflict('notes.updateChecked', { id: note.id, expectedRevision, body: '错选' });
+  }
+  await conflict('notes.createChecked', { notebookId: book.id, body: '不应创建' });
+  // Other notes may change without invalidating this one.
+  await ok('notes.updateChecked', { ...expected(note), body: '正确修改' });
+  assert.equal((await ok('notes.get', { id: other.id })).title, '另一条');
+  await conflict('notebooks.deleteChecked', expected(book));
+});
+
+test('restoring even the same backup invalidates open note editors, not restored data', async (t) => {
+  const { ok, conflict, book, note } = await editorLibrary(t);
+  const { name } = await ok('backup.create');
+  await ok('backup.restore', { name });
+  await conflict('notes.createChecked', { ...inBook(book), body: '过期草稿' });
+  await conflict('notes.updateChecked', { ...expected(note), title: '过期修改' });
+  const [currentBook] = await ok('notebooks.list');
+  const [restored] = await ok('notes.list', inBook(currentBook));
+  assert.equal(restored.body, note.body);
+  await ok('notes.updateChecked', { ...expected(restored), title: '恢复后' });
+});
+
+test('a second SQLite writer invalidates the editor even when the row is identical again', async (t) => {
+  const { file, ok, conflict, note } = await editorLibrary(t);
+  const other = new LearningStore(file, { now: () => 1234 });
+  try {
+    other.deleteNote({ id: note.id });
+    const next = other.createNote(note);
+    assert.deepEqual([next.id, next.createdAt, next.body], [note.id, note.createdAt, note.body]);
+  } finally { other.close(); }
+  await conflict('notes.updateChecked', { ...expected(note), body: '外部写入后' });
+  const fresh = await ok('notes.get', { id: note.id });
+  assert.equal(fresh.body, note.body);
+  await ok('notes.updateChecked', { ...expected(fresh), body: '重新打开后' });
+});
+
+test('the note editor sees in-process non-RPC changes, but a rolled-back edit does not consume its revision', async (t) => {
+  const store = new LearningStore(':memory:', { now: () => 1234, fts: false });
+  t.after(() => store.close());
+  const book = store.createNotebook({ title: '数学' });
+  const initial = store.createNote({ notebookId: book.id, body: '二次函数' });
+  const request = (method, params) => call(() => store, method, params);
+  const first = (await request('notes.get', { id: initial.id }).json()).result;
+  assert.throws(() => store.transaction(() => {
+    store.updateNote({ id: initial.id, body: '未提交' });
+    throw new Error('rollback');
+  }), /rollback/);
+  assert.equal((await request('notes.get', { id: initial.id }).json()).result.editRevision, first.editRevision);
+  store.updateNote({ id: initial.id, body: '工具合编' });
+  const stale = request('notes.updateChecked', { ...expected(first), body: '过期' });
+  assert.equal(stale.status, 409);
+  assert.equal(store.getNote({ id: initial.id }).body, '工具合编');
+  const current = (await request('notes.get', { id: initial.id }).json()).result;
+  store.db.prepare('UPDATE notes SET body = body WHERE id = ?').run(initial.id);
+  assert.equal(request('notes.deleteChecked', expected(current)).status, 409);
+  assert.equal(store.db.prepare("SELECT count(*) n FROM main.sqlite_schema WHERE name LIKE 'editor_%'").get().n, 0);
+});
+
+test('a note reader does not acquire the main WAL write lock and cannot overwrite a later commit', async (t) => {
+  const file = library();
+  const writer = new LearningStore(file);
+  const reader = new LearningStore(file);
+  t.after(() => { writer.close(); reader.close(); });
+  const parent = writer.createNotebook({ title: '复习' });
+  const original = writer.createNote({ notebookId: parent.id, title: '几何', body: '已有笔记' });
+  const request = (method, params) => call(() => reader, method, params);
+  writer.db.exec('BEGIN IMMEDIATE');
+  writer.updateNote({ id: original.id, body: '其他编辑器' });
+  const books = request('notebooks.list', {});
+  assert.equal(books.status, 200);
+  const [book] = (await books.json()).result;
+  const notes = request('notes.list', inBook(book));
+  assert.equal(notes.status, 200);
+  const [draft] = (await notes.json()).result;
+  assert.equal(draft.body, original.body);
+  writer.db.exec('COMMIT');
+  assert.equal(request('notes.updateChecked', { ...expected(draft), body: '旧草稿' }).status, 409);
+  assert.equal(reader.getNote({ id: original.id }).body, '其他编辑器');
 });

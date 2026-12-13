@@ -16,6 +16,7 @@ def find(pattern):
     return match[0]
 
 recovery = "\n".join([
+    source[source.index("    private var referenceState:"):source.index("    private(set) var kuroCatStroke")],
     find(r"^    private struct FailedDraft \{.*?^    }"),
     find(r"^    private var failedDrafts:.*?\n    var canRestoreFailedDraft: [^\n]+"),
     find(r"^    var isEmpty: Bool [^\n]+"),
@@ -32,26 +33,36 @@ struct DraftAttachment {
 }
 struct Pending { let id: String }
 final class Driver {
-    var text = ""
+    var voiceDraftRevision: UInt64 = 0
+    let sessionId = "conversation-1"
+    func persistDraft() {}
+    func recordDeskPetInput() {}
     var quotes: [String] = []
     var attachments: [DraftAttachment] = []
-    var mentions: [String: String] = [:]
     var libraryAssets: [UUID: String] = [:]
     var pending: [Pending] = []
     var executing = false
     let asset = UUID()
 
     func reject(_ seq: Int, _ label: String) {
-        restoreFailed(FailedDraft(requestId: "rq"+label, seq: seq, text: label,
+        let draft = try! SessionMentionDraft(text: label+" @").selecting(
+            NSRange(location: label.utf16.count+1, length: 1), title: label,
+            sessionID: "session-"+label, raw: raw(label), at: 0)
+        restoreFailed(FailedDraft(requestId: "rq"+label, seq: seq, text: draft.text,
             quotes: ["quoted "+label], attachments: [.init(name: label+".pdf")],
-            mentions: ["@"+label: "resolved-"+label], assets: [asset: label]))
+            references: .ready(draft), assets: [asset: label]))
+    }
+    private func raw(_ label: String) -> String {
+        let code = Data(("\"session-"+label+"\"").utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
+        return "@[\(label)](dsh-session:\(code))"
     }
     func eraseActiveDraft() {
-        text = ""; quotes = []; attachments = []; mentions = [:]; libraryAssets = [:]
+        text = ""; quotes = []; attachments = []; libraryAssets = [:]
     }
     func has(_ label: String) -> Bool {
-        text == label && quotes == ["quoted "+label] && attachments.map(\.name) == [label+".pdf"]
-            && mentions == ["@"+label: "resolved-"+label] && libraryAssets == [asset:label]
+        text == label+" @"+label+" " && quotes == ["quoted "+label] && attachments.map(\.name) == [label+".pdf"]
+            && referenceDraft.spans.count == 1 && referenceDraft.spans[0].sessionID == "session-"+label
+            && (try? referenceDraft.expanded()) == label+" "+raw(label)+" " && libraryAssets == [asset:label]
     }
     func acknowledge(_ label: String) {
         observe(["type": "user/message", "data": ["source": ["kind": "user", "rpcId": .string("rq"+label)]]])
@@ -74,9 +85,14 @@ final class Driver {
         expect(live.has("B") && live.failedDraftCount == 1, "rejecting A cannot mutate B")
         live.restoreNextFailedDraft()
         expect(live.has("B") && live.failedDraftCount == 1, "explicit restore cannot overwrite B")
+        let stale = live.referenceDraft
         live.eraseActiveDraft()
+        let emptyRevision = live.candidateDraftRevision
         live.restoreNextFailedDraft()
         expect(live.has("A") && live.failedDraftCount == 0, "A recovers as one unmerged snapshot")
+        expect(live.candidateDraftRevision > emptyRevision
+               && !live.referenceDraft.matches(body: stale.text, revision: stale.revision),
+               "restored references belong to a fresh editor generation")
 
         let pending = Driver()
         pending.pending = [.init(id: "other")]
@@ -105,6 +121,8 @@ with tempfile.TemporaryDirectory(prefix="failed-draft-check-") as tmp:
     path = Path(tmp) / "Regression.swift"
     path.write_text(fixture.replace("__METHODS__", recovery))
     subprocess.run([*(sys.argv[1:] or ["xcrun", "swiftc"]), "-module-cache-path", str(Path(tmp) / "modules"),
-                    "-parse-as-library", str(root / "app/DshIOS/Core/JSON.swift"), str(path),
+                    "-parse-as-library", str(root / "app/DshIOS/Core/JSON.swift"),
+                    *(str(root / "app/DshIOS/Models" / f) for f in ("SessionMentionDraft.swift", "DraftReferenceRecord.swift")),
+                    str(path),
                     "-o", str(path.with_suffix(""))], check=True)
     subprocess.run([str(path.with_suffix(""))], check=True)

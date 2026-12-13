@@ -104,6 +104,7 @@ struct ComposerView: View {
     var focusChanged: (Bool) -> Void = { _ in }
     /// On from opening one of the composer's sheets until it is gone; the conversation's own sheets wait for it.
     var sheetUp: Binding<Bool> = .constant(false)
+    var voiceInFront: () -> Bool = { false }
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.colorScheme) private var colorScheme
@@ -120,6 +121,7 @@ struct ComposerView: View {
     @State private var showPermissions = false
     @State private var showTray = false
     @State private var showEditor = false
+    @State private var editorProbe = ComposerEditorProbe()
     /// The draft runs past three lines: offer the full editor.
     @State private var tall = false
     @State private var confirmingPermission: String?
@@ -149,6 +151,7 @@ struct ComposerView: View {
     /// The microphone button found no key: the voice input settings, as a sheet.
     @State private var voiceSetup = false
     @State private var microphoneOff = false
+    @State private var voiceAttempt: VoiceAttempt?
     // The text view owns first responder; SwiftUI has no focused field in this bar.
     @State private var focused = false
 
@@ -167,13 +170,15 @@ struct ComposerView: View {
                 focusChanged(now)
             }
             // A call or the app leaving the foreground ends the hold without a touch-up.
-            .onChange(of: scenePhase) { _, phase in if phase != .active { voice.cancel() } }
+            .onChange(of: scenePhase) { _, phase in if phase != .active { cancelHold() } }
+            .onChange(of: monitoredVoiceRoute) { _, _ in voiceRouteChanged() }
             .onAppear { visibleCandidateComposer = ObjectIdentifier(composer) }
             .onChange(of: ObjectIdentifier(composer)) { _, new in
+                if let attempt = voiceAttempt, attempt.route.composer != new { cancelHold() }
                 visibleCandidateComposer = new
             }
             .onDisappear {
-                voice.cancel()
+                if voiceAttempt?.route.composer == ObjectIdentifier(composer) { cancelHold() }
                 if visibleCandidateComposer == ObjectIdentifier(composer) {
                     visibleCandidateComposer = nil
                     panelReturn = nil
@@ -319,7 +324,7 @@ struct ComposerView: View {
         .sheet(isPresented: trayShown(sizeClass != .regular), onDismiss: sheetClosed) { tray() }
         .sheet(isPresented: $showEditor, onDismiss: sheetClosed) {
             DraftEditor(composer: composer) {
-                afterSheet = { send(.preferred) }
+                afterSheet = onCurrentDraft { send(.preferred) }
                 showEditor = false
             }
         }
@@ -363,7 +368,8 @@ struct ComposerView: View {
 
     /// The `/` or `@` token being typed. It needs the keyboard: hiding it folds the panel.
     private var activeTrigger: TriggerHit? {
-        guard focused, let hit = TriggerHit.detect(in: composer.text) else { return nil }
+        guard focused, editorProbe.triggerReady, !showEditor, !composer.referenceDraftNeedsReview,
+              let hit = TriggerHit.detect(in: composer.text) else { return nil }
         // Once a command claims the draft, a later `/` is text (`@` stays live).
         if hit.trigger == "/", !hit.leading, context.resolve(line: composer.text)?.0.hint != nil { return nil }
         return hit
@@ -385,11 +391,15 @@ struct ComposerView: View {
             }
             if voice.phase == .idle, composer.failedDraftCount > 0 {
                 Button("恢复未发送草稿（\(composer.failedDraftCount)）") {
+                    voice.mode = false
                     composer.restoreNextFailedDraft()
                 }
                 .font(.footnote)
                 .disabled(!composer.canRestoreFailedDraft)
                 .padding(.horizontal, 13)
+            }
+            if composer.referenceDraftNeedsReview && !voice.mode {
+                DraftReferenceReview(composer: composer, probe: editorProbe).padding(.horizontal, 13)
             }
             if let hint = commandHint {
                 Text(hint).font(.footnote).foregroundStyle(Palette.secondary)
@@ -413,7 +423,12 @@ struct ComposerView: View {
             }
             .overlay(alignment: .topTrailing) {
                 if tall && !voice.mode {
-                    Button { refocus = true; showEditor = true } label: {
+                    Button {
+                        guard editorProbe.allows(composer) else { return }
+                        refocus = true
+                        focused = false
+                        showEditor = true
+                    } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                             .font(.footnote.weight(.medium))
                             .foregroundStyle(Palette.secondary)
@@ -433,14 +448,19 @@ struct ComposerView: View {
         // Between three lines and four, whatever the text size.
         let threeLines = UIFont.preferredFont(forTextStyle: .body).lineHeight * 3.5 + 2 * InputTextView.composerVerticalInset
         return ComposerInput(
-            text: composerDraftBinding(composer),
+            draft: composer.referenceDraft,
             focused: $focused,
             placeholder: placeholder,
             composer: composer,
+            probe: editorProbe,
             showToast: { app.showToast($0) },
             // Over the `/` or `@` panel, its first row (`CandidatePanel.ReturnChoice`); otherwise
             // whatever the send button would do, and with nothing to send, nothing.
             sendOnReturn: {
+                guard !showEditor, !showTray, browsing == nil else { return }
+                if TriggerHit.detect(in: composer.text) != nil {
+                    guard editorProbe.triggerReady, editorProbe.allows(composer, requireTail: true) else { return }
+                }
                 if let trigger = activeTrigger {
                     guard let panelReturn, panelReturn.origin == candidateOrigin(for: trigger),
                           currentCandidate(panelReturn.origin) else { return }
@@ -454,6 +474,7 @@ struct ComposerView: View {
                 send(.preferred)
             }
         )
+        .id(ObjectIdentifier(composer))
         .onGeometryChange(for: Bool.self) { $0.size.height > threeLines } action: { tall = $0 }
     }
 
@@ -508,7 +529,7 @@ struct ComposerView: View {
             camera: { leaveTray { showCamera = true } },
             photos: { leaveTray { showPhotos = true } },
             files: { leaveTray { showFiles = true } },
-            pick: { candidate in leaveTray { pick(candidate, over: nil) } },
+            pick: { candidate in leaveTray(then: onCurrentDraft { pick(candidate, over: nil) }) },
             setPermission: applyPermission,
             popover: popover
         )
@@ -647,7 +668,82 @@ struct ComposerView: View {
         voice.mode = true
     }
 
-    private func beginHold() {
+    private struct VoiceRoute: Equatable {
+        let composer, session, context: ObjectIdentifier
+        let bot: BotComposer?
+        let address: JSON?
+        let generation, catalog, settings, commands: Int
+        let plan: Bool
+        let team: Bool?
+        let provider, model, effort, permission: String?
+        let source, busyEnter: String
+        let running: Bool
+        let started: Date?
+    }
+
+    private struct VoiceAttempt {
+        let press: VoicePress
+        let input: VoiceInput
+        let route: VoiceRoute
+        let revision: UInt64
+        var invalidated = false
+        var released = false
+    }
+
+    private var voiceRoute: VoiceRoute? {
+        guard visibleCandidateComposer == ObjectIdentifier(composer), scenePhase == .active, voiceInFront(),
+              voice.mode, model.loaded, model.modelCatalog === context,
+              botComposer != nil || app.currentSession == model.sessionId,
+              !focused, !sheetUp.wrappedValue, !showTray, !showEditor, browsing == nil, !pickerUp,
+              !showPermissions, confirmingPermission == nil, !callSetup, !voiceSetup, !CallCenter.shared.active,
+              app.pendingDrafts[model.sessionId] == nil, app.pendingPrompts[model.sessionId] == nil,
+              app.pendingShares[model.sessionId]?.isEmpty != false else { return nil }
+        let selection = context.selection(model)
+        return VoiceRoute(composer: ObjectIdentifier(composer), session: ObjectIdentifier(model),
+                          context: ObjectIdentifier(context), bot: botComposer, address: model.subagentAddress,
+                          generation: app.generation, catalog: app.modelCatalogRevision, settings: app.settingsRevision,
+                          commands: app.commandsRevision, plan: composer.planActive, team: composer.teamEnabled,
+                          provider: selection?.provider, model: selection?.model, effort: selection?.effort,
+                          permission: model.permission, source: VoicePreferences.shared.source.rawValue,
+                          busyEnter: context.busyEnter, running: model.running, started: model.runningSince)
+    }
+
+    private var monitoredVoiceRoute: VoiceRoute? {
+        guard let attempt = voiceAttempt, !attempt.invalidated || attempt.input.phase != .idle else { return nil }
+        return voiceRoute
+    }
+
+    private func voiceRouteChanged() {
+        guard let attempt = voiceAttempt, attempt.route != voiceRoute else { return }
+        // Do not keep recording off screen. A busy turn ending, on the other hand,
+        // invalidates auto-send but need not lose the words already being spoken.
+        if (attempt.input.holding && !mayFinish(attempt)) || attempt.route.source != VoicePreferences.shared.source.rawValue {
+            cancelHold()
+        } else if !attempt.invalidated {
+            voiceAttempt?.invalidated = true
+        }
+    }
+
+    private func mayFinish(_ attempt: VoiceAttempt) -> Bool {
+        guard let now = voiceRoute, voiceAttempt?.press === attempt.press, attempt.press.connected else { return false }
+        let original = attempt.route
+        return now.composer == original.composer && now.context == original.context && now.session == original.session
+            && now.bot == original.bot && now.address == original.address && now.generation == original.generation
+            && now.source == original.source && now.catalog == original.catalog && now.settings == original.settings
+    }
+
+    private func currentHold(_ attempt: VoiceAttempt) -> Bool {
+        voiceAttempt?.press === attempt.press && voiceAttempt?.invalidated == false
+            && attempt.input === voice && attempt.press.connected && voiceRoute == attempt.route
+    }
+
+    private func cancelHold() {
+        guard let attempt = voiceAttempt else { return }
+        voiceAttempt = nil
+        if attempt.input.recordingID == attempt.press.id { attempt.input.cancel() }
+    }
+
+    private func beginHold(_ press: VoicePress) {
         // The call has the microphone.
         if CallCenter.shared.active {
             app.showToast(String(localized: "通话中不能按住说话"))
@@ -663,23 +759,36 @@ struct ComposerView: View {
             Task { _ = await MicrophoneAccess.request() }
             return
         }
+        guard voice.phase == .idle, let route = voiceRoute, press.connected else { return }
+        let attempt = VoiceAttempt(press: press, input: voice, route: route, revision: composer.voiceDraftRevision)
+        voiceAttempt = attempt
         Haptics.firm()
         Task {
-            let failure = await voice.begin(reachedLimit: releaseHold) { message in
+            guard currentHold(attempt), composer.voiceDraftRevision == attempt.revision else { return }
+            let failure = await voice.begin(id: press.id, reachedLimit: { self.releaseHold(press, false) }) { message in
                 Haptics.error()
-                app.showToast(message)
+                self.app.showToast(message)
             }
             if let failure { app.showToast(failure) }
         }
     }
 
-    private func releaseHold() {
+    private func releaseHold(_ press: VoicePress, _ interrupted: Bool) {
+        guard let attempt = voiceAttempt, attempt.press === press else { return }
+        // A lift before the begin task ran must revoke it, not start a hands-free recording.
+        if interrupted { cancelHold(); return }
+        guard !attempt.released else { return }
+        if voice.phase == .idle { cancelHold(); return }
+        guard voice.holding, voice.recordingID == press.id else { return }
+        voiceAttempt?.released = true
         Task {
+            guard voice.recordingID == press.id, voice.holding else { return }
+            guard mayFinish(attempt) else { cancelHold(); return }
             switch await voice.release() {
             case .text(let text):
-                let draft = composer.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                composer.text = draft.isEmpty ? text : draft + " " + text
-                send(.preferred)
+                composer.submitVoice(text, revision: attempt.revision, context: context) {
+                    self.currentHold(attempt)
+                }
             case .cancelled: break
             case .tooShort: app.showToast(String(localized: "说话时间太短"))
             case .empty: app.showToast(String(localized: "没有听清，请再说一次"))
@@ -700,7 +809,7 @@ struct ComposerView: View {
 
     private func sendButton(empty: Bool) -> some View {
         let working = composer.executing
-        let ready = !empty && !working && !composer.uploadsPending
+        let ready = !empty && !working && !composer.uploadsPending && !composer.referenceDraftNeedsReview
         return Button { send(.preferred) } label: {
             Group {
                 if working { ProgressView().controlSize(.small).tint(Palette.onInk) }
@@ -712,7 +821,7 @@ struct ComposerView: View {
             .hitTarget()
         }
         // Pending uploads still answer a tap, with the reason (C-87).
-        .disabled(empty || working)
+        .disabled(empty || working || composer.referenceDraftNeedsReview)
         // Plain Return is the input's own (`returnKeySends`): it can tell a pinyin composition apart.
         .keyboardShortcut(.return, modifiers: .command)
         .contextMenu {
@@ -751,6 +860,7 @@ struct ComposerView: View {
     }
 
     private func send(_ gesture: ComposerModel.Gesture) {
+        guard !showEditor, !composer.referenceDraftNeedsReview, editorProbe.allows(composer) else { return }
         let trimmed = composer.text.trimmingCharacters(in: .whitespacesAndNewlines)
         // The client's own commands, typed bare.
         if composer.attachments.isEmpty, trimmed == "/model" || trimmed == "/file" {
@@ -784,7 +894,8 @@ struct ComposerView: View {
             return
         }
         Haptics.tap()
-        composer.submit(gesture, context: context) { if focused { clearFocusedTextInput() } }
+        // This editor renders the model clear. Never unmark or clear an unrelated first responder.
+        composer.submit(gesture, context: context) {}
     }
 
     // MARK: Candidates (C-98…C-103)
@@ -799,50 +910,84 @@ struct ComposerView: View {
             && TriggerHit.detect(in: composer.text) == origin.hit
     }
 
-    /// `hit`: the token the choice replaces; nil (the ＋ tray) adds to the draft.
+    /// A panel pick replaces the exact live trigger. A tray pick appends with
+    /// optional padding; only a Host session row can introduce a binding.
     private func pick(_ candidate: Candidate, over hit: TriggerHit?) {
-        Haptics.select()
-        // Mid-composition, a binding change alone would leave the old text on screen.
-        if focused { clearFocusedTextInput() }
-        func fill(_ replacement: String) {
-            let text = composer.text
-            if let hit {
-                composer.text = hit.replacing(in: text, with: replacement)
-            } else if !replacement.isEmpty {
-                voice.mode = false
-                composer.text = text.isEmpty || text.last?.isWhitespace == true ? text + replacement : text + " " + replacement
-                // From the tray: the draft has new text to carry on typing after.
-                refocus = true
+        guard visibleCandidateComposer == ObjectIdentifier(composer), !composer.referenceDraftNeedsReview,
+              !showEditor, !showTray, browsing == nil,
+              (hit == nil && voice.mode) || editorProbe.allows(composer, requireTail: hit != nil) else { return }
+        let draft = composer.referenceDraft
+        let range: NSRange
+        let pad: Bool
+        if let hit {
+            guard let token = hit.replacementRange(in: draft.text) else { return }
+            range = token
+            pad = false
+        } else {
+            range = NSRange(location: draft.text.utf16.count, length: 0)
+            pad = !draft.text.isEmpty && draft.text.last?.isWhitespace != true
+        }
+        @discardableResult
+        func apply(_ next: SessionMentionDraft?) -> Bool {
+            guard let next, composer.adoptReferenceDraft(next, at: draft.revision, needsReview: false, userEdit: false)
+            else {
+                app.showToast(String(localized: "无法核实所选内容，请重新选择"))
+                return false
             }
+            Haptics.select()
+            if hit == nil { voice.mode = false; refocus = true }
+            return true
+        }
+        @discardableResult
+        func fill(_ replacement: String) -> Bool {
+            if hit == nil && replacement.isEmpty { return true }
+            return apply(try? draft.replacing(range, with: (pad ? " " : "") + replacement, at: draft.revision))
         }
         switch candidate {
         case .command(let row):
             switch row.kind {
             case .file:
-                fill("")
+                guard fill("") else { return }
                 showFiles = true
             case .model:
-                fill("")
+                guard fill("") else { return }
                 showModels = true
             case .host(let descriptor):
                 if descriptor.builtinName == "permission", !context.permissionOptions.isEmpty {
-                    fill("")
+                    guard fill("") else { return }
                     showPermissions = true
                 } else if descriptor.builtinName == "export" {
-                    fill("")
+                    guard fill("") else { return }
                     openLogExport()
                 } else if descriptor.hint != nil {
                     // A command taking arguments: its token opens the draft, the hint says what follows.
                     fill("/\(descriptor.name) ")
                 } else {
-                    fill("")
+                    guard fill("") else { return }
                     composer.runDetached("/\(descriptor.name)")
                 }
             }
         case .insert(let text, let keepOpen):
             fill(keepOpen ? text : text + " ")
-        case .reference(let title, let mention):
-            fill(composer.addMention(title: title, raw: mention) + " ")
+        case .reference(let title, let sessionID, let mention):
+            apply(try? draft.selecting(range, title: title, sessionID: sessionID, raw: mention,
+                                       leadingSpace: pad, at: draft.revision))
+        }
+    }
+
+    /// The tray may dismiss asynchronously. The editor sheet's Send is also
+    /// one explicit request, never authorization to take a later draft.
+    private func onCurrentDraft(_ action: @escaping () -> Void) -> () -> Void {
+        let owner = ObjectIdentifier(composer)
+        let draft = composer.referenceDraft
+        let bot = botComposer
+        let generation = composer.voiceDraftRevision
+        return {
+            guard visibleCandidateComposer == owner, ObjectIdentifier(composer) == owner, botComposer == bot,
+                  composer.referenceDraft.matches(body: draft.text, revision: draft.revision),
+                  composer.voiceDraftRevision == generation,
+                  !showTray, !showEditor, browsing == nil else { return }
+            action()
         }
     }
 
@@ -979,21 +1124,41 @@ struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 
+/// Bound to one concrete editor. Neither a transient search field nor another
+/// window's first responder is evidence about this composer.
+@MainActor @Observable
+private final class ComposerEditorProbe {
+    @ObservationIgnored weak var coordinator: ComposerInput.Coordinator?
+    var triggerReady = false
+
+    func allows(_ composer: ComposerModel, requireTail: Bool = false) -> Bool {
+        coordinator?.allows(composer, requireTail: requireTail) == true
+    }
+}
+
 private struct ComposerInput: UIViewRepresentable {
-    @Binding var text: String
+    let draft: SessionMentionDraft
     @Binding var focused: Bool
     let placeholder: String
     let composer: ComposerModel
+    let probe: ComposerEditorProbe
     let showToast: (String) -> Void
-    let sendOnReturn: () -> Void
+    let sendOnReturn: (() -> Void)?
+    var reportPetKeys = false
+    var expanded: Bool { sendOnReturn == nil }
 
     func makeUIView(context: Context) -> InputTextView {
         let view = InputTextView()
         view.backgroundColor = .clear
-        // Make the visible input's padding part of the native tap target.
-        view.textContainerInset = UIEdgeInsets(top: InputTextView.composerVerticalInset, left: 0,
-                                               bottom: InputTextView.composerVerticalInset, right: 0)
-        view.textContainer.lineFragmentPadding = 0
+        if expanded {
+            view.bounces = true
+            view.prompt.isHidden = true
+        } else {
+            // Make the visible input's padding part of the native tap target.
+            view.textContainerInset = UIEdgeInsets(top: InputTextView.composerVerticalInset, left: 0,
+                                                   bottom: InputTextView.composerVerticalInset, right: 0)
+            view.textContainer.lineFragmentPadding = 0
+        }
         view.scrollsToTop = false
         view.font = UIFont.preferredFont(forTextStyle: .body)
         view.adjustsFontForContentSizeCategory = true
@@ -1006,40 +1171,147 @@ private struct ComposerInput: UIViewRepresentable {
             coordinator?.scheduleFocusUpdate(for: view)
         }
         ImagePaste.attach(to: view, into: composer, showToast: showToast)
-        ReturnKey.attach(to: view, action: context.coordinator.returnKey)
+        // The full editor keeps native Return/newlines and the existing pet key feedback.
+        if !expanded { ReturnKey.attach(to: view, action: context.coordinator.returnKey) }
+        context.coordinator.attach(view)
         return view
     }
 
     func updateUIView(_ view: InputTextView, context: Context) {
         let coordinator = context.coordinator
         coordinator.input = self
-        coordinator.returnKey.run = sendOnReturn
-        view.prompt.text = placeholder
-        view.accessibilityLabel = placeholder
-
-        // UIKit owns the text while typing. Only replace it for changes initiated by the app.
-        if view.markedTextRange == nil, view.text != text {
-            view.text = text
-            view.selectedRange = NSRange(location: text.utf16.count, length: 0)
-            if text.isEmpty { view.setContentOffset(.zero, animated: false) }
-            view.keepCaretVisible()
+        if expanded && coordinator.reportsPetKeys != reportPetKeys {
+            coordinator.reportsPetKeys = reportPetKeys
+            if reportPetKeys { ReturnKey.attach(to: view, composer: composer) }
+            else { ReturnKey.detachPetInput(from: view, composer: composer) }
         }
-        view.prompt.isHidden = !view.text.isEmpty
+        view.prompt.text = expanded ? nil : placeholder
+        view.accessibilityLabel = placeholder
+        coordinator.render()
+        view.prompt.isHidden = expanded || !view.text.isEmpty
         coordinator.scheduleFocusUpdate(for: view)
     }
 
+    static func dismantleUIView(_ view: InputTextView, coordinator: Coordinator) {
+        coordinator.detach(view)
+    }
+
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: InputTextView, context: Context) -> CGSize? {
-        uiView.fittedSize(width: proposal.width)
+        if expanded {
+            guard let w = proposal.width, let h = proposal.height, w.isFinite, h.isFinite else { return nil }
+            return CGSize(width: w, height: h)
+        }
+        return uiView.fittedSize(width: proposal.width)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(input: self) }
 
-    final class Coordinator: NSObject, UITextViewDelegate {
+    @MainActor final class Coordinator: NSObject, UITextViewDelegate {
         var input: ComposerInput
+        var reportsPetKeys = false
         let returnKey = ReturnKey.Action()
         private var focusUpdateQueued = false
+        private weak var view: InputTextView?
+        private var rendering = false
+        private var editing = false
+        private var capture: DraftEditorCapture
 
-        init(input: ComposerInput) { self.input = input }
+        init(input: ComposerInput) {
+            self.input = input
+            capture = DraftEditorCapture(owner: ObjectIdentifier(input.composer), draft: input.draft)
+        }
+
+        func attach(_ view: InputTextView) {
+            self.view = view
+            input.probe.coordinator = self
+            NotificationCenter.default.addObserver(self, selector: #selector(storageChanged(_:)),
+                                                   name: NSTextStorage.didProcessEditingNotification,
+                                                   object: view.textStorage)
+            returnKey.run = { [weak self] in
+                guard let self, self.view?.isFirstResponder == true,
+                      self.allows(self.input.composer, requireTail: false) else { return }
+                self.input.sendOnReturn?()
+            }
+            render(force: true)
+        }
+
+        func detach(_ view: InputTextView) {
+            NotificationCenter.default.removeObserver(self)
+            if reportsPetKeys { ReturnKey.detachPetInput(from: view, composer: input.composer) }
+            if input.probe.coordinator === self { input.probe.coordinator = nil }
+            returnKey.run = {}
+            view.focusWindowChanged = nil
+            view.delegate = nil
+            self.view = nil
+        }
+
+        func allows(_ composer: ComposerModel, requireTail: Bool) -> Bool {
+            guard !rendering, let view, view.window != nil, input.probe.coordinator === self,
+                  input.composer === composer else { return false }
+            return capture.allowsAction(owner: ObjectIdentifier(composer), current: composer.referenceDraft,
+                                        body: view.text, marked: view.markedTextRange != nil,
+                                        selection: view.selectedRange, requireTail: requireTail)
+        }
+
+        private func refreshTrigger() {
+            guard !rendering, !input.expanded, input.probe.coordinator === self else { return }
+            let ready = view?.isFirstResponder == true && allows(input.composer, requireTail: true)
+            if ready != input.probe.triggerReady { input.probe.triggerReady = ready }
+        }
+
+        /// Only the matching model may programmatically replace this field.
+        /// Do not interrupt an input method or count our own writes as typing.
+        func render(force: Bool = false) {
+            let owner = ObjectIdentifier(input.composer)
+            guard let view, input.probe.coordinator === self, capture.owner == owner,
+                  view.markedTextRange == nil else { return }
+            let live = input.composer.referenceDraft
+            guard force || !capture.matches(owner: owner, current: live) else { return }
+            rendering = true
+            defer { rendering = false }
+            capture = DraftEditorCapture(owner: owner, draft: live)
+            if !view.text.utf8.elementsEqual(live.text.utf8) {
+                view.text = live.text
+                view.selectedRange = NSRange(location: live.text.utf16.count, length: 0)
+                if live.text.isEmpty { view.setContentOffset(.zero, animated: false) }
+                view.keepCaretVisible()
+            }
+            DispatchQueue.main.async { [weak self] in self?.refreshTrigger() }
+        }
+
+        @objc private func storageChanged(_ note: Notification) {
+            guard !rendering, let view, editing || view.isFirstResponder, input.probe.coordinator === self,
+                  let storage = note.object as? NSTextStorage, storage === view.textStorage,
+                  storage.editedMask.contains(.editedCharacters) else { return }
+            let first = !capture.pending
+            capture.record(editedRange: storage.editedRange, changeInLength: storage.changeInLength, after: storage.string)
+            // Never modify TextKit from its editing notification. Same-text
+            // overwrites still count even if the delegate has no value change.
+            if first {
+                let revision = capture.draft.revision
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.capture.pending, self.capture.draft.revision == revision else { return }
+                    self.commitEdit()
+                }
+            }
+        }
+
+        private func commitEdit() {
+            guard !rendering, let view, input.probe.coordinator === self else { return }
+            let composer = input.composer
+            let owner = ObjectIdentifier(composer)
+            guard capture.matches(owner: owner, current: composer.referenceDraft) else {
+                // A different app-side revision won the race. Do not write the stale event back.
+                DispatchQueue.main.async { [weak self] in self?.render() }
+                return
+            }
+            if let next = capture.commit(owner: owner, current: composer.referenceDraft, after: view.text),
+               composer.adoptReferenceDraft(next.draft, at: capture.draft.revision,
+                                            needsReview: next.needsReview, userEdit: true) {
+                capture = DraftEditorCapture(owner: owner, draft: composer.referenceDraft)
+            }
+            refreshTrigger()
+        }
 
         func scheduleFocusUpdate(for view: InputTextView) {
             guard view.isFirstResponder != input.focused, !focusUpdateQueued else { return }
@@ -1048,7 +1320,8 @@ private struct ComposerInput: UIViewRepresentable {
             DispatchQueue.main.async { [weak self, weak view] in
                 guard let self else { return }
                 self.focusUpdateQueued = false
-                guard let view, let window = view.window else { return }
+                guard let view, self.view === view, self.input.probe.coordinator === self,
+                      let window = view.window else { return }
                 // Re-read the binding after any native edit or dismissal during the render pass.
                 if self.input.focused {
                     if window.isKeyWindow && !view.isFirstResponder { view.becomeFirstResponder() }
@@ -1059,24 +1332,34 @@ private struct ComposerInput: UIViewRepresentable {
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
-            (textView as? InputTextView)?.didBeginEditing()
+            guard view === textView, input.probe.coordinator === self else { return }
+            editing = true
+            view?.didBeginEditing()
             if !input.focused { input.focused = true }
-            (textView as? InputTextView)?.keepCaretVisible()
+            view?.keepCaretVisible()
+            refreshTrigger()
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
+            guard view === textView, input.probe.coordinator === self else { return }
+            if capture.pending { commitEdit() }
+            editing = false
             if input.focused { input.focused = false }
+            refreshTrigger()
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            if input.text != textView.text { input.text = textView.text }
+            guard view === textView, !rendering, editing || textView.isFirstResponder else { return }
+            commitEdit()
             textView.invalidateIntrinsicContentSize()
-            (textView as? InputTextView)?.keepCaretVisible()
+            view?.keepCaretVisible()
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
+            guard view === textView, !rendering else { return }
+            refreshTrigger()
             guard textView.selectedRange.length == 0 else { return }
-            (textView as? InputTextView)?.keepCaretVisible()
+            view?.keepCaretVisible()
         }
     }
 }
@@ -1153,15 +1436,36 @@ final class InputTextView: UITextView {
     }
 }
 
-private func composerDraftBinding(_ composer: ComposerModel) -> Binding<String> {
-    Binding(get: { composer.text }, set: { composer.editDraft($0) })
+/// Converting to plain text is a separate explicit decision, never a Send side effect.
+private struct DraftReferenceReview: View {
+    let composer: ComposerModel
+    let probe: ComposerEditorProbe
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("无法核实草稿中的对话引用，暂不能发送。保留文字后，可用 @ 重新选择对话。")
+                .foregroundStyle(Palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("仅保留文字，清除所有对话引用") {
+                guard probe.allows(composer) else { return }
+                composer.useDraftAsPlainText()
+            }
+            .accessibilityHint("不会发送消息")
+            .frame(minHeight: 44)
+        }
+        .font(.footnote)
+    }
 }
 
-/// The draft on a page of its own, for text too long for the input.
+/// The full editor uses the same committed edit ranges as the compact field.
+/// A whole-value TextEditor binding cannot identify same-text paste or IME edits.
 private struct DraftEditor: View {
-    @Bindable var composer: ComposerModel
+    let composer: ComposerModel
     let send: () -> Void
-    @FocusState private var focused: Bool
+    @State private var focused = false
+    @State private var probe = ComposerEditorProbe()
+    @AppStorage(PetDefaults.enabled) private var deskPetEnabled = PetDefaults.initiallyEnabled
+    @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -1171,13 +1475,15 @@ private struct DraftEditor: View {
                     .padding(.horizontal, 17)
                     .padding(.top, composer.quotes.isEmpty ? 0 : 8)
                 DraftDeskPet(composer: composer)
-                TextEditor(text: composerDraftBinding(composer))
-                    .font(.body)
-                    .inkTint()
-                    .focused($focused)
-                    .pastesAttachments(focused: focused, into: composer)
+                if composer.referenceDraftNeedsReview {
+                    DraftReferenceReview(composer: composer, probe: probe).padding(.horizontal, 17)
+                }
+                ComposerInput(draft: composer.referenceDraft, focused: $focused, placeholder: String(localized: "编辑消息"),
+                              composer: composer, probe: probe, showToast: { app.showToast($0) },
+                              sendOnReturn: nil, reportPetKeys: deskPetEnabled)
+                    .id(ObjectIdentifier(composer))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.horizontal, 12)
-                    .scrollContentBackground(.hidden)
             }
                 .modifier(DeskPetTouchTracking())
                 .background(Palette.background)
@@ -1186,7 +1492,11 @@ private struct DraftEditor: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("收起") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("发送", action: send).disabled(composer.nothingToSend)
+                        Button("发送") {
+                            guard !composer.referenceDraftNeedsReview, probe.allows(composer) else { return }
+                            send()
+                        }
+                        .disabled(composer.nothingToSend || composer.executing || composer.referenceDraftNeedsReview)
                     }
                 }
                 .steadyBar()

@@ -1,11 +1,32 @@
 import SwiftUI
 
+/// Bind a touch to the original UIKit host, not the coordinator's latest SwiftUI value.
+@MainActor
+final class VoicePress {
+    let id = UUID()
+    private weak var view: UIView?
+    private weak var window: UIWindow?
+
+    init(_ view: UIView?) {
+        self.view = view
+        self.window = view?.window
+    }
+
+    var connected: Bool {
+        guard let view, let window, view.window === window, window.isKeyWindow,
+              window.windowScene?.activationState == .foregroundActive else { return false }
+        // A sheet or drawer can cover the bar without making SwiftUI disappear.
+        let center = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: window)
+        return window.hitTest(center, with: nil)?.isDescendant(of: view) == true
+    }
+}
+
 /// The middle of the composer in voice mode: 按住说话. Holding turns it into the live
 /// waveform; moving up past `cancelDistance` arms the cancel, letting go sends or cancels.
 struct HoldToTalk: View {
     let voice: VoiceInput
-    let begin: () -> Void
-    let release: () -> Void
+    let begin: (VoicePress) -> Void
+    let release: (VoicePress, Bool) -> Void
     /// Up from where the finger went down, past the bar's top edge to the ✕ above it.
     static let cancelDistance: CGFloat = 64
 
@@ -29,7 +50,8 @@ struct HoldToTalk: View {
         .overlay {
             HoldPress(
                 began: begin,
-                moved: { lift in
+                moved: { press, lift in
+                    guard voice.recordingID == press.id else { return }
                     let armed = lift > Self.cancelDistance
                     guard armed != voice.cancelArmed, voice.holding else { return }
                     // Only a faint tap saying the cancel area is reached; nothing on the way back.
@@ -51,11 +73,11 @@ struct HoldToTalk: View {
 /// gesture this close to the bottom of the screen hears of the touch about 0.75 s late on a
 /// device (measured: 780 ms there, 99 ms mid-screen; this recognizer 32 ms at the bottom).
 private struct HoldPress: UIViewRepresentable {
-    let began: () -> Void
+    let began: (VoicePress) -> Void
     /// How far the finger is above where it went down.
-    let moved: (CGFloat) -> Void
+    let moved: (VoicePress, CGFloat) -> Void
     /// Let go, or the touch was taken away (a call, a system gesture).
-    let ended: () -> Void
+    let ended: (VoicePress, Bool) -> Void
 
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
@@ -76,6 +98,7 @@ private struct HoldPress: UIViewRepresentable {
     final class Coordinator: NSObject {
         var parent: HoldPress
         private var start: CGFloat = 0
+        private var active: (HoldPress, VoicePress)?
         init(parent: HoldPress) { self.parent = parent }
 
         @objc func changed(_ recognizer: UILongPressGestureRecognizer) {
@@ -83,11 +106,15 @@ private struct HoldPress: UIViewRepresentable {
             switch recognizer.state {
             case .began:
                 start = y
-                parent.began()
+                let press = VoicePress(recognizer.view)
+                active = (parent, press)
+                parent.began(press)
             case .changed:
-                parent.moved(start - y)
+                if let (owner, press) = active { owner.moved(press, start - y) }
             case .ended, .cancelled, .failed:
-                parent.ended()
+                guard let (owner, press) = active else { return }
+                active = nil
+                owner.ended(press, recognizer.state != .ended)
             default:
                 break
             }

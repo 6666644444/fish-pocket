@@ -11,7 +11,7 @@ composer = (ios / "Views/ComposerView.swift").read_text()
 panel = (ios / "Views/CandidatePanel.swift").read_text()
 scope = panel[panel.index("private struct ReferenceLookup:"):panel.index("/// What picking a candidate does")]
 draft = composer[composer.index("    private struct CandidateDraftOrigin:"):composer.index("    private struct CandidateBrowse:")]
-helpers = composer[composer.index("    private func candidateOrigin("):composer.index("    /// `hit`:")]
+helpers = composer[composer.index("    private func candidateOrigin("):composer.index("    /// A panel pick replaces")]
 stub = """
 enum BotComposer: Equatable { case bot(String), room(String) }
 enum CandidatePanel {
@@ -79,6 +79,20 @@ tests = r'''
         let unicode = ReferenceResult(lookup: request("é"), rows: [])
         expect(unicode.rows(for: request("e\u{301}")) == nil, "path encodings not conflated")
         expect(results.id != empty.id, "a replaced result invalidates old row actions")
+        let prefix = "👩🏽‍💻e\u{301}\r\n"
+        for token in ["@A", "@\"中文 路", "/模型", "@👨‍👧‍👧", "@", "/"] {
+            let body = prefix + token
+            let hit = TriggerHit.detect(in: body)!
+            expect(hit.replacementRange(in: body) == NSRange(location: prefix.utf16.count, length: token.utf16.count),
+                   "UTF-16 range for \(token)")
+            var invalid = hit
+            invalid.start = .max
+            expect(invalid.replacementRange(in: body) == nil, "malformed start")
+        }
+        let nfc = TriggerHit.detect(in: "@é")!
+        expect(nfc.replacementRange(in: "@e\u{301}") == nil, "canonical-equivalent but different query")
+        expect(nfc.replacementRange(in: "@é ") == nil, "no stale suffix after whitespace")
+        expect(nfc.replacementRange(in: "me@é") == nil, "email is not an active suffix")
         print("Candidate scope freshness: \(count) passed")
     }
 '''

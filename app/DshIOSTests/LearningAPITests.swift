@@ -35,6 +35,34 @@ final class LearningAPITests: XCTestCase {
         XCTAssertEqual(found.results[0].excerpt, "…二次函数的图像…")
     }
 
+    func testNoteDraftWritesOnlyTheOriginalRevisionOrParent() throws {
+        let book = try LearningAPI.decode(LearningNotebook.self, data: data(
+            #"{"ok":true,"result":{"id":2,"title":"笔记","noteCount":1,"createdAt":1,"updatedAt":1,"editIdentity":"parent","editRevision":"contents"}}"#
+        ), status: 200)
+        let note = try LearningAPI.decode(LearningNote.self, data: data(
+            #"{"ok":true,"result":{"id":7,"notebookId":2,"title":"力","body":"旧","createdAt":1,"updatedAt":1,"editRevision":"original"}}"#
+        ), status: 200)
+        let edit = LearningNoteDraft(notebook: book, note: note).saveRequest(title: "力", body: "F = m·a")
+        XCTAssertEqual(edit.method, "notes.updateChecked")
+        XCTAssertEqual(edit.params, ["id": 7, "expectedRevision": "original", "title": "力", "body": "F = m·a"])
+        let add = LearningNoteDraft(notebook: book, note: nil).saveRequest(title: "新", body: "🧪")
+        XCTAssertEqual(add.method, "notes.createChecked")
+        XCTAssertEqual(add.params, ["notebookId": 2, "expectedNotebook": "parent", "title": "新", "body": "🧪"])
+    }
+
+    func testLegacyNoteNeverFallsBackToAnUnconditionalSave() throws {
+        let book = try LearningAPI.decode(LearningNotebook.self, data: data(
+            #"{"ok":true,"result":{"id":2,"title":"笔记","noteCount":1,"createdAt":1,"updatedAt":1}}"#
+        ), status: 200)
+        let note = try LearningAPI.decode(LearningNote.self, data: data(
+            #"{"ok":true,"result":{"id":7,"notebookId":2,"title":"力","body":"旧","createdAt":1,"updatedAt":1}}"#
+        ), status: 200)
+        let edit = LearningNoteDraft(notebook: book, note: note).saveRequest(title: "力", body: "新")
+        XCTAssertEqual(edit.method, "notes.updateChecked")
+        XCTAssertEqual(edit.params["expectedRevision"], JSON.null)
+        XCTAssertEqual(LearningAPI.noteParent(book)["expectedNotebook"], JSON.null)
+    }
+
     func testDecodesMemoryAndClearCount() throws {
         let memory = try LearningAPI.decode(
             LearningMemory.self,

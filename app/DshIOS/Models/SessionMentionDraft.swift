@@ -74,7 +74,9 @@ struct SessionMentionDraft: Sendable {
             guard span.offset >= end, span.matches(body), span.validRow else { throw Failure.needsReselection }
             end = span.offset + span.range.length
         }
-        return Self(text: body, revision: revision, spans: saved.spans)
+        let draft = Self(text: body, revision: revision, spans: saved.spans)
+        guard draft.hasSeparatedSpans else { throw Failure.needsReselection }
+        return draft
     }
 
     /// Include the composer's identity when checking an event's origin in the caller.
@@ -112,9 +114,24 @@ struct SessionMentionDraft: Sendable {
         return try rebased(old, after: after, binding: nil)
     }
 
+    /// A surviving span must not look like part of a different token after an edit.
+    /// Chinese and ordinary sentence punctuation may still abut a real selection.
+    var hasSeparatedSpans: Bool {
+        let left = "([{（［【《「『：:、，,；;"
+        let right = ")]}）］】》」』、，。！？；：,!?;"
+        return spans.allSatisfy { span in
+            guard let r = Self.indices(span.range, in: text) else { return false }
+            let previous = r.lowerBound == text.startIndex ? nil : text[text.index(before: r.lowerBound)]
+            let following = r.upperBound == text.endIndex ? nil : text[r.upperBound]
+            return (previous.map { $0.isWhitespace || left.contains($0) } ?? true)
+                && (following.map { $0.isWhitespace || right.contains($0) } ?? true)
+        }
+    }
+
     /// Expand the captured body once. No searching, alias replacement, or rescanning raw data.
     func expanded() throws -> String {
         guard !spans.isEmpty else { return text }
+        guard hasSeparatedSpans else { throw Failure.needsReselection }
         var result = ""
         var start = text.startIndex
         for span in spans {

@@ -79,6 +79,7 @@ final class VoiceInput {
         #endif
         return VoicePreferences.shared.source == .deepseek || VolcSpeech.shared.configured
     }
+    @ObservationIgnored private(set) var recordingID: UUID?
     @ObservationIgnored private var transcriber: SpeechTranscriber?
     @ObservationIgnored private var limit: Task<Void, Never>?
 
@@ -86,11 +87,12 @@ final class VoiceInput {
 
     /// The finger went down. `reachedLimit` runs if the recording runs out of time while held,
     /// `failed` if recognition fails while held (the hold is then over).
-    func begin(reachedLimit: @escaping @MainActor () -> Void, failed: @escaping @MainActor (String) -> Void) async -> String? {
+    func begin(id: UUID = UUID(), reachedLimit: @escaping @MainActor () -> Void, failed: @escaping @MainActor (String) -> Void) async -> String? {
         guard phase == .idle else { return nil }
         guard let transcriber = makeTranscriber() else { return String(localized: "语音输入还没有设置") }
         // The microphone and a reply being read do not share the audio session.
         ReadAloud.shared.stop()
+        recordingID = id
         self.transcriber = transcriber
         transcript = ""
         levels = Array(repeating: 0, count: Self.barCount)
@@ -99,28 +101,30 @@ final class VoiceInput {
         phase = .listening
         do {
             try await transcriber.start(
-                partial: { [weak self] text in
-                    guard let self, self.transcriber === transcriber, self.phase != .idle else { return }
+                partial: { [weak self, weak transcriber] text in
+                    guard let self, self.recordingID == id, self.transcriber === transcriber, self.phase != .idle else { return }
                     self.transcript = text
                 },
-                level: { [weak self] value in
-                    guard let self, self.transcriber === transcriber, self.phase == .listening else { return }
+                level: { [weak self, weak transcriber] value in
+                    guard let self, self.recordingID == id, self.transcriber === transcriber, self.phase == .listening else { return }
                     self.levels.removeFirst()
                     self.levels.append(min(max(value, 0), 1))
                 },
-                failed: { [weak self] error in
-                    guard let self, self.transcriber === transcriber, self.phase == .listening else { return }
+                failed: { [weak self, weak transcriber] error in
+                    guard let self, self.recordingID == id, self.transcriber === transcriber, self.phase == .listening else { return }
                     self.cancel()
                     failed(error.localizedDescription)
                 }
             )
         } catch {
-            reset()
+            guard recordingID == id else { return nil }
+            cancel()
             return error.localizedDescription
         }
-        limit = Task { [weak self] in
+        guard recordingID == id, phase == .listening else { return nil }
+        limit = Task { [weak self, weak transcriber] in
             try? await Task.sleep(for: .seconds(Self.maxDuration))
-            guard !Task.isCancelled, let self, self.transcriber === transcriber, self.phase == .listening else { return }
+            guard !Task.isCancelled, let self, self.recordingID == id, self.transcriber === transcriber, self.phase == .listening else { return }
             reachedLimit()
         }
         return nil
@@ -134,7 +138,7 @@ final class VoiceInput {
 
     /// The finger came up (or the time ran out): send what was heard, unless cancel was armed.
     func release() async -> Outcome {
-        guard phase == .listening, let transcriber else { return .cancelled }
+        guard phase == .listening, let id = recordingID, let transcriber else { return .cancelled }
         if cancelArmed {
             cancel()
             return .cancelled
@@ -147,9 +151,11 @@ final class VoiceInput {
         limit?.cancel()
         do {
             let text = try await transcriber.finish().trimmingCharacters(in: .whitespacesAndNewlines)
+            guard recordingID == id, phase == .finishing else { return .cancelled }
             reset()
             return text.isEmpty ? .empty : .text(text)
         } catch {
+            guard recordingID == id, phase == .finishing else { return .cancelled }
             reset()
             return .failed(error.localizedDescription)
         }
@@ -157,8 +163,9 @@ final class VoiceInput {
 
     /// Throw the recording away: cancel armed, the app left the foreground, the conversation closed.
     func cancel() {
-        transcriber?.cancel()
+        let previous = transcriber
         reset()
+        previous?.cancel()
     }
 
     /// Seconds left before the recording sends on its own; nil while there is plenty.
@@ -171,7 +178,9 @@ final class VoiceInput {
     private func reset() {
         limit?.cancel()
         limit = nil
+        recordingID = nil
         transcriber = nil
+        transcript = ""
         phase = .idle
         cancelArmed = false
         startedAt = nil

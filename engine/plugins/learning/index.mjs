@@ -76,20 +76,45 @@ async function parseKnowledgePDF(params) {
   }
 }
 
+// Native editor writes use separate routes: older engines must not silently
+// ignore a precondition and perform a legacy unconditional update.
+const editor = (work, options = { readOnly: true }) => ({ store }, p) =>
+  store.withNoteEdits((edits) => work(store, p, edits), options);
+const checked = (kind, work) => editor((store, p, edits) => {
+  if (kind === 'parent') edits.check(kind, p.notebookId, p.expectedNotebook);
+  else edits.check(kind, p.id, p.expectedRevision);
+  return work(store, p, edits);
+}, { readOnly: false });
+
 /** method → what it does with the library (`store`), the skill folder (`skills`) and the parameters. */
 export const METHODS = {
   status: ({ store }) => ({ schemaVersion: store.version, latestSchemaVersion: SCHEMA_VERSION, search: store.fts }),
-  'notebooks.list': ({ store }) => store.listNotebooks(),
+  'notebooks.list': editor((s, p, e) => s.listNotebooks().map(e.book)),
   'notebooks.get': ({ store }, p) => store.getNotebook(p.id),
   'notebooks.create': ({ store }, p) => store.createNotebook(p),
   'notebooks.update': ({ store }, p) => store.updateNotebook(p),
   'notebooks.delete': ({ store }, p) => store.deleteNotebook(p),
-  'notes.list': ({ store }, p) => store.listNotes(p),
-  'notes.get': ({ store }, p) => store.getNote(p),
+  'notebooks.updateChecked': checked('book', (s, p, e) => e.book(s.updateNotebook(p))),
+  'notebooks.deleteChecked': checked('book', (s, p) => s.deleteNotebook(p)),
+  'notes.list': editor((s, p, e) => {
+    if (p.expectedNotebook !== undefined) e.check('parent', p.notebookId, p.expectedNotebook);
+    return s.listNotes(p).map(e.note);
+  }),
+  'notes.get': editor((s, p, e) => {
+    if (p.expectedRevision !== undefined) e.check('note', p.id, p.expectedRevision);
+    return e.note(s.getNote(p));
+  }),
   'notes.create': ({ store }, p) => store.createNote(p),
   'notes.update': ({ store }, p) => store.updateNote(p),
   'notes.delete': ({ store }, p) => store.deleteNote(p),
-  'notes.search': ({ store }, p) => store.searchNotes(p),
+  'notes.createChecked': checked('parent', (s, p, e) => e.note(s.createNote(p))),
+  'notes.updateChecked': checked('note', (s, p, e) => e.note(s.updateNote(p))),
+  'notes.deleteChecked': checked('note', (s, p) => s.deleteNote(p)),
+  'notes.search': editor((s, p, e) => {
+    if (p.expectedNotebook !== undefined) e.check('parent', p.notebookId, p.expectedNotebook);
+    const found = s.searchNotes(p);
+    return { ...found, results: found.results.map(e.note) };
+  }),
   'memories.list': ({ store }, p) => store.listMemories(p),
   'memories.get': ({ store }, p) => store.getMemory(p),
   'memories.create': ({ store }, p) => store.createMemory(p),

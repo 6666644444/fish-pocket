@@ -732,9 +732,11 @@ export class LearningStore {
   get fts() { return this.db.prepare("SELECT value FROM meta WHERE key = 'fts'").get()?.value ?? 'none'; }
 
   /** Run `work` in one transaction: all of it is kept, or none of it if it throws. */
-  transaction(work) {
+  transaction(work) { return this.#runTransaction(work, 'BEGIN IMMEDIATE'); }
+
+  #runTransaction(work, begin) {
     if (this.db.isTransaction) return work();
-    this.db.exec('BEGIN IMMEDIATE');
+    this.db.exec(begin);
     try {
       const result = work();
       this.db.exec('COMMIT');
@@ -746,6 +748,61 @@ export class LearningStore {
   }
 
   close() { if (this.db.isOpen) this.db.close(); }
+
+  // Editor snapshots are valid only for this open library. TEMP state is not
+  // copied into backups or exports, does not migrate old databases, and rolls
+  // back with the write. Triggers also observe edits by the co-editing tool,
+  // imports and cascades. A different connection's commit is a conservative
+  // conflict (data_version); same-connection edits retire only affected tags.
+  #editTags;
+
+  withNoteEdits(work, { readOnly = false } = {}) {
+    if (!this.#editTags) {
+      let sql = `CREATE TEMP TABLE editor_tags (
+        kind TEXT NOT NULL, target INTEGER NOT NULL, tag TEXT NOT NULL,
+        PRIMARY KEY(kind, target)
+      ) WITHOUT ROWID;`;
+      for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
+        const row = op === 'DELETE' ? 'OLD' : 'NEW';
+        sql += `
+          CREATE TEMP TRIGGER editor_book_${op} AFTER ${op} ON main.notebooks BEGIN
+            DELETE FROM editor_tags WHERE kind = 'book' AND target = ${row}.id;
+            ${op === 'UPDATE' ? '' : `DELETE FROM editor_tags WHERE kind = 'parent' AND target = ${row}.id;`}
+          END;
+          CREATE TEMP TRIGGER editor_note_${op} AFTER ${op} ON main.notes BEGIN
+            DELETE FROM editor_tags WHERE kind = 'note' AND target = ${row}.id;
+            DELETE FROM editor_tags WHERE kind = 'book' AND target = ${row}.notebook_id;
+          END;
+          CREATE TEMP TRIGGER editor_card_${op} AFTER ${op} ON main.note_flashcards BEGIN
+            DELETE FROM editor_tags WHERE kind = 'book' AND target = ${row}.notebook_id;
+          END;`;
+      }
+      this.#runTransaction(() => this.db.exec(sql), 'BEGIN');
+      this.#editTags = {
+        read: this.db.prepare('SELECT tag FROM temp.editor_tags WHERE kind = ? AND target = ?'),
+        issue: this.db.prepare('INSERT INTO temp.editor_tags VALUES (?, ?, lower(hex(randomblob(16)))) RETURNING tag'),
+        version: this.db.prepare('PRAGMA main.data_version'),
+      };
+    }
+    // Reading may write TEMP tags but must not block a WAL writer. A checked
+    // mutation locks main before checking, so nobody can write until it commits.
+    return this.#runTransaction(() => {
+      const { read, issue, version } = this.#editTags;
+      const generation = version.get().data_version;
+      const stamp = (kind, target) => `${generation}:${(read.get(kind, target) ?? issue.get(kind, target)).tag}`;
+      const check = (kind, target, expected) => {
+        const tag = read.get(kind, id(target))?.tag;
+        if (!tag || expected !== `${generation}:${tag}`) {
+          throw new LearningError('conflict', 'the note or notebook changed; refresh before editing');
+        }
+      };
+      return work({
+        check,
+        book: (row) => ({ ...row, editIdentity: stamp('parent', row.id), editRevision: stamp('book', row.id) }),
+        note: (row) => ({ ...row, editRevision: stamp('note', row.id) }),
+      });
+    }, readOnly ? 'BEGIN' : 'BEGIN IMMEDIATE');
+  }
 
   // Notebooks
 

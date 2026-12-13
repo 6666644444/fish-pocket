@@ -22,6 +22,20 @@ enum SessionMentionDraftTests {
         // Equal titles bind distinct IDs; literal aliases, mail, file and Bot insertions stay literal.
         let one = try Draft(text: "@t").selecting(range(0, 2), title: "题", sessionID: "A", raw: a, at: 0)
         expect(try one.expanded() == a + " ")
+        let mergedTitle = try one.replacing(range(2, 1), with: "目", at: 1)
+        let mergedEmail = try one.replacing(range(0), with: "me", at: 1)
+        let mergedPath = try one.replacing(range(2, 1), with: "/file.md", at: 1)
+        for draft in [mergedTitle, mergedEmail, mergedPath] {
+            expect(!draft.hasSeparatedSpans && draft.spans.count == 1)
+            do { _ = try draft.expanded(); preconditionFailure("glued reference sent") }
+            catch { expect(error as? Draft.Failure == .needsReselection) }
+            rejects(.needsReselection) {
+                try Draft.restore(draft.saved(owner: "s"), owner: "s", body: draft.text, revision: 4, legacyMentions: false)
+            }
+        }
+        let punctuated = try one.replacing(range(2, 1), with: "，请复习", at: 1)
+        expect(punctuated.hasSeparatedSpans)
+        expect(try punctuated.expanded() == a + "，请复习")
         let pair = try one.selecting(end(one), title: "题", sessionID: "B", raw: b, at: 1)
         expect(pair.text == "@题 @题 " && pair.spans.map(\.offset) == [0, 3])
         expect(try pair.expanded() == "\(a) \(b) ")

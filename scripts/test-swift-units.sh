@@ -22,10 +22,12 @@ run_objc() {
 
 python3 scripts/test/check-cold-command-send.py
 python3 scripts/test/check-failed-draft-isolation.py
+python3 scripts/test/check-reference-model.py
 python3 scripts/test/check-command-draft-ack.py
 python3 scripts/test/check-regeneration-source.py
 python3 scripts/test/check-candidate-identity.py
 run SessionMentionDraftTests app/DshIOS/Models/SessionMentionDraft.swift
+run DraftEditorCaptureTests app/DshIOS/Models/SessionMentionDraft.swift app/DshIOS/Models/DraftEditorCapture.swift
 run DraftQuoteRestoreTests app/DshIOS/Core/JSON.swift app/DshIOS/Models/MessageQuotes.swift
 run DraftReferenceRecordTests app/DshIOS/Core/JSON.swift app/DshIOS/Models/MessageQuotes.swift app/DshIOS/Models/SessionMentionDraft.swift app/DshIOS/Models/DraftReferenceRecord.swift
 run BrowserOwnershipTests app/DshIOS/Browser/BrowserOwnership.swift
@@ -39,3 +41,4 @@ run CallFarewellTests app/DshIOS/Call/CallFarewell.swift
 run ThinkingLevelTests app/DshIOS/Models/ThinkingLevel.swift
 TZ=America/New_York run_objc AlarmDateTests native/ios-native/caps_alarm.m
 run DeviceOutcomeTests app/DshIOS/Core/JSON.swift app/DshIOS/Models/DeviceOutcome.swift
+python3 scripts/test/check-voice-handoff.py

@@ -28,7 +28,7 @@ enum Candidate {
     case command(CommandRow)
     case insert(String, keepOpen: Bool)
     /// A session: the field shows `@title`, the message carries `mention`.
-    case reference(title: String, mention: String)
+    case reference(title: String, sessionID: String, mention: String)
 }
 
 /// The candidate panel docked above the composer (C-98): `/` commands from the
@@ -183,7 +183,7 @@ struct CandidatePanel: View {
             let location: String? = item["sameWorkspace"].bool == true ? nil : (item["cwd"].string ?? String(localized: "（无工作目录）"))
             let age = Self.age(updated)
             return (child, Row(id: "session-\(id)", icon: "bubble.left", title: label, detail: location.map { "\($0) · \(age)" } ?? age,
-                               section: child ? String(localized: "子智能体") : String(localized: "对话"), candidate: .reference(title: label, mention: mention)))
+                               section: child ? String(localized: "子智能体") : String(localized: "对话"), candidate: .reference(title: label, sessionID: id, mention: mention)))
         }
         rows += sessionRows.filter(\.child).map(\.row) + sessionRows.filter { !$0.child }.map(\.row)
         return rows

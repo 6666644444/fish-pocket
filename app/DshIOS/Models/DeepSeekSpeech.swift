@@ -185,6 +185,7 @@ final class DeepSeekTranscriber: SpeechTranscriber {
     private let mic = MicCapture()
     private let recording = Recording()
     private var upload: Task<String, Error>?
+    private var cancelled = false
 
     func start(
         partial: @escaping @MainActor (String) -> Void,
@@ -200,13 +201,18 @@ final class DeepSeekTranscriber: SpeechTranscriber {
 
     func finish() async throws -> String {
         recording.append(await mic.stop())
+        guard !cancelled, !Task.isCancelled else { throw CancellationError() }
         let wav = DeepSeekSpeech.wave(pcm: recording.data, sampleRate: 16_000)
-        let upload = Task { try await DeepSeekSpeech.transcribe(wav: wav) }
+        let upload = Task {
+            try Task.checkCancellation()
+            return try await DeepSeekSpeech.transcribe(wav: wav)
+        }
         self.upload = upload
         return try await upload.value
     }
 
     func cancel() {
+        cancelled = true
         upload?.cancel()
         Task { _ = await mic.stop() }
     }

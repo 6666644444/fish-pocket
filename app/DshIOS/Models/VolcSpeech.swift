@@ -345,6 +345,7 @@ final class VolcTranscriber: SpeechTranscriber {
     private let stream: VolcStream
     private let mic = MicCapture()
     private var reader: Task<Void, Never>?
+    private var cancelled = false
 
     init(credential: VolcCredential) {
         stream = VolcStream(credential: credential)
@@ -361,8 +362,10 @@ final class VolcTranscriber: SpeechTranscriber {
         mic.onLevel = { value in Task { @MainActor in level(value) } }
         stream.onText = { text in Task { @MainActor in partial(text) } }
         try await mic.start()
+        guard !cancelled, !Task.isCancelled else { throw CancellationError() }
         reader = Task {
             do {
+                try Task.checkCancellation()
                 try await stream.open()
             } catch {
                 guard !Task.isCancelled else { return }
@@ -373,6 +376,7 @@ final class VolcTranscriber: SpeechTranscriber {
 
     func finish() async throws -> String {
         let rest = await mic.stop()
+        guard !cancelled, !Task.isCancelled else { throw CancellationError() }
         stream.send(audio: rest, last: true)
         defer {
             reader?.cancel()
@@ -382,6 +386,7 @@ final class VolcTranscriber: SpeechTranscriber {
     }
 
     func cancel() {
+        cancelled = true
         reader?.cancel()
         stream.close()
         Task { _ = await mic.stop() }

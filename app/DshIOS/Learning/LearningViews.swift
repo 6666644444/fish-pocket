@@ -466,31 +466,27 @@ struct LearningHomePage: View {
         let title = renameTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, title != book.title else { return }
         do {
-            _ = try await client.renameNotebook(book.id, title: title)
+            _ = try await client.renameNotebook(book, title: title)
             await load()
         } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
+            app.showToast(noteErrorMessage(error), tone: .warning)
         }
     }
 
     private func delete(_ book: LearningNotebook) async {
         Haptics.firm()
         do {
-            try await client.deleteNotebook(book.id)
-            notebooks.removeAll { $0.id == book.id }
+            try await client.deleteNotebook(book)
+            notebooks.removeAll { $0.id == book.id && $0.editIdentity == book.editIdentity }
         } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
+            app.showToast(noteErrorMessage(error), tone: .warning)
         }
     }
 }
 
-/// What the note editor opens with: an existing note, or a new one in `notebookId`.
-struct LearningNoteDraft: Identifiable {
-    let id = UUID()
-    var noteId: Int?
-    let notebookId: Int
-    var title: String
-    var body: String
+private func noteErrorMessage(_ error: Error) -> String {
+    guard (error as? LearningError)?.kind == "conflict" else { return error.localizedDescription }
+    return String(localized: "笔记或笔记本已变化，请返回学习页刷新后再试。")
 }
 
 /// One notebook: its notes, newest first, and a search over them.
@@ -505,6 +501,7 @@ struct NotebookPage: View {
     @State private var hits: [LearningSearchHit] = []
     @State private var searching = false
     @State private var editing: LearningNoteDraft?
+    @State private var opening: UUID?
 
     private var client: LearningClient { LearningClient(engine: app.client) }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -519,7 +516,7 @@ struct NotebookPage: View {
                         Text("没有找到包含「\(trimmedQuery)」的笔记。").font(.footnote).foregroundStyle(.secondary)
                     } else {
                         ForEach(hits) { hit in
-                            Button { Task { await open(hit.id) } } label: {
+                            Button { Task { await open(hit) } } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(hit.title.isEmpty ? String(localized: "无标题") : hit.title).foregroundStyle(.primary)
                                     Text(hit.excerpt).font(.caption).foregroundStyle(.secondary).lineLimit(2)
@@ -550,7 +547,7 @@ struct NotebookPage: View {
                     } else {
                         ForEach(notes) { note in
                             Button {
-                                editing = LearningNoteDraft(noteId: note.id, notebookId: notebook.id, title: note.title, body: note.body)
+                                present(note)
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(note.title.isEmpty ? String(localized: "无标题") : note.title).foregroundStyle(.primary)
@@ -574,14 +571,17 @@ struct NotebookPage: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    editing = LearningNoteDraft(noteId: nil, notebookId: notebook.id, title: "", body: "")
+                    present(nil)
                 } label: { Image(systemName: "square.and.pencil") }
                     .accessibilityLabel("新建笔记")
             }
         }
         .sheet(item: $editing) { draft in
             NavigationStack {
-                LearningNoteEditor(draft: draft) { await load() }
+                LearningNoteEditor(draft: draft) {
+                    await load()
+                    if !trimmedQuery.isEmpty { await search(trimmedQuery) }
+                }
             }
         }
         .task { await load() }
@@ -591,13 +591,13 @@ struct NotebookPage: View {
 
     private func load() async {
         do {
-            notes = try await client.notes(in: notebook.id)
+            notes = try await client.notes(in: notebook)
             loadError = nil
         } catch {
-            loadError = error.localizedDescription
+            loadError = noteErrorMessage(error)
         }
         loaded = true
-        if let cards = try? await client.flashcards(in: notebook.id) { flashcardCount = cards.count }
+        if loadError == nil, let cards = try? await client.flashcards(in: notebook.id) { flashcardCount = cards.count }
     }
 
     private func search(_ text: String) async {
@@ -608,32 +608,46 @@ struct NotebookPage: View {
         searching = true
         defer { searching = false }
         do {
-            let found = try await client.search(text, in: notebook.id)
-            guard !Task.isCancelled else { return }
+            let found = try await client.search(text, in: notebook)
+            guard !Task.isCancelled, text == trimmedQuery else { return }
             hits = found.results
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, text == trimmedQuery else { return }
             hits = []
-            app.showToast(error.localizedDescription, tone: .warning)
+            app.showToast(noteErrorMessage(error), tone: .warning)
         }
     }
 
-    private func open(_ noteId: Int) async {
+    private func present(_ note: LearningNote?) {
+        opening = nil
+        editing = LearningNoteDraft(notebook: notebook, note: note)
+    }
+
+    private func open(_ hit: LearningSearchHit) async {
+        guard editing == nil, hit.notebookId == notebook.id else { return }
+        let request = UUID()
+        opening = request
+        let query = trimmedQuery
+        defer { if opening == request { opening = nil } }
         do {
-            let note = try await client.note(noteId)
-            editing = LearningNoteDraft(noteId: note.id, notebookId: note.notebookId, title: note.title, body: note.body)
+            let note = try await client.note(hit)
+            guard opening == request, query == trimmedQuery, hits.contains(hit),
+                  note.id == hit.id, note.notebookId == notebook.id, note.editRevision == hit.editRevision else { return }
+            present(note)
         } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
+            guard opening == request, query == trimmedQuery else { return }
+            app.showToast(noteErrorMessage(error), tone: .warning)
+            if (error as? LearningError)?.kind == "conflict" { await search(query) }
         }
     }
 
     private func delete(_ note: LearningNote) async {
         Haptics.firm()
         do {
-            try await client.deleteNote(note.id)
-            notes.removeAll { $0.id == note.id }
+            try await client.deleteNote(note)
+            notes.removeAll { $0.id == note.id && $0.editRevision == note.editRevision }
         } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
+            app.showToast(noteErrorMessage(error), tone: .warning)
         }
     }
 }
@@ -647,15 +661,18 @@ struct LearningNoteEditor: View {
     @State private var title: String
     @State private var text: String
     @State private var saving = false
+    @State private var showConflict = false
 
     init(draft: LearningNoteDraft, saved: @escaping () async -> Void) {
         self.draft = draft
         self.saved = saved
-        _title = State(initialValue: draft.title)
-        _text = State(initialValue: draft.body)
+        _title = State(initialValue: draft.note?.title ?? "")
+        _text = State(initialValue: draft.note?.body ?? "")
     }
 
-    private var unchanged: Bool { title == draft.title && text == draft.body }
+    private var unchanged: Bool {
+        title.utf8.elementsEqual((draft.note?.title ?? "").utf8) && text.utf8.elementsEqual((draft.note?.body ?? "").utf8)
+    }
 
     var body: some View {
         Form {
@@ -669,12 +686,23 @@ struct LearningNoteEditor: View {
                 Text("内容")
             }
         }
-        .navigationTitle(draft.noteId == nil ? "新建笔记" : "编辑笔记")
+        .disabled(saving)
+        .navigationTitle(draft.note == nil ? "新建笔记" : "编辑笔记")
         .navigationBarTitleDisplayMode(.inline)
-        .interactiveDismissDisabled(!unchanged)
+        .interactiveDismissDisabled(saving || !unchanged)
+        .alert("笔记或学习库已变化。草稿仍在当前窗口，离开前请先复制。", isPresented: $showConflict) {
+            Button("复制内容") {
+                copyToPasteboard([title, text].filter { !$0.isEmpty }.joined(separator: "\n\n"))
+                app.showToast(String(localized: "已复制"), tone: .success)
+            }
+            Button("放弃草稿并刷新", role: .destructive) {
+                Task { await finish() }
+            }
+            Button("取消", role: .cancel) {}
+        }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("取消") { dismiss() }
+                Button("取消") { dismiss() }.disabled(saving)
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("保存") { Task { await save() } }
@@ -684,18 +712,29 @@ struct LearningNoteEditor: View {
         }
     }
 
+    private func finish() async {
+        guard !saving else { return }
+        saving = true
+        await saved()
+        dismiss()
+    }
+
     private func save() async {
+        guard !saving else { return }
         saving = true
         defer { saving = false }
-        let client = LearningClient(engine: app.client)
+        let submitted = (title, text)
         do {
-            if let noteId = draft.noteId {
-                _ = try await client.updateNote(noteId, title: title, body: text)
-            } else {
-                _ = try await client.createNote(in: draft.notebookId, title: title, body: text)
-            }
+            let client = LearningClient(engine: app.client)
+            _ = try await client.saveNote(draft, title: submitted.0, body: submitted.1)
             await saved()
+            guard title.utf8.elementsEqual(submitted.0.utf8), text.utf8.elementsEqual(submitted.1.utf8) else {
+                showConflict = true
+                return
+            }
             dismiss()
+        } catch let error as LearningError where error.kind == "conflict" || error.kind == "not-found" {
+            showConflict = true
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
         }
