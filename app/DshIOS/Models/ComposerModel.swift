@@ -244,7 +244,31 @@ final class ComposerModel {
         persistDraft()
     }
 
-    private func replaceSentDraftWithEmpty() { text = "" }
+    // A selection can outlive both the sheet and the request it started under.
+    // Keep typing, other selections and upload progress in the same draft.
+    final class AttachmentPick {
+        fileprivate let draft: UUID
+        fileprivate var consumed = false
+        fileprivate init(_ draft: UUID) { self.draft = draft }
+    }
+    private(set) var attachmentDraftID = UUID()
+    func beginAttachmentPick() -> AttachmentPick {
+        // A read with no visible chip yet already counts as work on this draft.
+        voiceDraftRevision &+= 1
+        return AttachmentPick(attachmentDraftID)
+    }
+    func ownsAttachmentPick(_ pick: AttachmentPick) -> Bool { pick.draft == attachmentDraftID }
+    func claimAttachmentPick(_ pick: AttachmentPick) -> Bool {
+        guard ownsAttachmentPick(pick), !pick.consumed else { return false }
+        pick.consumed = true
+        return true
+    }
+    func endAttachmentPicks() { attachmentDraftID = UUID() }
+
+    private func replaceSentDraftWithEmpty() {
+        endAttachmentPicks()
+        text = ""
+    }
     private(set) var kuroCatStroke = KuroCatStroke()
     private(set) var deskPetInputRevision = 0
 
@@ -645,9 +669,9 @@ final class ComposerModel {
         }
         // Optimistic clearing was intentional. Revalidate this exact pending submission
         // after asynchronous model adoption, not the revision from before that clear.
+        let cleared = voiceDraftRevision
         let authorize: (() throws -> Void)?
         if let voiceMaySend {
-            let cleared = voiceDraftRevision
             authorize = { [weak self] in
                 guard let self, self.voiceDraftRevision == cleared, self.sendSeq == seq,
                       self.pending.contains(where: { $0.id == requestId }), voiceMaySend() else {
@@ -679,7 +703,7 @@ final class ComposerModel {
                 retire(requestId)
                 restoreFailed(FailedDraft(requestId: requestId, seq: seq, text: draft, quotes: sentQuotes,
                                            attachments: sent, references: sentReferences, assets: sentAssets),
-                              automatically: authorize == nil)
+                              automatically: authorize == nil && cleared == voiceDraftRevision && seq == sendSeq)
                 Haptics.error()
                 app.showToast(authorize != nil && error is CancellationError
                     ? String(localized: "语音未发送，可在原会话恢复未发送草稿")
@@ -700,6 +724,7 @@ final class ComposerModel {
     func restoreNextFailedDraft() {
         guard canRestoreFailedDraft, !failedDrafts.isEmpty else { return }
         let draft = failedDrafts.removeFirst()
+        endAttachmentPicks()
         // Reissue with an unused live generation: stale editor callbacks may
         // still arrive after a failed request returns the same visible body.
         let next = candidateDraftRevision &+ 1
@@ -715,6 +740,7 @@ final class ComposerModel {
     /// Execute a command line (C-100). The draft stays until it is accepted, and comes
     /// back with a notice when the engine refuses it (C-91).
     private func execute(_ line: String, draft: String, clearField: @escaping @MainActor () -> Void) {
+        endAttachmentPicks()
         let submittedRevision = candidateDraftRevision
         let sent = attachments
         executing = true

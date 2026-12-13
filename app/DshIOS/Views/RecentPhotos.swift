@@ -172,7 +172,8 @@ struct LibraryDraft {
 
 extension ComposerModel {
     var libraryDraft: LibraryDraft {
-        LibraryDraft(
+        let owner = attachmentDraftID
+        return LibraryDraft(
             assets: { [weak self] in
                 guard let self else { return [] }
                 return attachments.compactMap { self.libraryAssets[$0.id] }
@@ -182,14 +183,18 @@ extension ComposerModel {
                 guard let self else { return [] }
                 return Set(attachments.filter { !$0.isImage }.compactMap { self.libraryAssets[$0.id] })
             },
-            add: { [weak self] item, asset in await self?.addLibraryItem(item, asset: asset) },
+            add: { [weak self] item, asset in
+                guard let self, self.attachmentDraftID == owner else { return String(localized: "草稿已切换，请重新选择附件") }
+                return await self.addLibraryItem(item, asset: asset)
+            },
             remove: { [weak self] asset in
-                guard let self else { return }
+                guard let self, self.attachmentDraftID == owner else { return }
                 for (id, from) in libraryAssets where from == asset { removeAttachment(id) }
             })
     }
 
     private func addLibraryItem(_ item: PhotosPickerItem, asset: String) async -> String? {
+        let origin = beginAttachmentPick()
         if item.isMovie {
             readMovie { started in try await item.loadMovie(started: started) }
             noteLibraryAsset(asset)
@@ -198,6 +203,7 @@ extension ComposerModel {
         guard let data = try? await item.loadTransferable(type: Data.self) else {
             return String(localized: "无法读取这张照片。")
         }
+        guard claimAttachmentPick(origin) else { return String(localized: "草稿已切换，请重新选择附件") }
         if let refusal = addImage(data: data) { return refusal }
         noteLibraryAsset(asset)
         return nil

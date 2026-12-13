@@ -113,10 +113,11 @@ struct ComposerView: View {
     /// The call button found no Volcengine key: the call settings, as a sheet.
     @State private var callSetup = false
     @State private var callMicrophoneOff = false
-    @State private var photos: [PhotosPickerItem] = []
-    @State private var showPhotos = false
-    @State private var showCamera = false
-    @State private var showFiles = false
+    @State private var attachmentOwner: ComposerModel?
+    @State private var pickerOrigin: ComposerModel.AttachmentPick?
+    private enum PickerPanel { case photos, camera, files }
+    @State private var pickerPanel: PickerPanel?
+    @State private var pickerPhotos: [PhotosPickerItem] = []
     @State private var showModels = false
     @State private var showPermissions = false
     @State private var showTray = false
@@ -172,13 +173,18 @@ struct ComposerView: View {
             // A call or the app leaving the foreground ends the hold without a touch-up.
             .onChange(of: scenePhase) { _, phase in if phase != .active { cancelHold() } }
             .onChange(of: monitoredVoiceRoute) { _, _ in voiceRouteChanged() }
-            .onAppear { visibleCandidateComposer = ObjectIdentifier(composer) }
+            .onAppear {
+                connectAttachmentOwner()
+                visibleCandidateComposer = ObjectIdentifier(composer)
+            }
             .onChange(of: ObjectIdentifier(composer)) { _, new in
                 if let attempt = voiceAttempt, attempt.route.composer != new { cancelHold() }
+                connectAttachmentOwner()
                 visibleCandidateComposer = new
             }
             .onDisappear {
                 if voiceAttempt?.route.composer == ObjectIdentifier(composer) { cancelHold() }
+                disconnectAttachmentOwner()
                 if visibleCandidateComposer == ObjectIdentifier(composer) {
                     visibleCandidateComposer = nil
                     panelReturn = nil
@@ -196,24 +202,34 @@ struct ComposerView: View {
     }
 
     private var attachmentPickers: some View {
-        composerContent
-        // The library's own identifiers (`photoLibrary`), so the ＋ tray's photo row shows these ticked.
-        .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: max(1, composer.remainingImageSlots), matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared())
-        .onChange(of: photos) { _, items in
-            Task { await loadPhotos(items) }
-        }
-        .fullScreenCover(isPresented: $showCamera) {
-            CameraPicker { image in
-                if let refusal = composer.addImage(image) { app.showToast(refusal) }
+        // Key only the presentation host, never the text editor. Even when SwiftUI
+        // refreshes a modifier's callbacks they can only refer to this presentation.
+        composerContent.background {
+            if let origin = pickerOrigin {
+                attachmentPresenter(for: origin).id(ObjectIdentifier(origin))
             }
-            .ignoresSafeArea()
         }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            let folders = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
-            if !folders.isEmpty { app.showToast(String(localized: "只有桌面端支持添加文件夹，请添加单个文件")) }
-            composer.addFiles(urls.filter { !folders.contains($0) })
-        }
+    }
+
+    private func attachmentPresenter(for origin: ComposerModel.AttachmentPick) -> some View {
+        Color.clear.allowsHitTesting(false)
+            // Use the library's own identifiers so the tray can show selected items.
+            .photosPicker(isPresented: presenting(.photos, for: origin), selection: photoSelection(for: origin),
+                          maxSelectionCount: max(1, composer.remainingImageSlots), matching: .any(of: [.images, .videos]),
+                          preferredItemEncoding: .current, photoLibrary: .shared())
+            .fullScreenCover(isPresented: presenting(.camera, for: origin)) {
+                CameraPicker { image in
+                    guard claimPicker(origin) else { return }
+                    if let refusal = composer.addImage(image) { app.showToast(refusal) }
+                }
+                .ignoresSafeArea()
+            }
+            .fileImporter(isPresented: presenting(.files, for: origin), allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                guard case .success(let urls) = result, !urls.isEmpty, claimPicker(origin) else { return }
+                let folders = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+                if !folders.isEmpty { app.showToast(String(localized: "只有桌面端支持添加文件夹，请添加单个文件")) }
+                composer.addFiles(urls.filter { !folders.contains($0) })
+            }
     }
 
     private var composerContent: some View {
@@ -526,9 +542,9 @@ struct ComposerView: View {
     private func tray(popover: Bool = false) -> some View {
         ComposerTray(
             model: model, context: context,
-            camera: { leaveTray { showCamera = true } },
-            photos: { leaveTray { showPhotos = true } },
-            files: { leaveTray { showFiles = true } },
+            camera: { presentAttachmentPicker(.camera, fromTray: true) },
+            photos: { presentAttachmentPicker(.photos, fromTray: true) },
+            files: { presentAttachmentPicker(.files, fromTray: true) },
             pick: { candidate in leaveTray(then: onCurrentDraft { pick(candidate, over: nil) }) },
             setPermission: applyPermission,
             popover: popover
@@ -865,7 +881,7 @@ struct ComposerView: View {
         // The client's own commands, typed bare.
         if composer.attachments.isEmpty, trimmed == "/model" || trimmed == "/file" {
             composer.text = ""
-            if trimmed == "/model" { showModels = true } else { showFiles = true }
+            if trimmed == "/model" { showModels = true } else { presentAttachmentPicker(.files) }
             return
         }
         // Reading the catalog must not submit a mutable draft from the completion handler.
@@ -948,7 +964,7 @@ struct ComposerView: View {
             switch row.kind {
             case .file:
                 guard fill("") else { return }
-                showFiles = true
+                presentAttachmentPicker(.files)
             case .model:
                 guard fill("") else { return }
                 showModels = true
@@ -1003,7 +1019,7 @@ struct ComposerView: View {
         refocus = false
     }
 
-    private var pickerUp: Bool { showPhotos || showCamera || showFiles || showModels }
+    private var pickerUp: Bool { pickerPanel != nil || showModels }
 
     // MARK: Permission (C-110)
 
@@ -1059,9 +1075,67 @@ struct ComposerView: View {
 
     // MARK: Attachments
 
-    private func loadPhotos(_ items: [PhotosPickerItem]) async {
+    private func connectAttachmentOwner() {
+        guard attachmentOwner !== composer else { return }
+        attachmentOwner?.endAttachmentPicks()
+        attachmentOwner = composer
+        pickerOrigin = nil
+        pickerPanel = nil
+        pickerPhotos = []
+    }
+
+    private func disconnectAttachmentOwner() {
+        // A full-screen presentation can temporarily hide its own presenter.
+        guard attachmentOwner === composer, pickerPanel == nil, !showEditor, !showTray else { return }
+        composer.endAttachmentPicks()
+        attachmentOwner = nil
+        pickerOrigin = nil
+        pickerPhotos = []
+    }
+
+    private func presentAttachmentPicker(_ panel: PickerPanel, fromTray: Bool = false) {
+        let origin = composer.beginAttachmentPick()
+        let present = { [self] in
+            guard attachmentOwner === composer, composer.ownsAttachmentPick(origin) else { return }
+            pickerPhotos = []
+            pickerOrigin = origin
+            pickerPanel = panel
+        }
+        if fromTray { leaveTray(then: present) } else { present() }
+    }
+
+    private func presenting(_ panel: PickerPanel, for origin: ComposerModel.AttachmentPick) -> Binding<Bool> {
+        Binding(get: { pickerOrigin === origin && pickerPanel == panel }, set: { shown in
+            // The system may dismiss before delivering the result. Keep the original
+            // ticket, but never let a late dismissal close the next presentation.
+            if !shown, pickerOrigin === origin, pickerPanel == panel { pickerPanel = nil }
+        })
+    }
+
+    private func photoSelection(for origin: ComposerModel.AttachmentPick) -> Binding<[PhotosPickerItem]> {
+        // Each presentation appends a new batch, not an editable shared selection.
+        Binding(get: { pickerOrigin === origin ? pickerPhotos : [] }, set: { items in
+            guard !items.isEmpty, claimPicker(origin) else { return }
+            pickerPhotos = items
+            Task { await loadPhotos(items, origin: origin) }
+        })
+    }
+
+    private func claimPicker(_ origin: ComposerModel.AttachmentPick) -> Bool {
+        guard attachmentOwner === composer, pickerOrigin === origin, composer.claimAttachmentPick(origin) else {
+            app.showToast(String(localized: "草稿已切换，请重新选择附件"))
+            return false
+        }
+        return true
+    }
+
+    private func loadPhotos(_ items: [PhotosPickerItem], origin: ComposerModel.AttachmentPick) async {
         var refusal: String?
         for item in items {
+            guard composer.ownsAttachmentPick(origin) else {
+                refusal = String(localized: "草稿已切换，请重新选择附件")
+                break
+            }
             if item.isMovie {
                 // Videos go up as files, the way the web sends them; the card shows while the library reads one.
                 composer.readMovie { started in try await item.loadMovie(started: started) }
@@ -1069,9 +1143,12 @@ struct ComposerView: View {
                 continue
             }
             guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
+            guard composer.ownsAttachmentPick(origin) else {
+                refusal = String(localized: "草稿已切换，请重新选择附件")
+                break
+            }
             if let reason = composer.addImage(data: data) { refusal = reason } else { composer.noteLibraryAsset(item.itemIdentifier) }
         }
-        photos = []
         if let refusal { app.showToast(refusal) }
     }
 }
@@ -1179,6 +1256,9 @@ private struct ComposerInput: UIViewRepresentable {
 
     func updateUIView(_ view: InputTextView, context: Context) {
         let coordinator = context.coordinator
+        if coordinator.input.composer !== composer {
+            ImagePaste.attach(to: view, into: composer, showToast: showToast)
+        }
         coordinator.input = self
         if expanded && coordinator.reportsPetKeys != reportPetKeys {
             coordinator.reportsPetKeys = reportPetKeys

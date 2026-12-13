@@ -375,6 +375,108 @@
         }
       }
     },
+    "草稿已切换，请重新拖入" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The draft changed. Drag the items in again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El borrador cambió. Vuelve a arrastrar los elementos."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下書きが切り替わりました。もう一度ドラッグしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "초안이 바뀌었어요. 항목을 다시 끌어다 놓으세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "草稿已切換，請重新拖入"
+          }
+        }
+      }
+    },
+    "草稿已切换，请重新粘贴" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The draft changed. Paste again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El borrador cambió. Vuelve a pegar el contenido."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下書きが切り替わりました。もう一度ペーストしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "초안이 바뀌었어요. 다시 붙여넣으세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "草稿已切換，請重新貼上"
+          }
+        }
+      }
+    },
+    "草稿已切换，请重新选择附件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The draft changed. Select your attachments again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El borrador cambió. Vuelve a seleccionar los archivos adjuntos."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下書きが切り替わりました。添付ファイルを選び直してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "초안이 바뀌었어요. 첨부 파일을 다시 선택하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "草稿已切換，請重新選擇附件"
+          }
+        }
+      }
+    },
     "无法核实所选内容，请重新选择" : {
       "localizations" : {
         "en" : {

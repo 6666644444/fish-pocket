@@ -15,7 +15,8 @@ struct ComposerDrop: ViewModifier {
         content
             .onDrop(of: [.item], isTargeted: $targeted) { providers in
                 guard enabled else { return false }
-                Task { await add(providers) }
+                let origin = composer.beginAttachmentPick()
+                Task { await add(providers, origin: origin) }
                 return true
             }
             .overlay {
@@ -31,12 +32,16 @@ struct ComposerDrop: ViewModifier {
             }
     }
 
-    private func add(_ providers: [NSItemProvider]) async {
+    private func add(_ providers: [NSItemProvider], origin: ComposerModel.AttachmentPick) async {
         var files: [URL] = []
+        defer { for file in files { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) } }
+        let changed = String(localized: "草稿已切换，请重新拖入")
         for provider in providers {
+            guard composer.ownsAttachmentPick(origin) else { app.showToast(changed); return }
             if provider.hasItemConformingToTypeIdentifier(UTType.folder.identifier) {
                 app.showToast(String(localized: "只有桌面端支持添加文件夹，请添加单个文件"))
             } else if !Self.isFile(provider), let text = await Self.text(of: provider) {
+                guard composer.ownsAttachmentPick(origin) else { app.showToast(changed); return }
                 composer.text = composer.text.isEmpty || composer.text.last?.isWhitespace == true ? composer.text + text : composer.text + " " + text
             } else if let file = await Self.file(of: provider) {
                 files.append(file)
@@ -45,8 +50,8 @@ struct ComposerDrop: ViewModifier {
             }
         }
         guard !files.isEmpty else { return }
+        guard composer.claimAttachmentPick(origin) else { app.showToast(changed); return }
         composer.addFiles(files)
-        for file in files { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
     }
 
     /// A text file also reads as a string, so this has to be asked before reading one.

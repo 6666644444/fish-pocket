@@ -55,6 +55,7 @@ struct App {
     var attachments: [DraftAttachment] = []
     var executing = false
     var clears = 0
+    func endAttachmentPicks() {}
     static func content(for attachments: [DraftAttachment], inlineImages: Bool) throws -> [Int] {
         attachments.map(\.id)
     }

@@ -43,3 +43,4 @@ run ThinkingLevelTests app/DshIOS/Models/ThinkingLevel.swift
 TZ=America/New_York run_objc AlarmDateTests native/ios-native/caps_alarm.m
 run DeviceOutcomeTests app/DshIOS/Core/JSON.swift app/DshIOS/Models/DeviceOutcome.swift
 python3 scripts/test/check-voice-handoff.py
+python3 scripts/test/check-attachment-isolation.py

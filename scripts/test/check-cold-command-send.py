@@ -72,6 +72,8 @@ enum Haptics { static func tap() {} }
     let model = 1
     @StateStub var showModels = false
     @StateStub var showFiles = false
+    enum PickerPanel { case files }
+    func presentAttachmentPicker(_ panel: PickerPanel) { showFiles = true }
     @StateStub var showPermissions = false
     @StateStub var focused = false
     func openLogExport() {}

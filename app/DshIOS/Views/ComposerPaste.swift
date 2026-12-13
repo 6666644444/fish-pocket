@@ -69,15 +69,18 @@ enum ImagePaste {
 
     private final class Target: NSObject, UITextPasteDelegate {
         let accepts: () -> Bool
-        let add: Handler
-        init(accepts: @escaping () -> Bool, add: @escaping Handler) { self.accepts = accepts; self.add = add }
+        let prepare: @MainActor () -> Handler
+        init(accepts: @escaping () -> Bool, prepare: @escaping @MainActor () -> Handler) {
+            self.accepts = accepts
+            self.prepare = prepare
+        }
 
-        func textPasteConfigurationSupporting(_ textPasteConfigurationSupporting: any UITextPasteConfigurationSupporting, transform item: any UITextPasteItem) {
+        @MainActor func textPasteConfigurationSupporting(_ textPasteConfigurationSupporting: any UITextPasteConfigurationSupporting, transform item: any UITextPasteItem) {
             let provider = item.itemProvider
             guard accepts() else { return item.setDefaultResult() }
             let types = provider.registeredContentTypes
             weak let view = textPasteConfigurationSupporting as? UITextView
-            let add: @Sendable (Pasted) -> Void = { [add = self.add] pasted in
+            let add: @Sendable (Pasted) -> Void = { [add = prepare()] pasted in
                 DispatchQueue.main.async {
                     add(pasted)
                     // The text did not change, so the keyboard would keep offering the paste
@@ -126,23 +129,42 @@ enum ImagePaste {
 
     @MainActor
     static func attach(to view: UITextView, into composer: ComposerModel, showToast: @escaping (String) -> Void) {
-        attach(to: view, accepts: { true }) { pasted in
-            switch pasted {
-            case .image(let data):
-                if let refusal = composer.addImage(data: data) { showToast(refusal) }
-            case .file(let copy): composer.addStagedFile(copy)
-            case .longText(let text): composer.addLongText(text)
-            case .failed: showToast(String(localized: "粘贴的文件读取失败"))
+        attach(to: view, accepts: { true }, prepare: {
+            let origin = composer.beginAttachmentPick()
+            var acceptedFile: URL?
+            return { pasted in
+                guard composer.claimAttachmentPick(origin) else {
+                    // The provider handed us a private temporary copy, not the original file.
+                    if case .file(let copy) = pasted, copy != acceptedFile {
+                        try? FileManager.default.removeItem(at: copy.deletingLastPathComponent())
+                    }
+                    showToast(String(localized: "草稿已切换，请重新粘贴"))
+                    return
+                }
+                switch pasted {
+                case .image(let data):
+                    if let refusal = composer.addImage(data: data) { showToast(refusal) }
+                case .file(let copy):
+                    acceptedFile = copy
+                    composer.addStagedFile(copy)
+                case .longText(let text): composer.addLongText(text)
+                case .failed: showToast(String(localized: "粘贴的文件读取失败"))
+                }
             }
-        }
+        })
     }
 
     /// Let this text view paste images into its composer. The view keeps the delegate for its
     /// lifetime (a text view holds its paste delegate weakly).
     @MainActor
     static func attach(to view: UITextView, accepts: @escaping () -> Bool, add: @escaping Handler) {
+        attach(to: view, accepts: accepts, prepare: { add })
+    }
+
+    @MainActor
+    private static func attach(to view: UITextView, accepts: @escaping () -> Bool, prepare: @escaping @MainActor () -> Handler) {
         let first = objc_getAssociatedObject(view, &targetKey) == nil
-        let target = Target(accepts: accepts, add: add)
+        let target = Target(accepts: accepts, prepare: prepare)
         objc_setAssociatedObject(view, &targetKey, target, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         view.pasteDelegate = target
         let types = view.pasteConfiguration?.acceptableTypeIdentifiers ?? (UIPasteboard.typeListString as? [String] ?? [])
