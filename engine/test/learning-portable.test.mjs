@@ -555,3 +555,49 @@ test('SQLite restore recovers study data without reviving explicitly disabled pe
     assert.equal(safety.getSettings().researchWeb, false);
   } finally { safety.close(); }
 });
+
+test('portable study collections retain empty groups and document membership', () => {
+  const source = new LearningStore(':memory:');
+  const target = new LearningStore(':memory:');
+  try {
+    const maths = source.createCollection({ name: '数学复习', description: '导数和函数' });
+    source.createCollection({ name: '物理复习', description: '待收集' });
+    source.importDocument({ title: '函数讲义', kind: 'txt', text: '函数与导数整理。', collectionId: maths.id });
+    source.importDocument({ title: '零散笔记', kind: 'txt', text: '先复习基础。' });
+    const exported = JSON.parse(JSON.stringify(dumpLibrary(source)));
+    importLibrary(target, exported);
+    assert.deepEqual(target.listCollections().map(({ name, description, documentCount }) => [name, description, documentCount]).sort(),
+      [['数学复习', '导数和函数', 1], ['物理复习', '待收集', 0]]);
+    const newMaths = target.listCollections().find(({ name }) => name === '数学复习');
+    assert.deepEqual(target.listDocuments().filter((d) => d.collectionId === newMaths.id).map((d) => d.title), ['函数讲义']);
+    assert.equal(dumpLibrary(target).documents.find((d) => d.title === '零散笔记').collection, null);
+  } finally { source.close(); target.close(); }
+});
+
+test('a broken portable collection reference rolls back the whole import', () => {
+  const source = new LearningStore(':memory:');
+  const target = new LearningStore(':memory:');
+  try {
+    const collection = source.createCollection({ name: '练习' });
+    source.createNotebook({ title: '不会留下的笔记本' });
+    source.updateSettings({ researchWeb: false });
+    source.importDocument({ title: '练习题', kind: 'txt', text: '读题并复核。', collectionId: collection.id });
+    const exported = JSON.parse(JSON.stringify(dumpLibrary(source)));
+    exported.documents[0].collection = 404;
+    assert.throws(() => importLibrary(target, exported), { kind: 'invalid' });
+    assert.equal(isEmpty(target), true);
+    assert.equal(target.hasExplicitSetting('researchWeb'), false);
+  } finally { source.close(); target.close(); }
+});
+
+test('old portable files with ungrouped study documents still import', () => {
+  const store = new LearningStore(':memory:');
+  try {
+    importLibrary(store, { format: EXPORT_FORMAT, version: 1, documents: [{
+      title: '旧版资料', kind: 'txt', text: '保持旧文件可用。', createdAt: 123,
+    }] });
+    assert.deepEqual(store.listCollections(), []);
+    assert.equal(store.listDocuments()[0].title, '旧版资料');
+    assert.equal(dumpLibrary(store).documents[0].collection, null);
+  } finally { store.close(); }
+});

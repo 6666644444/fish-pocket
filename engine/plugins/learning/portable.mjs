@@ -15,7 +15,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { APPLICATION_ID, LearningError, LearningStore, SCHEMA_VERSION } from './store.mjs';
 
 export const EXPORT_FORMAT = 'dsh-learning-export';
-export const EXPORT_VERSION = 1;
+export const EXPORT_VERSION = 2;
 
 /** `YYYY-MM-DD-HH-mm-ss` the app sends: the phone's own clock and time zone. */
 export const LOCAL_STAMP = /^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}$/;
@@ -54,7 +54,7 @@ export function documentText(chunks) {
 }
 
 /**
- * Everything in the library as plain data, ids replaced by references within the dump, so
+ * Portable learning records as plain data, ids replaced by references within the dump, so
  * two libraries holding the same learning data dump the same.
  */
 export function dumpLibrary(store) {
@@ -63,6 +63,8 @@ export function dumpLibrary(store) {
   const notes = db.prepare('SELECT * FROM notes ORDER BY created_at, id').all();
   const book = new Map(notebooks.map((b, i) => [b.id, i]));
   const docs = db.prepare('SELECT * FROM kb_documents ORDER BY created_at, id').all();
+  const collections = db.prepare('SELECT * FROM kb_collections ORDER BY created_at, id').all();
+  const collectionIndex = new Map(collections.map((row, i) => [row.id, i]));
   const chunks = db.prepare('SELECT document_id, start, end, text, page_start, page_end FROM kb_chunks ORDER BY document_id, ordinal').all();
   const questions = db.prepare('SELECT * FROM quiz_questions ORDER BY created_at, id').all();
   const q = new Map(questions.map((row, i) => [row.id, i]));
@@ -82,6 +84,9 @@ export function dumpLibrary(store) {
     // Learning modes of Bots and groups (schema 8); which Session was told what is not kept.
     learningOwners: db.prepare('SELECT * FROM learning_owners ORDER BY kind, id').all()
       .map((o) => ({ kind: o.kind, id: o.id, mode: o.mode, updatedAt: o.updated_at, endedAt: o.ended_at ?? null, hidden: Boolean(o.hidden) })),
+    collections: collections.map((row) => ({
+      name: row.name, description: row.description, createdAt: row.created_at, updatedAt: row.updated_at,
+    })),
     documents: docs.map((d) => {
       const own = chunks.filter((c) => c.document_id === d.id);
       const ranges = new Map();
@@ -100,6 +105,7 @@ export function dumpLibrary(store) {
       });
       return {
         title: d.title, kind: d.kind, sourceName: d.source_name, createdAt: d.created_at,
+        collection: collectionIndex.get(d.collection_id) ?? null,
         text: sections.length ? sections.map((section) => section.text).join('\n\n') : documentText(own),
         ...(d.parser || sections.length ? { parser: d.parser, sections } : {}),
       };
@@ -152,7 +158,7 @@ export function isEmpty(store) {
  * finished jobs with their report, claim checks and sources, not their working steps.
  */
 export function importLibrary(store, data) {
-  if (data?.format !== EXPORT_FORMAT || !Number.isInteger(data.version)) throw new LearningError('invalid', 'this is not a learning export');
+  if (data?.format !== EXPORT_FORMAT || !Number.isInteger(data.version) || data.version < 1) throw new LearningError('invalid', 'this is not a learning export');
   if (data.version > EXPORT_VERSION) throw new LearningError('conflict', `the export is format ${data.version}, newer than this app's ${EXPORT_VERSION}`);
   if (!isEmpty(store)) throw new LearningError('conflict', 'the learning library is not empty; delete the learning data first or restore a backup');
   const list = (value) => (Array.isArray(value) ? value : []);
@@ -184,8 +190,28 @@ export function importLibrary(store, data) {
       db.prepare('INSERT INTO learning_owners(kind, id, mode, updated_at, ended_at, hidden) VALUES (?, ?, ?, ?, ?, ?)')
         .run(o.kind, o.id, o.mode, o.updatedAt, Number.isInteger(o.endedAt) ? o.endedAt : null, o.hidden === true ? 1 : 0);
     }
+    const collections = [];
+    if (data.version >= 2) {
+      if (!Array.isArray(data.collections)) throw new LearningError('invalid', 'the export is missing its study collections');
+      for (const entry of data.collections) {
+        if (!entry || !Number.isSafeInteger(entry.createdAt) || !Number.isSafeInteger(entry.updatedAt)) {
+          throw new LearningError('invalid', 'a collection has invalid dates in the export');
+        }
+        const collection = store.createCollection({ name: entry.name, description: entry.description });
+        db.prepare('UPDATE kb_collections SET created_at = ?, updated_at = ? WHERE id = ?')
+          .run(entry.createdAt, entry.updatedAt, collection.id);
+        collections.push(collection.id);
+      }
+    }
     for (const d of list(data.documents)) {
-      const doc = store.importDocument({ title: d.title, kind: d.kind, text: d.text, sourceName: d.sourceName ?? '',
+      let collectionId = null;
+      if (data.version >= 2 && d.collection != null) {
+        if (!Number.isSafeInteger(d.collection) || d.collection < 0 || d.collection >= collections.length) {
+          throw new LearningError('invalid', 'a document refers to a collection that is not in the export');
+        }
+        collectionId = collections[d.collection];
+      }
+      const doc = store.importDocument({ title: d.title, kind: d.kind, text: d.text, sourceName: d.sourceName ?? '', collectionId,
         sections: d.sections, parser: d.parser, markdown: ['mineru', 'docling'].includes(d.parser) });
       db.prepare('UPDATE kb_documents SET created_at = ?, updated_at = ? WHERE id = ?').run(d.createdAt, d.createdAt, doc.id);
     }
@@ -272,7 +298,8 @@ export function exportLibrary(store, dir, now = Date.now(), { local } = {}) {
     `Exported ${new Date(now).toISOString()} from the app's learning library (schema ${data.schemaVersion}).`, '',
     '- `notes/`: every notebook as a folder, every note as a Markdown file.',
     '- `research/`: finished research reports.',
-    '- `data.json`: everything, including memories, the knowledge base, the question bank and research sources; Settings → Learning → Import reads it back into an empty library.', '',
+    '- `data.json`: portable notes, memories, document text and collections, questions and research reports. Settings → Learning → Import reads it into an empty library.',
+    '- Use a learning database backup for original PDF files, indexes and in-progress research. This export is not a complete database backup.', '',
   ].join('\n'));
   return {
     path: root,
