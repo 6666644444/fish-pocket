@@ -625,7 +625,7 @@ final class SessionModel {
     @ObservationIgnored private var regenerating = false
     @ObservationIgnored private var lastRegeneration: (source: RegenerationSource, requestID: String, accepted: Bool)?
 
-    func regenerate(_ source: RegenerationSource, isCurrent: () -> Bool) async {
+    func regenerate(_ source: RegenerationSource, isCurrent: @escaping () -> Bool) async {
         guard !regenerating, isCurrent(), !deskPetWorking, source.matches(items) else { return }
         guard source.attachments.isEmpty else {
             toast(String(localized: "重新生成需要原附件，请重新添加附件后发送。"))
