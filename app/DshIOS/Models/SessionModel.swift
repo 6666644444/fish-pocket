@@ -643,7 +643,7 @@ final class SessionModel {
                              steer: false, requestId: requestID) {
                 // The route selection inside prompt suspends. A different input, reply,
                 // or selected session must not receive the captured prompt after it resumes.
-                guard isCurrent(), !deskPetWorking, source.matches(items) else { throw CancellationError() }
+                guard isCurrent(), !self.deskPetWorking, source.matches(self.items) else { throw CancellationError() }
             }
             lastRegeneration?.accepted = true
         } catch is CancellationError {

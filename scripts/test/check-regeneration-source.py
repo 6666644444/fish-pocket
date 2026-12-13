@@ -48,11 +48,11 @@ struct EngineError: Error { let code: String }
     var beforeAuthorization: (() -> Void)?
     var failACK = false
     func toast(_ message: String, duration: Double = 4) { warnings.append(message) }
-    func prompt(content: [[String: Part]], steer: Bool, requestId: String, authorize: () throws -> Void) async throws {
+    func prompt(content: [[String: Part]], steer: Bool, requestId: String, authorize: (() throws -> Void)? = nil) async throws {
         precondition(!steer)
         await Task.yield()
         beforeAuthorization?()
-        try authorize()
+        try authorize?()
         transmissions.append((content, requestId))
         if failACK { throw Network.acknowledgementLost }
     }
