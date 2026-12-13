@@ -1,6 +1,210 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "请先确认草稿里的会话引用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review the conversation references in this draft first."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisa primero las referencias a conversaciones de este borrador."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先に下書き内の会話参照を確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "먼저 초안의 대화 참조를 확인하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先確認草稿中的對話引用"
+          }
+        }
+      }
+    },
+    "语音未发送，可在原会话恢复未发送草稿" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The voice message wasn’t sent. You can recover its draft in the original conversation."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El mensaje de voz no se envió. Puedes recuperar el borrador en la conversación original."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音声メッセージは送信されませんでした。元の会話から下書きを復元できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음성 메시지가 전송되지 않았습니다. 원래 대화에서 초안을 복구할 수 있습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語音訊息未傳送，可在原對話中復原草稿"
+          }
+        }
+      }
+    },
+    "无法核实所选内容，请重新选择" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t verify this selection. Select it again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo verificar la selección. Vuelve a seleccionarla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択内容を確認できませんでした。選び直してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택한 항목을 확인할 수 없습니다. 다시 선택하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法核實所選內容，請重新選擇"
+          }
+        }
+      }
+    },
+    "无法核实草稿中的对话引用，暂不能发送。保留文字后，可用 @ 重新选择对话。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This draft’s conversation references couldn’t be verified. Keep the text to continue, then use @ to select conversations again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron verificar las referencias a conversaciones del borrador. Conserva el texto para continuar y usa @ para volver a seleccionar las conversaciones."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下書き内の会話参照を確認できないため、送信できません。テキストを残してから、@ で会話を選び直せます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "초안의 대화 참조를 확인할 수 없어 전송할 수 없습니다. 텍스트를 유지한 뒤 @로 대화를 다시 선택할 수 있습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法核實草稿中的對話引用，暫時無法傳送。保留文字後，可用 @ 重新選擇對話。"
+          }
+        }
+      }
+    },
+    "仅保留文字，清除所有对话引用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep text only and remove all conversation references"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conservar solo el texto y eliminar todas las referencias a conversaciones"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テキストだけ残し、会話参照をすべて削除"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "텍스트만 남기고 대화 참조 모두 삭제"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅保留文字，清除所有對話引用"
+          }
+        }
+      }
+    },
+    "不会发送消息" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Does not send the message."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No envía el mensaje."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メッセージは送信されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메시지를 전송하지 않습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不會傳送訊息"
+          }
+        }
+      }
+    },
     "命令列表已就绪，请再次发送" : {
       "localizations" : {
         "en" : {
@@ -145367,6 +145571,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 則筆記"
+          }
+        }
+      }
+    },
+    "笔记或学习库已变化。草稿仍在当前窗口，离开前请先复制。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The note or library changed. Your draft is still here. Copy it before leaving."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La nota o la biblioteca han cambiado. Tu borrador sigue aquí. Cópialo antes de salir."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ノートまたはライブラリが変更されました。下書きはこの画面に残っています。閉じる前にコピーしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "노트 또는 학습 자료가 변경되었어요. 이 창에 남아 있는 초안을 나가기 전에 복사하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "筆記或學習庫已變更。草稿仍保留在此視窗，離開前請先複製。"
+          }
+        }
+      }
+    },
+    "放弃草稿并刷新" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discard Draft and Refresh"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartar borrador y actualizar"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下書きを破棄して再読み込み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "초안 버리고 새로고침"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "捨棄草稿並重新整理"
+          }
+        }
+      }
+    },
+    "笔记或笔记本已变化，请返回学习页刷新后再试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The note or notebook changed. Return to Learning and refresh before trying again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La nota o el cuaderno han cambiado. Vuelve a Aprendizaje, actualiza la página e inténtalo de nuevo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ノートまたはノートブックが変更されました。学習画面に戻り、再読み込みしてからもう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "노트 또는 노트북이 변경되었어요. 학습 화면으로 돌아가 새로고침한 후 다시 시도하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "筆記或筆記本已變更，請返回學習頁重新整理後再試。"
           }
         }
       }
