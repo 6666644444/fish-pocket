@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
 # Run only on the disposable simulator used for CI. No device, API key or external provider.
 set -euo pipefail
+mode="${1:-}"
+if [[ "$#" -gt 1 || ( -n "$mode" && "$mode" != "--study-diagnostics" ) ]]; then
+  echo "Usage: $0 [--study-diagnostics]" >&2
+  exit 64
+fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
 device="${SIM_DEVICE:?select the booted simulator with SIM_DEVICE}"
 app="$root/app/build/DerivedData/Build/Products/Debug-iphonesimulator/DshIOS.app"
 bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
 mkdir -p "$root/app/build/firefly-visual"
-out="$(mktemp -d "$root/app/build/firefly-visual/run.XXXXXXXX")"
+prefix=run
+if [[ "$mode" == "--study-diagnostics" ]]; then prefix=diagnostic; fi
+out="$(mktemp -d "$root/app/build/firefly-visual/$prefix.XXXXXXXX")"
 tmp="$(mktemp -d)"
 sim() { xcrun simctl "$@"; }
 cleanup() {
@@ -27,19 +34,23 @@ xcrun --sdk macosx swiftc "$root/scripts/check-visual-labels.swift" -o "$tmp/che
 # scene in another lifecycle gave an unrelated credential sheet in #359. Do not
 # let a failed OCR host silently fall back to process readiness or file existence.
 status=0
-questions=("$root"/app/build/smoke/*/question.png)
-if [[ "${#questions[@]}" != 1 || ! -s "${questions[0]}" ]]; then
-  echo "Need exactly one question screenshot from this run's original route smoke" >&2
-  exit 1
-fi
-cp "${questions[0]}" "$out/question-light.pending.png"
-if "$tmp/check-labels" "$out/question-light.pending.png" '抖音需要登录' '改看精选页' >"$out/question-light.ocr.txt"; then
-  mv "$out/question-light.pending.png" "$out/question-light.png"
-  cat "$out/question-light.ocr.txt"
-  shasum -a 256 "$out/question-light.png"
+if [[ "$mode" == "--study-diagnostics" ]]; then
+  echo "Study screenshots only: original XCTest/release gates are still failed."
 else
-  cat "$out/question-light.ocr.txt" >&2
-  status=1
+  questions=("$root"/app/build/smoke/*/question.png)
+  if [[ "${#questions[@]}" != 1 || ! -s "${questions[0]}" ]]; then
+    echo "Need exactly one question screenshot from this run's original route smoke" >&2
+    exit 1
+  fi
+  cp "${questions[0]}" "$out/question-light.pending.png"
+  if "$tmp/check-labels" "$out/question-light.pending.png" '抖音需要登录' '改看精选页' >"$out/question-light.ocr.txt"; then
+    mv "$out/question-light.pending.png" "$out/question-light.png"
+    cat "$out/question-light.ocr.txt"
+    shasum -a 256 "$out/question-light.png"
+  else
+    cat "$out/question-light.ocr.txt" >&2
+    status=1
+  fi
 fi
 # Same engine launch configuration as smoke. A per-process nonce selects only
 # the Debug simulator fixture; it never provisions an account or persists a choice.

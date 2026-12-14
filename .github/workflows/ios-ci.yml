@@ -418,6 +418,36 @@ jobs:
           SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
         run: bash scripts/test-firefly-visual-sim.sh
 
+      # Independent evidence is useful when this one intermittent XCTest fails.
+      # Do not change its result, run another XCTest, or substitute these images
+      # for the regular question, simulator or release gates.
+      - name: Diagnose study screenshots after the WebKit title assertion
+        if: failure() && github.ref == 'refs/heads/fix/firefly-visual-p3' && runner.environment == 'github-hosted' && steps.xctest.outcome == 'failure'
+        timeout-minutes: 8
+        env:
+          SIM_DEVICE: ${{ steps.sim.outputs.udid }}
+        run: |
+          set -euo pipefail
+          result=app/build/TestResults.xcresult
+          if [[ -z "$SIM_DEVICE" || ! -d "$result" || -e app/build/RuntimeUnavailable.xcresult ]]; then
+            echo "No result from the original simulator; not collecting study diagnostics."
+            exit 0
+          fi
+          summary="$(xcrun xcresulttool get test-results summary --path "$result" --compact)"
+          if ! jq -e '
+            .result == "Failed" and .failedTests == 1 and .passedTests > 0 and .skippedTests == 0
+            and (.testFailures | length == 1)
+            and (.testFailures[0].testName
+              | test("^(FireflyStabilityTests[./])?testWebKitParkedVisibleRemountedAndFailedNavigation\\(\\)$"))
+            and (.testFailures[0].failureText | contains("Local capture"))
+          ' <<< "$summary" >/dev/null; then
+            echo "Not the isolated WebKit title assertion; not collecting study diagnostics."
+            exit 0
+          fi
+          xcrun simctl bootstatus "$SIM_DEVICE" -b
+          xcrun simctl install "$SIM_DEVICE" app/build/DerivedData/Build/Products/Debug-iphonesimulator/DshIOS.app
+          bash scripts/test-firefly-visual-sim.sh --study-diagnostics
+
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
