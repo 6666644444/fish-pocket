@@ -78,6 +78,10 @@ struct HistoryScrollProbe: UIViewRepresentable {
             if gesture.state == .began { panSerial += 1 }
             panEvent = gesture.state.rawValue
             panTime = ProcessInfo.processInfo.systemUptime
+            if gesture.state == .began || gesture.state == .ended ||
+                gesture.state == .cancelled || gesture.state == .failed, let scroll = watched {
+                print("Firefly history recognizer: uptime=\(ProcessInfo.processInfo.systemUptime), phase=\(phase), \(motion(scroll))")
+            }
             if phase == "ready", gesture.state == .changed, gesture.translation(in: watched).y > 10 {
                 dragged = true
             }
@@ -102,6 +106,17 @@ struct HistoryScrollProbe: UIViewRepresentable {
             reportedTop = remaining
             evidence = "\(remaining),\(panSerial)"
             report("ready", readyPoints)
+            // The query observes only the DEBUG fixture's start point. It does not
+            // inject input, change view state, or choose an easier gesture target.
+            if let window {
+                let p = readyPoints.split(separator: ",").compactMap { Double($0) }
+                if p.count == 3 {
+                    let hit = window.hitTest(CGPoint(x: p[0], y: p[1]), with: nil)
+                    let kind = hit.map { String(describing: type(of: $0)) } ?? "none"
+                    let inScroll = hit.map { $0 === scroll || $0.isDescendant(of: scroll) } ?? false
+                    print("Firefly history offer: uptime=\(ProcessInfo.processInfo.systemUptime), \(motion(scroll)), startHit=\(kind), insideScroll=\(inScroll)")
+                }
+            }
         }
 
         private func motion(_ scroll: UIScrollView) -> String {

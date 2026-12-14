@@ -69,6 +69,10 @@ final class HistoryScrollTests: XCTestCase {
             let travel = min(points[2] - points[1], remaining > 128 ? remaining / 2 : remaining - 12)
             let end = point(points[1] + travel)
             priorPan = pan
+            let sent = XCTAttachment(string: "uptime=\(ProcessInfo.processInfo.systemUptime),pan=\(pan),x=\(points[0]),start=\(points[1]),end=\(points[1] + travel),budget=\(settlingBudget)")
+            sent.name = "history-input-\(pan)"
+            sent.lifetime = .keepAlways
+            add(sent)
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.18)
             // Wait for a new event, never issue another gesture from an old offer.
             // If the native probe does not publish one, fail rather than extending the run.
@@ -78,7 +82,8 @@ final class HistoryScrollTests: XCTestCase {
                 let changed = XCTNSPredicateExpectation(predicate: predicate, object: meter)
                 let started = ProcessInfo.processInfo.systemUptime
                 guard settlingBudget > 0, XCTWaiter.wait(for: [changed], timeout: settlingBudget) == .completed else {
-                    return XCTFail("Drag produced no settled offer or page transition: \(offer)")
+                    let observed = meter.value as? String ?? "<not available>"
+                    return XCTFail("Drag produced no settled offer or page transition: sent=\(offer), observed=\(observed), uptime=\(ProcessInfo.processInfo.systemUptime), budget=\(settlingBudget)")
                 }
                 settlingBudget -= ProcessInfo.processInfo.systemUptime - started
             }
