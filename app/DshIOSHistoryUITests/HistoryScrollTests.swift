@@ -81,9 +81,14 @@ final class HistoryScrollTests: XCTestCase {
                 let predicate = NSPredicate(format: "NOT (value BEGINSWITH 'ready|') OR NOT (value ENDSWITH %@)", suffix)
                 let changed = XCTNSPredicateExpectation(predicate: predicate, object: meter)
                 let started = ProcessInfo.processInfo.systemUptime
-                guard settlingBudget > 0, XCTWaiter.wait(for: [changed], timeout: settlingBudget) == .completed else {
+                let waitResult: XCTWaiter.Result? = settlingBudget > 0
+                    ? XCTWaiter.wait(for: [changed], timeout: settlingBudget)
+                    : nil
+                guard waitResult == .completed else {
+                    let waitEnded = ProcessInfo.processInfo.systemUptime
                     let observed = meter.value as? String ?? "<not available>"
-                    return XCTFail("Drag produced no settled offer or page transition: sent=\(offer), observed=\(observed), uptime=\(ProcessInfo.processInfo.systemUptime), budget=\(settlingBudget)")
+                    let readEnded = ProcessInfo.processInfo.systemUptime
+                    return XCTFail("Drag produced no settled offer or page transition: sent=\(offer), beforeWait=\(latest), observed=\(observed), waitStarted=\(started), waitEnded=\(waitEnded), readEnded=\(readEnded), result=\(String(describing: waitResult)), budget=\(settlingBudget)")
                 }
                 settlingBudget -= ProcessInfo.processInfo.systemUptime - started
             }

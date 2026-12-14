@@ -4,6 +4,12 @@ import XCTest
 @testable import DshIOS
 
 final class FireflyStabilityTests: XCTestCase {
+    func testQuizReviewIntervalKeepsSubHourRatingsReadable() {
+        XCTAssertEqual(QuizText.reviewInterval(10.0 / 1_440.0), String(localized: "约 \(10) 分钟后"))
+        XCTAssertEqual(QuizText.reviewInterval(1.0 / 24.0), String(localized: "约 \(1) 小时后"))
+        XCTAssertEqual(QuizText.reviewInterval(3), String(localized: "\(3) 天后"))
+    }
+
     func testQuizWriteGateRejectsOverlapAndAllowsNextIntent() {
         var gate = QuizWriteGate()
         XCTAssertFalse(gate.isBusy)

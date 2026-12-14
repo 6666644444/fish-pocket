@@ -140,6 +140,16 @@ enum QuizText {
         }
     }
 
+    static func reviewInterval(_ days: Double) -> String {
+        if days < 1.0 / 24.0 {
+            return String(localized: "约 \(max(1, Int((days * 1_440).rounded()))) 分钟后")
+        }
+        if days < 1 {
+            return String(localized: "约 \(Int((days * 24).rounded())) 小时后")
+        }
+        return String(localized: "\(Int(days.rounded())) 天后")
+    }
+
     static func book(_ result: QuizResult) -> String {
         switch result.mistakeBook {
         case "added":
@@ -429,7 +439,7 @@ struct QuizPracticePage: View {
             }
             if !result.explanation.isEmpty { Text(result.explanation).font(.callout) }
             let book = QuizText.book(result)
-            if !book.isEmpty { Text(book).font(.footnote).foregroundStyle(.secondary) }
+            if sm2Result == nil, !book.isEmpty { Text(book).font(.footnote).foregroundStyle(.secondary) }
         } footer: {
             if (question.kind == "short" || question.kind == "blank") && result.gradedBy == "rule" {
                 Text("按关键词规则判分；若意思正确但措辞不同，可在下面改判。")
@@ -459,12 +469,12 @@ struct QuizPracticePage: View {
                             .foregroundStyle(active ? opt.color : .primary)
                     }
                     .buttonStyle(.plain)
-                    .disabled(writes.isBusy)
+                    .disabled(writes.isBusy || active)
                 }
             }
             if let sm2 = sm2Result {
-                let daysText = sm2.intervalDays < 1 ? "约 \(Int((sm2.intervalDays * 24).rounded())) 小时后" : "\(Int(sm2.intervalDays.rounded())) 天后"
-                Text("SM-2 已排期：\(daysText)复习 · 记忆系数 \(String(format: "%.2f", sm2.ease)) · 连对 \(sm2.streak)")
+                let intervalText = QuizText.reviewInterval(sm2.intervalDays)
+                Text("SM-2 已排期：\(intervalText)复习 · 记忆系数 \(String(format: "%.2f", sm2.ease)) · 连对 \(sm2.streak)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -512,7 +522,8 @@ struct QuizPracticePage: View {
     }
 
     private func rateSM2(_ id: Int, rating: String) async {
-        guard let question, question.id == id, result?.questionId == id, writes.begin() else { return }
+        guard let question, question.id == id, result?.questionId == id,
+              sm2Result?.rating != rating, writes.begin() else { return }
         defer { writes.finish() }
         do {
             let response = try await client.rateQuestion(question, rating: rating)
@@ -532,6 +543,7 @@ struct QuizPracticePage: View {
             let response = try await client.overrule(question, answer: submitted, as: verdict)
             acceptWriteTarget(response.writeTarget)
             result = response
+            sm2Result = nil
             onResult?(response)
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
