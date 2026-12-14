@@ -448,6 +448,27 @@ jobs:
           xcrun simctl install "$SIM_DEVICE" app/build/DerivedData/Build/Products/Debug-iphonesimulator/DshIOS.app
           bash scripts/test-firefly-visual-sim.sh --study-diagnostics
 
+      - name: Verify native history dragging and stream anchoring
+        if: "!cancelled() && github.ref == 'refs/heads/fix/firefly-visual-p3' && runner.environment == 'github-hosted' && steps.xctest.outcome == 'success'"
+        working-directory: app
+        shell: bash
+        timeout-minutes: 10
+        env:
+          SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
+        run: |
+          set -euo pipefail
+          xcrun simctl bootstatus "$SIM_DEVICE" -b
+          xcodebuild -project DshIOS.xcodeproj -scheme FireflyHistory \
+            -destination "platform=iOS Simulator,id=$SIM_DEVICE" \
+            -derivedDataPath build/DerivedData -skipPackagePluginValidation \
+            -resultBundlePath build/History.xcresult -parallel-testing-enabled NO \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+            test -quiet 2>&1 | tee build/xctest-history.log
+          xcrun xcresulttool get test-results summary --path build/History.xcresult --compact \
+            | jq -e '.totalTestCount == 1 and .passedTests == 1 and .skippedTests == 0 and .failedTests == 0'
+          xcrun xcresulttool get test-results tests --path build/History.xcresult --compact \
+            | jq -e '[.. | objects | select(.nodeType? == "Test Case") | [.name, .result]] == [["testPrependWhileReadingLiveHistory()", "Passed"]]'
+
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
@@ -455,6 +476,7 @@ jobs:
           name: TestResults-attempt-${{ github.run_attempt }}
           path: |
             app/build/TestResults.xcresult
+            app/build/History.xcresult
             app/build/Firefly-native-tests.json
             app/build/Firefly-native-evidence.json
             app/build/RuntimeUnavailable.xcresult

@@ -157,6 +157,12 @@ struct ConversationView: View {
             }
         }
         #if targetEnvironment(simulator)
+        .task(id: held && inFront && selection == sessionId && model?.loaded == true && scenePhase == .active) {
+            guard HistoryScrollProbe.run != nil, held, inFront, scenePhase == .active, selection == sessionId,
+                  bot == nil, let model, model.sessionId == sessionId, model.loaded, !model.hasItems,
+                  !model.running, model.composer.isEmpty, !Task.isCancelled else { return }
+            await model.debugLoadPagedHistory()
+        }
         .task(id: held && inFront && model?.loaded == true && scenePhase == .active) {
             guard TimelineFixture.studyLayoutRequested,
                   held, inFront, scenePhase == .active,
@@ -275,6 +281,14 @@ struct ConversationView: View {
                 }
             }
             .overlay { if blank { hero(model) } }
+            #if DEBUG && targetEnvironment(simulator)
+            .overlay(alignment: .topLeading) {
+                if let run = HistoryScrollProbe.run {
+                    HistoryScrollProbe(runID: run, model: model, box: scrollBox, editing: keyboardUp || composerFocused)
+                        .frame(width: 4, height: 4).allowsHitTesting(false)
+                }
+            }
+            #endif
             .overlay(alignment: .bottomTrailing) {
                 TimelineScrollButtons(
                     scrollState: scrollState,
@@ -282,6 +296,9 @@ struct ConversationView: View {
                     canJumpTurns: botTimeline == nil && model.turnOutline.count >= 2,
                     openTurns: { showTurns = true },
                     scrollToBottom: {
+                        #if DEBUG && targetEnvironment(simulator)
+                        scrollBox.historyMeter?.didTapBottom()
+                        #endif
                         scrollState.atBottom = true
                         scrollToBottom(proxy)
                     }
@@ -1008,6 +1025,15 @@ struct TimelineScroll: Equatable {
         private let anchors = NSMapTable<NSString, UIView>(keyOptions: .strongMemory, valueOptions: .weakMemory)
         private var observation: NSKeyValueObservation?
         private var adjustment: UUID?
+        #if DEBUG && targetEnvironment(simulator)
+        weak var historyMeter: HistoryScrollProbe.Meter?
+
+        @MainActor
+        func adjustedRowY(_ key: NSString, in scroll: UIScrollView) -> CGFloat? {
+            guard adjustment == nil, let view = anchors.object(forKey: key) else { return nil }
+            return position(of: view, in: scroll)?.minY
+        }
+        #endif
 
         @MainActor
         func track(_ view: UIView, id: String) { anchors.setObject(view, forKey: id as NSString) }
@@ -1045,6 +1071,9 @@ struct TimelineScroll: Equatable {
             let id = UUID()
             let initialRowY = rowY
             let initialRowKey = rowKey
+            #if DEBUG && targetEnvironment(simulator)
+            historyMeter?.willPrepend(in: scrollView, key: initialRowKey, y: initialRowY)
+            #endif
             adjustment = id
             observation = scrollView.observe(\.contentSize, options: [.new]) { [weak self, weak scrollView] _, _ in
                 // A content-size notification can arrive inside layout. Restore after UIKit

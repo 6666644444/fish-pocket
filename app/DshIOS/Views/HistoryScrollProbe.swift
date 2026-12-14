@@ -1,0 +1,176 @@
+#if DEBUG && targetEnvironment(simulator)
+import SwiftUI
+
+/// Test-only witness. No offsets, attachments, app defaults or engine state are written here.
+/// Records a sampled, stationary prepend and two live layout changes, not frame pacing.
+struct HistoryScrollProbe: UIViewRepresentable {
+    static let run: String? = {
+        guard UserDefaults.standard.string(forKey: "dshOpen") == "historyprobe",
+              let value = ProcessInfo.processInfo.environment["FIREFLY_HISTORY_RUN"],
+              UUID(uuidString: value) != nil else { return nil }
+        return value
+    }()
+
+    let runID: String
+    let model: SessionModel
+    let box: TimelineScroll.Box
+    let editing: Bool
+
+    func makeUIView(context: Context) -> Meter {
+        let meter = Meter()
+        meter.isAccessibilityElement = true
+        meter.accessibilityIdentifier = "Firefly.History." + runID
+        meter.accessibilityLabel = "History probe"
+        meter.isUserInteractionEnabled = false
+        meter.observe(model: model, box: box)
+        return meter
+    }
+
+    func updateUIView(_ meter: Meter, context: Context) { meter.editing = editing }
+
+    static func dismantleUIView(_ meter: Meter, coordinator: ()) { meter.stop() }
+
+    final class Meter: UIView {
+        private weak var model: SessionModel?
+        private weak var box: TimelineScroll.Box?
+        private weak var watched: UIScrollView?
+        private var samples: Task<Void, Never>?
+        private var dragged = false
+        private var phase = "boot"
+        private var evidence = ""
+        var editing = false
+
+        private struct Origin {
+            let key: NSString
+            let rowY: CGFloat
+            let offset: CGFloat
+            let insets: UIEdgeInsets
+            let size: CGSize
+        }
+        private var origin: Origin?
+        private var growth: (bytes: Int, height: CGFloat)?
+
+        func observe(model: SessionModel, box: TimelineScroll.Box) {
+            self.model = model
+            self.box = box
+            box.historyMeter = self
+            samples = Task { @MainActor [weak self] in
+                while !Task.isCancelled, self != nil {
+                    self?.sample()
+                    do { try await Task.sleep(for: .milliseconds(80)) } catch { break }
+                }
+            }
+        }
+
+        func stop() {
+            samples?.cancel()
+            if box?.historyMeter === self { box?.historyMeter = nil }
+            watched?.panGestureRecognizer.removeTarget(self, action: #selector(track(_:)))
+        }
+
+        @objc private func track(_ gesture: UIPanGestureRecognizer) {
+            if phase == "ready", gesture.state == .changed, gesture.translation(in: watched).y > 10 {
+                dragged = true
+            }
+        }
+
+        private func report(_ state: String, _ note: String = "") {
+            phase = state
+            accessibilityValue = "\(state)|\(note)|\(evidence)"
+            if state == "failed" || state == "done" { stop() }
+        }
+
+        private func stationary(_ scroll: UIScrollView) -> Bool {
+            !editing && !scroll.isTracking && !scroll.isDragging && !scroll.isDecelerating
+        }
+
+        // Called inline after the real page reply, immediately before the old rows move.
+        func willPrepend(in scroll: UIScrollView, key: NSString?, y: CGFloat) {
+            guard (phase == "ready" || phase == "top"), let model, model.loadingOlder,
+                  scroll === watched, dragged, stationary(scroll), let key, y.isFinite,
+                  model.items.count == 30, model.items.first?.id == "u211",
+                  model.items.contains(where: { $0.id == (key as String) }) else {
+                return report("failed", "no stationary first-page anchor")
+            }
+            origin = Origin(key: key, rowY: y, offset: scroll.contentOffset.y,
+                            insets: scroll.adjustedContentInset, size: scroll.bounds.size)
+            evidence = "anchor=\(key),before=\(y - scroll.contentOffset.y - scroll.adjustedContentInset.top)"
+            report("inserting")
+        }
+
+        func didTapBottom() {
+            guard phase == "reading" else { return report("failed", "premature button action") }
+            growth = nil
+            report("returning")
+        }
+
+        private func sample() {
+            guard let box, let model, let scroll = box.scrollView,
+                  let window, scroll.window === window, window.windowScene?.activationState == .foregroundActive,
+                  scroll.bounds.height > 0 else { return }
+            if phase == "boot" {
+                guard model.running, !model.live.isEmpty, model.items.count == 30,
+                      model.items.first?.id == "u211", model.items.last?.id == "u240",
+                      model.hasMoreHistory, !model.loadingOlder, stationary(scroll),
+                      atBottom(scroll), scroll.contentSize.height > scroll.bounds.height else { return }
+                watched = scroll
+                scroll.panGestureRecognizer.addTarget(self, action: #selector(track(_:)))
+                let rect = scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: window)
+                let x = rect.minX + rect.width * 0.12
+                report("ready", "\(x),\(rect.minY + rect.height * 0.17),\(rect.minY + rect.height * 0.84)")
+                return
+            }
+            guard scroll === watched, model.running, !editing,
+                  case .text(_, let text)? = model.live.first, text.hasPrefix("Synthetic live output ") else {
+                return report("failed", "lost scroll, focus or synthetic stream")
+            }
+            if phase == "ready" || phase == "top" {
+                if model.loadingOlder || (dragged && stationary(scroll) && scroll.contentOffset.y + scroll.adjustedContentInset.top <= 36) {
+                    report("top")
+                }
+                return
+            }
+            guard let origin, scroll.bounds.size == origin.size,
+                  scroll.adjustedContentInset == origin.insets, model.items.count == 60,
+                  model.items.first?.id == "u181", model.items.last?.id == "u240" else {
+                return report("failed", "page or viewport changed")
+            }
+            let current = (bytes: text.utf8.count, height: scroll.contentSize.height)
+            if phase == "returning" {
+                guard stationary(scroll), atBottom(scroll) else { growth = nil; return }
+                if let growth, current.bytes > growth.bytes, current.height > growth.height + 1 {
+                    report("done", "follow=\(growth.bytes)->\(current.bytes),height=\(growth.height)->\(current.height)")
+                } else if growth == nil { growth = current }
+                return
+            }
+
+            guard stationary(scroll) else { return report("failed", "new gesture while settling") }
+            // Compare the very same old ID, not the first visible ID after prepending.
+            guard let y = box.adjustedRowY(origin.key, in: scroll), y - origin.rowY > 1 else {
+                if growth != nil { report("failed", "lost original row") }
+                return
+            }
+            let target = origin.offset + y - origin.rowY
+            let minimum = -origin.insets.top
+            let maximum = max(minimum, current.height - origin.size.height + origin.insets.bottom)
+            let drift = abs(target - scroll.contentOffset.y)
+            guard target >= minimum, target <= maximum, drift <= 1 else {
+                return report("failed", "clamp or drift=\(drift)")
+            }
+            if let growth {
+                if phase == "inserting", current.bytes > growth.bytes, current.height > growth.height + 1 {
+                    evidence += ",liveDrift=\(drift),live=\(growth.bytes)->\(current.bytes),height=\(growth.height)->\(current.height)"
+                    report("reading")
+                }
+            } else {
+                evidence += ",settledDrift=\(drift)"
+                growth = current
+            }
+        }
+
+        private func atBottom(_ scroll: UIScrollView) -> Bool {
+            abs(scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.maxY) <= 25
+        }
+    }
+}
+#endif

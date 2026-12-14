@@ -517,7 +517,29 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         # The vendored xcframeworks are arm64 only, as the app is.
         ARCHS: arm64
+  # An explicit simulator scheme; never added to the hosted unit suite or app.
+  DshIOSHistoryUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [DshIOSHistoryUITests]
+    dependencies:
+      - target: DshIOS
+    settings:
+      base:
+        TEST_TARGET_NAME: DshIOS
+        PRODUCT_BUNDLE_IDENTIFIER: com.wsw.dsh-ios.history-ui-tests
+        GENERATE_INFOPLIST_FILE: YES
+        SUPPORTED_PLATFORMS: iphonesimulator
+        ARCHS: arm64
 schemes:
+  FireflyHistory:
+    build:
+      targets:
+        DshIOS: [test]
+        DshIOSHistoryUITests: [test]
+    test:
+      config: Debug
+      targets: [DshIOSHistoryUITests]
   # The app with a local App Store (StoreKit/FishPocket.storekit): the Fish Pocket packs and
   # placeholder subscriptions, bought without a sandbox account. Only a run from Xcode uses it;
   # the Fish Pocket service turns its purchases down (they are not the App Store's), so it is for
