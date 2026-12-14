@@ -454,7 +454,7 @@ enum SelectableMarkdownBuilder {
             return hit.result
         }
         var attachments = 0
-        var pendingIcons = false
+        var pendingAttachments = false
         let attributed = build(
             blocks: blocks,
             dark: dark,
@@ -462,11 +462,11 @@ enum SelectableMarkdownBuilder {
             fileMentions: fileMentions,
             isRemote: isRemote,
             attachmentCount: &attachments,
-            pendingIcons: &pendingIcons
+            pendingAttachments: &pendingAttachments
         )
         let signature = "\(cacheKey)|\(attributed.length)|\(attachments)"
         let built = BuiltResult(attributed: attributed, signature: signature, inputs: inputs)
-        if !pendingIcons {
+        if !pendingAttachments {
             cache.setObject(CacheBox(built), forKey: key)
         }
         return built
@@ -480,7 +480,7 @@ enum SelectableMarkdownBuilder {
         isRemote: Bool
     ) -> NSAttributedString {
         var attachments = 0
-        var pendingIcons = false
+        var pendingAttachments = false
         return build(
             blocks: blocks,
             dark: dark,
@@ -488,7 +488,7 @@ enum SelectableMarkdownBuilder {
             fileMentions: fileMentions,
             isRemote: isRemote,
             attachmentCount: &attachments,
-            pendingIcons: &pendingIcons
+            pendingAttachments: &pendingAttachments
         )
     }
 
@@ -499,7 +499,7 @@ enum SelectableMarkdownBuilder {
         fileMentions: [String: String],
         isRemote: Bool,
         attachmentCount: inout Int,
-        pendingIcons: inout Bool
+        pendingAttachments: inout Bool
     ) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let ink = UIColor(named: "Ink") ?? .label
@@ -527,7 +527,7 @@ enum SelectableMarkdownBuilder {
                     fileMentions: fileMentions,
                     isRemote: isRemote,
                     attachmentCount: &attachmentCount,
-                    pendingIcons: &pendingIcons
+                    pendingAttachments: &pendingAttachments
                 ))
                 if !isLastBlock {
                     out.append(NSAttributedString(string: "\n", attributes: [.font: baseFont, .paragraphStyle: para]))
@@ -549,7 +549,7 @@ enum SelectableMarkdownBuilder {
                     fileMentions: fileMentions,
                     isRemote: isRemote,
                     attachmentCount: &attachmentCount,
-                    pendingIcons: &pendingIcons
+                    pendingAttachments: &pendingAttachments
                 ))
                 if !isLastBlock {
                     out.append(NSAttributedString(string: "\n", attributes: [.font: baseFont, .paragraphStyle: para]))
@@ -584,7 +584,7 @@ enum SelectableMarkdownBuilder {
                         fileMentions: fileMentions,
                         isRemote: isRemote,
                         attachmentCount: &attachmentCount,
-                        pendingIcons: &pendingIcons
+                        pendingAttachments: &pendingAttachments
                     ))
                     if !(isLastItem && isLastBlock) {
                         out.append(NSAttributedString(string: "\n", attributes: [.font: baseFont, .paragraphStyle: para]))
@@ -614,7 +614,7 @@ enum SelectableMarkdownBuilder {
                     fileMentions: fileMentions,
                     isRemote: isRemote,
                     attachmentCount: &attachmentCount,
-                    pendingIcons: &pendingIcons
+                    pendingAttachments: &pendingAttachments
                 ))
                 if !isLastBlock {
                     out.append(NSAttributedString(string: "\n", attributes: [.font: baseFont, .paragraphStyle: para]))
@@ -679,7 +679,7 @@ enum SelectableMarkdownBuilder {
         fileMentions: [String: String],
         isRemote: Bool,
         attachmentCount: inout Int,
-        pendingIcons: inout Bool
+        pendingAttachments: inout Bool
     ) -> NSAttributedString {
         var source = MarkdownCache.inline(text)
         if linksFiles && !fileMentions.isEmpty { source = MarkdownView.linkMentionsPublic(source, fileMentions) }
@@ -697,14 +697,15 @@ enum SelectableMarkdownBuilder {
                     result.append(iconAttachment)
                     attachmentCount += 1
                 } else {
-                    pendingIcons = true
+                    pendingAttachments = true
                 }
             }
             previousLink = run.link
 
             if let formula = run[MathFormulaKey.self] {
                 for _ in runText {
-                    if let math = MathTypesetter.typeset(formula, size: size) {
+                    let state = MathTypesetter.renderState(formula, size: size)
+                    if case .ready(let math) = state {
                         for (idx, piece) in math.picture(dark: dark).parts.enumerated() {
                             if idx > 0 {
                                 result.append(NSAttributedString(string: "\u{200B}", attributes: [.font: baseFont, .paragraphStyle: paragraph]))
@@ -719,6 +720,9 @@ enum SelectableMarkdownBuilder {
                             attachmentCount += 1
                         }
                     } else {
+                        // A cached fallback would skip the observable KaTeX slot on subsequent
+                        // draws, so the text could never pick up its finished image.
+                        if case .pending = state { pendingAttachments = true }
                         result.append(NSAttributedString(string: formula.source, attributes: [
                             .font: UIFont.monospacedSystemFont(ofSize: size * 0.9, weight: .regular),
                             .foregroundColor: textColor,

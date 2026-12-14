@@ -50,11 +50,24 @@ enum MathTypesetter {
         return cache
     }()
 
-    /// Nil while KaTeX is still at it, or when neither can typeset the formula: its source is shown
-    /// instead. Called in a view's body, the view is drawn again when KaTeX's picture arrives.
+    enum RenderState {
+        case pending
+        case ready(TypesetMath)
+        case failed
+    }
+
+    static func renderState(_ formula: MathSyntax.Formula, size: CGFloat) -> RenderState {
+        if let math = swiftMath(formula, size: size) { return .ready(math) }
+        switch KaTeXTypesetter.shared.state(latex: formula.latex, display: formula.display, size: size) {
+        case .pending: return .pending
+        case .ready(let math): return .ready(math)
+        case .failed: return .failed
+        }
+    }
+
+    /// Nil while the formula is loading or cannot be typeset; the original source stays visible.
     static func typeset(_ formula: MathSyntax.Formula, size: CGFloat) -> TypesetMath? {
-        if let math = swiftMath(formula, size: size) { return math }
-        if case .ready(let math) = KaTeXTypesetter.shared.state(latex: formula.latex, display: formula.display, size: size) { return math }
+        if case .ready(let math) = renderState(formula, size: size) { return math }
         return nil
     }
 
