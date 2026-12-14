@@ -158,7 +158,7 @@ struct ConversationView: View {
         }
         #if targetEnvironment(simulator)
         .task(id: held && inFront && model?.loaded == true && scenePhase == .active) {
-            guard UserDefaults.standard.string(forKey: "dshOpen") == "studylayout",
+            guard TimelineFixture.studyLayoutRequested,
                   held, inFront, scenePhase == .active,
                   selection == sessionId, bot == nil, !studyLayoutFixtureLoaded,
                   let model, model.sessionId == sessionId, model.loaded, !model.hasItems,

@@ -10,6 +10,8 @@ let args = Array(CommandLine.arguments.dropFirst())
 guard args.count >= 2 else { exit(2) }
 let request = VNRecognizeTextRequest()
 request.recognitionLevel = .accurate
+// The hosted macOS runner may not expose a supported GPU/Neural Engine to Vision.
+request.usesCPUOnly = true
 // The screenshot is mostly simplified Chinese; English is useful for the code example.
 request.recognitionLanguages = ["zh-Hans", "en-US"]
 request.usesLanguageCorrection = true
@@ -25,6 +27,7 @@ do {
     }
     print("Visible screenshot text: \(args.dropFirst().joined(separator: ", "))")
 } catch {
-    print("Screenshot OCR failed: \(error.localizedDescription)")
+    let ns = error as NSError
+    print("Screenshot OCR unavailable: \(ns.domain) code \(ns.code): \(error.localizedDescription)")
     exit(2)
 }

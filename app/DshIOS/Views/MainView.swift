@@ -702,6 +702,7 @@ struct MainView: View {
         case "miniapp": MiniAppPresenter.open(UserDefaults.standard.string(forKey: "dshApp") ?? "")
         #if targetEnvironment(simulator)
         case "studylayout":
+            guard TimelineFixture.studyLayoutRequested else { return }
             Task {
                 guard await engineReady(), let workspace else { return }
                 launched()
@@ -839,6 +840,11 @@ struct MainView: View {
 
     /// Without a reference (the official route is off) the key lives in settings, and signing in is all that is left.
     private func openCredentials(_ step: AppModel.CredentialStep) async {
+        #if DEBUG && targetEnvironment(simulator)
+        // The offline study screenshot is a synthetic session, not a sign-in flow.
+        // Keep ordinary Debug routes, explicit sign-in and every release build unchanged.
+        if TimelineFixture.studyLayoutRequested, case .start = step { return }
+        #endif
         sheet = nil
         if case .settings = step { sheet = .modelSettings; return }
         if case .fishPocket = step { sheet = .fishPocket; return }

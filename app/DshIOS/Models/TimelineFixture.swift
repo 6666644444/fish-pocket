@@ -38,6 +38,12 @@ enum TimelineFixture {
     }
 
     #if targetEnvironment(simulator)
+    static var studyLayoutRequested: Bool {
+        guard UserDefaults.standard.string(forKey: "dshOpen") == "studylayout",
+              let nonce = ProcessInfo.processInfo.environment["FIREFLY_VISUAL_RUN"] else { return false }
+        return UUID(uuidString: nonce) != nil
+    }
+
     // A compact real chat round: the prompt and both math blocks fit at the standard
     // text size. Keep the comprehensive `timeline` fixture separate and unchanged.
     static let studyLayout: [JSON] = [
