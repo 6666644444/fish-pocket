@@ -222,3 +222,60 @@ test('helpers: query words and excerpts', () => {
   assert.ok(piece.startsWith('…') && piece.endsWith('…') && piece.includes('目标'));
   assert.throws(() => libraryFile(''), (e) => e.kind === 'unavailable');
 });
+
+function legacyRelations(file, version, orphan) {
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('PRAGMA foreign_keys = OFF');
+    for (const migrate of MIGRATIONS.slice(0, version)) migrate(db, { fts: false });
+    db.exec(`
+      PRAGMA application_id = ${APPLICATION_ID}; PRAGMA user_version = ${version};
+      INSERT INTO notebooks VALUES(1,'笔记本',1,1);
+      INSERT INTO notes VALUES(1,1,'健康笔记','保留',1,1);
+      INSERT INTO quiz_questions(id,kind,prompt,answer,created_at) VALUES(1,'short','原题','4',1);
+      INSERT INTO quiz_attempts VALUES(1,1,'6','incorrect',0,'rule',1);
+    `);
+    if (orphan) db.exec(`
+      INSERT INTO notes VALUES(2,2,'另一条笔记','不能错挂',1,1);
+      INSERT INTO quiz_attempts VALUES(2,2,'9','incorrect',0,'rule',1);
+    `);
+  } finally { db.close(); }
+}
+
+test('pre-existing orphan rows cannot migrate on retry or attach to new IDs in current libraries', (t) => {
+  const dir = tmp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (let v = 11; v <= SCHEMA_VERSION; v++) {
+    const file = path.join(dir, v + '.db');
+    legacyRelations(file, v, true);
+    const original = fs.readFileSync(file);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      assert.throws(() => new LearningStore(file), { kind: 'conflict' });
+      assert.ok(fs.readFileSync(file).equals(original), 'no writes or version bump on v' + v);
+    }
+  }
+});
+
+test('v12 rolls back a reference broken during the rebuild; intact v11 rows still migrate', (t) => {
+  const dir = tmp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'learning.db');
+  legacyRelations(file, 11, false);
+  const original = fs.readFileSync(file);
+  const rebuild = MIGRATIONS[11];
+  try {
+    MIGRATIONS[11] = (db, options) => {
+      rebuild(db, options);
+      db.exec('UPDATE quiz_attempts SET question_id = 2');
+    };
+    assert.throws(() => new LearningStore(file), { kind: 'conflict' });
+    assert.ok(fs.readFileSync(file).equals(original));
+  } finally { MIGRATIONS[11] = rebuild; }
+  const store = new LearningStore(file);
+  try {
+    assert.equal(store.version, SCHEMA_VERSION);
+    assert.equal(store.db.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
+    assert.equal(store.listNotes({ notebookId: 1 })[0].body, '保留');
+    assert.equal(store.listAttempts({ questionId: 1 })[0].answer, '6');
+  } finally { store.close(); }
+});

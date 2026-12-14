@@ -21,7 +21,7 @@
 // The library opens on the first request (or the first step of a turn), not at start-up,
 // so an engine start never waits on it or fails because of it; it closes when the plugin
 // is disposed.
-import { LearningError, LearningStore, libraryFile, SCHEMA_VERSION } from './store.mjs';
+import { LearningError, LearningStore, libraryFile, SCHEMA_VERSION, LearningReferenceConflict } from './store.mjs';
 import { extractPdfBuffer, MAX_PDF_BYTES } from './pdf.mjs';
 import { researchPauseReason, researchResult } from './research.mjs';
 import { MODES, MODE_IDS, botSections, learnerTextOf, leftSections, memberSections, modeInstructions, noteMessage, noteSections, pickMemories, teacherSections, userTextOf } from './modes.mjs';
@@ -40,7 +40,7 @@ import { skillProposalRoute } from './skill-proposal-tool.mjs';
 import { ResearchRunner, backgroundOnly, researchTool } from './research-tool.mjs';
 import { describeResearchConfig, listProfileModels, testCustomProfile, updateResearchConfig } from './research-config.mjs';
 import {
-  BEFORE_RESTORE, backupLibrary, deleteBackup, deleteLearningData, exportLibrary, importExport, importLibrary, listBackups, restoreLibrary,
+  BEFORE_RESTORE, backupLibrary, deleteBackup, deleteLearningData, exportLibrary, importExport, importLibrary, listBackups, restoreLibrary, retainBlockedLibrary,
 } from './portable.mjs';
 import path from 'node:path';
 
@@ -594,13 +594,19 @@ export default class Learning {
         const name = String(p?.name ?? '');
         const found = listBackups(learningDir()).find((b) => b.name === name);
         if (!found) throw new LearningError('not-found', `no backup named ${name}`);
-        const current = open();
+        let current, blocked;
+        try { current = open(); }
+        catch (error) {
+          if (!(error instanceof LearningReferenceConflict)) throw error;
+          blocked = error;
+        }
         const result = await replacing(() => {
           // A backup is a data operation, not permission to re-enable anything
           // the user explicitly turned off on the receiving device.
-          const keepDisabled = Object.fromEntries(Object.entries(current.getSettings())
+          const keepDisabled = blocked?.keepDisabled ?? Object.fromEntries(Object.entries(current.getSettings())
             .filter(([key, value]) => value === false && current.hasExplicitSetting(key)));
           return restoreLibrary(libraryPath(), found.path, () => {
+            if (blocked) return retainBlockedLibrary(libraryPath(), blocked);
             const safety = backupLibrary(current, learningDir(), Date.now(), { local: p?.local, tag: BEFORE_RESTORE });
             closeLibrary();
             return safety;

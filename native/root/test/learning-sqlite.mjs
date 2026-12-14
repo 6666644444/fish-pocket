@@ -70,6 +70,34 @@ await check('the knowledge base (M3): chunks, trigram search, float32 vectors', 
   store.close();
 });
 
+await check('a blocked library is retained and synced before explicit restore, including directory sync', async () => {
+  const { backupLibrary, restoreLibrary, retainBlockedLibrary } = await import('./plugins/learning/portable.mjs');
+  const dir = fs.mkdtempSync(`${H}/.dsh/learning-recovery-`);
+  const file = dir + '/learning.db';
+  const good = new LearningStore(file);
+  good.createNotebook({ title: '可恢复' });
+  const selected = backupLibrary(good, dir);
+  good.close();
+
+  const old = new DatabaseSync(file);
+  old.exec("PRAGMA foreign_keys=OFF; INSERT INTO notes VALUES(1,2,'','保留原件',1,1)");
+  old.close();
+  let blocked;
+  try { new LearningStore(file).close(); } catch (error) { blocked = error; }
+  assert.equal(blocked?.hadOrphans, true);
+  const result = restoreLibrary(file, selected.path, () => retainBlockedLibrary(file, blocked),
+    {}, { keepDisabled: blocked.keepDisabled });
+  assert.equal(result.previous, null);
+  const folder = fs.readdirSync(dir).find(name => name.startsWith('.learning-recovery-'));
+  assert.ok(folder);
+  const snapshot = new DatabaseSync(`${dir}/${folder}/snapshot.db`, { readOnly: true });
+  try { assert.equal(snapshot.prepare('SELECT body FROM notes').get().body, '保留原件'); }
+  finally { snapshot.close(); }
+  const restored = new LearningStore(file);
+  try { assert.equal(restored.listNotebooks()[0].title, '可恢复'); }
+  finally { restored.close(); }
+});
+
 // Not a check, a finding: whether this Node has a GBK decoder of its own (a small-ICU Node
 // does not). Then the check that research can read GBK pages anyway, with the bundled table
 // (engine/plugins/learning/webtext.mjs).

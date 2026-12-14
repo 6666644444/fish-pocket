@@ -151967,36 +151967,36 @@
         }
       }
     },
-    "当前学习库会先另存为一份备份。" : {
+    "通常会先备份当前学习库。如果记录之间的关联有误，旧库会单独保存，不能从备份列表直接恢复。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The current library is saved as a backup first."
+            "value" : "The current library is normally backed up first. If links between records are broken, the original is kept separately and can’t be restored directly from the backup list."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La biblioteca actual se guarda antes como copia."
+            "value" : "Normalmente se hace primero una copia de la biblioteca actual. Si hay errores en los vínculos entre registros, el original se guarda aparte y no se puede restaurar directamente desde la lista de copias."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "現在のライブラリは先にバックアップとして保存されます。"
+            "value" : "通常は現在の学習ライブラリを先にバックアップします。記録の関連付けに不整合がある場合、元のライブラリは別に保存され、バックアップ一覧からは直接復元できません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "현재 라이브러리는 먼저 백업으로 저장돼요."
+            "value" : "일반적으로 현재 학습 라이브러리를 먼저 백업합니다. 기록 간 연결에 오류가 있으면 원본을 별도로 보관하며 백업 목록에서 바로 복원할 수 없습니다."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "目前的學習庫會先另存為一份備份。"
+            "value" : "通常會先備份目前的學習庫。如果記錄之間的關聯有誤，原本的學習庫會另外儲存，無法直接從備份列表回復。"
           }
         }
       }
@@ -152167,6 +152167,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已復原備份"
+          }
+        }
+      }
+    },
+    "已恢复备份，但未确认能否从列表恢复旧库。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Backup restored. It’s unclear whether the previous library can be restored from the list."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copia restaurada. No se pudo confirmar si la biblioteca anterior se puede restaurar desde la lista."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックアップを復元しました。元のライブラリを一覧から復元できるか確認できませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업을 복원했습니다. 이전 라이브러리를 목록에서 복원할 수 있는지는 확인하지 못했습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已回復備份，但無法確認能否從列表回復原本的學習庫。"
           }
         }
       }
@@ -152545,36 +152579,36 @@
         }
       }
     },
-    "备份是学习库的完整副本，保存在这台设备上。点一下恢复，长按可删除。恢复前会检查备份文件，并先把当前学习库另存为一份备份。" : {
+    "备份是学习库的完整副本，保存在这台设备上。点一下恢复，长按可删除。恢复前会检查所选备份。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A backup is a complete copy of the learning library, kept on this device. Tap one to restore it; touch and hold to delete it. Before restoring, the backup is checked and the current library is saved as a backup first."
+            "value" : "A backup is a complete copy of the learning library stored on this device. Tap to restore it or touch and hold to delete it. The selected backup is checked before restoring."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Una copia de seguridad es una copia completa de la biblioteca de estudio, guardada en este dispositivo. Toca una para restaurarla; mantenla pulsada para eliminarla. Antes de restaurar se comprueba la copia y la biblioteca actual se guarda primero como otra copia."
+            "value" : "Las copias de seguridad contienen toda la biblioteca de estudio y se guardan en este dispositivo. Toca una para restaurarla o mantenla pulsada para eliminarla. La copia seleccionada se comprueba antes de restaurarla."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "バックアップは学習ライブラリの完全なコピーで、このデバイスに保存されます。タップで復元、長押しで削除できます。復元の前にバックアップを確認し、現在のライブラリを先にバックアップとして保存します。"
+            "value" : "バックアップは学習ライブラリの完全なコピーで、このデバイスに保存されます。タップで復元、長押しで削除できます。復元前に選択したバックアップを確認します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "백업은 학습 라이브러리의 전체 사본으로, 이 기기에 저장됩니다. 탭하면 복원하고, 길게 누르면 삭제할 수 있습니다. 복원하기 전에 백업 파일을 확인하고, 현재 학습 라이브러리를 먼저 백업으로 저장합니다."
+            "value" : "백업은 이 기기에 저장된 학습 라이브러리의 전체 사본입니다. 탭하면 복원하고, 길게 누르면 삭제할 수 있습니다. 복원 전에 선택한 백업을 확인합니다."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "備份是學習庫的完整副本，保存在這台裝置上。點一下恢復，長按可刪除。恢復前會檢查備份檔案，並先把目前學習庫另存為一份備份。"
+            "value" : "備份是學習庫的完整副本，儲存在這台裝置上。點一下即可回復，長按可刪除。回復前會檢查所選的備份。"
           }
         }
       }

@@ -61,6 +61,12 @@ struct LearningRestored: Codable, Sendable {
     let restored: String
     let schemaVersion: Int
     let previous: String?
+
+    // A separately retained original is not a selectable rollback backup.
+    func hasListedPrevious(in backups: [LearningBackup]) -> Bool {
+        guard let previous, !previous.isEmpty, previous != restored else { return false }
+        return backups.contains { $0.name == previous }
+    }
 }
 
 extension LearningClient {
@@ -150,7 +156,7 @@ struct LearningDataPage: View {
             } header: {
                 Text("备份与恢复")
             } footer: {
-                Text("备份是学习库的完整副本，保存在这台设备上。点一下恢复，长按可删除。恢复前会检查备份文件，并先把当前学习库另存为一份备份。")
+                Text("备份是学习库的完整副本，保存在这台设备上。点一下恢复，长按可删除。恢复前会检查所选备份。")
             }
             Section {
                 Button("删除全部学习数据", role: .destructive) { confirmingDelete = true }.disabled(working || summary == nil)
@@ -180,7 +186,7 @@ struct LearningDataPage: View {
         ) { item in
             Button("恢复 \(item.name)", role: .destructive) { Task { await restore(item) } }
         } message: { _ in
-            Text("当前学习库会先另存为一份备份。")
+            Text("通常会先备份当前学习库。如果记录之间的关联有误，旧库会单独保存，不能从备份列表直接恢复。")
         }
         .confirmationDialog("现在备份学习库？", isPresented: $confirmingBackup, titleVisibility: .visible) {
             Button("备份") { Task { await backup() } }
@@ -270,10 +276,14 @@ struct LearningDataPage: View {
 
     private func restore(_ item: LearningBackup) async {
         await run {
-            _ = try await client.restoreBackup(item.name)
+            let receipt = try await client.restoreBackup(item.name)
             exported = nil
             await load()
-            app.showToast(String(localized: "已恢复备份"))
+            if receipt.hasListedPrevious(in: backups) {
+                app.showToast(String(localized: "已恢复备份"))
+            } else {
+                app.showToast(String(localized: "已恢复备份，但未确认能否从列表恢复旧库。"), tone: .warning)
+            }
         }
     }
 

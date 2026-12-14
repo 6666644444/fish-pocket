@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { APPLICATION_ID, LearningError, LearningStore, LIMITS, SCHEMA_VERSION } from './store.mjs';
+import { APPLICATION_ID, LearningError, LearningStore, LIMITS, SCHEMA_VERSION, explicitOptOuts } from './store.mjs';
 
 export const EXPORT_FORMAT = 'dsh-learning-export';
 export const EXPORT_VERSION = 2;
@@ -433,6 +433,79 @@ export function inspectBackup(file) {
     throw new LearningError('invalid', 'this file is not a learning library backup');
   } finally {
     db?.close();
+  }
+}
+
+// Do not silently ignore unsupported directory sync. A readable copy alone
+// is not enough to authorize replacing the source.
+function syncRetained(file, directory = false) {
+  const fd = fs.openSync(file, directory ? 'r' : 'r+');
+  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+}
+
+/**
+ * Only the explicit restore path calls this, after validating the requested backup,
+ * under the plugin's replacement guard. Keep raw files separately as evidence, not
+ * as a backup: SQLite must also make a consistent snapshot, including committed WAL
+ * pages. A blocked source is not advertised as a directly restorable backup.
+ */
+export function retainBlockedLibrary(file, previous) {
+  let db, dir, locked = false;
+  try {
+    dir = fs.mkdtempSync(path.join(path.dirname(file), '.learning-recovery-'));
+    const syncDirectory = () => {
+      syncRetained(dir, true);
+      syncRetained(path.dirname(dir), true);
+    };
+    // Finish these copies before any writable open could retire the original WAL.
+    for (const suffix of ['', '-wal', '-shm', '-journal']) {
+      const from = file + suffix;
+      if (suffix && !fs.existsSync(from)) continue;
+      if (!fs.lstatSync(from).isFile()) throw new LearningError('conflict', 'unexpected learning library file');
+      const target = path.join(dir, 'learning.db' + suffix);
+      fs.copyFileSync(from, target, fs.constants.COPYFILE_EXCL);
+      syncRetained(target);
+    }
+    syncDirectory();
+    db = new DatabaseSync(file);
+    // EXCLUSIVE locking mode retains the file lock across the end of the transaction;
+    // VACUUM INTO cannot execute inside a transaction. Refuse a competing writer.
+    if (db.prepare('PRAGMA locking_mode = EXCLUSIVE').get().locking_mode !== 'exclusive') {
+      throw new LearningError('conflict', 'cannot lock the learning library');
+    }
+    db.exec('PRAGMA synchronous = FULL; BEGIN EXCLUSIVE');
+    locked = true;
+    if (db.prepare('PRAGMA application_id').get().application_id !== APPLICATION_ID
+        || db.prepare('PRAGMA user_version').get().user_version !== previous.version
+        || Boolean(db.prepare('PRAGMA foreign_key_check').get()) !== previous.hadOrphans
+        || Object.keys(explicitOptOuts(db)).some(k => previous.keepDisabled[k] !== false)) {
+      throw new LearningError('conflict', 'the learning library changed; check it again');
+    }
+    db.exec('ROLLBACK');
+    const snapshot = path.join(dir, 'snapshot.db');
+    db.prepare('VACUUM INTO ?').run(snapshot);
+    const check = new DatabaseSync(snapshot, { readOnly: true });
+    try {
+      if (check.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok'
+          || check.prepare('PRAGMA user_version').get().user_version !== previous.version
+          || Boolean(check.prepare('PRAGMA foreign_key_check').get()) !== previous.hadOrphans) {
+        throw new LearningError('unavailable', 'could not verify the retained learning library');
+      }
+    } finally { check.close(); }
+    syncRetained(snapshot);
+    syncDirectory();
+    if (db.prepare('PRAGMA journal_mode = DELETE').get().journal_mode !== 'delete') {
+      throw new LearningError('conflict', 'could not safely close the learning library');
+    }
+    return null;
+  } catch (error) {
+    if (error instanceof LearningError) throw error;
+    if ([5, 6].includes(error.errcode & 255)) throw new LearningError('conflict', 'the learning library is busy');
+    throw new LearningError('unavailable', 'could not preserve the original learning library; restore stopped');
+  } finally {
+    db?.close();
+    // Discard only this attempt's incomplete staging files, never a retained source.
+    if (dir && !locked) fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 

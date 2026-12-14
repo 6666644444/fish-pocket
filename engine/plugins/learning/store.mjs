@@ -671,6 +671,29 @@ export function queryTerms(query) {
   return query.trim().split(/\s+/u).filter(Boolean).slice(0, 8);
 }
 
+// This is the only open failure for which an explicitly selected backup can replace
+// the library. A missing parent cannot safely be inferred from a future numeric ID.
+export class LearningReferenceConflict extends LearningError {
+  constructor(db, beforeRebuild) {
+    super('conflict', beforeRebuild
+      ? 'The learning library upgrade was rolled back. Choose a backup that this version can open.'
+      : 'Some learning records are missing their parent. The data is retained; restore a known good backup.');
+    this.hadOrphans = !beforeRebuild;
+    this.version = beforeRebuild?.version ?? db.prepare('PRAGMA user_version').get().user_version;
+    this.keepDisabled = beforeRebuild?.keepDisabled ?? explicitOptOuts(db);
+  }
+}
+
+export function explicitOptOuts(db) {
+  const read = db.prepare('SELECT value FROM meta WHERE key = ?');
+  return Object.fromEntries(Object.entries(SETTING_KEYS)
+    .filter(([, key]) => read.get(key)?.value === 'off').map(([name]) => [name, false]));
+}
+
+function checkReferences(db, beforeRebuild) {
+  if (db.prepare('PRAGMA foreign_key_check').get()) throw new LearningReferenceConflict(db, beforeRebuild);
+}
+
 export class LearningStore {
   /**
    * @param {string} file - the database, or ':memory:'.
@@ -681,6 +704,16 @@ export class LearningStore {
     this.file = file;
     this.now = options.now ?? Date.now;
     if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    // Closing even an unused writable handle may checkpoint and discard the WAL.
+    // Inspect committed WAL rows via SQLite before taking that handle.
+    if (file !== ':memory:' && fs.existsSync(file + '-wal')) {
+      const reader = new DatabaseSync(file, { readOnly: true });
+      try {
+        const version = reader.prepare('PRAGMA user_version').get().user_version;
+        if (version >= 1 && version <= SCHEMA_VERSION &&
+            reader.prepare('PRAGMA application_id').get().application_id === APPLICATION_ID) checkReferences(reader);
+      } finally { reader.close(); }
+    }
     this.db = new DatabaseSync(file);
     try {
       this.db.exec('PRAGMA foreign_keys = ON');
@@ -707,22 +740,24 @@ export class LearningStore {
     if (version > SCHEMA_VERSION) {
       throw new LearningError('conflict', `${this.file} is schema ${version}, newer than this app's ${SCHEMA_VERSION}`);
     }
+    // Also cover v12+ databases left by older builds that checked after COMMIT.
+    if (version > 0) checkReferences(this.db);
     for (let step = version; step < SCHEMA_VERSION; step += 1) {
       // Migration step 11 (v12) rebuilds tables referenced by foreign keys; SQLite requires
-      // disabling foreign_keys outside the transaction and verifying integrity afterward.
+      // toggling enforcement outside the transaction. Validate the rebuilt rows inside it.
       const rebuildsTables = step === 11;
       if (rebuildsTables) this.db.exec('PRAGMA foreign_keys = OFF');
       try {
         this.transaction(() => {
+          // A failed rebuild rolls back. A restore must protect the source's
+          // opt-outs and integrity state, not the transient state inside the transaction.
+          const before = rebuildsTables ? { version: step, keepDisabled: explicitOptOuts(this.db) } : null;
           MIGRATIONS[step](this.db, options);
+          if (rebuildsTables) checkReferences(this.db, before);
           this.db.exec(`PRAGMA application_id = ${APPLICATION_ID}; PRAGMA user_version = ${step + 1}`);
         });
       } finally {
         if (rebuildsTables) this.db.exec('PRAGMA foreign_keys = ON');
-      }
-      if (rebuildsTables) {
-        const bad = this.db.prepare('PRAGMA foreign_key_check').all();
-        if (bad.length) throw new LearningError('conflict', `foreign key check failed after migration ${step + 1}`);
       }
     }
   }

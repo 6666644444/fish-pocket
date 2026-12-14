@@ -769,3 +769,161 @@ test('old portable files with ungrouped study documents still import', () => {
     assert.equal(dumpLibrary(store).documents[0].collection, null);
   } finally { store.close(); }
 });
+
+test('only an explicit, validated restore can replace orphaned data; preserve WAL-only rows and opt-outs', async (t) => {
+  const home = fakeHome();
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const dir = path.join(home, 'learning');
+  const file = path.join(dir, 'learning.db');
+  const source = path.join(home, 'fixture.db');
+  const healthy = new LearningStore(source);
+  healthy.createNotebook({ title: '可用备份' });
+  const flags = { researchWeb: false, injectMemories: false, appleEmbedding: false, taskEndSkillProposals: false };
+  healthy.updateSettings(Object.fromEntries(Object.keys(flags).map(key => [key, true])));
+  const good = backupLibrary(healthy, dir);
+  healthy.close();
+
+  // Stationary synthetic fixture: simulate a previous process leaving a committed WAL.
+  const writer = new DatabaseSync(source);
+  try {
+    writer.exec(`
+      PRAGMA foreign_keys = OFF; PRAGMA wal_autocheckpoint = 0;
+      INSERT INTO notes VALUES(1,2,'原笔记','尚未写回的内容',1,1);
+      UPDATE meta SET value='off' WHERE key IN ('research_web','inject_memories','kb_apple_embedding','task_end_skill_proposals');
+    `);
+    for (const suffix of ['', '-wal', '-shm']) fs.copyFileSync(source + suffix, file + suffix);
+  } finally { writer.close(); }
+  const main = fs.readFileSync(file), wal = fs.readFileSync(file + '-wal');
+  const quarantines = () => fs.readdirSync(dir).filter(name => name.startsWith('.learning-recovery-'));
+  const { post } = plugin(home);
+  assert.equal((await post('notebooks.create', { title: '不能复用 ID' })).status, 409);
+  assert.equal((await post('backup.create')).status, 409);
+  assert.equal((await post('backup.list')).body.result[0].name, good.name);
+  const invalid = path.join(dir, 'backups', 'invalid.db');
+  fs.writeFileSync(invalid, 'not a database');
+  assert.equal((await post('backup.restore', { name: 'invalid.db' })).status, 400);
+  assert.deepEqual(quarantines(), []);
+  assert.ok(fs.readFileSync(file).equals(main));
+  assert.ok(fs.readFileSync(file + '-wal').equals(wal));
+
+  const copy = fs.copyFileSync;
+  const failed = t.mock.method(fs, 'copyFileSync', (from, to, ...rest) => {
+    if (from === file + '-wal') throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+    return copy(from, to, ...rest);
+  });
+  const restore = () => post('backup.restore', { name: good.name });
+  try { assert.equal((await restore()).status, 503); } finally { failed.mock.restore(); }
+  assert.ok(fs.readFileSync(file).equals(main));
+  assert.ok(fs.readFileSync(file + '-wal').equals(wal));
+
+  const restored = await restore();
+  assert.equal(restored.status, 200, JSON.stringify(restored.body));
+  assert.equal(restored.body.result.previous, null, 'do not advertise broken data as a restorable backup');
+  assert.deepEqual((await post('settings.get')).body.result, flags);
+  assert.deepEqual((await post('notebooks.list')).body.result.map(b => b.title), ['可用备份']);
+  assert.equal(quarantines().length, 1);
+  const kept = path.join(dir, quarantines()[0]);
+  assert.ok(fs.readFileSync(path.join(kept, 'learning.db')).equals(main));
+  assert.ok(fs.readFileSync(path.join(kept, 'learning.db-wal')).equals(wal));
+  assert.ok(fs.existsSync(path.join(kept, 'learning.db-shm')));
+  const preserved = new DatabaseSync(path.join(kept, 'snapshot.db'), { readOnly: true });
+  try {
+    assert.equal(preserved.prepare('PRAGMA quick_check').get().quick_check, 'ok');
+    assert.equal(preserved.prepare('PRAGMA foreign_key_check').get().table, 'notes');
+    assert.equal(preserved.prepare('SELECT body FROM notes WHERE id=1').get().body, '尚未写回的内容');
+  } finally { preserved.close(); }
+});
+
+test('explicit recovery refuses another active SQLite writer rather than replacing an open library', async (t) => {
+  const home = fakeHome();
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const dir = path.join(home, 'learning');
+  const file = path.join(dir, 'learning.db');
+  const store = new LearningStore(file);
+  const good = backupLibrary(store, dir);
+  store.close();
+  const writer = new DatabaseSync(file);
+  try {
+    writer.exec("PRAGMA foreign_keys=OFF; INSERT INTO notes VALUES(1,99,'','unmatched',1,1); BEGIN IMMEDIATE");
+    const { post } = plugin(home);
+    assert.equal((await post('backup.restore', { name: good.name })).status, 409);
+    assert.equal(writer.prepare('SELECT body FROM notes').get().body, 'unmatched');
+    assert.equal(fs.readdirSync(dir).some(name => name.startsWith('.learning-recovery-')), false);
+  } finally { writer.close(); }
+  assert.throws(() => new LearningStore(file), { kind: 'conflict' });
+});
+
+test('every retained file and both directories must sync before switching journal or replacing a blocked library', async (t) => {
+  const home = fakeHome();
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const dir = path.join(home, 'learning'), file = path.join(dir, 'learning.db');
+  const clean = new LearningStore(file);
+  const selected = backupLibrary(clean, dir);
+  clean.close();
+  const old = new DatabaseSync(file);
+  old.exec("PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=OFF; INSERT INTO notes VALUES(1,99,'','do not lose',1,1)");
+  old.close();
+  const bytes = fs.readFileSync(file);
+  const { post } = plugin(home);
+  const originalSync = fs.fsyncSync, prepare = DatabaseSync.prototype.prepare;
+  let calls = 0, failAt, locked, switched;
+  t.mock.method(fs, 'fsyncSync', fd => {
+    if (++calls === failAt) throw Object.assign(new Error('synthetic sync failure'), { code: 'EIO' });
+    originalSync(fd);
+  });
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (sql, ...args) {
+    if (sql === 'PRAGMA locking_mode = EXCLUSIVE') locked = this;
+    if (this === locked && sql === 'PRAGMA journal_mode = DELETE') switched = true;
+    return prepare.call(this, sql, ...args);
+  });
+  // Raw database + directory + parent, then SQLite snapshot + directory + parent.
+  for (failAt = 1; failAt <= 6; failAt++) {
+    calls = 0;
+    switched = false;
+    assert.equal((await post('backup.restore', { name: selected.name })).status, 503);
+    assert.equal(calls, failAt);
+    assert.equal(switched, false);
+    assert.ok(fs.readFileSync(file).equals(bytes));
+  }
+});
+
+test('a failure introduced inside v12 keeps the valid source and accepts an explicitly chosen newer backup', async (t) => {
+  const home = fakeHome();
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const dir = path.join(home, 'learning'), file = path.join(dir, 'learning.db');
+  const selected = new LearningStore(path.join(home, 'good.db'));
+  selected.createNotebook({ title: '恢复到此处' });
+  const good = backupLibrary(selected, dir);
+  selected.close();
+  const db = new DatabaseSync(file);
+  for (const migrate of MIGRATIONS.slice(0, 11)) migrate(db, { fts: false });
+  db.exec(`PRAGMA application_id=${APPLICATION_ID}; PRAGMA user_version=11;
+    INSERT INTO notebooks VALUES(1,'旧本',1,1);
+    INSERT INTO notes VALUES(1,1,'','完好原笔记',1,1);
+    INSERT INTO meta VALUES('research_web','off')`);
+  const oldBackup = backupLibrary({ db }, dir);
+  db.close();
+  const original = fs.readFileSync(file);
+  const rebuild = MIGRATIONS[11];
+  const { post } = plugin(home);
+  try {
+    MIGRATIONS[11] = (db, options) => {
+      rebuild(db, options);
+      db.exec("UPDATE notes SET notebook_id=2; UPDATE meta SET value='on' WHERE key='research_web'");
+    };
+    assert.equal((await post('status')).status, 409);
+    assert.equal((await post('backup.restore', { name: oldBackup.name })).status, 400);
+    assert.ok(fs.readFileSync(file).equals(original));
+    const reply = await post('backup.restore', { name: good.name });
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    assert.equal(reply.body.result.previous, null);
+    assert.equal((await post('settings.get')).body.result.researchWeb, false);
+    const kept = fs.readdirSync(dir).find(name => name.startsWith('.learning-recovery-'));
+    const source = new DatabaseSync(path.join(dir, kept, 'snapshot.db'), { readOnly: true });
+    try {
+      assert.equal(source.prepare('PRAGMA user_version').get().user_version, 11);
+      assert.equal(source.prepare('PRAGMA foreign_key_check').get(), undefined);
+      assert.equal(source.prepare('SELECT body FROM notes').get().body, '完好原笔记');
+    } finally { source.close(); }
+  } finally { MIGRATIONS[11] = rebuild; }
+});

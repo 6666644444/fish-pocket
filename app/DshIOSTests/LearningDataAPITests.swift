@@ -26,6 +26,19 @@ final class LearningDataAPITests: XCTestCase {
         XCTAssertEqual(try LearningAPI.decode(LearningRestored.self, data: data(restored), status: 200).schemaVersion, 6)
     }
 
+    func testRestoreReceiptRequiresADistinctListedPreviousBackup() throws {
+        let list = [LearningBackup(name: "selected.db", bytes: 1), LearningBackup(name: "old.db", bytes: 1)]
+        let base = #"{"ok":true,"result":{"restored":"selected.db","schemaVersion":15"#
+        for field in ["", #","previous":null"#, #","previous":"""#, #","previous":"selected.db""#] {
+            let receipt = try LearningAPI.decode(LearningRestored.self, data: data(base + field + "}}"), status: 200)
+            XCTAssertFalse(receipt.hasListedPrevious(in: list))
+        }
+        let receipt = LearningRestored(restored: "selected.db", schemaVersion: 15, previous: "old.db")
+        XCTAssertFalse(receipt.hasListedPrevious(in: []))
+        XCTAssertFalse(receipt.hasListedPrevious(in: [list[0]]))
+        XCTAssertTrue(receipt.hasListedPrevious(in: list))
+    }
+
     func testExportEvidenceReceiptMustMatchTheSelectedScope() throws {
         let base = #"{"path":"folder","notebooks":0,"notes":0,"memories":1,"documents":0,"questions":0,"research":0"#
         for field in ["", #","includesMemoryEvidence":false"#, #","includesMemoryEvidence":true"#] {
