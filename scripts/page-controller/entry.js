@@ -22,7 +22,7 @@ import { Panel } from 'page-agent-ui';
 // The controller numbers elements by drawing labelled boxes over them. The
 // numbers are what the agent needs; the boxes would stay on the user's page, so
 // they come off as soon as the reading is done.
-const controller = new PageController({ enableMask: true });
+const controller = new PageController({ enableMask: false });
 
 // page-agent's mask blocks the page while its agent works. Here the user may
 // take over at any moment, so every touch goes through it to the page.
@@ -88,6 +88,8 @@ async function presence({ shown, action, done }) {
   if (shown) {
     agent.set('running');
     panel.show();
+    // Allocate the glow only when the agent is first visible, not on ordinary page loads.
+    controller.initMask();
     await controller.showMask();
     // Clicks, typing, choosing and scrolling say so themselves, with the element (`act`).
     if (!action) agent.activity({ type: 'thinking' });

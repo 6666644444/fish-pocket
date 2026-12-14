@@ -210,6 +210,73 @@ final class FireflyStabilityTests: XCTestCase {
             // parked mount in the same process without Firefly delegates/scripts, not a retry.
             try await logBareWebKitControl(in: window, origin: origin, store: view.configuration.websiteDataStore)
         }
+        // This local fixture has never shown browser-agent effects. Check the loaded bundle
+        // in its actual content world, without warming this page before the title gate.
+        container.addSubview(view)
+        try await verifyBrowserMaskIsOnDemand(page)
+    }
+
+    @MainActor
+    private func verifyBrowserMaskIsOnDemand(_ page: BrowserPage) async throws {
+        let body = #"""
+            const api = globalThis.__dshBrowser;
+            if (!api) throw new Error('Browser controller was not installed');
+            const selector = '#page-agent-runtime_simulator-mask';
+            const mask = () => document.querySelector(selector);
+            const shown = () => api.presence({ shown: true, action: null, done: false });
+            const hidden = () => api.presence({ shown: false, action: null, done: false });
+            const emptyOnLoad = !mask();
+            await hidden();
+            const state = await api.read();
+            const emptyAfterRead = !mask() && state != null;
+            let glAttempts = 0;
+            const original = HTMLCanvasElement.prototype.getContext;
+            HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
+                if (kind === 'webgl2') glAttempts++;
+                return Reflect.apply(original, this, [kind, ...args]);
+            };
+            try {
+                const started = performance.now();
+                await shown();
+                const firstShowMs = performance.now() - started;
+                const node = mask();
+                if (!node) throw new Error('No action mask after explicit show');
+                const firstVisible = getComputedStyle(node).display !== 'none'
+                    && getComputedStyle(node).pointerEvents === 'none';
+                await shown();
+                const oneNode = mask() === node && document.querySelectorAll(selector).length === 1;
+                await hidden();
+                // The upstream fade-out ends when the visibility class is removed, not
+                // when hide() returns. Wait on that event without altering the animation.
+                if (getComputedStyle(node).display !== 'none') {
+                    await new Promise(resolve => {
+                        const observer = new MutationObserver(() => {
+                            if (getComputedStyle(node).display === 'none') {
+                                observer.disconnect();
+                                resolve();
+                            }
+                        });
+                        observer.observe(node, { attributes: true, attributeFilter: ['class'] });
+                    });
+                }
+                const hiddenAfterFade = getComputedStyle(node).display === 'none';
+                await shown();
+                const restored = mask() === node && getComputedStyle(node).display !== 'none';
+                await hidden();
+                return JSON.stringify({ emptyOnLoad, emptyAfterRead, firstVisible, oneNode, hiddenAfterFade,
+                    restored, glAttempts, firstShowMs });
+            } finally {
+                HTMLCanvasElement.prototype.getContext = original;
+            }
+            """#
+        let raw = try await page.run(body, in: BrowserPage.agentWorld, timeout: 8)
+        let json = try XCTUnwrap(raw as? String)
+        let report = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        for flag in ["emptyOnLoad", "emptyAfterRead", "firstVisible", "oneNode", "hiddenAfterFade", "restored"] {
+            XCTAssertEqual(report[flag] as? Bool, true, "Browser overlay \(flag): \(json)")
+        }
+        XCTAssertEqual(report["glAttempts"] as? Int, 1, "Browser overlay initializes graphics once: \(json)")
+        print("WebKit on-demand overlay witness: \(json)")
     }
 
     @MainActor
