@@ -164,7 +164,7 @@ struct ConversationView: View {
             guard HistoryScrollProbe.run != nil, held, inFront, scenePhase == .active, selection == sessionId,
                   bot == nil, let model, model.sessionId == sessionId, model.loaded, !model.hasItems,
                   !model.running, model.composer.isEmpty, !Task.isCancelled else { return }
-            await model.debugLoadPagedHistory()
+            await model.debugLoadPagedHistory(deferOlderPage: true)
         }
         .task(id: held && inFront && selection == sessionId && model?.loaded == true && scenePhase == .active) {
             guard TimelineFixture.visualRun != nil,

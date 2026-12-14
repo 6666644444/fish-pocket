@@ -439,7 +439,7 @@ final class SessionModel {
     }
 
     /// Drive the real prepend path with local pages while recording quick dismissals and reversals.
-    func debugLoadPagedHistory() async {
+    func debugLoadPagedHistory(deferOlderPage: Bool = false) async {
         stop()
         let records: [JSON] = (1...240).map { sequence in
             let line = "History fixture \(sequence): the visible row should stay in place."
@@ -449,12 +449,7 @@ final class SessionModel {
             ]]]
         }
         debugHistoryRecords = records
-        #if targetEnvironment(simulator)
-        let bootstrapHasMore = false
-        #else
-        let bootstrapHasMore = true
-        #endif
-        apply(["type": "snapshot", "cursor": 240, "hasMore": .bool(bootstrapHasMore), "records": .array(Array(records.suffix(30)))])
+        apply(["type": "snapshot", "cursor": 240, "hasMore": .bool(!deferOlderPage), "records": .array(Array(records.suffix(30)))])
         let attempt: JSON = "history-fixture-stream"
         applyStream(["type": "start", "attemptId": attempt, "turn": 241, "step": 1])
         defer {
