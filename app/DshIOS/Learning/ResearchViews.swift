@@ -88,6 +88,7 @@ struct ResearchAPIProfile: Codable, Identifiable, Hashable, Sendable {
     let model: String
     let models: [String]
     let hasKey: Bool
+    var requiresKeyConfirmation: Bool? = nil
 }
 
 struct ResearchConfig: Codable, Equatable, Sendable {
@@ -879,7 +880,9 @@ struct ResearchAPIConfigPage: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     HStack(spacing: 6) {
                                         Text(verbatim: profile.name).foregroundStyle(Palette.ink)
-                                        if profile.hasKey {
+                                        if profile.requiresKeyConfirmation == true {
+                                            Text("密钥待验证").font(.caption2).foregroundStyle(.secondary)
+                                        } else if profile.hasKey {
                                             Text("已设密钥").font(.caption2).foregroundStyle(.secondary)
                                         }
                                     }
@@ -1029,6 +1032,11 @@ private struct ResearchAPIProfileSheet: View {
                     SecureField(existing?.hasKey == true ? "API Key（已保存，留空保持不变）" : "API Key", text: $apiKey)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    if existing?.requiresKeyConfirmation == true {
+                        Text("已保留原配置。请先核对 API 地址，再在上方重新输入该服务的 API Key 并保存。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .groupedRow()
 

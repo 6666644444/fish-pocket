@@ -4,7 +4,7 @@
 //   provider/model, directly inside Settings → 学习 → 深度研究.
 // - Fetches real model lists from each API's `/models` endpoint and tests connectivity.
 // - Stores only non-secret config in SQLite `meta` (`research_config`); API keys live exclusively
-//   in DSH's `credentials` service (Keychain-backed on iOS) so secrets never land in exports.
+//   in the host credential service, separate from restorable learning data.
 // - Provides a reliable search pipeline for Deep Research: dedicated Search APIs (Bocha, Tavily,
 //   Brave, Exa), native search against the configured research API itself (working even when
 //   resumed from settings), global app search, and an improved keyless fallback with relevance
@@ -61,6 +61,7 @@ function cleanHttpUrl(value) {
   try { parsed = new URL(raw); } catch {
     throw new LearningError('invalid', 'baseURL must be a valid http(s) URL');
   }
+  if (/[?#]/.test(raw)) throw new LearningError('invalid', 'The research base URL cannot contain a query or fragment.');
   if (parsed.username || parsed.password) throw new LearningError('invalid', 'Use the dedicated API key field');
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new LearningError('invalid', 'baseURL must start with http:// or https://');
@@ -80,7 +81,7 @@ function normalizeProfile(raw) {
   const models = Array.isArray(raw.models)
     ? [...new Set(raw.models.map((m) => String(m ?? '').trim()).filter(Boolean))].slice(0, 500)
     : [];
-  return { id, name, api, baseURL, model, models };
+  return { id, name, api, baseURL, model, models, ...(raw.requiresStoredKey === true ? { requiresStoredKey: true } : {}) };
 }
 
 function normalizeFallbackModels(values, profiles) {
@@ -181,13 +182,66 @@ async function storeSecret(credentials, refName, value) {
   else await credentials.unset(credentialRef(refName));
 }
 
+// A learning backup can roll back the URL but not the host credential. Keep its proof
+// beside the credential, never in SQLite. Tying it to the value also fails closed
+// between writes or when a host replaces a key without confirming its endpoint.
+function profileEndpoint(baseURL) {
+  const u = new URL(cleanHttpUrl(baseURL));
+  return u.origin + u.pathname.replace(/\/+$/, '');
+}
+
+function profileProof(ref, baseURL, key) {
+  return crypto.createHmac('sha256', key).update(JSON.stringify([ref, profileEndpoint(baseURL)])).digest('hex');
+}
+
+function recheckProfile() {
+  return new LearningError('invalid', '请核对深度研究 API 地址，重新输入并保存该地址的 API Key 后重试。');
+}
+
+async function savedProfileKey(credentials, profile) {
+  const ref = profileKeyRef(profile.id);
+  let secret, binding;
+  try {
+    [secret, binding] = await Promise.all([ref, ref + '_BINDING_V1'].map((name) =>
+      credentials?.resolve(credentialRef(name))));
+  } catch { throw recheckProfile(); }
+  // Preserve explicitly keyless local endpoints. An inherited value is not a binding.
+  if (!secret && !binding && !profile.requiresStoredKey && !process.env[ref]?.trim()) return '';
+  const key = typeof secret?.value === 'string' ? secret.value.trim() : '';
+  if (!key || [secret?.source, binding?.source].some((source) => ['env', 'project-env', 'user-env'].includes(source))
+      || binding?.value !== profileProof(ref, profile.baseURL, key)) throw recheckProfile();
+  return key;
+}
+
+async function setProfileKey(credentials, profile, key) {
+  const ref = profileKeyRef(profile.id);
+  try {
+    // Do not replace a working key if the host cannot store a binding. A partial
+    // update cannot validate a different value against a stale proof.
+    await storeSecret(credentials, ref + '_BINDING_V1', key ? profileProof(ref, profile.baseURL, key) : '');
+    await storeSecret(credentials, ref, key);
+    if (key && await savedProfileKey(credentials, profile) !== key) throw recheckProfile();
+  } catch { throw new LearningError('unavailable', '无法安全保存研究服务凭据，请核对设置后重试。'); }
+}
+
+// Match path segments, not just origins or string prefixes: /tenant-other isn't /tenant.
+function profileFetch(fetchImpl, baseURL) {
+  const root = profileEndpoint(baseURL);
+  return (url, init) => {
+    const dest = new URL(url);
+    const path = dest.origin + dest.pathname;
+    if (dest.username || dest.password || (path !== root && !path.startsWith(root + '/'))) throw recheckProfile();
+    return fetchImpl(url, init);
+  };
+}
+
 /** Public view of the config: adds `hasKey` flags without ever returning secret values. */
 export async function describeResearchConfig(store, credentials) {
   const cfg = readResearchConfig(store);
-  const profiles = await Promise.all(cfg.profiles.map(async (profile) => ({
-    ...profile,
-    hasKey: await hasSecret(credentials, profileKeyRef(profile.id)),
-  })));
+  const profiles = await Promise.all(cfg.profiles.map(async (profile) => {
+    try { return { ...profile, hasKey: Boolean(await savedProfileKey(credentials, profile)) }; }
+    catch { return { ...profile, hasKey: false, requiresKeyConfirmation: true }; }
+  }));
   const searchKeys = Object.fromEntries(await Promise.all(
     SEARCH_API_PROVIDERS.map(async (provider) => [provider, await hasSecret(credentials, searchKeyRef(provider))]),
   ));
@@ -264,7 +318,7 @@ export async function updateResearchConfig(store, credentials, patch = {}) {
     const existing = cfg.profiles.find((p) => p.id === rawId);
     const replacedBroken = quarantined.get(cfg)?.rejected.some((item) =>
       typeof item?.id === 'string' && item.id.trim().toLowerCase() === rawId);
-    if ((existing ? new URL(existing.baseURL).origin !== new URL(baseURL).origin : replacedBroken)
+    if ((existing ? profileEndpoint(existing.baseURL) !== profileEndpoint(baseURL) : replacedBroken)
         && !(typeof input.apiKey === 'string' && input.apiKey.trim()) && input.clearApiKey !== true
         && await hasSecret(credentials, profileKeyRef(rawId))) {
       throw new LearningError('invalid', 'Confirm a new API key or clear the saved credential for this endpoint.');
@@ -280,9 +334,12 @@ export async function updateResearchConfig(store, credentials, patch = {}) {
     else cfg.profiles.push(next);
 
     if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
-      await storeSecret(credentials, profileKeyRef(rawId), input.apiKey);
+      await setProfileKey(credentials, next, input.apiKey.trim());
+      next.requiresStoredKey = true;
     } else if (input.clearApiKey === true) {
-      await storeSecret(credentials, profileKeyRef(rawId), '');
+      await setProfileKey(credentials, next, '');
+    } else if (await savedProfileKey(credentials, { ...next, requiresStoredKey: existing?.requiresStoredKey })) {
+      next.requiresStoredKey = true;
     }
 
     if (patch.activate !== false) {
@@ -294,7 +351,7 @@ export async function updateResearchConfig(store, credentials, patch = {}) {
   if (typeof patch.deleteProfileId === 'string' && patch.deleteProfileId.trim()) {
     const targetId = patch.deleteProfileId.trim().toLowerCase();
     cfg.profiles = cfg.profiles.filter((p) => p.id !== targetId);
-    try { await storeSecret(credentials, profileKeyRef(targetId), ''); } catch { /* best effort */ }
+    try { await setProfileKey(credentials, { id: targetId }, ''); } catch { /* best effort */ }
     if (cfg.activeProfileId === targetId) {
       cfg.activeProfileId = cfg.profiles[0]?.id ?? null;
       if (!cfg.activeProfileId && cfg.modelMode === 'custom') cfg.modelMode = 'session';
@@ -356,16 +413,13 @@ function geminiRoot(baseURL) {
   return `${clean}/v1beta`;
 }
 
+// Relay diagnostics may echo headers, credentials or query strings. Preserve the
+// status and recognized recovery categories, never raw upstream text.
 function errorMessageOf(text, status) {
-  try {
-    const parsed = JSON.parse(text);
-    const msg = typeof parsed?.error === 'string'
-      ? parsed.error
-      : parsed?.error?.message ?? parsed?.message ?? parsed?.msg;
-    if (typeof msg === 'string' && msg.trim()) return `HTTP ${status}: ${msg.trim().slice(0, 260)}`;
-  } catch { /* ignore */ }
-  const snippet = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 180);
-  return snippet ? `HTTP ${status}: ${snippet}` : `HTTP ${status}`;
+  const lower = String(text ?? '').slice(0, 2048).toLowerCase();
+  const reason = ['gift_api_limited', 'system_cpu_overloaded', 'no usable account for realm',
+    'invalid_api_key', 'insufficient_quota', 'context_length_exceeded'].find((name) => lower.includes(name));
+  return reason ? `HTTP ${status}: ${reason}` : `HTTP ${status}`;
 }
 
 function buildAbortSignal(signal, timeoutMs) {
@@ -383,13 +437,13 @@ async function fetchProfile(fetchImpl, url, init) {
     if (![301, 302, 303, 307, 308].includes(response.status)) return response;
     const location = response.headers.get('location');
     await response.body?.cancel();
-    if (!location || hop >= 5) throw new Error('Invalid model endpoint redirect');
+    if (!location || hop >= 5 || !URL.canParse(location, url)) throw new LearningError('invalid', 'Invalid model endpoint redirect');
     const next = new URL(location, url);
     if (next.origin !== origin || next.username || next.password) {
-      throw new Error('Cross-origin model redirect blocked. Configure the destination explicitly.');
+      throw new LearningError('invalid', 'Cross-origin model redirect blocked. Configure the destination explicitly.');
     }
     if (init.method === 'POST' && response.status < 307) {
-      throw new Error('Model endpoint redirected POST to GET. Configure the final API URL.');
+      throw new LearningError('invalid', 'Model endpoint redirected POST to GET. Configure the final API URL.');
     }
     url = next.href;
   }
@@ -434,7 +488,8 @@ export async function fetchApiModels({ api = 'openai-completions', baseURL, apiK
       });
       text = await response.text();
     } catch (error) {
-      lastError = new LearningError('unavailable', `无法连接接口：${error?.message ?? error}`);
+      if (error instanceof LearningError) throw error;
+      lastError = new LearningError('unavailable', '无法连接模型接口，请核对地址和网络。');
       continue;
     }
     if (!response.ok) {
@@ -446,7 +501,9 @@ export async function fetchApiModels({ api = 'openai-completions', baseURL, apiK
     try { body = JSON.parse(text); } catch {
       throw new LearningError('unavailable', '接口返回的不是有效的 JSON');
     }
-    const models = extractModelIds(body, api);
+    // Never return or cache a relay's literal credential or Authorization value
+    // as a model ID. Short local placeholder keys may be substrings of real IDs.
+    const models = extractModelIds(body, api).filter((id) => !key || (id !== key && id !== `Bearer ${key}`));
     return { models, endpoint: candidate.url };
   }
   throw lastError ?? new LearningError('unavailable', '未能读取模型列表');
@@ -651,8 +708,8 @@ export async function callCustomModel(profile, apiKey, { system, user, maxTokens
     });
     text = await response.text();
   } catch (error) {
-    if (signal?.aborted) throw error;
-    throw Object.assign(new Error(`model request failed: ${error?.message ?? error}`), { code: 'TRANSPORT' });
+    if (signal?.aborted || error instanceof LearningError) throw error;
+    throw Object.assign(new Error('model request failed'), { code: 'TRANSPORT' });
   }
 
   if (!response.ok) {
@@ -723,11 +780,10 @@ function extractModelReply(body, api) {
 
 async function profileRequestKey(existing, params, baseURL, credentials) {
   if (typeof params?.apiKey === 'string' && params.apiKey.trim()) return params.apiKey.trim();
+  if (!existing && params?.profileId) throw recheckProfile();
   if (!existing) return '';
-  if (new URL(cleanHttpUrl(baseURL)).origin !== new URL(existing.baseURL).origin) {
-    throw new LearningError('invalid', 'Provide a new API key for this endpoint.');
-  }
-  return resolveSecret(credentials, profileKeyRef(existing.id));
+  if (profileEndpoint(baseURL) !== profileEndpoint(existing.baseURL)) throw recheckProfile();
+  return savedProfileKey(credentials, existing);
 }
 
 export async function testCustomProfile({ store, credentials, params, signal, fetchImpl = fetch }) {
@@ -742,8 +798,9 @@ export async function testCustomProfile({ store, credentials, params, signal, fe
     system: 'Reply concisely with OK.',
     user: 'Ping',
     maxTokens: 24,
-  }, signal, fetchImpl);
-  return { ok: true, latencyMs: Date.now() - started, reply: reply.trim().slice(0, 80) };
+  }, signal, profileFetch(fetchImpl, baseURL));
+  // This is a settings probe, not a chat completion. Do not echo arbitrary relay output.
+  return { ok: true, latencyMs: Date.now() - started, reply: /^OK[.!]?$/i.test(reply.trim()) ? reply.trim() : '模型已响应' };
 }
 
 export async function listProfileModels({ store, credentials, params, signal, fetchImpl = fetch }) {
@@ -752,7 +809,10 @@ export async function listProfileModels({ store, credentials, params, signal, fe
   const api = params?.api ?? existing?.api ?? 'openai-completions';
   const baseURL = params?.baseURL ?? existing?.baseURL;
   const apiKey = await profileRequestKey(existing, params, baseURL, credentials);
-  const result = await fetchApiModels({ api, baseURL, apiKey, signal, fetchImpl });
+  // Anthropic also accepts the full /messages endpoint; its model list is a sibling.
+  const scope = api === 'anthropic-messages' && cleanHttpUrl(baseURL).endsWith('/messages')
+    ? anthropicRoot(cleanHttpUrl(baseURL)) + '/models' : baseURL;
+  const result = await fetchApiModels({ api, baseURL, apiKey, signal, fetchImpl: profileFetch(fetchImpl, scope) });
   if (existing && cleanHttpUrl(baseURL) === existing.baseURL && result.models.length) {
     existing.models = result.models;
     writeResearchConfig(store, cfg);
@@ -900,7 +960,8 @@ async function tryNativeSearchOnProfile(profile, apiKey, query, maxResults, sign
         }));
       }
       if (!read.ran && !read.cut) cache.set(cacheKey, false);
-    } catch {
+    } catch (error) {
+      if (signal?.aborted || error instanceof LearningError) throw error;
       continue;
     }
   }
@@ -1018,16 +1079,19 @@ export async function resolveResearchRuntime({ store, credentials, get, agent, j
 
   let llmCall;
   let target;
-  let customKey = '';
+  const callProfile = (profile) => async (prompt, meta = {}) => {
+    const key = await savedProfileKey(credentials, profile);
+    return callCustomModel(profile, key, prompt, signal, profileFetch(fetchImpl, profile.baseURL), { onUsage: wrapUsage(meta) });
+  };
 
   const wrapUsage = (meta) => (usage) => {
     if (typeof onUsage === 'function') onUsage({ ...meta, ...usage });
   };
 
   if (customProfile) {
-    customKey = (await resolveSecret(credentials, profileKeyRef(customProfile.id))) ?? '';
+    await savedProfileKey(credentials, customProfile);
     target = { provider: `custom:${customProfile.id}`, model: customProfile.model };
-    llmCall = (prompt, meta = {}) => callCustomModel(customProfile, customKey, prompt, signal, fetchImpl, { onUsage: wrapUsage(meta) });
+    llmCall = callProfile(customProfile);
   } else if (cfg.modelMode === 'app-provider' && cfg.appProvider) {
     const llm = get('llm');
     if (!llm) throw new LearningError('unavailable', 'deep_research: llm service is not available');
@@ -1041,9 +1105,9 @@ export async function resolveResearchRuntime({ store, credentials, get, agent, j
       : null;
     const savedProfile = savedCustomId ? cfg.profiles.find((p) => p.id === savedCustomId) : null;
     if (!agent && savedProfile) {
-      customKey = (await resolveSecret(credentials, profileKeyRef(savedProfile.id))) ?? '';
+      await savedProfileKey(credentials, savedProfile);
       target = { provider: `custom:${savedProfile.id}`, model: savedProfile.model };
-      llmCall = (prompt, meta = {}) => callCustomModel(savedProfile, customKey, prompt, signal, fetchImpl, { onUsage: wrapUsage(meta) });
+      llmCall = callProfile(savedProfile);
     } else {
       const header = agent?.session?.requestHeader?.()?.config;
       const sessionTarget = (header?.provider && header?.model)
@@ -1067,8 +1131,7 @@ export async function resolveResearchRuntime({ store, credentials, get, agent, j
     const key = JSON.stringify([route.provider, route.model]);
     if (!route.model || candidates.some((candidate) => candidate.key === key)) continue;
     if (profile) {
-      const secret = (await resolveSecret(credentials, profileKeyRef(profile.id))) ?? '';
-      candidates.push({ key, call: (prompt, meta = {}) => callCustomModel(profile, secret, prompt, signal, fetchImpl, { onUsage: wrapUsage(meta) }) });
+      candidates.push({ key, call: callProfile(profile) });
     } else if (fallbackLlm) {
       candidates.push({ key, call: (prompt, meta = {}) => defaultCall(fallbackLlm, route, prompt, signal, { onUsage: wrapUsage(meta) }) });
     }
@@ -1115,8 +1178,10 @@ export async function resolveResearchRuntime({ store, credentials, get, agent, j
       }
     }
     // 2) native search on the research custom API profile, if active
-    if (customProfile && customKey) {
-      const native = await tryNativeSearchOnProfile(customProfile, customKey, query, 5, signal, fetchImpl, nativeCache);
+    if (customProfile) {
+      const customKey = await savedProfileKey(credentials, customProfile);
+      const native = await tryNativeSearchOnProfile(customProfile, customKey, query, 5, signal,
+        profileFetch(fetchImpl, customProfile.baseURL), nativeCache);
       if (native?.length) return { results: native };
     }
     // 3) If global search provider is explicitly configured (not ds-bot's `auto`), prefer it

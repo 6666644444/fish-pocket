@@ -426,3 +426,288 @@ test('research search: selected routes restrict both the query and credential re
     });
   }
 });
+
+test('research binding: restoring a different endpoint cannot authorize it with the current key', async (t) => {
+  const b = 'https://b.invalid/v1', a = 'https://a.invalid/v1';
+  const requests = [];
+  const p = setupPlugin({ fetchImpl: async (url, init) => {
+    requests.push({ origin: new URL(url).origin, own: new Headers(init.headers).get('authorization') === 'Bearer synthetic-A' });
+    return jsonResponse({ data: [{ id: 'fixture' }] });
+  } });
+  t.after(p.dispose);
+  const save = (baseURL, apiKey, id) => p.post('research.config.set', {
+    modelMode: 'custom', upsertProfile: { id, baseURL, apiKey, model: 'fixture' },
+  });
+  const first = await save(b, 'synthetic-B');
+  assert.equal(first.status, 200);
+  const profileId = first.body.result.activeProfileId;
+  const old = await p.post('backup.create');
+  assert.equal(old.status, 200);
+  assert.equal((await save(a, 'synthetic-A', profileId)).status, 200);
+  const current = await p.post('backup.create');
+  assert.equal((await p.post('settings.update', { researchWeb: false })).status, 200);
+  assert.equal((await p.post('backup.restore', { name: old.body.result.name })).status, 200);
+  assert.equal((await p.post('settings.get')).body.result.researchWeb, false);
+  const blocked = await p.post('research.models', { profileId, baseURL: b });
+  await p.post('research.test', { profileId, baseURL: b, model: 'fixture' });
+  assert.deepEqual(requests, [], 'no request at all, not even an unauthenticated probe');
+  assert.equal(blocked.status, 400);
+  assert.match(blocked.body.error.message, /API Key/);
+  assert.ok(!JSON.stringify(blocked.body).includes('synthetic'));
+  const shown = (await p.post('research.config.get')).body.result.profiles[0];
+  assert.equal(shown.hasKey, false);
+  assert.equal(shown.requiresKeyConfirmation, true);
+  assert.equal((await p.post('backup.restore', { name: current.body.result.name })).status, 200);
+  assert.equal((await p.post('research.models', { profileId, baseURL: a })).status, 200);
+  assert.deepEqual(requests, [{ origin: 'https://a.invalid', own: true }]);
+});
+
+test('research binding: tenant paths are distinct, canonical spellings match, and a rekey is explicit', async (t) => {
+  const p = setupPlugin({ fetchImpl: async (url, init) => {
+    requests.push([new URL(url).pathname, new Headers(init.headers).get('authorization') === 'Bearer synthetic-new']);
+    return jsonResponse({ data: [{ id: 'sample' }] });
+  } });
+  t.after(p.dispose);
+  const requests = [];
+  const a = 'https://relay.invalid/tenant';
+  const b = a + '-other';
+  const upsert = (baseURL, apiKey) => p.post('research.config.set', {
+    upsertProfile: { id: 'main', baseURL, apiKey, model: 'sample' },
+  });
+  assert.equal((await upsert(a, 'synthetic-old')).status, 200);
+  const list = baseURL => p.post('research.models', { profileId: 'main', baseURL });
+  for (const bad of [b, a + '/other', a + '?value=1', a + '#section']) {
+    assert.equal((await list(bad)).status, 400);
+    assert.equal((await upsert(bad)).status, 400);
+  }
+  assert.deepEqual(requests, []);
+  assert.equal((await list('https://RELAY.invalid:443/tenant/')).status, 200);
+  assert.equal((await upsert(b, 'synthetic-new')).status, 200);
+  assert.equal((await list(b)).status, 200);
+  assert.deepEqual(requests, [['/tenant/models', false], ['/tenant-other/models', true]]);
+  assert.equal((await p.post('research.config.set', { deleteProfileId: 'main' })).status, 200);
+  assert.equal(p.credentials.map.size, 0);
+});
+
+test('research binding: an unbound legacy key or a stale pairing never authorizes the primary, resumed or fallback route', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  const store = { db }, credentials = fakeCredentials();
+  const profile = { id: 'saved', baseURL: 'https://service.invalid/v1', model: 'fixture' };
+  const save = extra => updateResearchConfig(store, credentials, { upsertProfile: { ...profile, ...extra } });
+  await save({});
+  credentials.map.set(profileKeyRef(profile.id), 'synthetic-legacy');
+  let requests = 0;
+  const fetchImpl = async () => { requests++; return jsonResponse({ choices: [{ message: { content: 'OK' } }] }); };
+  const prompt = { user: 'fixture' };
+  const runtime = async (extra = {}) => resolveResearchRuntime({ store, credentials, get: () => ({}), fetchImpl, ...extra });
+  await assert.rejects(async () => (await runtime()).llmCall(prompt), /API Key/);
+  await updateResearchConfig(store, credentials, { modelMode: 'session' });
+  await assert.rejects(async () => (await runtime({ job: { target: { provider: 'custom:saved', model: 'fixture' } } })).llmCall(prompt), /API Key/);
+  await updateResearchConfig(store, credentials, {
+    modelMode: 'app-provider', appProvider: { provider: 'app', model: 'unrelated' },
+    fallbackModels: [{ provider: 'custom:saved' }, { provider: 'app', model: 'third' }],
+  });
+  const appCalls = [];
+  const run = await runtime({ defaultCall: async (_llm, target) => {
+    appCalls.push(target.model);
+    throw Object.assign(new Error('busy'), { status: 503 });
+  } });
+  await assert.rejects(run.llmCall(prompt), /API Key/);
+  assert.deepEqual(appCalls, ['unrelated']);
+  assert.equal(requests, 0);
+  await save({ apiKey: 'synthetic-confirmed' });
+  assert.equal(await (await runtime()).llmCall(prompt), 'OK');
+  credentials.map.set(profileKeyRef(profile.id), 'synthetic-replaced-externally');
+  await assert.rejects(async () => (await runtime()).llmCall(prompt), /API Key/);
+  assert.equal(requests, 1);
+  const stored = db.prepare('SELECT value FROM meta').get().value;
+  for (const value of credentials.map.values()) assert.ok(!stored.includes(value));
+});
+
+test('research binding: saved credentials stay under the selected base path across redirects', async (t) => {
+  let location = '/tenant-other/models';
+  const paths = [];
+  const p = setupPlugin({ fetchImpl: async (url, init) => {
+    assert.equal(init.redirect, 'manual');
+    const path = new URL(url).pathname;
+    paths.push(path);
+    return path === '/tenant/models' ? new Response(null, { status: 307, headers: { location } }) : jsonResponse({ data: [{ id: 'local' }] });
+  } });
+  t.after(p.dispose);
+  await p.post('research.config.set', { upsertProfile: { id: 'one', baseURL: 'https://relay.invalid/tenant', apiKey: 'synthetic' } });
+  const list = () => p.post('research.models', { profileId: 'one' });
+  const blocked = await list();
+  assert.deepEqual(paths.splice(0), ['/tenant/models']);
+  assert.notEqual(blocked.status, 200);
+  location = '/tenant/local/models';
+  assert.equal((await list()).status, 200);
+  assert.deepEqual(paths, ['/tenant/models', '/tenant/local/models']);
+});
+
+test('research binding: a failed pairing write preserves the previous credential and its working route', async (t) => {
+  const credentials = fakeCredentials();
+  const calls = [];
+  const p = setupPlugin({ credentials, fetchImpl: async (url, init) => {
+    calls.push([new URL(url).host, new Headers(init.headers).get('authorization') === 'Bearer original-marker']);
+    return jsonResponse({ data: [{ id: 'sample' }] });
+  } });
+  t.after(p.dispose);
+  const save = (baseURL, apiKey) => p.post('research.config.set', { upsertProfile: { id: 'slot', baseURL, apiKey, model: 'fixture' } });
+  assert.equal((await save('https://first.invalid', 'original-marker')).status, 200);
+  const set = credentials.set;
+  credentials.set = async (ref, value) => {
+    if (ref !== profileKeyRef('slot')) throw new Error('fake-sensitive-diagnostic');
+    await set(ref, value);
+  };
+  const failure = await save('https://second.invalid', 'replacement-marker');
+  assert.notEqual(failure.status, 200);
+  assert.ok(!JSON.stringify(failure.body).includes('fake-sensitive-diagnostic'));
+  assert.equal((await p.post('research.models', { profileId: 'slot' })).status, 200);
+  assert.deepEqual(calls, [['first.invalid', true]]);
+});
+
+test('research binding: a live runtime rechecks its route before model and native search calls; refusal is not failover', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  const store = { db }, credentials = fakeCredentials();
+  const save = (baseURL, apiKey) => updateResearchConfig(store, credentials, {
+    upsertProfile: { id: 'slot', baseURL, apiKey, model: 'fixture' },
+    fallbackModels: [{ provider: 'app', model: 'other' }],
+  });
+  await save('https://relay.invalid/one', 'fixture-one');
+  let probes = 0, fallback = 0;
+  const make = () => resolveResearchRuntime({ store, credentials, get: () => ({}),
+    fetchImpl: async () => { probes++; return new Response(null, { status: 302, headers: { location: '/other' } }); },
+    defaultCall: async () => { fallback++; return 'not allowed'; },
+  });
+  const runtime = await make();
+  await save('https://relay.invalid/two', 'fixture-two');
+  await assert.rejects(runtime.llmCall({ user: 'fixture' }), /API Key/);
+  await assert.rejects(runtime.search('fixture'), /API Key/);
+  assert.equal(probes, 0);
+  await assert.rejects((await make()).llmCall({ user: 'fixture' }), /redirect/i);
+  assert.equal(probes, 1, 'a blocked POST redirect must not be retried on another provider');
+  assert.equal(fallback, 0);
+});
+
+test('research binding: explicit keyless routes still work, but an absent or unavailable keyed profile is not keyless', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  const store = { db }, credentials = fakeCredentials();
+  const profile = { id: 'local', baseURL: 'http://localhost:9000/v1', model: 'fixture' };
+  const save = extra => updateResearchConfig(store, credentials, { upsertProfile: { ...profile, ...extra } });
+  const calls = [];
+  const list = (profileId = profile.id) => listProfileModels({ store, credentials, params: { profileId, baseURL: profile.baseURL },
+    fetchImpl: async (_url, init) => {
+      calls.push(new Headers(init.headers).has('authorization'));
+      return jsonResponse({ data: [{ id: 'fixture' }] });
+    },
+  });
+  await save({});
+  await list();
+  await save({ apiKey: 'fixture' });
+  const resolve = credentials.resolve;
+  credentials.resolve = async () => { throw new Error('synthetic-provider-error'); };
+  await assert.rejects(list(), /API Key/);
+  credentials.resolve = resolve;
+  credentials.map.clear();
+  await assert.rejects(list(), /API Key/);
+  await assert.rejects(list('removed'), /API Key/);
+  await save({ clearApiKey: true });
+  await list();
+  assert.deepEqual(calls, [false, false]);
+});
+
+test('research binding: validation, transport and provider diagnostics contain no profile secret or URL echo', async (t) => {
+  let response;
+  const p = setupPlugin({ fetchImpl: async () => response() });
+  t.after(p.dispose);
+  const profile = { id: 'slot', baseURL: 'https://clean.invalid/v1', model: 'fixture', apiKey: 'synthetic-value' };
+  await p.post('research.config.set', { upsertProfile: profile });
+  const echo = 'https://sensitive-user:sensitive-pass@clean.invalid/?creds=private-marker ' + [...p.credentials.map.values()].join(' ');
+  const safe = (body) => {
+    for (const sample of ['sensitive-user', 'sensitive-pass', 'private-marker', ...p.credentials.map.values()]) {
+      assert.ok(!JSON.stringify(body).includes(sample));
+    }
+  };
+  for (const baseURL of ['https://sensitive-user:sensitive-pass@clean.invalid', 'https://clean.invalid/?creds=private-marker']) {
+    const bad = await p.post('research.config.set', { upsertProfile: { ...profile, baseURL } });
+    assert.equal(bad.status, 400);
+    safe(bad.body);
+  }
+  for (const method of ['research.models', 'research.test']) {
+    response = () => jsonResponse({ error: { message: echo } }, 401);
+    const refused = await p.post(method, { profileId: profile.id });
+    safe(refused.body);
+    assert.match(refused.body.error.message, /401/);
+    response = () => { throw new Error(echo); };
+    safe((await p.post(method, { profileId: profile.id })).body);
+  }
+  response = () => jsonResponse({ choices: [{ message: { content: echo } }] });
+  safe((await p.post('research.test', { profileId: profile.id })).body);
+});
+
+test('research binding: a model ID cannot echo this request credential into the picker, SQLite, or its backup', async (t) => {
+  const apiKey = 'synthetic-model-echo-47';
+  const p = setupPlugin({ fetchImpl: async () => jsonResponse({ data: [
+    { id: apiKey }, { name: 'Bearer ' + apiKey }, 'fixture',
+  ] }) });
+  t.after(p.dispose);
+  const profile = { id: 'safe', baseURL: 'https://model.invalid/v1', model: 'fixture', apiKey };
+  assert.equal((await p.post('research.config.set', { upsertProfile: profile })).status, 200);
+  const listed = await p.post('research.models', { profileId: profile.id });
+  assert.equal(listed.status, 200);
+  const backup = await p.post('backup.create');
+  assert.equal(backup.status, 200);
+  const containsKey = file => {
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      const { value } = db.prepare("SELECT value FROM meta WHERE key = 'research_config'").get();
+      assert.deepEqual(JSON.parse(value).profiles.map(x => x.id), [profile.id]);
+      return value.includes(apiKey);
+    } finally { db.close(); }
+  };
+  assert.deepEqual({
+    reply: JSON.stringify(listed.body).includes(apiKey),
+    live: containsKey(p.file),
+    backup: containsKey(path.join(path.dirname(p.file), 'backups', backup.body.result.name)),
+  }, { reply: false, live: false, backup: false });
+  assert.deepEqual(listed.body.result.models, ['fixture']);
+  assert.deepEqual((await p.post('research.config.get')).body.result.profiles[0].models, ['fixture']);
+});
+
+test('research binding: Gemini v1 and Anthropic gateway paths allow both listing and generation', async (t) => {
+  const host = 'https://relay.invalid/tenant';
+  const calls = [];
+  const p = setupPlugin({ fetchImpl: async (url, init) => {
+    const headers = new Headers(init.headers);
+    const gem = headers.has('x-goog-api-key');
+    const authorized = headers.get(gem ? 'x-goog-api-key' : 'x-api-key') === 'synthetic-route-check';
+    calls.push([url, init.method, authorized]);
+    if (init.method === 'GET') return jsonResponse(gem
+      ? { models: [{ name: 'models/fixture' }] } : { data: [{ id: 'fixture' }] });
+    return jsonResponse(gem ? { candidates: [{ content: { parts: [{ text: 'OK' }] } }] }
+      : { content: [{ type: 'text', text: 'OK' }] });
+  } });
+  t.after(p.dispose);
+  for (const [api, path, list, generate] of [
+    ['google-generative-ai', '/v1/', '/v1/models?pageSize=200', '/v1/models/fixture:generateContent'],
+    ['anthropic-messages', '', '/v1/models', '/v1/messages'],
+    ['anthropic-messages', '/v1', '/v1/models', '/v1/messages'],
+    ['anthropic-messages', '/v1/messages/', '/v1/models', '/v1/messages'],
+  ]) {
+    const profile = { id: 'slot', api, baseURL: host + path, model: 'fixture', apiKey: 'synthetic-route-check' };
+    assert.equal((await p.post('research.config.set', { upsertProfile: profile })).status, 200);
+    const listed = await p.post('research.models', { profileId: profile.id });
+    assert.equal(listed.status, 200);
+    assert.deepEqual(listed.body.result.models, ['fixture']);
+    const tested = await p.post('research.test', { profileId: profile.id });
+    assert.equal(tested.status, 200);
+    assert.equal(tested.body.result.reply, 'OK');
+    assert.deepEqual(calls.splice(0), [[host + list, 'GET', true], [host + generate, 'POST', true]]);
+  }
+});
