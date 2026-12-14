@@ -37,6 +37,28 @@ enum TimelineFixture {
         return event("tool/result", .object(data))
     }
 
+    #if targetEnvironment(simulator)
+    // A compact real chat round: the prompt and both math blocks fit at the standard
+    // text size. Keep the comprehensive `timeline` fixture separate and unchanged.
+    static let studyLayout: [JSON] = [
+        user("求根公式怎么写？"),
+        event("turn/start", ["turn": 1]),
+        assistant(1, id: "study-layout-math", [["type": "text", "text": .string(#"""
+            ## 求根公式
+
+            对于 $ax^2 + bx + c = 0$（$a \neq 0$），先算判别式 $\Delta = b^2 - 4ac$。
+
+            $$x = \frac{-b \pm \sqrt{\Delta}}{2a}$$
+
+            如果判别式小于零，方程没有实数根。
+
+            - 中文分式：$\frac{路程}{时间}$
+            - 代码中的 `$HOME` 不是公式。
+            """#)]]),
+        event("turn/end", ["turn": 1, "reason": ["kind": "completed"]]),
+    ]
+    #endif
+
     static let events: [JSON] = {
         let turn1: [JSON] = [
             user("帮我看看这个工作区，顺便用这个 key 试试 " + "sk-" + "abcdefghij0123456789klmn"),

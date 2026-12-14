@@ -353,7 +353,7 @@ jobs:
           [ "$total" -gt 0 ] || { echo "no unit tests ran" >&2; exit 1; }
 
       - name: Verify Firefly native XCTest cases
-        if: ((github.ref == 'refs/heads/feat/firefly-v3' || github.ref == 'refs/heads/feat/firefly-intelligent-layout') || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != '') || github.ref == 'refs/heads/fix/firefly-stability-p2'
+        if: ((github.ref == 'refs/heads/feat/firefly-v3' || github.ref == 'refs/heads/feat/firefly-intelligent-layout') || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != '') || github.ref == 'refs/heads/fix/firefly-stability-p2' || github.ref == 'refs/heads/fix/firefly-visual-p3'
         run: |
           set -o pipefail
           xcrun xcresulttool get test-results tests --path app/build/TestResults.xcresult --compact \
@@ -364,7 +364,7 @@ jobs:
       # node:sqlite, the trigram tokenizer and the store under /home/dsh (DECISIONS.md D1, D4).
       # A new script beside upstream's test-root-sim.sh, which stays untouched.
       - name: Verify Intelligent Layout XCTest cases
-        if: github.ref == 'refs/heads/feat/firefly-intelligent-layout' || github.ref == 'refs/heads/fix/firefly-stability-p2'
+        if: github.ref == 'refs/heads/feat/firefly-intelligent-layout' || github.ref == 'refs/heads/fix/firefly-stability-p2' || github.ref == 'refs/heads/fix/firefly-visual-p3'
         run: |
           set -o pipefail
           xcrun xcresulttool get test-results tests --path app/build/TestResults.xcresult --compact \
@@ -388,7 +388,7 @@ jobs:
         run: bash scripts/test-python-sim.sh
 
       - name: Capture Office previews in Firefly
-        if: ((github.ref == 'refs/heads/feat/firefly-v3' || github.ref == 'refs/heads/feat/firefly-intelligent-layout') || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != '') || github.ref == 'refs/heads/fix/firefly-stability-p2'
+        if: ((github.ref == 'refs/heads/feat/firefly-v3' || github.ref == 'refs/heads/feat/firefly-intelligent-layout') || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != '') || github.ref == 'refs/heads/fix/firefly-stability-p2' || github.ref == 'refs/heads/fix/firefly-visual-p3'
         timeout-minutes: 7
         env:
           SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
@@ -396,20 +396,27 @@ jobs:
         run: bash scripts/test-office-preview-sim.sh "$OFFICE_EVIDENCE"
 
       - name: Native engine and moved-container smoke test
-        if: ((github.ref == 'refs/heads/feat/firefly-v3' || github.ref == 'refs/heads/feat/firefly-intelligent-layout') || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != '') || github.ref == 'refs/heads/fix/firefly-stability-p2'
+        if: ((github.ref == 'refs/heads/feat/firefly-v3' || github.ref == 'refs/heads/feat/firefly-intelligent-layout') || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != '') || github.ref == 'refs/heads/fix/firefly-stability-p2' || github.ref == 'refs/heads/fix/firefly-visual-p3'
         timeout-minutes: 10
         env:
           SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
         run: bash scripts/test-root-sim.sh
 
       - name: Engine and UI route smoke test
-        if: ((github.ref == 'refs/heads/feat/firefly-v3' || github.ref == 'refs/heads/feat/firefly-intelligent-layout') || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != '') || github.ref == 'refs/heads/fix/firefly-stability-p2'
+        if: ((github.ref == 'refs/heads/feat/firefly-v3' || github.ref == 'refs/heads/feat/firefly-intelligent-layout') || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != '') || github.ref == 'refs/heads/fix/firefly-stability-p2' || github.ref == 'refs/heads/fix/firefly-visual-p3'
         # This runs 17 separate simulator launches. Keep each launch check intact.
         timeout-minutes: 24
         env:
           SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
           SMOKE_SCREENS: key
         run: bash scripts/smoke-sim.sh
+
+      - name: Capture visible study chat and question fixture
+        if: github.ref == 'refs/heads/fix/firefly-visual-p3'
+        timeout-minutes: 8
+        env:
+          SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
+        run: bash scripts/test-firefly-visual-sim.sh
 
       - name: Upload results
         if: always()
@@ -424,6 +431,7 @@ jobs:
             app/build/xctest-*.log
             app/build/smoke/**
             app/build/office-smoke/**
+            app/build/firefly-visual/**
           retention-days: 5
           if-no-files-found: ignore
 

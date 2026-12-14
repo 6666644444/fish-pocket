@@ -701,6 +701,12 @@ struct MainView: View {
             }
         case "miniapp": MiniAppPresenter.open(UserDefaults.standard.string(forKey: "dshApp") ?? "")
         #if targetEnvironment(simulator)
+        case "studylayout":
+            Task {
+                guard await engineReady(), let workspace else { return }
+                launched()
+                newConversation(in: workspace)
+            }
         case "officepreview":
             guard OfficePreviewCheck.path != nil else { return }
             Task {

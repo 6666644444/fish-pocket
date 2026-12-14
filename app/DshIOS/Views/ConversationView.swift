@@ -75,6 +75,7 @@ struct ConversationView: View {
     @State private var demoApproval: PendingApproval?
     @State private var demoQuestion: PendingQuestion?
     #if targetEnvironment(simulator)
+    @State private var studyLayoutFixtureLoaded = false
     #endif
     #endif
 
@@ -155,6 +156,17 @@ struct ConversationView: View {
             default: break
             }
         }
+        #if targetEnvironment(simulator)
+        .task(id: held && inFront && model?.loaded == true && scenePhase == .active) {
+            guard UserDefaults.standard.string(forKey: "dshOpen") == "studylayout",
+                  held, inFront, scenePhase == .active,
+                  selection == sessionId, bot == nil, !studyLayoutFixtureLoaded,
+                  let model, model.sessionId == sessionId, model.loaded, !model.hasItems,
+                  !model.running, model.composer.isEmpty, !Task.isCancelled else { return }
+            studyLayoutFixtureLoaded = true
+            model.debugLoadFixture(TimelineFixture.studyLayout)
+        }
+        #endif
         .cardSheet(item: $demoApproval) { approval in
             ApprovalSheet(approval: approval, call: ToolCall(id: "demo", name: "bash", arguments: ["command": .string((1...30).map { "rm -rf build/cache-\($0)" }.joined(separator: " &&\n"))], rawArguments: ""), position: (1, 3)) { _ in demoApproval = nil }
         }
