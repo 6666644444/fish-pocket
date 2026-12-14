@@ -102,3 +102,47 @@ test('only the stop message is raised as SIGTERM', () => {
 test('no port, as on a desktop run outside a worker: nothing to answer', () => {
   assert.doesNotThrow(() => answerStop(null));
 });
+
+test('an early timeout callback does not cut into the worker grace period', async (t) => {
+  let monotonic = 10;
+  t.mock.method(performance, 'now', () => monotonic);
+  const pending = [];
+  t.mock.method(globalThis, 'setTimeout', (callback, delay) => {
+    const timer = { callback, delay };
+    pending.push(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, 'clearTimeout', () => {});
+  const worker = new EventEmitter();
+  worker.threadId = 1;
+  worker.postMessage = (message) => assert.equal(message.type, STOP_MESSAGE);
+
+  const result = stopWorker(worker, { grace: 150 });
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].delay, 150);
+  monotonic = 159.25;
+  pending.shift().callback();
+  assert.equal(pending.length, 1, 'an early callback must rearm the deadline, not resolve late');
+  assert.equal(pending[0].delay, 1);
+  monotonic = 160;
+  pending.shift().callback();
+  assert.deepEqual(await result, { outcome: 'late', ms: 150 });
+  assert.equal(worker.listenerCount('exit'), 0);
+});
+
+test('elapsed stop time is monotonic even when the wall clock changes', async (t) => {
+  let monotonic = 50;
+  let wall = 10_000;
+  t.mock.method(performance, 'now', () => monotonic);
+  t.mock.method(Date, 'now', () => wall);
+  const worker = new EventEmitter();
+  worker.threadId = 1;
+  worker.postMessage = () => {};
+
+  const result = stopWorker(worker, { grace: 5000 });
+  wall -= 3600;
+  monotonic += 17;
+  worker.emit('exit', 0);
+  assert.deepEqual(await result, { outcome: 'stopped', ms: 17 });
+  assert.equal(worker.listenerCount('exit'), 0);
+});

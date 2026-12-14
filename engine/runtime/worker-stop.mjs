@@ -19,20 +19,36 @@ export function answerStop(port, target = process) {
   });
 }
 
-/// Ask `worker` to stop and wait until it has exited, for at most `grace` ms. Resolves to
-/// `stopped` (with how long it took) or `late`, when it has not exited by then and is still to
-/// be cut off. A worker that has already exited is `stopped` at once.
+/// Ask `worker` to stop and wait for its exit or the monotonic grace deadline.
+/// A `late` worker still has to be cut off. An already-exited worker is `stopped` at once.
 export async function stopWorker(worker, { grace }) {
-  const asked = Date.now();
+  const asked = performance.now();
   // threadId turns -1 just before the worker's 'exit' is emitted: until then it is still to come.
   if (worker.threadId === -1) return { outcome: 'stopped', ms: 0 };
-  const exited = new Promise((resolve) => worker.once('exit', () => resolve('stopped')));
+  let onExit;
+  const exited = new Promise((resolve) => {
+    onExit = () => resolve('stopped');
+    worker.once('exit', onExit);
+  });
   try {
     worker.postMessage({ type: STOP_MESSAGE });
   } catch {}
   let timer;
-  const late = new Promise((resolve) => { timer = setTimeout(() => resolve('late'), grace); });
-  const outcome = await Promise.race([exited, late]);
-  clearTimeout(timer);
-  return { outcome, ms: Date.now() - asked };
+  const late = new Promise((resolve) => {
+    const check = () => {
+      const remaining = grace - (performance.now() - asked);
+      // A timer callback need not line up with the precise measured deadline.
+      // Do not cut an engine off until it actually had the whole grace.
+      if (remaining > 0) timer = setTimeout(check, Math.ceil(remaining));
+      else resolve('late');
+    };
+    check();
+  });
+  try {
+    const outcome = await Promise.race([exited, late]);
+    return { outcome, ms: Math.floor(performance.now() - asked) };
+  } finally {
+    clearTimeout(timer);
+    worker.removeListener('exit', onExit);
+  }
 }
