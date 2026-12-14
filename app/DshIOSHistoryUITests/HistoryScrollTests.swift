@@ -5,6 +5,7 @@ final class HistoryScrollTests: XCTestCase {
     @MainActor
     func testPrependWhileReadingLiveHistory() throws {
         continueAfterFailure = false
+        verifyShortHistoryWait()
         let app = XCUIApplication()
         let run = UUID().uuidString
         app.launchArguments = ["-dshOpen", "historyprobe", "-dsh.lastPlace", "sessions",
@@ -76,22 +77,24 @@ final class HistoryScrollTests: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.18)
             // Wait for a new event, never issue another gesture from an old offer.
             // If the native probe does not publish one, fail rather than extending the run.
-            let suffix = ",\(pan)"
-            if let latest = meter.value as? String, latest.hasPrefix("ready|"), latest.hasSuffix(suffix) {
-                let predicate = NSPredicate(format: "NOT (value BEGINSWITH 'ready|') OR NOT (value ENDSWITH %@)", suffix)
-                let changed = XCTNSPredicateExpectation(predicate: predicate, object: meter)
-                let started = ProcessInfo.processInfo.systemUptime
-                let waitResult: XCTWaiter.Result? = settlingBudget > 0
-                    ? XCTWaiter.wait(for: [changed], timeout: settlingBudget)
-                    : nil
-                guard waitResult == .completed else {
-                    let waitEnded = ProcessInfo.processInfo.systemUptime
-                    let observed = meter.value as? String ?? "<not available>"
-                    let readEnded = ProcessInfo.processInfo.systemUptime
-                    return XCTFail("Drag produced no settled offer or page transition: sent=\(offer), beforeWait=\(latest), observed=\(observed), waitStarted=\(started), waitEnded=\(waitEnded), readEnded=\(readEnded), result=\(String(describing: waitResult)), budget=\(settlingBudget)")
-                }
-                settlingBudget -= ProcessInfo.processInfo.systemUptime - started
+            let latest = meter.value as? String ?? "<not available>"
+            if Self.advanced(latest, after: pan) {
+                if latest.hasPrefix("failed|") { return XCTFail(latest) }
+                continue
             }
+            let started = ProcessInfo.processInfo.systemUptime
+            let sample = Self.readAdvance(after: pan, deadline: started + settlingBudget,
+                                          now: { ProcessInfo.processInfo.systemUptime },
+                                          read: { meter.value as? String },
+                                          yieldFor: { RunLoop.current.run(until: Date(timeIntervalSinceNow: $0)) })
+            let waitEnded = ProcessInfo.processInfo.systemUptime
+            guard let advanced = sample.value else {
+                let observed = meter.value as? String ?? "<not available>"
+                let readEnded = ProcessInfo.processInfo.systemUptime
+                return XCTFail("Drag produced no settled offer or page transition: sent=\(offer), beforeWait=\(latest), observed=\(observed), waitStarted=\(started), waitEnded=\(waitEnded), readEnded=\(readEnded), samples=\(sample.reads), budget=\(settlingBudget)")
+            }
+            if advanced.hasPrefix("failed|") { return XCTFail(advanced) }
+            settlingBudget -= waitEnded - started
         }
         _ = try wait("reading", timeout: 15)
         let bottom = app.buttons["回到底部"]
@@ -100,6 +103,57 @@ final class HistoryScrollTests: XCTestCase {
         bottom.tap()
         _ = try wait("done", timeout: 15)
         finished = true
+    }
+
+    private static func advanced(_ value: String, after pan: Int) -> Bool {
+        let parts = value.split(separator: "|", omittingEmptySubsequences: false)
+        guard parts.count == 3 else { return false }
+        switch parts[0] {
+        case "ready":
+            let fields = parts[2].split(separator: ",")
+            guard fields.count == 2, let next = Int(fields[1]) else { return false }
+            return next > pan
+        case "top", "inserting", "reading", "failed":
+            return true
+        default:
+            return false
+        }
+    }
+
+    // The normal XCTest predicate poll may not sample at all with a short
+    // remaining shared budget. Sample immediately; late AX results are diagnostic only.
+    private static func readAdvance(
+        after pan: Int, deadline: TimeInterval, now: () -> TimeInterval,
+        read: () -> String?, yieldFor: (TimeInterval) -> Void
+    ) -> (value: String?, reads: Int) {
+        var reads = 0
+        while now() < deadline {
+            let value = read()
+            reads += 1
+            let observedAt = now()
+            guard observedAt <= deadline else { break }
+            if let value, advanced(value, after: pan) { return (value, reads) }
+            let remaining = deadline - observedAt
+            guard remaining > 0 else { break }
+            yieldFor(min(remaining, 0.05))
+        }
+        return (nil, reads)
+    }
+
+    private func verifyShortHistoryWait() {
+        func read(delay: TimeInterval, value: String?) -> (value: String?, reads: Int) {
+            var now = 0.0
+            return Self.readAdvance(after: 4, deadline: 0.34, now: { now }, read: {
+                now += delay
+                return value
+            }, yieldFor: { now += $0 })
+        }
+        XCTAssertEqual(read(delay: 0.28, value: "ready|1,2,3|40,5").value, "ready|1,2,3|40,5")
+        XCTAssertNil(read(delay: 0.35, value: "ready|1,2,3|40,5").value)
+        XCTAssertNil(read(delay: 0.10, value: "ready|1,2,3|40,4").value)
+        XCTAssertNil(read(delay: 0.10, value: "unexpected||").value)
+        XCTAssertNil(read(delay: 0.10, value: nil).value)
+        XCTAssertEqual(read(delay: 0.10, value: "inserting||").reads, 1)
     }
 }
 #endif
