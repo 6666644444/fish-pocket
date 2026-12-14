@@ -346,6 +346,8 @@ final class ComposerModel {
     var failedDraftCount: Int { failedDrafts.count }
     var canRestoreFailedDraft: Bool { isEmpty && !executing && pending.isEmpty }
     @ObservationIgnored private var sendSeq = 0
+    /// Only the exact empty editor left by this local submission may be refilled automatically.
+    @ObservationIgnored private var queueVacancy: (requestId: String, revision: UInt64, draft: UUID)?
     @ObservationIgnored private var uploadTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var uploadQueue: [UUID] = []
     @ObservationIgnored private var activeUploads = 0
@@ -670,6 +672,7 @@ final class ComposerModel {
         // Optimistic clearing was intentional. Revalidate this exact pending submission
         // after asynchronous model adoption, not the revision from before that clear.
         let cleared = voiceDraftRevision
+        queueVacancy = takingDraft && running ? (requestId, cleared, attachmentDraftID) : nil
         let authorize: (() throws -> Void)?
         if let voiceMaySend {
             authorize = { [weak self] in
@@ -923,24 +926,33 @@ final class ComposerModel {
         }
     }
 
-    /// 「取消」 on a queued message: out of the queue and back into the input, ahead of whatever
-    /// is being typed. Its attachments do not come back (they are stored blocks, not drafts).
+    /// 「取消」 removes the queued item. Never splice its text into a different draft.
     func withdrawQueued(_ row: QueueRow) async {
         do {
-            try await session?.updateQueue(row.id, action: ["kind": "remove"])
+            guard let session, (queueRows + steerRows).contains(row) else { throw CancellationError() }
+            try await session.updateQueue(row.id, action: ["kind": "remove"])
         } catch {
             app.showToast(String(localized: "取消失败：这条消息可能已经开始发送。"))
             return
         }
         // Sent from here: its echo waits for a message that will not come now.
         if let request = row.requestId { retire(request) }
-        if !row.text.isEmpty {
-            text = text.isEmpty ? row.text : row.text + "\n" + text
+        if !row.text.isEmpty, !failedDrafts.contains(where: { $0.requestId == row.requestId }) {
+            let untouched = row.isUserMessage && failedDrafts.isEmpty && canRestoreFailedDraft &&
+                queueVacancy?.requestId == row.requestId && queueVacancy?.revision == voiceDraftRevision &&
+                queueVacancy?.draft == attachmentDraftID
+            // The inbox only carries serialized text (including any quoted lines),
+            // not the original draft spans or reusable file receipts. A manual
+            // recovery, like an automatic one, only fills the input; it never sends.
+            restoreFailed(FailedDraft(requestId: row.requestId ?? UUID().uuidString, seq: sendSeq,
+                                      text: row.text, quotes: [], attachments: [],
+                                      references: .ready(SessionMentionDraft(text: row.text)), assets: [:]),
+                          automatically: untouched)
+            if untouched { requestFocus() }
         }
         if !row.attachments.isEmpty {
             app.showToast(String(localized: "附件没有放回输入框，需要的话重新添加。"))
         }
-        requestFocus()
     }
 
     // MARK: Goal (C-121)

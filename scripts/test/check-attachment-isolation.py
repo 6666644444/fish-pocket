@@ -32,6 +32,7 @@ struct DraftAttachment {
     func removeCopy() {}
 }
 __PENDING__
+__ROW__
 struct EngineError: Error { let code: String; let message: String; let detail: JSON }
 enum Haptics { static func error() {} }
 enum SentAnimations { static func keep(_ file: URL, for id: String) {} }
@@ -58,6 +59,10 @@ struct ComposerContext {
         issued.append(content.compactMap { $0["receiptId"].string ?? $0["text"].string })
         try await withCheckedThrowingContinuation { replies.append($0) }
     }
+    func updateQueue(_ itemID:String, action:JSON) async throws {
+        precondition(itemID=="queued-a" && action["kind"].string=="remove")
+        try await withCheckedThrowingContinuation { replies.append($0) }
+    }
     func reject() {
         replies.removeFirst().resume(throwing: EngineError(code: "session/attachment-invalid",
             message: "unsupported image", detail: ["details":["reason":"MODEL_DOES_NOT_SUPPORT_IMAGES"]]))
@@ -82,6 +87,11 @@ struct ComposerContext {
     func addImage(_ name:String) -> String? { addFile(name); return nil }
     func readMovie(_ f: @escaping (@escaping (Progress)->Void) async throws -> URL) { fatalError() }
     func prepareA() { text="A"; quotes=["quote A"]; addFile("A.pdf"); addFile("A.png") }
+    var focusRequest=0
+    func requestFocus() { focusRequest += 1 }
+    var inbox: JSON = [:]
+    func projection(_ name:String)->JSON { inbox }
+    func quoteB() { quotes=["quote B"] }
     func send() { submit(.preferred, context:ComposerContext()) {} }
     var files:[String] { attachments.map(\.name) }
     func removeImage() { attachments.removeAll { $0.name=="A.png" } }
@@ -201,7 +211,84 @@ enum UTType { struct Kind { let identifier="folder" }; static let folder=Kind() 
         await wait { !c.host.replies.isEmpty }
         expect(c.host.issued == [["A.pdf","A.png","> quote A\n\nA"]], "A has its own attachment and quote")
     }
+
+    static func queued(_ body:String = "A", file:Bool = false, steer:Bool = false) async -> (ComposerModel,QueueRow) {
+        let c=ComposerModel()
+        c.host.running=true
+        c.text=body
+        if file { c.addFile("A.pdf") }
+        c.submit(steer ? .steer : .queue,context:ComposerContext()) {}
+        await wait { !c.host.replies.isEmpty }
+        let id=c.pending[0].id
+        var blocks=[JSON]()
+        if file { blocks.append(["type":"file","name":"A.pdf"]) }
+        if !body.isEmpty { blocks.append(["type":"text","text":.string(body)]) }
+        let lane=steer ? "next-step" : "next-turn"
+        c.inbox = [lane: [["id":"queued-a","source":["kind":"user","rpcId":.string(id)],"content":.array(blocks)]]]
+        c.host.accept()
+        return (c,(c.queueRows + c.steerRows)[0])
+    }
+    static func cancel(_ c:ComposerModel, _ row:QueueRow, fail:Bool=false, whileWaiting:()->Void = {}) async {
+        let operation=Task { await c.withdrawQueued(row) }
+        await wait { !c.host.replies.isEmpty }
+        whileWaiting()
+        if fail { c.host.reject() } else { c.host.accept() }
+        await operation.value
+    }
+    static func checkWithdrawals() async {
+        let (fresh,row)=await queued()
+        await cancel(fresh,row)
+        expect(fresh.text=="A" && fresh.failedDraftCount==0 && fresh.focusRequest==1 &&
+               fresh.host.issued.count==1, "unchanged empty draft receives withdrawn A once, not resent")
+
+        let (active,a)=await queued()
+        await cancel(active,a) { active.text="B"; active.addFile("B.pdf"); active.quoteB() }
+        expect(active.text=="B" && active.files==["B.pdf"] && active.quotes==["quote B"] &&
+               active.focusRequest==0 && active.failedDraftCount==1, "late withdrawal preserves all of B: \(active.text.debugDescription)")
+        active.restoreNextFailedDraft()
+        active.send(); await wait { !active.host.replies.isEmpty }
+        expect(active.host.issued.last==["B.pdf","> quote B\n\nB"],"explicit send of B does not include cancelled A: \(active.host.issued.last!)")
+        active.host.accept()
+
+        let (prior,b)=await queued(steer:true)
+        prior.addFile("B.pdf")
+        await cancel(prior,b)
+        expect(prior.text.isEmpty && prior.files==["B.pdf"] && prior.failedDraftCount==1, "already occupied steered composer")
+
+        let (vacant,c)=await queued()
+        vacant.text="edited"; vacant.text=""
+        await cancel(vacant,c)
+        expect(vacant.text.isEmpty && vacant.failedDraftCount==1,"typing followed by clear before withdrawal is not untouched")
+        vacant.restoreNextFailedDraft()
+        expect(vacant.text=="A" && vacant.failedDraftCount==0 && vacant.host.issued.count==1,"explicit separate recovery without sending")
+
+        let (choosing,d)=await queued()
+        let ticket=choosing.beginAttachmentPick()
+        await cancel(choosing,d)
+        expect(choosing.ownsAttachmentPick(ticket) && choosing.text.isEmpty && choosing.failedDraftCount==1,
+               "even an invisible file selection before the tap reserves B")
+        let (switched,e)=await queued()
+        await cancel(switched,e) { switched.endAttachmentPicks() }
+        expect(switched.text.isEmpty && switched.focusRequest==0 && switched.failedDraftCount==1,
+               "leaving the composer during cancellation never refocuses or fills it")
+
+        let (fileOnly,f)=await queued("",file:true)
+        await cancel(fileOnly,f)
+        expect(fileOnly.isEmpty && fileOnly.failedDraftCount==0 && fileOnly.app.reports.count==1,
+               "cannot restore retired attachment receipts or create empty recovery entries")
+        let (partial,g)=await queued("> old quote\n\nA",file:true)
+        await cancel(partial,g) { partial.text="B" }
+        partial.text=""
+        partial.restoreNextFailedDraft()
+        expect(partial.text=="> old quote\n\nA" && partial.quotes.isEmpty && partial.files.isEmpty &&
+               partial.app.reports.count==1,"recover available wire text, do not fabricate quote chips or a file receipt")
+        let (alreadyRunning,h)=await queued()
+        await cancel(alreadyRunning,h,fail:true) { alreadyRunning.text="B" }
+        expect(alreadyRunning.text=="B" && alreadyRunning.failedDraftCount==0 &&
+               alreadyRunning.app.reports.count==1,"unsuccessful removal never restores a running request")
+    }
     static func main() async {
+        await checkWithdrawals()
         // Capture actual binding closures before the old presentation is closed.
         // Model the former picker writing its result AFTER a fresh one is presented.
         let v=Picker()
@@ -395,8 +482,9 @@ draft = "\n".join([
     section(model,"    @ObservationIgnored private(set) var voiceDraftRevision:", "    private(set) var kuroCatStroke"),
     section(model,"    private(set) var quotes:", "    /// The library photo"),
     section(model,"    private struct FailedDraft", "    @ObservationIgnored private var uploadTasks"),
+    section(model,"    var queueRows:", "    /// Local echoes still waiting"),
     section(model,"    var uploadsPending:", "    /// Nothing the main"),
-    *(method(model,name) for name in ("submit","sendMessage","restoreFailed","restoreNextFailedDraft","content","retire")),
+    *(method(model,name) for name in ("submit","sendMessage","restoreFailed","restoreNextFailedDraft","content","retire","withdrawQueued")),
 ])
 presenter = section(view,"    private func attachmentPresenter(", "    private var composerContent:")
 for required in ("attachmentPresenter(for: origin).id(ObjectIdentifier(origin))",
@@ -404,6 +492,7 @@ for required in ("attachmentPresenter(for: origin).id(ObjectIdentifier(origin))"
                  "presenting(.camera, for: origin)", "presenting(.files, for: origin)"):
     if required not in view: raise SystemExit("missing presenter isolation: "+required)
 fixture = (fixture.replace("__PENDING__",section(model,"struct PendingSubmission:", "/// One attachment"))
+           .replace("__ROW__",section(model,"struct QueueRow:","/// The session's goal"))
            .replace("__RECENT__",method(recent,"addLibraryItem")).replace("__DROP__",method(drop,"add"))
            .replace("__PASTE__",method(paste,"attach"))
            .replace("__PANEL__",section(view,"private enum PickerPanel", "\n"))
