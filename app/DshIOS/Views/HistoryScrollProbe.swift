@@ -36,6 +36,12 @@ struct HistoryScrollProbe: UIViewRepresentable {
         private weak var watched: UIScrollView?
         private var samples: Task<Void, Never>?
         private var dragged = false
+        private var panSerial = 0
+        private var panEvent = -1
+        private var panTime: TimeInterval?
+        private var readyPoints = ""
+        private var reportedPan = -1
+        private var reportedTop = CGFloat.infinity
         private var phase = "boot"
         private var evidence = ""
         var editing = false
@@ -69,6 +75,9 @@ struct HistoryScrollProbe: UIViewRepresentable {
         }
 
         @objc private func track(_ gesture: UIPanGestureRecognizer) {
+            if gesture.state == .began { panSerial += 1 }
+            panEvent = gesture.state.rawValue
+            panTime = ProcessInfo.processInfo.systemUptime
             if phase == "ready", gesture.state == .changed, gesture.translation(in: watched).y > 10 {
                 dragged = true
             }
@@ -84,17 +93,34 @@ struct HistoryScrollProbe: UIViewRepresentable {
             !editing && !scroll.isTracking && !scroll.isDragging && !scroll.isDecelerating
         }
 
+        // Offer another target only after the previous native gesture has settled.
+        private func offerDrag(_ scroll: UIScrollView) {
+            let remaining = scroll.contentOffset.y + scroll.adjustedContentInset.top
+            guard stationary(scroll), remaining.isFinite,
+                  reportedPan != panSerial || abs(remaining - reportedTop) > 0.5 else { return }
+            reportedPan = panSerial
+            reportedTop = remaining
+            evidence = "\(remaining),\(panSerial)"
+            report("ready", readyPoints)
+        }
+
+        private func motion(_ scroll: UIScrollView) -> String {
+            let age = panTime.map { ProcessInfo.processInfo.systemUptime - $0 } ?? -1
+            let top = scroll.contentOffset.y + scroll.adjustedContentInset.top
+            return "pan=\(panSerial),state=\(scroll.panGestureRecognizer.state.rawValue),lastEvent=\(panEvent),age=\(age),tracking=\(scroll.isTracking),dragging=\(scroll.isDragging),decelerating=\(scroll.isDecelerating),editing=\(editing),top=\(top),lastOfferedTop=\(reportedTop)"
+        }
+
         // Called inline after the real page reply, immediately before the old rows move.
         func willPrepend(in scroll: UIScrollView, key: NSString?, y: CGFloat) {
             guard (phase == "ready" || phase == "top"), let model, model.loadingOlder,
                   scroll === watched, dragged, stationary(scroll), let key, y.isFinite,
                   model.items.count == 30, model.items.first?.id == "u211",
                   model.items.contains(where: { $0.id == (key as String) }) else {
-                return report("failed", "no stationary first-page anchor: phase=\(phase), dragged=\(dragged), stationary=\(stationary(scroll)), hasAnchor=\(key != nil), mountedScroll=\(scroll === watched), rows=\(self.model?.items.count ?? -1), loading=\(self.model?.loadingOlder ?? false)")
+                return report("failed", "no stationary first-page anchor: phase=\(phase), dragged=\(dragged), stationary=\(stationary(scroll)), hasAnchor=\(key != nil), mountedScroll=\(scroll === watched), rows=\(self.model?.items.count ?? -1), loading=\(self.model?.loadingOlder ?? false), \(motion(scroll))")
             }
             origin = Origin(key: key, rowY: y, offset: scroll.contentOffset.y,
                             insets: scroll.adjustedContentInset, size: scroll.bounds.size)
-            evidence = "anchor=\(key),before=\(y - scroll.contentOffset.y - scroll.adjustedContentInset.top)"
+            evidence = "anchor=\(key),before=\(y - scroll.contentOffset.y - scroll.adjustedContentInset.top),\(motion(scroll))"
             report("inserting")
         }
 
@@ -121,7 +147,8 @@ struct HistoryScrollProbe: UIViewRepresentable {
                 scroll.panGestureRecognizer.addTarget(self, action: #selector(track(_:)))
                 let rect = scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: window)
                 let x = rect.minX + rect.width * 0.12
-                report("ready", "\(x),\(rect.minY + rect.height * 0.17),\(rect.minY + rect.height * 0.84)")
+                readyPoints = "\(x),\(rect.minY + rect.height * 0.17),\(rect.minY + rect.height * 0.84)"
+                offerDrag(scroll)
                 return
             }
             guard scroll === watched, model.running, !editing,
@@ -131,6 +158,8 @@ struct HistoryScrollProbe: UIViewRepresentable {
             if phase == "ready" || phase == "top" {
                 if model.loadingOlder || (dragged && stationary(scroll) && scroll.contentOffset.y + scroll.adjustedContentInset.top <= 36) {
                     report("top")
+                } else if phase == "ready" {
+                    offerDrag(scroll)
                 }
                 return
             }
@@ -148,7 +177,7 @@ struct HistoryScrollProbe: UIViewRepresentable {
                 return
             }
 
-            guard stationary(scroll) else { return report("failed", "new gesture while settling") }
+            guard stationary(scroll) else { return report("failed", "new gesture while settling: \(motion(scroll))") }
             // Compare the very same old ID, not the first visible ID after prepending.
             guard let y = box.adjustedRowY(origin.key, in: scroll), y - origin.rowY > 1 else {
                 if growth != nil { report("failed", "lost original row") }
