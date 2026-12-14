@@ -81,12 +81,27 @@ final class FireflyStabilityTests: XCTestCase {
         page.attachIfDetached()
         let window = try XCTUnwrap(view.window)
         XCTAssertFalse(page.onScreen)
+        let clock = ContinuousClock()
+        let loadStarted = clock.now
+        let loadWall = Date().timeIntervalSince1970 * 1000
         view.loadHTMLString("<title>Local capture</title><h1>Firefly</h1>", baseURL: origin)
         let deadline = Date().addingTimeInterval(8)
+        let loadReturned = clock.now
+        var lastPoll = loadReturned
+        var maxPollGap: Duration = .zero
+        var polls = 0
         while (view.isLoading || view.url == nil || view.title != "Local capture") && Date() < deadline {
             try await Task.sleep(for: .milliseconds(50))
+            let sampled = clock.now
+            maxPollGap = max(maxPollGap, lastPoll.duration(to: sampled))
+            lastPoll = sampled
+            polls += 1
         }
+        let gateSample = clock.now
+        let gateWall = Date().timeIntervalSince1970 * 1000
         let nativeTitleReady = view.title == "Local capture"
+        // Freeze the native sample before XCTest records/symbolicates the assertion.
+        let gateNative = nativeTitleReady ? "" : "loading=\(view.isLoading),hasURL=\(view.url != nil),appLoading=\(page.loading),appTitleMatches=\(page.title == "Local capture"),parked=\(view.superview === window),windowHidden=\(window.isHidden),sceneState=\(window.windowScene?.activationState.rawValue ?? -1)"
         XCTAssertEqual(view.title, "Local capture")
         if !nativeTitleReady {
             // Failure-only diagnostics. Keep the original title gate and all capture assertions.
@@ -98,9 +113,19 @@ final class FireflyStabilityTests: XCTestCase {
             let stillParked = view.superview === window
             let pageError = page.loadFailure.map { "\($0.domain):\($0.code)" } ?? "none"
             let dom: String
+            let probeStarted = clock.now
+            let probeSentWall = Date().timeIntervalSince1970 * 1000
             do {
                 let body = """
+                    const nav = performance.getEntriesByType('navigation')[0];
                     return JSON.stringify({
+                        timeOriginMs: performance.timeOrigin,
+                        nowMs: performance.now(),
+                        domInteractiveMs: nav?.domInteractive ?? null,
+                        domContentLoadedEndMs: nav?.domContentLoadedEventEnd ?? null,
+                        domCompleteMs: nav?.domComplete ?? null,
+                        loadEndMs: nav?.loadEventEnd ?? null,
+                        visibility: document.visibilityState,
                         readyState: document.readyState,
                         titleMatchesFixture: document.title === 'Local capture',
                         headingMatchesFixture: document.querySelector('h1')?.textContent === 'Firefly'
@@ -110,6 +135,11 @@ final class FireflyStabilityTests: XCTestCase {
             } catch {
                 dom = "DOM probe returned \(type(of: error))"
             }
+            let probeReturned = clock.now
+            let probeReturnedWall = Date().timeIntervalSince1970 * 1000
+            // Wall correlates WebKit navigation timings with the app's monotonic samples.
+            // Do not interpret missing timing entries or a cross-clock mismatch as success.
+            print("WebKit fixture clocks: loadWallMs=\(loadWall) gateWallMs=\(gateWall) gateDeadlineWallMs=\(deadline.timeIntervalSince1970 * 1000) loadReturnElapsed=\(loadStarted.duration(to: loadReturned)) gateElapsed=\(loadStarted.duration(to: gateSample)) polls=\(polls) maxPollGap=\(maxPollGap) lastPollElapsed=\(loadStarted.duration(to: lastPoll)) probeSentWallMs=\(probeSentWall) probeReturnedWallMs=\(probeReturnedWall) probeSentElapsed=\(loadStarted.duration(to: probeStarted)) probeReturnedElapsed=\(loadStarted.duration(to: probeReturned)) gateNative={\(gateNative)}")
             print("WebKit fixture diagnostics: nativeLoading=\(loading) nativeHasURL=\(hasURL) appLoading=\(appLoading) appTitleMatches=\(appTitleMatches) parked=\(stillParked) loadError=\(pageError) DOM=\(dom)")
         }
         func assertImage(_ reply: [String: Any]) throws {
