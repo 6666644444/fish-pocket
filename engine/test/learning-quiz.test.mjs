@@ -415,8 +415,18 @@ test('quiz practice HTTP routes carry a write target without changing old client
     assert.equal((await p.post('quiz.answer', { ...request, judged: 'correct', gradedBy: 'user' })).status, 409);
     assert.equal((await p.post('quiz.rate', { id, rating: 'good', writeTarget: shown.writeTarget })).status, 409);
     assert.deepEqual((await p.post('quiz.attempts', { questionId: id })).body.result, []);
-    assert.equal((await p.post('quiz.answer', { ...request, writeTarget: (await read()).writeTarget })).body.result.verdict, 'incorrect');
-    assert.equal((await p.post('quiz.answer', { id, answer: 'B' })).body.result.verdict, 'correct');
+    const attempted = { ...request, writeTarget: (await read()).writeTarget };
+    const first = await p.post('quiz.answer', attempted);
+    assert.equal(first.body.result.verdict, 'incorrect');
+    assert.notEqual(first.body.result.writeTarget, attempted.writeTarget);
+    assert.equal((await p.post('quiz.answer', attempted)).status, 409, 'lost successful response does not duplicate the write');
+    const next = await p.post('quiz.rate', { id, rating: 'good', writeTarget: first.body.result.writeTarget });
+    assert.equal(next.status, 200);
+    assert.notEqual(next.body.result.writeTarget, first.body.result.writeTarget);
+    assert.equal((await p.post('quiz.attempts', { questionId: id })).body.result.length, 1);
+    const legacy = (await p.post('quiz.answer', { id, answer: 'B' })).body.result;
+    assert.equal(legacy.verdict, 'correct');
+    assert.equal(legacy.writeTarget, undefined);
   } finally {
     p.dispose();
   }

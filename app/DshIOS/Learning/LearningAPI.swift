@@ -161,6 +161,7 @@ struct SM2RatingResult: Codable, Hashable, Sendable {
     let lastReviewAt: Double
     let reviewCount: Int
     let rating: String
+    var writeTarget: String?
 }
 
 struct LearningStatus: Codable, Sendable {

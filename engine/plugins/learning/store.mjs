@@ -816,6 +816,14 @@ export class LearningStore {
             DELETE FROM editor_tags WHERE kind = 'book' AND target = ${row}.notebook_id;
           END;`;
       }
+      // An answer, correction or rating consumes the practice snapshot, even for
+      // a write by an older app or a tool. Trigger and touch roll back together.
+      for (const table of ['quiz_attempts', 'quiz_review_events']) {
+        sql += `
+          CREATE TEMP TRIGGER editor_${table}_write AFTER INSERT ON main.${table} BEGIN
+            DELETE FROM editor_tags WHERE kind = 'quiz' AND target = NEW.question_id;
+          END;`;
+      }
       this.#runTransaction(() => this.db.exec(sql), 'BEGIN');
       this.#editTags = {
         read: this.db.prepare('SELECT tag FROM temp.editor_tags WHERE kind = ? AND target = ?'),
@@ -833,7 +841,7 @@ export class LearningStore {
         const tag = read.get(kind, id(target))?.tag;
         if (!tag || expected !== `${generation}:${tag}`) {
           throw new LearningError('conflict', kind === 'quiz'
-            ? 'the question changed; reopen it before answering'
+            ? 'the question or practice record changed; check the question before submitting again'
             : 'the note or notebook changed; refresh before editing');
         }
       };
@@ -841,7 +849,7 @@ export class LearningStore {
         check,
         book: (row) => ({ ...row, editIdentity: stamp('parent', row.id), editRevision: stamp('book', row.id) }),
         note: (row) => ({ ...row, editRevision: stamp('note', row.id) }),
-        question: (row) => ({ ...row, writeTarget: stamp('quiz', row.id) }),
+        quizTarget: (questionId) => stamp('quiz', questionId),
       });
     }, readOnly ? 'BEGIN' : 'BEGIN IMMEDIATE');
   }
@@ -1670,7 +1678,10 @@ export class LearningStore {
   }
 
   practiceQuestion({ id: questionId, withAnswer }) {
-    return this.withNoteEdits((edits) => edits.question(this.getQuestion({ id: questionId, withAnswer })), { readOnly: true });
+    return this.withNoteEdits((edits) => {
+      const question = this.getQuestion({ id: questionId, withAnswer });
+      return { ...question, writeTarget: edits.quizTarget(question.id) };
+    }, { readOnly: true });
   }
 
   getQuestion({ id: questionId, withAnswer = true }) {
@@ -1809,7 +1820,8 @@ export class LearningStore {
     if (writeTarget !== undefined) {
       return this.withNoteEdits((edits) => {
         edits.check('quiz', questionId, writeTarget);
-        return this.answerQuestion({ id: questionId, answer, judged, gradedBy, tzOffset, modelScore });
+        const result = this.answerQuestion({ id: questionId, answer, judged, gradedBy, tzOffset, modelScore });
+        return { ...result, writeTarget: edits.quizTarget(result.questionId) };
       });
     }
     return this.transaction(() => {
@@ -1867,7 +1879,8 @@ export class LearningStore {
     if (writeTarget !== undefined) {
       return this.withNoteEdits((edits) => {
         edits.check('quiz', questionId, writeTarget);
-        return this.rateQuestion({ id: questionId, rating });
+        const result = this.rateQuestion({ id: questionId, rating });
+        return { ...result, writeTarget: edits.quizTarget(result.questionId) };
       });
     }
     if (!SM2_RATINGS.includes(rating)) throw new LearningError('invalid', `rating must be one of ${SM2_RATINGS.join(', ')}`);

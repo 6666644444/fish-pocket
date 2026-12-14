@@ -60,6 +60,8 @@ struct QuizResult: Codable, Hashable, Sendable {
     var dueAt: Double?
     /// Right, but before its review day: it did not count.
     var early: Bool?
+    /// Next write snapshot, absent when paired with an older engine.
+    var writeTarget: String?
 }
 
 extension LearningClient {
@@ -498,10 +500,12 @@ struct QuizPracticePage: View {
         default: answer = text
         }
         do {
-            result = try await client.answer(question, with: answer)
+            let response = try await client.answer(question, with: answer)
+            acceptWriteTarget(response.writeTarget)
+            result = response
             submitted = answer
-            if let result { onResult?(result) }
-            if result?.verdict == "correct" { Haptics.select() } else { Haptics.firm() }
+            onResult?(response)
+            if response.verdict == "correct" { Haptics.select() } else { Haptics.firm() }
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
         }
@@ -511,7 +515,9 @@ struct QuizPracticePage: View {
         guard let question, question.id == id, result?.questionId == id, writes.begin() else { return }
         defer { writes.finish() }
         do {
-            sm2Result = try await client.rateQuestion(question, rating: rating)
+            let response = try await client.rateQuestion(question, rating: rating)
+            acceptWriteTarget(response.writeTarget)
+            sm2Result = response
             Haptics.select()
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
@@ -523,10 +529,18 @@ struct QuizPracticePage: View {
               previous.verdict != verdict, writes.begin() else { return }
         defer { writes.finish() }
         do {
-            result = try await client.overrule(question, answer: submitted, as: verdict)
-            if let result { onResult?(result) }
+            let response = try await client.overrule(question, answer: submitted, as: verdict)
+            acceptWriteTarget(response.writeTarget)
+            result = response
+            onResult?(response)
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
         }
+    }
+
+    private func acceptWriteTarget(_ next: String?) {
+        // Don't clear a real snapshot or request another one on a transport error:
+        // the previous request may already have changed the practice record.
+        if let next { question?.writeTarget = next }
     }
 }
