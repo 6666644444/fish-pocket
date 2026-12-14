@@ -809,6 +809,9 @@ export class LearningStore {
             DELETE FROM editor_tags WHERE kind = 'note' AND target = ${row}.id;
             DELETE FROM editor_tags WHERE kind = 'book' AND target = ${row}.notebook_id;
           END;
+          CREATE TEMP TRIGGER editor_quiz_${op} AFTER ${op} ON main.quiz_questions BEGIN
+            DELETE FROM editor_tags WHERE kind = 'quiz' AND target = ${row}.id;
+          END;
           CREATE TEMP TRIGGER editor_card_${op} AFTER ${op} ON main.note_flashcards BEGIN
             DELETE FROM editor_tags WHERE kind = 'book' AND target = ${row}.notebook_id;
           END;`;
@@ -829,13 +832,16 @@ export class LearningStore {
       const check = (kind, target, expected) => {
         const tag = read.get(kind, id(target))?.tag;
         if (!tag || expected !== `${generation}:${tag}`) {
-          throw new LearningError('conflict', 'the note or notebook changed; refresh before editing');
+          throw new LearningError('conflict', kind === 'quiz'
+            ? 'the question changed; reopen it before answering'
+            : 'the note or notebook changed; refresh before editing');
         }
       };
       return work({
         check,
         book: (row) => ({ ...row, editIdentity: stamp('parent', row.id), editRevision: stamp('book', row.id) }),
         note: (row) => ({ ...row, editRevision: stamp('note', row.id) }),
+        question: (row) => ({ ...row, writeTarget: stamp('quiz', row.id) }),
       });
     }, readOnly ? 'BEGIN' : 'BEGIN IMMEDIATE');
   }
@@ -1663,6 +1669,10 @@ export class LearningStore {
     });
   }
 
+  practiceQuestion({ id: questionId, withAnswer }) {
+    return this.withNoteEdits((edits) => edits.question(this.getQuestion({ id: questionId, withAnswer })), { readOnly: true });
+  }
+
   getQuestion({ id: questionId, withAnswer = true }) {
     const row = this.db.prepare(`
       SELECT q.*, m.streak AS mistake_streak, m.due_at AS mistake_due, m.ease AS mistake_ease,
@@ -1795,7 +1805,13 @@ export class LearningStore {
    * one transaction. `judged` is the model's own verdict for a short answer;
    * `gradedBy: 'user'` with `judged` is the learner overruling the grade in the app.
    */
-  answerQuestion({ id: questionId, answer, judged, gradedBy, tzOffset, modelScore }) {
+  answerQuestion({ id: questionId, answer, judged, gradedBy, tzOffset, modelScore, writeTarget }) {
+    if (writeTarget !== undefined) {
+      return this.withNoteEdits((edits) => {
+        edits.check('quiz', questionId, writeTarget);
+        return this.answerQuestion({ id: questionId, answer, judged, gradedBy, tzOffset, modelScore });
+      });
+    }
     return this.transaction(() => {
       const zone = this.#clock(tzOffset);
       const question = this.getQuestion({ id: questionId });
@@ -1847,7 +1863,13 @@ export class LearningStore {
   }
 
   /** Upstream DeepTutor SM-2 recall rating (`again` | `hard` | `good` | `easy`). */
-  rateQuestion({ id: questionId, rating }) {
+  rateQuestion({ id: questionId, rating, writeTarget }) {
+    if (writeTarget !== undefined) {
+      return this.withNoteEdits((edits) => {
+        edits.check('quiz', questionId, writeTarget);
+        return this.rateQuestion({ id: questionId, rating });
+      });
+    }
     if (!SM2_RATINGS.includes(rating)) throw new LearningError('invalid', `rating must be one of ${SM2_RATINGS.join(', ')}`);
     return this.transaction(() => {
       const question = this.getQuestion({ id: questionId });

@@ -33,6 +33,7 @@ struct QuizQuestion: Codable, Identifiable, Hashable, Sendable {
     let createdAt: Double
     /// The conversation it was asked in; a Bot's or a group's names it in the list (batch 2).
     var sessionId: String?
+    var writeTarget: String?
 
     static func letter(_ index: Int) -> String { String(UnicodeScalar(UInt8(65 + index))) }
 }
@@ -67,17 +68,35 @@ extension LearningClient {
         if let topic { params["topic"] = .string(topic) }
         return try await call("quiz.questions.list", params)
     }
-    func question(_ id: Int) async throws -> QuizQuestion { try await call("quiz.questions.get", ["id": .number(Double(id))]) }
+    func question(_ id: Int, forPractice: Bool = false) async throws -> QuizQuestion {
+        var params: [String: JSON] = ["id": .number(Double(id))]
+        if forPractice { params["writeTarget"] = .bool(true) }
+        return try await call("quiz.questions.get", params)
+    }
     func quizTopics() async throws -> [QuizTopic] { try await call("quiz.topics") }
     func deleteQuestion(_ id: Int) async throws {
         _ = try await call("quiz.questions.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
     }
-    func answer(_ id: Int, with answer: String) async throws -> QuizResult {
-        try await call("quiz.answer", ["id": .number(Double(id)), "answer": .string(answer), "tzOffset": Self.tzOffset])
+    func answer(_ question: QuizQuestion, with answer: String) async throws -> QuizResult {
+        var params = Self.quizMutationTarget(question)
+        params["answer"] = .string(answer)
+        params["tzOffset"] = Self.tzOffset
+        return try await call("quiz.answer", params)
     }
     /// The learner overrules the grade of their last answer.
-    func overrule(_ id: Int, answer: String, as verdict: String) async throws -> QuizResult {
-        try await call("quiz.answer", ["id": .number(Double(id)), "answer": .string(answer), "judged": .string(verdict), "gradedBy": "user", "tzOffset": Self.tzOffset])
+    func overrule(_ question: QuizQuestion, answer: String, as verdict: String) async throws -> QuizResult {
+        var params = Self.quizMutationTarget(question)
+        params["answer"] = .string(answer)
+        params["judged"] = .string(verdict)
+        params["gradedBy"] = "user"
+        params["tzOffset"] = Self.tzOffset
+        return try await call("quiz.answer", params)
+    }
+
+    static func quizMutationTarget(_ question: QuizQuestion) -> [String: JSON] {
+        var params: [String: JSON] = ["id": .number(Double(question.id))]
+        if let writeTarget = question.writeTarget { params["writeTarget"] = .string(writeTarget) }
+        return params
     }
 }
 
@@ -342,7 +361,7 @@ struct QuizPracticePage: View {
             }
         }
         .task {
-            do { question = try await client.question(questionId) } catch { app.showToast(error.localizedDescription, tone: .warning); dismiss() }
+            do { question = try await client.question(questionId, forPractice: true) } catch { app.showToast(error.localizedDescription, tone: .warning); dismiss() }
         }
     }
 
@@ -479,7 +498,7 @@ struct QuizPracticePage: View {
         default: answer = text
         }
         do {
-            result = try await client.answer(question.id, with: answer)
+            result = try await client.answer(question, with: answer)
             submitted = answer
             if let result { onResult?(result) }
             if result?.verdict == "correct" { Haptics.select() } else { Haptics.firm() }
@@ -489,10 +508,10 @@ struct QuizPracticePage: View {
     }
 
     private func rateSM2(_ id: Int, rating: String) async {
-        guard result?.questionId == id, writes.begin() else { return }
+        guard let question, question.id == id, result?.questionId == id, writes.begin() else { return }
         defer { writes.finish() }
         do {
-            sm2Result = try await client.rateQuestion(id, rating: rating)
+            sm2Result = try await client.rateQuestion(question, rating: rating)
             Haptics.select()
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
@@ -504,7 +523,7 @@ struct QuizPracticePage: View {
               previous.verdict != verdict, writes.begin() else { return }
         defer { writes.finish() }
         do {
-            result = try await client.overrule(question.id, answer: submitted, as: verdict)
+            result = try await client.overrule(question, answer: submitted, as: verdict)
             if let result { onResult?(result) }
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)

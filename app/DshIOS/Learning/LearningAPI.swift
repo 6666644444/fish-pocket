@@ -475,7 +475,9 @@ struct LearningClient: Sendable {
         _ = try await call("visuals.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
     }
 
-    func rateQuestion(_ id: Int, rating: String) async throws -> SM2RatingResult {
-        try await call("quiz.rate", ["id": .number(Double(id)), "rating": .string(rating)])
+    func rateQuestion(_ question: QuizQuestion, rating: String) async throws -> SM2RatingResult {
+        var params = Self.quizMutationTarget(question)
+        params["rating"] = .string(rating)
+        return try await call("quiz.rate", params)
     }
 }

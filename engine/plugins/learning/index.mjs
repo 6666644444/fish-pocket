@@ -230,7 +230,10 @@ export const METHODS = {
   // M4: the question bank and the mistake book. The model saves and grades through the
   // learning_quiz tool; the app lists, redoes and deletes through these routes.
   'quiz.questions.list': ({ store }, p) => store.listQuestions(p),
-  'quiz.questions.get': ({ store }, p) => store.getQuestion({ id: p.id, withAnswer: p.withAnswer !== false }),
+  'quiz.questions.get': ({ store }, p) => {
+    const question = { id: p.id, withAnswer: p.withAnswer !== false };
+    return p.writeTarget === true ? store.practiceQuestion(question) : store.getQuestion(question);
+  },
   'quiz.questions.create': ({ store }, p) => store.saveQuestions({ questions: p.questions, source: 'user' }),
   'quiz.questions.delete': ({ store }, p) => store.deleteQuestion(p),
   'quiz.topics': ({ store }) => store.quizTopics(),

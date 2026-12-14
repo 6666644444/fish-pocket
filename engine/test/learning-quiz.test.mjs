@@ -392,3 +392,32 @@ test('the quiz skill tells the model to use the tool', () => {
   assert.match(text, /learning_quiz/);
   assert.doesNotMatch(text, /not saved to a question bank/);
 });
+
+test('quiz practice HTTP routes carry a write target without changing old clients or list results', async () => {
+  const p = plugin({ now: () => T0 });
+  try {
+    const make = async () => {
+      const response = await p.post('quiz.questions.create', { questions: [choice] });
+      assert.equal(response.status, 200);
+      return response.body.result[0].id;
+    };
+    const id = await make();
+    const read = async () => (await p.post('quiz.questions.get', { id, writeTarget: true, withAnswer: false })).body.result;
+    const shown = await read();
+    assert.equal(shown.answer, undefined);
+    assert.match(shown.writeTarget, /^\d+:[a-f0-9]{32}$/);
+    assert.equal((await p.post('quiz.questions.get', { id })).body.result.writeTarget, undefined);
+    assert.equal((await p.post('quiz.questions.list')).body.result[0].writeTarget, undefined);
+    assert.equal((await p.post('quiz.questions.delete', { id })).status, 200);
+    assert.equal(await make(), id);
+    const request = { id, answer: 'A', writeTarget: shown.writeTarget };
+    assert.equal((await p.post('quiz.answer', request)).status, 409);
+    assert.equal((await p.post('quiz.answer', { ...request, judged: 'correct', gradedBy: 'user' })).status, 409);
+    assert.equal((await p.post('quiz.rate', { id, rating: 'good', writeTarget: shown.writeTarget })).status, 409);
+    assert.deepEqual((await p.post('quiz.attempts', { questionId: id })).body.result, []);
+    assert.equal((await p.post('quiz.answer', { ...request, writeTarget: (await read()).writeTarget })).body.result.verdict, 'incorrect');
+    assert.equal((await p.post('quiz.answer', { id, answer: 'B' })).body.result.verdict, 'correct');
+  } finally {
+    p.dispose();
+  }
+});
