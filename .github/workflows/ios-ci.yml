@@ -411,63 +411,60 @@ jobs:
           SMOKE_SCREENS: key
         run: bash scripts/smoke-sim.sh
 
-      - name: Capture visible study chat and question fixture
-        if: github.ref == 'refs/heads/fix/firefly-visual-p3'
-        timeout-minutes: 8
-        env:
-          SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
-        run: bash scripts/test-firefly-visual-sim.sh
-
-      # Independent evidence is useful when this one intermittent XCTest fails.
-      # Do not change its result, run another XCTest, or substitute these images
-      # for the regular question, simulator or release gates.
-      - name: Diagnose study screenshots after the WebKit title assertion
-        if: failure() && github.ref == 'refs/heads/fix/firefly-visual-p3' && runner.environment == 'github-hosted' && steps.xctest.outcome == 'failure'
-        timeout-minutes: 8
-        env:
-          SIM_DEVICE: ${{ steps.sim.outputs.udid }}
-        run: |
-          set -euo pipefail
-          result=app/build/TestResults.xcresult
-          if [[ -z "$SIM_DEVICE" || ! -d "$result" || -e app/build/RuntimeUnavailable.xcresult ]]; then
-            echo "No result from the original simulator; not collecting study diagnostics."
-            exit 0
-          fi
-          summary="$(xcrun xcresulttool get test-results summary --path "$result" --compact)"
-          if ! jq -e '
-            .result == "Failed" and .failedTests == 1 and .passedTests > 0 and .skippedTests == 0
-            and (.testFailures | length == 1)
-            and (.testFailures[0].testName
-              | test("^(FireflyStabilityTests[./])?testWebKitParkedVisibleRemountedAndFailedNavigation\\(\\)$"))
-            and (.testFailures[0].failureText | contains("Local capture"))
-          ' <<< "$summary" >/dev/null; then
-            echo "Not the isolated WebKit title assertion; not collecting study diagnostics."
-            exit 0
-          fi
-          xcrun simctl bootstatus "$SIM_DEVICE" -b
-          xcrun simctl install "$SIM_DEVICE" app/build/DerivedData/Build/Products/Debug-iphonesimulator/DshIOS.app
-          bash scripts/test-firefly-visual-sim.sh --study-diagnostics
-
-      - name: Verify native history dragging and stream anchoring
-        if: "!cancelled() && github.ref == 'refs/heads/fix/firefly-visual-p3' && runner.environment == 'github-hosted' && steps.xctest.outcome == 'success'"
+      # Verify content in the native viewport before attaching the three real screenshots.
+      # If the existing title assertion alone fails, take diagnostic images without retesting
+      # that assertion or changing the earlier failure / release result.
+      - name: Verify native study layout and history interactions
+        if: "!cancelled() && github.ref == 'refs/heads/fix/firefly-visual-p3' && runner.environment == 'github-hosted'"
         working-directory: app
         shell: bash
-        timeout-minutes: 10
+        timeout-minutes: 18
         env:
-          SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
+          NATIVE_OUTCOME: ${{ steps.xctest.outcome }}
+          TESTED_DEVICE: ${{ steps.xctest.outputs.udid }}
+          FIRST_DEVICE: ${{ steps.sim.outputs.udid }}
         run: |
           set -euo pipefail
+          only=(-only-testing:DshIOSHistoryUITests/VisualScreenTests)
+          expected='["testQuestionLight()", "testStudyDark()", "testStudyLight()"]'
+          if [[ "$NATIVE_OUTCOME" == success ]]; then
+            test -n "$TESTED_DEVICE"
+            SIM_DEVICE="$TESTED_DEVICE"
+            only+=(-only-testing:DshIOSHistoryUITests/HistoryScrollTests)
+            expected='["testPrependWhileReadingLiveHistory()", "testQuestionLight()", "testStudyDark()", "testStudyLight()"]'
+          elif [[ "$NATIVE_OUTCOME" == failure && -n "$FIRST_DEVICE" && -d build/TestResults.xcresult && ! -e build/RuntimeUnavailable.xcresult ]]; then
+            summary="$(xcrun xcresulttool get test-results summary --path build/TestResults.xcresult --compact)"
+            if ! jq -e '
+              .result == "Failed" and .failedTests == 1 and .passedTests > 0 and .skippedTests == 0
+              and (.testFailures | length == 1)
+              and (.testFailures[0].testName
+                | test("^(FireflyStabilityTests[./])?testWebKitParkedVisibleRemountedAndFailedNavigation\\(\\)$"))
+              and (.testFailures[0].failureText | contains("Local capture"))
+            ' <<< "$summary" >/dev/null; then
+              echo "No visual diagnostics for this unrelated XCTest failure."
+              exit 0
+            fi
+            echo "Screenshots for diagnosis only; the original XCTest and release remain failed."
+            SIM_DEVICE="$FIRST_DEVICE"
+          else
+            echo "No usable result from the original simulator."
+            exit 1
+          fi
           xcrun simctl bootstatus "$SIM_DEVICE" -b
           xcodebuild -project DshIOS.xcodeproj -scheme FireflyHistory \
             -destination "platform=iOS Simulator,id=$SIM_DEVICE" \
             -derivedDataPath build/DerivedData -skipPackagePluginValidation \
-            -resultBundlePath build/History.xcresult -parallel-testing-enabled NO \
+            -resultBundlePath build/VisualNative.xcresult -parallel-testing-enabled NO \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
-            test -quiet 2>&1 | tee build/xctest-history.log
-          xcrun xcresulttool get test-results summary --path build/History.xcresult --compact \
-            | jq -e '.totalTestCount == 1 and .passedTests == 1 and .skippedTests == 0 and .failedTests == 0'
-          xcrun xcresulttool get test-results tests --path build/History.xcresult --compact \
-            | jq -e '[.. | objects | select(.nodeType? == "Test Case") | [.name, .result]] == [["testPrependWhileReadingLiveHistory()", "Passed"]]'
+            test -quiet "${only[@]}" 2>&1 | tee build/xctest-visual-native.log
+          xcrun xcresulttool get test-results summary --path build/VisualNative.xcresult --compact \
+            | jq -e --argjson expected "$expected" '
+                ($expected | length) as $n
+                | .totalTestCount == $n and .passedTests == $n and .skippedTests == 0 and .failedTests == 0'
+          xcrun xcresulttool get test-results tests --path build/VisualNative.xcresult --compact \
+            | jq -e --argjson expected "$expected" '
+                [.. | objects | select(.nodeType? == "Test Case") | [.name,.result]]
+                | sort_by(.[0]) == ($expected | sort | map([., "Passed"]))'
 
       - name: Upload results
         if: always()
@@ -476,7 +473,7 @@ jobs:
           name: TestResults-attempt-${{ github.run_attempt }}
           path: |
             app/build/TestResults.xcresult
-            app/build/History.xcresult
+            app/build/VisualNative.xcresult
             app/build/Firefly-native-tests.json
             app/build/Firefly-native-evidence.json
             app/build/RuntimeUnavailable.xcresult

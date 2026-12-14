@@ -38,10 +38,18 @@ enum TimelineFixture {
     }
 
     #if targetEnvironment(simulator)
+    // Only the isolated simulator UI tests set these arguments. A regular question
+    // smoke launch, or a launch with a stale/malformed argument, takes the old path.
+    static let visualRun: String? = {
+        guard let route = UserDefaults.standard.string(forKey: "dshOpen"),
+              route == "studylayout" || route == "visualquestion",
+              let nonce = ProcessInfo.processInfo.environment["FIREFLY_VISUAL_RUN"],
+              UUID(uuidString: nonce) != nil else { return nil }
+        return nonce
+    }()
+
     static var studyLayoutRequested: Bool {
-        guard UserDefaults.standard.string(forKey: "dshOpen") == "studylayout",
-              let nonce = ProcessInfo.processInfo.environment["FIREFLY_VISUAL_RUN"] else { return false }
-        return UUID(uuidString: nonce) != nil
+        visualRun != nil && UserDefaults.standard.string(forKey: "dshOpen") == "studylayout"
     }
 
     // A compact real chat round: the prompt and both math blocks fit at the standard

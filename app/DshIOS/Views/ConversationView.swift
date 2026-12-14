@@ -74,8 +74,21 @@ struct ConversationView: View {
     #if DEBUG
     @State private var demoApproval: PendingApproval?
     @State private var demoQuestion: PendingQuestion?
+    private var questionForChecks: PendingQuestion {
+        PendingQuestion(QuestionRequest(eventId: "demo", request: [
+            "questions": [[
+                "id": "q", "header": "抖音需要登录",
+                "question": "抖音网页版现在不给未登录用户看搜索结果（页面直接弹「登录后即可搜索更多精彩视频」，手机版还跳验证码）。搜索得先登录，这一步只能你来做。你想怎么办？",
+                "options": [
+                    ["label": "我来登录，你接着搜 (推荐)", "description": "在右边的浏览器里扫码或用验证码登录，登录好告诉我。"],
+                    ["label": "改看精选页", "description": "精选页（/jingxuan）不登录也能看，但那是频道推荐流，不是搜索结果的第 2 页。"],
+                    ["label": "换一个平台搜，比如 B 站或小红书", "description": "离开抖音，用不需要登录的站完成「搜索 + 第 2 页」这件事。"],
+                ],
+            ]],
+        ]))
+    }
     #if targetEnvironment(simulator)
-    @State private var studyLayoutFixtureLoaded = false
+    @State private var visualFixtureLoaded = false
     #endif
     #endif
 
@@ -135,17 +148,7 @@ struct ConversationView: View {
             case "question":
                 // `-dshDelay <s>` leaves time to focus the composer first.
                 try? await Task.sleep(for: .seconds(UserDefaults.standard.double(forKey: "dshDelay") + 1))
-                demoQuestion = PendingQuestion(QuestionRequest(eventId: "demo", request: [
-                    "questions": [[
-                        "id": "q", "header": "抖音需要登录",
-                        "question": "抖音网页版现在不给未登录用户看搜索结果（页面直接弹「登录后即可搜索更多精彩视频」，手机版还跳验证码）。搜索得先登录，这一步只能你来做。你想怎么办？",
-                        "options": [
-                            ["label": "我来登录，你接着搜 (推荐)", "description": "在右边的浏览器里扫码或用验证码登录，登录好告诉我。"],
-                            ["label": "改看精选页", "description": "精选页（/jingxuan）不登录也能看，但那是频道推荐流，不是搜索结果的第 2 页。"],
-                            ["label": "换一个平台搜，比如 B 站或小红书", "description": "离开抖音，用不需要登录的站完成「搜索 + 第 2 页」这件事。"],
-                        ],
-                    ]],
-                ]))
+                demoQuestion = questionForChecks
             case "timeline":
                 try? await Task.sleep(for: .seconds(2))
                 model?.debugLoadFixture(TimelineFixture.events)
@@ -163,14 +166,18 @@ struct ConversationView: View {
                   !model.running, model.composer.isEmpty, !Task.isCancelled else { return }
             await model.debugLoadPagedHistory()
         }
-        .task(id: held && inFront && model?.loaded == true && scenePhase == .active) {
-            guard TimelineFixture.studyLayoutRequested,
+        .task(id: held && inFront && selection == sessionId && model?.loaded == true && scenePhase == .active) {
+            guard TimelineFixture.visualRun != nil,
                   held, inFront, scenePhase == .active,
-                  selection == sessionId, bot == nil, !studyLayoutFixtureLoaded,
+                  selection == sessionId, bot == nil, !visualFixtureLoaded,
                   let model, model.sessionId == sessionId, model.loaded, !model.hasItems,
-                  !model.running, model.composer.isEmpty, !Task.isCancelled else { return }
-            studyLayoutFixtureLoaded = true
-            model.debugLoadFixture(TimelineFixture.studyLayout)
+                  !model.running, model.live.isEmpty, model.composer.isEmpty, !Task.isCancelled else { return }
+            visualFixtureLoaded = true
+            if TimelineFixture.studyLayoutRequested {
+                model.debugLoadFixture(TimelineFixture.studyLayout)
+            } else {
+                demoQuestion = questionForChecks
+            }
         }
         #endif
         .cardSheet(item: $demoApproval) { approval in

@@ -134,6 +134,11 @@ struct MainView: View {
     /// Back to the page the app was last on, when it is still there; a link or a notification
     /// that opened the app has already picked its own.
     private func restorePlace() {
+        #if DEBUG && targetEnvironment(simulator)
+        // last-place.txt takes priority over the legacy -dsh.lastPlace argument.
+        // Do not mount a previous simulator session under the isolated fixture.
+        if TimelineFixture.visualRun != nil { return }
+        #endif
         guard selection == nil, let kept = PlaceStore.shared.read() else { return }
         let parts = kept.split(separator: ":", maxSplits: 1).map(String.init)
         let id = parts.count > 1 ? parts[1] : ""
@@ -419,6 +424,12 @@ struct MainView: View {
                 recovered = actions
                 return
             }
+            #if DEBUG && targetEnvironment(simulator)
+            // A theme launch override looks like a legacy install to WhatsNew.noteLaunch().
+            // Avoid unrelated release notes and update polling in this offline UI fixture.
+            // Keep the recovery report above, and never mark anything seen here.
+            if TimelineFixture.visualRun != nil { return }
+            #endif
             if let release = WhatsNew.take() {
                 newsShown = true
                 whatsNew = release
@@ -701,8 +712,8 @@ struct MainView: View {
             }
         case "miniapp": MiniAppPresenter.open(UserDefaults.standard.string(forKey: "dshApp") ?? "")
         #if targetEnvironment(simulator)
-        case "studylayout", "historyprobe":
-            guard TimelineFixture.studyLayoutRequested || HistoryScrollProbe.run != nil else { return }
+        case "studylayout", "visualquestion", "historyprobe":
+            guard TimelineFixture.visualRun != nil || HistoryScrollProbe.run != nil else { return }
             Task {
                 guard await engineReady(), let workspace else { return }
                 launched()
@@ -841,9 +852,9 @@ struct MainView: View {
     /// Without a reference (the official route is off) the key lives in settings, and signing in is all that is left.
     private func openCredentials(_ step: AppModel.CredentialStep) async {
         #if DEBUG && targetEnvironment(simulator)
-        // The offline study and history fixtures are synthetic sessions, not a sign-in flow.
+        // The offline visual and history fixtures are synthetic sessions, not a sign-in flow.
         // Keep ordinary Debug routes, explicit sign-in and every release build unchanged.
-        if TimelineFixture.studyLayoutRequested || HistoryScrollProbe.run != nil, case .start = step { return }
+        if TimelineFixture.visualRun != nil || HistoryScrollProbe.run != nil, case .start = step { return }
         #endif
         sheet = nil
         if case .settings = step { sheet = .modelSettings; return }

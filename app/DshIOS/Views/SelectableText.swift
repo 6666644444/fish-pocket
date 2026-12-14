@@ -162,6 +162,9 @@ struct InlineSelectableTextView: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(.required, for: .vertical)
         view.attributedText = attributedText
+        #if DEBUG && targetEnvironment(simulator)
+        view.witnessStudyFraction()
+        #endif
         coordinator.lastSignature = signature
         coordinator.lastRenderInputs = renderInputs
         return view
@@ -189,6 +192,9 @@ struct InlineSelectableTextView: UIViewRepresentable {
             context.coordinator.lastRenderInputs = renderInputs
             context.coordinator.cachedSize = nil
             view.attributedText = attributedText
+            #if DEBUG && targetEnvironment(simulator)
+            view.witnessStudyFraction()
+            #endif
             view.invalidateIntrinsicContentSize()
         }
     }
@@ -216,6 +222,25 @@ struct InlineSelectableTextView: UIViewRepresentable {
     }
 
     final class SizingTextView: UITextView {
+        #if DEBUG && targetEnvironment(simulator)
+        // Observe the assigned UIKit content, never ask the renderer to redraw or
+        // populate the cache. In particular a pending/raw fraction must not pass.
+        func witnessStudyFraction() {
+            guard TimelineFixture.studyLayoutRequested, let nonce = TimelineFixture.visualRun else { return }
+            let id = "Firefly.Fraction." + nonce
+            let text = textStorage
+            let anchor = (text.string as NSString).range(of: "中文分式：")
+            if anchor.location != NSNotFound, NSMaxRange(anchor) < text.length,
+               let fraction = text.attribute(.attachment, at: NSMaxRange(anchor), effectiveRange: nil) as? NSTextAttachment,
+               let image = fraction.image, image.size.width > 0, image.size.height > 0,
+               fraction.bounds.width > 0, fraction.bounds.height > 0 {
+                accessibilityIdentifier = id
+            } else if accessibilityIdentifier == id {
+                accessibilityIdentifier = nil
+            }
+        }
+        #endif
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
             guard window != nil else {
