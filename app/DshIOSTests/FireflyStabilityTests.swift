@@ -5,6 +5,17 @@ import XCTest
 
 final class FireflyStabilityTests: XCTestCase {
     @MainActor
+    func testLegacyGenUIGridFormatsFiniteNumbersWithoutTrapping() throws {
+        let fixture = try XCTUnwrap(GenUIView.parse(#"{"componentName":"TinyGrid","props":{"data":[{"value":1e20}]}}"#))
+        let recovered = try XCTUnwrap(fixture["props"]["data"].array.first)
+        XCTAssertEqual(GenUIView.gridCellText(recovered["value"]), String(1e20))
+        XCTAssertEqual(GenUIView.gridCellText(.number(-1e20)), String(-1e20))
+        XCTAssertEqual(GenUIView.gridCellText(.number(42)), "42")
+        XCTAssertEqual(GenUIView.gridCellText(.number(2.5)), "2.5")
+        XCTAssertEqual(GenUIView.gridCellText(.string("已有文字")), "已有文字")
+    }
+
+    @MainActor
     func testReadinessRequiresMatchingSegmentIdentityAndToolScope() {
         let ready: JSON = [
             "ok": true, "persisted": true, "bound": true, "botId": "a", "sessionId": "a2",

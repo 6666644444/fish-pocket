@@ -13,6 +13,16 @@ struct GenUIView: View {
         return json
     }
 
+    static func gridCellText(_ value: JSON) -> String {
+        if let string = value.string { return string }
+        if let number = value.double {
+            guard number.isFinite else { return "" }
+            return Int(exactly: number).map { String($0) } ?? String(number)
+        }
+        if let bool = value.bool { return bool ? "✓" : "✗" }
+        return ""
+    }
+
     var body: some View {
         GenUINode(node: node)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -109,12 +119,7 @@ private struct GridTable: View {
         .background(Color(.systemBackground).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private func cell(_ value: JSON) -> String {
-        if let string = value.string { return string }
-        if let number = value.double { return number.rounded() == number ? String(Int(number)) : String(number) }
-        if let bool = value.bool { return bool ? "✓" : "✗" }
-        return ""
-    }
+    private func cell(_ value: JSON) -> String { GenUIView.gridCellText(value) }
 }
 
 /// HuiCharts options (`data` rows, `xAxis.data` naming the category field) as Swift Charts.
