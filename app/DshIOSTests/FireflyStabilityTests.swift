@@ -82,9 +82,22 @@ final class FireflyStabilityTests: XCTestCase {
         let window = try XCTUnwrap(view.window)
         XCTAssertFalse(page.onScreen)
         let clock = ContinuousClock()
+        #if DEBUG && targetEnvironment(simulator)
+        // Main-actor, bounded history of native state; no extra I/O or page JavaScript at the gate.
+        let traceOrigin = clock.now
+        var nativeEvents: [(Duration, String, ObjectIdentifier?, Bool, Bool, Bool)] = []
+        var omittedEvents = 0
+        func trace(_ event: String, _ navigation: WKNavigation? = nil) {
+            guard nativeEvents.count < 32 else { omittedEvents += 1; return }
+            nativeEvents.append((traceOrigin.duration(to: clock.now), event, navigation.map { ObjectIdentifier($0) },
+                                 view.isLoading, view.url != nil, view.title == "Local capture"))
+        }
+        page.testNavigationMilestone = { event, navigation in trace(event, navigation) }
+        defer { page.testNavigationMilestone = nil }
+        #endif
         let loadStarted = clock.now
         let loadWall = Date().timeIntervalSince1970 * 1000
-        view.loadHTMLString("<title>Local capture</title><h1>Firefly</h1>", baseURL: origin)
+        let fixtureNavigation = view.loadHTMLString("<title>Local capture</title><h1>Firefly</h1>", baseURL: origin)
         let deadline = Date().addingTimeInterval(8)
         let loadReturned = clock.now
         var lastPoll = loadReturned
@@ -103,6 +116,20 @@ final class FireflyStabilityTests: XCTestCase {
         // Freeze the native sample before XCTest records/symbolicates the assertion.
         let gateNative = nativeTitleReady ? "" : "loading=\(view.isLoading),hasURL=\(view.url != nil),appLoading=\(page.loading),appTitleMatches=\(page.title == "Local capture"),parked=\(view.superview === window),windowHidden=\(window.isHidden),sceneState=\(window.windowScene?.activationState.rawValue ?? -1)"
         XCTAssertEqual(view.title, "Local capture")
+        #if DEBUG && targetEnvironment(simulator)
+        let fixtureID = fixtureNavigation.map { ObjectIdentifier($0) }
+        page.testNavigationMilestone = nil
+        if !nativeTitleReady {
+            let gateOffset = traceOrigin.duration(to: gateSample)
+            let records = nativeEvents.map { time, event, navigation, loading, hasURL, titleMatches in
+                let owner = navigation.map { $0 == fixtureID ? "fixture" : "other" } ?? "unknown"
+                return "\(event)@\(time),beforeGate=\(time <= gateOffset),nav=\(owner),loading=\(loading),url=\(hasURL),titleMatches=\(titleMatches)"
+            }
+            print("WebKit native milestones: gate=\(gateOffset),omitted=\(omittedEvents) [\(records.joined(separator: "; "))]")
+        }
+        #else
+        _ = fixtureNavigation
+        #endif
         if !nativeTitleReady {
             // Failure-only diagnostics. Keep the original title gate and all capture assertions.
             // No network or user data: this page contains only the synthetic fixture above.
@@ -137,6 +164,7 @@ final class FireflyStabilityTests: XCTestCase {
             }
             let probeReturned = clock.now
             let probeReturnedWall = Date().timeIntervalSince1970 * 1000
+            print("WebKit native after DOM probe: loading=\(view.isLoading),nativeTitleMatches=\(view.title == "Local capture"),appTitleMatches=\(page.title == "Local capture")")
             // Wall correlates WebKit navigation timings with the app's monotonic samples.
             // Do not interpret missing timing entries or a cross-clock mismatch as success.
             print("WebKit fixture clocks: loadWallMs=\(loadWall) gateWallMs=\(gateWall) gateDeadlineWallMs=\(deadline.timeIntervalSince1970 * 1000) loadReturnElapsed=\(loadStarted.duration(to: loadReturned)) gateElapsed=\(loadStarted.duration(to: gateSample)) polls=\(polls) maxPollGap=\(maxPollGap) lastPollElapsed=\(loadStarted.duration(to: lastPoll)) probeSentWallMs=\(probeSentWall) probeReturnedWallMs=\(probeReturnedWall) probeSentElapsed=\(loadStarted.duration(to: probeStarted)) probeReturnedElapsed=\(loadStarted.duration(to: probeReturned)) gateNative={\(gateNative)}")
@@ -149,6 +177,9 @@ final class FireflyStabilityTests: XCTestCase {
             XCTAssertNotNil(UIImage(data: bytes))
         }
         try assertImage(try await page.agentScreenshot())
+        if !nativeTitleReady {
+            print("WebKit native after parked image: loading=\(view.isLoading),nativeTitleMatches=\(view.title == "Local capture"),appTitleMatches=\(page.title == "Local capture")")
+        }
         container.frame = window.bounds
         window.addSubview(container)
         container.addSubview(view)

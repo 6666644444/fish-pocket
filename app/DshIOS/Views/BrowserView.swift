@@ -56,6 +56,11 @@ final class BrowserPage: NSObject {
     /// The address or title changed: the tab set is kept again.
     @ObservationIgnored var changed: (() -> Void)?
 
+    #if DEBUG && targetEnvironment(simulator)
+    // Optional test-only witness. It does not replace WebKit's navigation delegate.
+    @ObservationIgnored var testNavigationMilestone: ((String, WKNavigation?) -> Void)?
+    #endif
+
     /// Every tab of every conversation's browser shares one store of its own, kept across launches, so a site
     /// signed in to once stays signed in, for the user and for the agent. It is apart from the default store,
     /// where the engine's web view keeps its session cookie, and from Safari, which no app can read.
@@ -95,13 +100,23 @@ final class BrowserPage: NSObject {
         observations = [
             webView.observe(\.canGoBack) { [weak self] view, _ in MainActor.assumeIsolated { self?.canGoBack = view.canGoBack } },
             webView.observe(\.canGoForward) { [weak self] view, _ in MainActor.assumeIsolated { self?.canGoForward = view.canGoForward } },
-            webView.observe(\.isLoading) { [weak self] view, _ in MainActor.assumeIsolated { self?.loading = view.isLoading } },
+            webView.observe(\.isLoading) { [weak self] view, _ in
+                MainActor.assumeIsolated {
+                    self?.loading = view.isLoading
+                    #if DEBUG && targetEnvironment(simulator)
+                    self?.testNavigationMilestone?("loadingKVO", nil)
+                    #endif
+                }
+            },
             webView.observe(\.url) { [weak self] view, _ in MainActor.assumeIsolated { self?.navigated(to: view.url) } },
             webView.observe(\.title) { [weak self] view, _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     let title = view.title?.trimmed ?? ""
                     self.title = title.isEmpty ? nil : title
+                    #if DEBUG && targetEnvironment(simulator)
+                    self.testNavigationMilestone?("titleKVO", nil)
+                    #endif
                     self.changed?()
                 }
             },
@@ -395,6 +410,9 @@ final class BrowserPage: NSObject {
 
 extension BrowserPage: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        #if DEBUG && targetEnvironment(simulator)
+        testNavigationMilestone?("commit", navigation)
+        #endif
         clearFailure()
         desktop = navigation.effectiveContentMode == .desktop
         recordPageLoad(webView.url)
@@ -438,6 +456,9 @@ extension BrowserPage: WKNavigationDelegate, WKUIDelegate {
         download.delegate = self
     }
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        #if DEBUG && targetEnvironment(simulator)
+        testNavigationMilestone?("start", navigation)
+        #endif
         abortCapture?("The page navigated during capture. Wait for it to load and retry.")
     }
 
@@ -446,6 +467,9 @@ extension BrowserPage: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        #if DEBUG && targetEnvironment(simulator)
+        testNavigationMilestone?("finish", navigation)
+        #endif
         sendEffects()
         looksChanged()
     }
