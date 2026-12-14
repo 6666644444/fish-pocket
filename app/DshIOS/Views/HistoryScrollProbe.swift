@@ -90,7 +90,7 @@ struct HistoryScrollProbe: UIViewRepresentable {
                   scroll === watched, dragged, stationary(scroll), let key, y.isFinite,
                   model.items.count == 30, model.items.first?.id == "u211",
                   model.items.contains(where: { $0.id == (key as String) }) else {
-                return report("failed", "no stationary first-page anchor")
+                return report("failed", "no stationary first-page anchor: phase=\(phase), dragged=\(dragged), stationary=\(stationary(scroll)), hasAnchor=\(key != nil), mountedScroll=\(scroll === watched), rows=\(self.model?.items.count ?? -1), loading=\(self.model?.loadingOlder ?? false)")
             }
             origin = Origin(key: key, rowY: y, offset: scroll.contentOffset.y,
                             insets: scroll.adjustedContentInset, size: scroll.bounds.size)

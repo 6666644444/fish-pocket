@@ -11,7 +11,16 @@ final class HistoryScrollTests: XCTestCase {
                                "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["FIREFLY_HISTORY_RUN"] = run
         app.launch()
-        defer { app.terminate() }
+        var finished = false
+        defer {
+            if !finished {
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = "history-diagnostic"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            app.terminate()
+        }
         let meter = app.descendants(matching: .any)["Firefly.History." + run]
         XCTAssertTrue(meter.waitForExistence(timeout: 60), "Conversation did not mount")
 
@@ -58,6 +67,7 @@ final class HistoryScrollTests: XCTestCase {
         XCTAssertTrue(bottom.isHittable)
         bottom.tap()
         _ = try wait("done", timeout: 15)
+        finished = true
     }
 }
 #endif

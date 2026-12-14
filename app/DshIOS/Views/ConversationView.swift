@@ -254,6 +254,17 @@ struct ConversationView: View {
             .onChange(of: model.loaded) { _, loaded in
                 if loaded { scrollState.atBottom = true; scrollToBottom(proxy, animated: false) }
             }
+            #if DEBUG && targetEnvironment(simulator)
+            // The history fixture seeds an already loaded blank model, so it does not
+            // emit the first-read loaded transition above. Use the same initial scroll
+            // action when its first real page becomes visible; do not disarm pagination.
+            .onChange(of: HistoryScrollProbe.run == nil ? nil : model.items.first?.id) { old, first in
+                if old == nil, first == "u211", model.items.count == 30 {
+                    scrollState.atBottom = true
+                    scrollToBottom(proxy, animated: false)
+                }
+            }
+            #endif
             .environment(\.timelineScroll, TimelineScroll(scrollBox, top: timelineTop, height: timelineSize.height))
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { timelineTop = $0 }
             .onGeometryChange(for: CGSize.self) { $0.size } action: { timelineSize = $0 }
