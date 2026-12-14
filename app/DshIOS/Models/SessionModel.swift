@@ -449,7 +449,12 @@ final class SessionModel {
             ]]]
         }
         debugHistoryRecords = records
-        apply(["type": "snapshot", "cursor": 240, "hasMore": true, "records": .array(Array(records.suffix(30)))])
+        #if targetEnvironment(simulator)
+        let bootstrapHasMore = false
+        #else
+        let bootstrapHasMore = true
+        #endif
+        apply(["type": "snapshot", "cursor": 240, "hasMore": .bool(bootstrapHasMore), "records": .array(Array(records.suffix(30)))])
         let attempt: JSON = "history-fixture-stream"
         applyStream(["type": "start", "attemptId": attempt, "turn": 241, "step": 1])
         defer {
@@ -463,6 +468,15 @@ final class SessionModel {
             ]])
         }
     }
+    #if targetEnvironment(simulator)
+    func debugExposeOlderHistory() -> Bool {
+        guard debugHistoryRecords?.count == 240, !hasMoreHistory, !loadingOlder,
+              items.count == 30, items.first?.id == "u211", items.last?.id == "u240" else { return false }
+        hasMoreHistory = true
+        timeline.historyComplete = false
+        return true
+    }
+    #endif
     #endif
 
     private func refold(running: Bool) {

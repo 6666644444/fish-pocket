@@ -111,8 +111,12 @@ struct HistoryScrollProbe: UIViewRepresentable {
             if phase == "boot" {
                 guard model.running, !model.live.isEmpty, model.items.count == 30,
                       model.items.first?.id == "u211", model.items.last?.id == "u240",
-                      model.hasMoreHistory, !model.loadingOlder, stationary(scroll),
+                      !model.hasMoreHistory, !model.loadingOlder, stationary(scroll),
                       atBottom(scroll), scroll.contentSize.height > scroll.bounds.height else { return }
+                // The fixture's older page is delivered only after the initially empty
+                // conversation has mounted and we can prove it starts at the bottom.
+                // From this point the real visibility trigger and prepend are unmodified.
+                guard model.debugExposeOlderHistory() else { return }
                 watched = scroll
                 scroll.panGestureRecognizer.addTarget(self, action: #selector(track(_:)))
                 let rect = scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: window)
