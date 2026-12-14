@@ -4,6 +4,21 @@ import XCTest
 @testable import DshIOS
 
 final class FireflyStabilityTests: XCTestCase {
+    func testQuizWriteGateRejectsOverlapAndAllowsNextIntent() {
+        var gate = QuizWriteGate()
+        XCTAssertFalse(gate.isBusy)
+        XCTAssertTrue(gate.begin())
+        XCTAssertTrue(gate.isBusy)
+        // A queued tap on any other write action cannot start another request.
+        XCTAssertFalse(gate.begin())
+        XCTAssertTrue(gate.isBusy)
+        gate.finish()
+        XCTAssertFalse(gate.isBusy)
+        XCTAssertTrue(gate.begin()) // An intentional next action still works.
+        gate.finish()
+        XCTAssertFalse(gate.isBusy)
+    }
+
     @MainActor
     func testLegacyGenUIGridFormatsFiniteNumbersWithoutTrapping() throws {
         let fixture = try XCTUnwrap(GenUIView.parse(#"{"componentName":"TinyGrid","props":{"data":[{"value":1e20}]}}"#))

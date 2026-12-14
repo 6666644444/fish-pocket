@@ -265,6 +265,19 @@ struct QuizBankPage: View {
     }
 }
 
+/// Prevents overlapping submissions, corrections and ratings in one practice view.
+struct QuizWriteGate {
+    private(set) var isBusy = false
+
+    mutating func begin() -> Bool {
+        guard !isBusy else { return false }
+        isBusy = true
+        return true
+    }
+
+    mutating func finish() { isBusy = false }
+}
+
 /// One question: answer it, see the grade and the explanation, overrule a short-answer grade.
 /// In 今日复习 (`onNext`) it is one of a row: 「下一题」 instead of 「再做一次」.
 struct QuizPracticePage: View {
@@ -283,9 +296,8 @@ struct QuizPracticePage: View {
     @State private var text = ""
     @State private var result: QuizResult?
     @State private var sm2Result: SM2RatingResult?
-    @State private var ratingBusy = false
     @State private var submitted = ""
-    @State private var working = false
+    @State private var writes = QuizWriteGate()
 
     private var client: LearningClient { LearningClient(engine: app.client) }
 
@@ -304,8 +316,8 @@ struct QuizPracticePage: View {
                     sm2RatingSection(question: question)
                     if question.kind == "short" || question.kind == "blank" {
                         Section {
-                            if result.verdict != "correct" { Button("其实我答对了") { Task { await overrule("correct") } } }
-                            if result.verdict != "incorrect" { Button("其实我答错了") { Task { await overrule("incorrect") } } }
+                            if result.verdict != "correct" { Button("其实我答对了") { Task { await overrule("correct") } }.disabled(writes.isBusy) }
+                            if result.verdict != "incorrect" { Button("其实我答错了") { Task { await overrule("incorrect") } }.disabled(writes.isBusy) }
                         }
                     }
                 }
@@ -319,13 +331,13 @@ struct QuizPracticePage: View {
             ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 if result == nil {
-                    Button("提交") { Task { await submit() } }.disabled(working || !canSubmit)
+                    Button("提交") { Task { await submit() } }.disabled(writes.isBusy || !canSubmit)
                 } else if let onNext {
-                    Button("下一题") { onNext() }
+                    Button("下一题") { onNext() }.disabled(writes.isBusy)
                 } else {
                     Button("再做一次") {
                         result = nil; sm2Result = nil; choice = nil; multiChoice = []; boolChoice = nil; text = ""
-                    }
+                    }.disabled(writes.isBusy)
                 }
             }
         }
@@ -347,7 +359,7 @@ struct QuizPracticePage: View {
                             if choice == index { Image(systemName: "checkmark") }
                         }
                     }
-                    .disabled(result != nil)
+                    .disabled(writes.isBusy || result != nil)
                 }
             case "multi":
                 ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
@@ -362,7 +374,7 @@ struct QuizPracticePage: View {
                             Spacer()
                         }
                     }
-                    .disabled(result != nil)
+                    .disabled(writes.isBusy || result != nil)
                 }
             case "boolean":
                 ForEach([(true, "正确"), (false, "错误")], id: \.0) { value, label in
@@ -373,13 +385,13 @@ struct QuizPracticePage: View {
                             if boolChoice == value { Image(systemName: "checkmark") }
                         }
                     }
-                    .disabled(result != nil)
+                    .disabled(writes.isBusy || result != nil)
                 }
             case "blank":
                 TextField("填写答案", text: $text)
-                    .disabled(result != nil)
+                    .disabled(writes.isBusy || result != nil)
             default:
-                TextField("你的答案", text: $text, axis: .vertical).lineLimit(2...6).disabled(result != nil)
+                TextField("你的答案", text: $text, axis: .vertical).lineLimit(2...6).disabled(writes.isBusy || result != nil)
             }
         } footer: {
             if question.kind == "multi" && result == nil {
@@ -426,7 +438,7 @@ struct QuizPracticePage: View {
                             .foregroundStyle(active ? opt.color : .primary)
                     }
                     .buttonStyle(.plain)
-                    .disabled(ratingBusy)
+                    .disabled(writes.isBusy)
                 }
             }
             if let sm2 = sm2Result {
@@ -457,7 +469,8 @@ struct QuizPracticePage: View {
     }
 
     private func submit() async {
-        guard let question else { return }
+        guard let question, result == nil, canSubmit, writes.begin() else { return }
+        defer { writes.finish() }
         let answer: String
         switch question.kind {
         case "choice": answer = QuizQuestion.letter(choice ?? 0)
@@ -465,8 +478,6 @@ struct QuizPracticePage: View {
         case "boolean": answer = (boolChoice == true) ? "true" : "false"
         default: answer = text
         }
-        working = true
-        defer { working = false }
         do {
             result = try await client.answer(question.id, with: answer)
             submitted = answer
@@ -478,8 +489,8 @@ struct QuizPracticePage: View {
     }
 
     private func rateSM2(_ id: Int, rating: String) async {
-        ratingBusy = true
-        defer { ratingBusy = false }
+        guard result?.questionId == id, writes.begin() else { return }
+        defer { writes.finish() }
         do {
             sm2Result = try await client.rateQuestion(id, rating: rating)
             Haptics.select()
@@ -489,7 +500,9 @@ struct QuizPracticePage: View {
     }
 
     private func overrule(_ verdict: String) async {
-        guard let question else { return }
+        guard let question, let previous = result, previous.questionId == question.id,
+              previous.verdict != verdict, writes.begin() else { return }
+        defer { writes.finish() }
         do {
             result = try await client.overrule(question.id, answer: submitted, as: verdict)
             if let result { onResult?(result) }
