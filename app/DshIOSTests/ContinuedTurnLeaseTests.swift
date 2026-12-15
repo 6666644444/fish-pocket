@@ -118,6 +118,34 @@ final class ContinuedTurnLeaseTests: XCTestCase {
     }
 
     @MainActor
+    func testActivityUpdatesCannotOvertakeEachOtherOrRaceEnd() async {
+        let controller = LiveActivityController()
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        var order = [String]()
+        controller.enqueueUpdate {
+            order.append("approval-start")
+            signal.finish()
+            for await _ in gate { break }
+            order.append("approval-end")
+        }
+        controller.enqueueUpdate {
+            order.append("completion")
+            // A new session may take over while the idle handoff is draining.
+            controller.enqueueUpdate { order.append("new-turn") }
+        }
+        let drain = Task { @MainActor in
+            await controller.drainUpdates()
+            order.append("end")
+        }
+        for await _ in started { break }
+        XCTAssertEqual(order, ["approval-start"])
+        release.finish()
+        await drain.value
+        XCTAssertEqual(order, ["approval-start", "approval-end", "completion", "new-turn", "end"])
+    }
+
+    @MainActor
     func testLiveActivityKeepsBackgroundGraceUntilEveryEndReturns() async {
         let controller = LiveActivityController()
         let (firstRelease, firstContinuation) = AsyncStream<Void>.makeStream()

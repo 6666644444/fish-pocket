@@ -29,6 +29,9 @@ final class LiveActivityController {
     /// Keep the existing background grace until ActivityKit has received the final state.
     var needsBackgroundGrace: Bool { activity != nil || activitiesEnding > 0 }
     private var last: State?
+    // The latest requested state can still be waiting behind an ActivityKit write.
+    private var submitted: State?
+    private var updateTail: Task<Void, Never>?
     private var focusedTurn: FocusedTurn?
     private var focusedRemote: RemoteFocus?
     // Sign-out/re-adoption replaces the client; don't retain it or any account credentials.
@@ -42,7 +45,7 @@ final class LiveActivityController {
     /// When the work behind `pendingStart` began, so the timer counts from there.
     private var runStartedAt: Date?
     /// A terminal card still on the lock screen; a return to the app clears it.
-    private var finished: Activity<DshActivityAttributes>?
+    private var finished: (activity: Activity<DshActivityAttributes>, end: Task<Void, Never>)?
     private var onScreen = true
     /// The latest running session of this phone, followed while it runs so its current step can
     /// show even when no page has it open (`localSessions` keeps it, as a page does).
@@ -155,6 +158,8 @@ final class LiveActivityController {
             pendingFinish = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(6))
                 guard !Task.isCancelled else { return }
+                await self?.drainUpdates()
+                guard !Task.isCancelled else { return }
                 self?.pendingFinish = nil
                 self?.finish(at: idleAt)
             }
@@ -177,7 +182,7 @@ final class LiveActivityController {
         pendingFinish = nil
         if let activity, activity.activityState == .active {
             next.startedAt = last?.startedAt ?? next.startedAt
-            guard next != last else { return }
+            guard next != last || next != submitted else { return }
             // A new step of the same session waits its turn; anything else goes at once.
             if var moved = last {
                 moved.step = next.step
@@ -197,13 +202,23 @@ final class LiveActivityController {
             }
             pendingStep?.cancel()
             pendingStep = nil
-            // A new approval, the phone's own or one a computer sends without buttons to answer it here.
-            let alert = next.phase == .approval && (last?.phase != .approval || last?.approval != next.approval || last?.sessionId != next.sessionId)
-                ? AlertConfiguration(title: "等你允许", body: "\(next.title)：\(next.detail ?? "")", sound: .default)
-                : nil
             last = next
             lastSent = .now
-            Task { await activity.update(ActivityContent(state: next, staleDate: nil), alertConfiguration: alert) }
+            enqueueUpdate { [weak self, next] in
+                guard let self, self.activity?.id == activity.id, activity.activityState == .active,
+                      self.last == next, self.submitted != next, self.wanted != nil, let app = self.app,
+                      let current = self.currentState(in: app, held: self.held),
+                      current.sessionId == next.sessionId, current.phase == next.phase,
+                      current.approval == next.approval, current.detail == next.detail else { return }
+                // Compare against the previous submission, not a superseded queued request.
+                let previous = self.submitted
+                let alert = next.phase == .approval &&
+                    (previous?.phase != .approval || previous?.approval != next.approval || previous?.sessionId != next.sessionId)
+                    ? AlertConfiguration(title: "等你允许", body: "\(next.title)：\(next.detail ?? "")", sound: .default)
+                    : nil
+                self.submitted = next
+                await activity.update(ActivityContent(state: next, staleDate: nil), alertConfiguration: alert)
+            }
         } else if onScreen {
             guard pendingStart == nil else { return }
             runStartedAt = .now
@@ -225,12 +240,14 @@ final class LiveActivityController {
         do {
             activity = try Activity.request(attributes: DshActivityAttributes(), content: ActivityContent(state: state, staleDate: nil))
             last = state
+            submitted = state
             lastSent = .now
         } catch {
             // Off screen a new activity cannot start; the next change on screen tries again.
             NSLog("[live-activity] not started: %@", String(describing: error))
             activity = nil
             last = nil
+            submitted = nil
         }
     }
 
@@ -240,11 +257,13 @@ final class LiveActivityController {
     private func publishCompletion(at endedAt: Date) {
         guard let activity, activity.activityState == .active, let state = last,
               state.phase != .done else { return }
-        Task { [weak self] in
-            guard let self, let app = self.app, self.activity?.id == activity.id, self.last == state,
+        enqueueUpdate { [weak self] in
+            guard let self, let app = self.app, self.activity?.id == activity.id,
+                  activity.activityState == .active, self.last == state,
                   self.wanted == nil, self.currentState(in: app, held: self.held) == nil,
                   let done = self.completion(of: state, at: endedAt, forUpdate: true) else { return }
             self.last = done
+            self.submitted = done
             await activity.update(ActivityContent(state: done, staleDate: nil))
         }
     }
@@ -327,6 +346,7 @@ final class LiveActivityController {
         let done = completion(of: state, at: endedAt, forUpdate: false)
         self.activity = nil
         last = nil
+        submitted = nil
         focusedTurn = nil
         focusedRemote = nil
         focusedClient = nil
@@ -335,12 +355,32 @@ final class LiveActivityController {
             return
         }
         let policy: ActivityUIDismissalPolicy = onScreen ? .immediate : .after(.now.addingTimeInterval(5 * 60))
-        if !onScreen { finished = activity }
-        end(activity, content: ActivityContent(state: done, staleDate: nil), policy: policy)
+        let write = end(activity, content: ActivityContent(state: done, staleDate: nil), policy: policy)
+        if !onScreen { finished = (activity, write) }
     }
 
-    private func end(_ activity: Activity<DshActivityAttributes>, content: ActivityContent<State>?, policy: ActivityUIDismissalPolicy) {
+    @discardableResult
+    private func end(_ activity: Activity<DshActivityAttributes>, content: ActivityContent<State>?, policy: ActivityUIDismissalPolicy) -> Task<Void, Never> {
         finishActivity { await activity.end(content, dismissalPolicy: policy) }
+    }
+
+    /// ActivityKit writes suspend: an earlier approval or completion must never
+    /// overtake its successor. Each operation revalidates its owner after waiting.
+    func enqueueUpdate(_ write: @escaping @MainActor () async -> Void) {
+        let prior = updateTail
+        updateTail = Task {
+            await prior?.value
+            await write()
+        }
+    }
+
+    /// A late turn/end can add a write while the old one is in flight. Don't
+    /// end until the tail is stable, and let a new turn cancel the idle handoff.
+    func drainUpdates() async {
+        while let tail = updateTail, !Task.isCancelled {
+            await tail.value
+            if tail == updateTail { updateTail = nil }
+        }
     }
 
     /// Count in-flight ends as well as the activity still shown so a delayed ActivityKit
@@ -358,7 +398,10 @@ final class LiveActivityController {
     private func dismissFinished() {
         guard let finished else { return }
         self.finished = nil
-        Task { await finished.end(nil, dismissalPolicy: .immediate) }
+        finishActivity {
+            await finished.end.value
+            await finished.activity.end(nil, dismissalPolicy: .immediate)
+        }
     }
 
     /// The focus: the oldest approval, then an open question, then the latest running session;
