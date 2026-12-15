@@ -892,7 +892,7 @@ struct TimelineBuilder {
         if FishPocketModeration.refused(data["message"]) { return hideRefusedTurn() }
         var blocks: [AssistantBlock] = []
         var texts: [String] = []
-        for (index, part) in data["message"]["content"].array.enumerated() {
+        for (index, part) in MarkdownBlock.assistantDisplayParts(data["message"]).enumerated() {
             let id = "\(seq)-\(index)"
             switch part["type"].string {
             case "reasoning":

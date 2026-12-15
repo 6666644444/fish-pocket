@@ -127,4 +127,113 @@ final class IntelligentLayoutTests: XCTestCase {
             return XCTFail("Existing native schema must not be redirected")
         }
     }
+
+    // The ordinary-chat guide is a wire fixture, not a model response or device test.
+    private var inlineSample: String {
+        let code = #"{"version":1,"fallback":"2 件共 10 元","root":{"type":"stack","children":[{"type":"slider","id":"n","label":"件数","min":1,"max":10,"step":1,"value":2},{"type":"metric","label":"合计（元）","value":{"=":"n*5"}}]}}"#
+        return ["```firefly-view", code, "```"].joined(separator: "\n")
+    }
+
+    private func textPart(_ text: String) -> JSON { ["type": "text", "text": .string(text)] }
+
+    func testSplitInlineCardMatchesCompleteMessageAtEveryTextBoundary() throws {
+        let source = inlineSample
+        let original = textPart(source)
+        XCTAssertEqual(MarkdownBlock.assistantDisplayParts(["content": [original]]), [original])
+        for cut in source.indices.dropFirst() {
+            let parts = [textPart(String(source[..<cut])), textPart(String(source[cut...]))]
+            let message: JSON = ["role": "assistant", "content": .array(parts)]
+            let displayed = MarkdownBlock.assistantDisplayParts(message)
+            XCTAssertEqual(displayed, [original, .null])
+            XCTAssertEqual(message["content"].array, parts, "Never rewrite provider history")
+        }
+        let text = try XCTUnwrap(MarkdownBlock.assistantDisplayParts(["content": .array(
+            source.map { textPart(String($0)) }
+        )]).first?["text"].string)
+        guard case .intelligentLayout(let code, true, true, 0)? = MarkdownBlock.parse(text).first else {
+            return XCTFail("The final delimiter can span text items")
+        }
+        let root = try XCTUnwrap(IntelligentLayout.cachedDecode(code)?.root)
+        let formula = try XCTUnwrap(root["children"][1]["value"]["="].string)
+        XCTAssertEqual(ViewFormula.Scope(inputs: ["n": 2], lets: .null).value(of: formula), .number(10))
+        XCTAssertEqual(ViewFormula.Scope(inputs: ["n": 3], lets: .null).value(of: formula), .number(15))
+        XCTAssertEqual(MarkdownBlock.replacingIntelligentLayouts(in: text), "2 件共 10 元")
+    }
+
+    func testSplitLayoutPreservesIdentityAndRejectsCrossingPhaseOrTool() {
+        let first = textPart(String(inlineSample.prefix(32)))
+        let last = textPart(String(inlineSample.dropFirst(32)))
+        let sig: JSON = ["type": "text", "textSignature": #"{"v":1,"id":"m","phase":"final_answer"}"#]
+        let other: JSON = ["type": "text", "textSignature": #"{"v":1,"id":"m","phase":"commentary"}"#]
+        let next: JSON = ["type": "text", "textSignature": #"{"v":1,"id":"other","phase":"final_answer"}"#]
+        func display(_ parts: [JSON], _ replay: [JSON]? = nil) -> [JSON] {
+            let state: JSON = replay.map { ["blocks": .array($0)] } ?? .null
+            return MarkdownBlock.assistantDisplayParts(["content": .array(parts), "source": ["replayState": state]])
+        }
+        let split = [first, last]
+        XCTAssertEqual(display(split, [sig, sig]), [textPart(inlineSample), .null])
+        for otherMetadata in [[sig, other], [sig, next], [sig], [sig, .null]] {
+            XCTAssertEqual(display(split, otherMetadata), split)
+        }
+        let mixed: [JSON] = [
+            ["type": "text", "phase": "commentary", "text": first["text"]],
+            ["type": "text", "phase": "final_answer", "text": last["text"]],
+        ]
+        XCTAssertEqual(display(mixed), mixed)
+        for barrier in ["reasoning", "tool-call", "image", "other"] {
+            let parts: [JSON] = [first, ["type": .string(barrier)], last]
+            XCTAssertEqual(display(parts), parts)
+        }
+        let unrelated = [textPart("first\n"), textPart("second\n")]
+        XCTAssertEqual(display(unrelated), unrelated)
+        let tail = textPart("\nend")
+        XCTAssertEqual(display(unrelated + split + [tail]), unrelated + [textPart(inlineSample), .null, tail])
+        XCTAssertEqual(display([first]), [first])
+        XCTAssertEqual(display([last]), [last])
+        let before = textPart("说明\r\n")
+        let after = textPart("\r\n结尾")
+        let crlf = inlineSample.replacingOccurrences(of: "\n", with: "\r\n")
+        let crlfParts = [before, textPart(String(crlf.prefix(4))), textPart(String(crlf.dropFirst(4))), after]
+        XCTAssertEqual(display(crlfParts), [before, textPart(crlf), .null, after])
+        let intact = [before, textPart(crlf), after]
+        XCTAssertEqual(display(intact), intact, "Do not move a complete card to another part's identity")
+        let padded = [textPart("  "), textPart(crlf), textPart("  \n")]
+        XCTAssertEqual(display(padded), padded)
+        let tilde = inlineSample.replacingOccurrences(of: "```", with: "~~~")
+        let chunks = [textPart(String(tilde.prefix(4))), textPart(String(tilde.dropFirst(4)))]
+        XCTAssertEqual(display(chunks), [textPart(tilde), .null])
+        // A provider can finish one card and begin another in the same text part.
+        // Keep the tail at its original event index instead of moving a later card.
+        let rest = String(inlineSample.dropFirst(32))
+        let trailingCard = textPart(rest + "\n" + inlineSample)
+        XCTAssertEqual(display([first, trailingCard]), [textPart(inlineSample), textPart("\n" + inlineSample)])
+        let mixedTail = textPart(rest + "\n" + String(inlineSample.prefix(32)))
+        XCTAssertEqual(display([first, mixedTail, last]), [textPart(inlineSample), textPart("\n" + inlineSample), .null])
+        XCTAssertEqual(display([first, textPart(rest + "\r\n")]), [textPart(inlineSample + "\r\n"), .null])
+        let user: JSON = ["role": "user", "content": .array(split)]
+        XCTAssertEqual(MarkdownBlock.assistantDisplayParts(user), split)
+        let external: JSON = ["source": ["kind": "tool"], "content": .array(split)]
+        XCTAssertEqual(MarkdownBlock.assistantDisplayParts(external), split)
+    }
+
+    func testSplitLayoutKeepsStrictFenceAndValidatorLimits() {
+        let parts = [textPart(String(inlineSample.prefix(30))), textPart(String(inlineSample.dropFirst(30)))]
+        let corrupt = [parts[0], textPart(String(inlineSample.dropFirst(30)) + "extra")]
+        XCTAssertEqual(MarkdownBlock.assistantDisplayParts(["content": .array(corrupt)]), corrupt)
+        let outside = [textPart("```markdown\n")] + parts + [textPart("\n```")]
+        XCTAssertEqual(MarkdownBlock.assistantDisplayParts(["content": .array(outside)]), outside)
+        let invalid = inlineSample.replacingOccurrences(of: "n*5", with: "undeclared*5")
+        let segments = [textPart(String(invalid.prefix(19))), textPart(String(invalid.dropFirst(19)))]
+        let output = MarkdownBlock.assistantDisplayParts(["content": .array(segments)])
+        guard case .intelligentLayout(let code, true, _, _)? = MarkdownBlock.parse(output[0]["text"].string ?? "").first else {
+            return XCTFail("Invalid formula must still produce the declared fallback")
+        }
+        XCTAssertNil(IntelligentLayout.cachedDecode(code)?.root)
+        XCTAssertEqual(IntelligentLayout.cachedDecode(code)?.fallback, "2 件共 10 元")
+        let tooLarge = [textPart(String(repeating: "x", count: 65536) + "\n")] + parts
+        XCTAssertEqual(MarkdownBlock.assistantDisplayParts(["content": .array(tooLarge)]), tooLarge)
+        let four = textPart(String(repeating: inlineSample + "\n", count: 4))
+        XCTAssertEqual(MarkdownBlock.assistantDisplayParts(["content": .array([four] + parts)]), [four] + parts)
+    }
+
 }

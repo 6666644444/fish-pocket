@@ -12,6 +12,9 @@ required = verify.__globals__["REQUIRED"]
 required.clear()
 required.update({
     "IntelligentLayoutTests": (
+        "testSplitInlineCardMatchesCompleteMessageAtEveryTextBoundary",
+        "testSplitLayoutPreservesIdentityAndRejectsCrossingPhaseOrTool",
+        "testSplitLayoutKeepsStrictFenceAndValidatorLimits",
         "testMixedLayoutAdmitsBoundedLocalCalculator",
         "testInvalidOrUnknownPresentationFallsBackWithoutActions",
         "testPayloadDepthAndBytesBoundBeforeDecoding",
@@ -26,6 +29,7 @@ required.update({
         "testRestoreIsBoundToConversationBlockAndRootAndDoesNotSerializeStrings",
         "testTransientBadInputsAndUnreadableStorageFailClosed",
         "testBoundedHistoryEvictsOldestSavedCard",
+        "testTimelineSplitCardUsesOriginalIndicesOnlyWithinOneMessage",
         "testTimelineOnlyCompletedTurnsEnableInlineControls",
         "testShareSummaryMasksDecodedCredential",
         "testBotMenuTextMasksOnlyDecodedCardFallback",

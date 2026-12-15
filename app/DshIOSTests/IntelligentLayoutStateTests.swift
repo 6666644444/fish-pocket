@@ -86,6 +86,47 @@ final class IntelligentLayoutStateTests: XCTestCase {
         XCTAssertTrue(source.contains("\\u0031")) // Export source remains separate and unmodified.
     }
 
+    func testTimelineSplitCardUsesOriginalIndicesOnlyWithinOneMessage() throws {
+        let code = #"{"version":1,"fallback":"2 件共 10 元","root":{"type":"stack","children":[{"type":"slider","id":"n","label":"件数","min":1,"max":10,"step":1,"value":2},{"type":"metric","label":"合计（元）","value":{"=":"n*5"}}]}}"#
+        let first = "```firefly-view\n" + String(code.prefix(51))
+        let last = String(code.dropFirst(51)) + "\n```"
+        let source = first + last
+        func packet(_ seq: JSON, _ parts: [String]) -> JSON {
+            let contents: [JSON] = parts.map { ["type": "text", "text": .string($0)] }
+            let replay: [JSON] = parts.map { _ in ["type": "text"] }
+            let source: JSON = ["kind": "model", "replayState": ["blocks": .array(replay)]]
+            return ["seq": seq, "type": "assistant/message", "data": ["turn": 1,
+                "message": ["role": "assistant", "source": source, "content": .array(contents)]]]
+        }
+        let begin: JSON = ["type": "turn/start", "seq": 1, "data": ["turn": 1]]
+        let end: JSON = ["type": "turn/end", "seq": 4, "data": ["turn": 1, "reason": ["kind": "completed"]]]
+        let answer = packet(2, ["before\n", first, last, "\nafter"])
+        var live = TimelineBuilder()
+        live.apply(begin)
+        live.apply(answer)
+        XCTAssertEqual(live.turnInfo[1]?.inlineLayoutComplete, false)
+        live.apply(end)
+        XCTAssertEqual(live.turnInfo[1]?.inlineLayoutComplete, true)
+        XCTAssertEqual(live.turnInfo[1]?.closingText, "before\n" + source + "\nafter")
+        guard case .assistant(_, let blocks, _, let time)? = live.items.first else { return XCTFail("Missing answer") }
+        XCTAssertNotNil(time)
+        XCTAssertEqual(blocks.map(\.id), ["2-0", "2-1", "2-3"])
+        guard blocks.count == 3, case .text(_, let text) = blocks[1],
+              case .intelligentLayout(let body, true, _, _)? = MarkdownBlock.parse(text).first else {
+            return XCTFail("The durable assistant block must contain one closed card")
+        }
+        XCTAssertNotNil(IntelligentLayout.cachedDecode(body)?.root)
+        var history = TimelineBuilder()
+        for event in [begin, answer, end] { history.apply(event) }
+        XCTAssertEqual(history.items, live.items)
+        XCTAssertEqual(history.turnInfo, live.turnInfo)
+
+        var separate = TimelineBuilder()
+        for event in [begin, packet(2, [first]), packet(3, [last]), end] { separate.apply(event) }
+        guard case .assistant(_, let unjoined, _, _)? = separate.items.first else { return XCTFail("Missing answer") }
+        XCTAssertEqual(unjoined, [.text(id: "2-0", text: first), .text(id: "3-0", text: last)])
+    }
+
     func testTimelineOnlyCompletedTurnsEnableInlineControls() {
         let variants: [(JSON, JSON, Bool)] = [
             (["kind": "completed"], .null, true),

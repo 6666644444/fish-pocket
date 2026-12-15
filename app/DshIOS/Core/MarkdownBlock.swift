@@ -55,7 +55,75 @@ enum MarkdownBlock {
     /// `![alt](path)` naming a file, as the engine's prompt tells the model to show one.
     case image(alt: String, destination: String)
 
+    /// DSH keeps a text part per stream index, but one fenced card can span several.
+    /// Only the display projection changes: the original indices remain the IDs of
+    /// unrelated blocks. Never combine messages, tools, reasoning or different
+    /// response items/phases (including opaque pi-ai replay signatures).
+    static func assistantDisplayParts(_ message: JSON) -> [JSON] {
+        let parts = message["content"].array
+        guard parts.count > 1, parts.count <= 1024,
+              message["role"].isNull || message["role"].string == "assistant",
+              message["source"]["kind"].isNull || message["source"]["kind"].string == "model" else { return parts }
+        let replay = message["source"]["replayState"]
+        let metadata = replay["blocks"].array
+        guard replay.isNull || metadata.count == parts.count else { return parts }
+
+        var display = parts
+        var start = 0
+        while start < parts.count {
+            var end = start + 1
+            defer { start = end }
+            guard parts[start]["type"].string == "text", parts[start]["text"].string != nil,
+                  replay.isNull || metadata[start]["type"].string == "text" else { continue }
+            let identity = parts[start].object.filter { $0.key != "text" }
+            while end < parts.count, parts[end]["text"].string != nil,
+                  parts[end].object.filter({ $0.key != "text" }) == identity,
+                  replay.isNull || metadata[end] == metadata[start] { end += 1 }
+            guard end > start + 1 else { continue }
+            let run = parts[start..<end].compactMap { $0["text"].string }
+            // Do not add unbounded concatenation or parsing to history replay.
+            guard run.reduce(0, { $0 + $1.utf8.count }) <= 64 * 1024 else { continue }
+            let source = run.joined()
+            guard source.contains(IntelligentLayout.language) else { continue }
+
+            // Use the Markdown parser's own fence rules, including outer fences.
+            // Keep byte offsets in the original, unnormalized text (also for CRLF).
+            let bytes = Array(source.utf8)
+            var starts = [0]
+            for (i, byte) in bytes.enumerated() where byte == 10 { starts.append(i + 1) }
+            func delimiter(_ line: Int) -> Int? {
+                guard starts.indices.contains(line) else { return nil }
+                return bytes[starts[line]...].firstIndex { $0 == UInt8(ascii: "`") || $0 == UInt8(ascii: "~") }
+            }
+            var original = [0]
+            for text in run { original.append((original.last ?? 0) + text.utf8.count) }
+            var cuts = original
+            _ = parse(source) { first, last in
+                guard let open = delimiter(first), let close = delimiter(last), open < close else { return }
+                // Slide only interior cuts to the closing delimiter. A second card or
+                // trailing prose in the same part keeps its original block identity.
+                let after = close + 3
+                guard let end = original.first(where: { $0 >= after }) else { return }
+                let onlySpacing = bytes[after..<end].allSatisfy { $0 == 32 || $0 == 9 || $0 == 13 || $0 == 10 }
+                for i in original.indices where open < original[i] && original[i] < after {
+                    cuts[i] = onlySpacing ? end : after
+                }
+            }
+            for i in run.indices where cuts[i] != original[i] || cuts[i + 1] != original[i + 1] {
+                let range = cuts[i]..<cuts[i + 1]
+                var part = parts[start + i].object
+                part["text"] = .string(String(decoding: bytes[range], as: UTF8.self))
+                display[start + i] = range.isEmpty ? .null : .object(part)
+            }
+        }
+        return display
+    }
+
     static func parse(_ source: String) -> [MarkdownBlock] {
+        parse(source, onLayout: nil)
+    }
+
+    private static func parse(_ source: String, onLayout: ((Int, Int) -> Void)?) -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
         var lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")[...]
         var paragraph: [String] = []
@@ -74,6 +142,7 @@ enum MarkdownBlock {
                 let fence = String(trimmed.prefix(3))
                 let language = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
                 var code: [String] = []
+                let firstLine = lines.startIndex - 1
                 let isLayout = language == IntelligentLayout.language
                 var closed = false
                 while let next = lines.first {
@@ -88,6 +157,7 @@ enum MarkdownBlock {
                 }
                 let body = code.joined(separator: "\n")
                 if isLayout {
+                    if closed, layoutCount < 4 { onLayout?(firstLine, lines.startIndex - 1) }
                     blocks.append(.intelligentLayout(body, closed: closed, endsAtEOF: lines.isEmpty, ordinal: layoutCount))
                     layoutCount += 1
                 } else {
