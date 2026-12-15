@@ -431,3 +431,49 @@ test('quiz practice HTTP routes carry a write target without changing old client
     p.dispose();
   }
 });
+
+test('terse math answers keep signs, decimal points and operators when graded by rule', () => {
+  for (const kind of ['blank', 'short']) {
+    for (const [answer, wrong] of [['-3', '3'], ['3', '−3'], ['3.14', '314'], ['1/2', '12'], ['x²', 'x2'], ['2+3', '2-3'], ['4%', '4'], ['-0.25', '0.25']]) {
+      const q = normalizeQuestion({ kind, prompt: 'p', answer });
+      assert.equal(grade(q, wrong).verdict, 'incorrect', kind + ': ' + answer + ' vs ' + wrong);
+    }
+    for (const [answer, equivalent] of [['-3', '−３'], ['3.14', '３．１４'], ['x²', 'x ^ 2'], ['3.0', '03'], ['1/2', '1 ÷ 2']]) {
+      const q = normalizeQuestion({ kind, prompt: 'p', answer });
+      assert.equal(grade(q, equivalent).verdict, 'correct', kind + ': ' + answer + ' vs ' + equivalent);
+    }
+    const q = normalizeQuestion({ kind, prompt: 'p', answer: '1/2' });
+    assert.equal(grade(q, '0.5', { judged: 'correct' }).gradedBy, 'model');
+  }
+  const prose = normalizeQuestion({ kind: 'short', prompt: 'p', answer: 'The second law of 1687' });
+  assert.equal(grade(prose, '1687 second law').verdict, 'correct', 'preserve prose term scoring');
+  const blank = normalizeQuestion({ kind: 'blank', prompt: 'p', answer: '-2|1/2' });
+  assert.equal(grade(blank, '2').verdict, 'incorrect');
+  assert.equal(grade(blank, '½').verdict, 'correct');
+  assert.equal(grade(blank, '−2').verdict, 'correct');
+});
+
+test('SM-2 ratings schedule reviews but do not grant extra right answers toward graduation', (t) => {
+  let now = T0;
+  const store = new LearningStore(':memory:', { now: () => now });
+  t.after(() => store.close());
+  const [{ id }] = store.saveQuestions({ questions: [choice] });
+  const answer = value => store.answerQuestion({ id, answer: value, tzOffset: 0 });
+  const wrong = answer('C');
+  now = wrong.dueAt;
+  assert.equal(answer('B').streak, 1);
+  const rated = store.rateQuestion({ id, rating: 'good' });
+  assert.equal(rated.streak, 1);
+  assert.equal(rated.reviewCount, 1);
+  assert.equal(store.listQuestions({ mistakes: true })[0].mistakeStreak, 1);
+  now = rated.dueAt;
+  const second = answer('B');
+  assert.equal(second.streak, 2);
+  assert.equal(second.mistakeBook, 'in');
+  const again = store.rateQuestion({ id, rating: 'easy' });
+  assert.equal(again.reviewCount, 2);
+  assert.equal(again.streak, 2);
+  now = again.dueAt;
+  assert.equal(answer('B').mistakeBook, 'removed');
+  assert.equal(store.listQuestions({ mistakes: true }).length, 0);
+});

@@ -1933,7 +1933,9 @@ export class LearningStore {
       const question = this.getQuestion({ id: questionId });
       const now = this.now();
       const row = this.db.prepare('SELECT streak, ease, interval_days, lapses, review_count FROM quiz_mistakes WHERE question_id = ?').get(question.id);
-      const next = this.#quiz(() => scheduleSM2(row ?? {}, rating, now));
+      // SM-2 controls cadence, not the number of verified correct answers. A self-rating
+      // after an answer must not count as another attempt toward mistake-book graduation.
+      const next = { ...this.#quiz(() => scheduleSM2(row ?? {}, rating, now)), streak: row?.streak ?? 0 };
       if (!row) {
         this.db.prepare(
           'INSERT INTO quiz_mistakes(question_id, streak, added_at, updated_at, due_at, ease, interval_days, lapses, review_count, last_rating) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',

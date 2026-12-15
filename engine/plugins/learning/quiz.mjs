@@ -187,6 +187,23 @@ export function normalizeAnswer(text) {
   return text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
 }
 
+// Word matching discards minus signs, separators and operators. For a terse numeric
+// reference compare its notation instead; semantic equivalence is left to judged answers.
+// Never round long integers or decimal strings through a JS Number.
+function mathKey(input) {
+  const value = input.trim().replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+/gu, power => '^' + power)
+    .normalize('NFKC').replace(/−/g, '-').replace(/[÷⁄]/g, '/').replace(/×/g, '*')
+    .replace(/[。]$/u, '');
+  if (!/\d/u.test(value) || /[A-Za-z]{2}|\d\s+\d/u.test(value) || !/^[\dA-Za-zπ+\-*/^%=().,\s]+$/u.test(value)) return;
+  const key = value.replace(/\s+/gu, '');
+  const decimal = key.match(/^([+-]?)(\d*)(?:\.(\d*))?$/u);
+  if (!decimal) return key;
+  const integer = decimal[2].replace(/^0+/u, '') || '0';
+  const fraction = (decimal[3] ?? '').replace(/0+$/u, '');
+  const minus = decimal[1] === '-' && (integer !== '0' || fraction) ? '-' : '';
+  return minus + integer + (fraction ? '.' + fraction : '');
+}
+
 /** Key terms: Latin words and numbers (no stop words); for CJK, every pair of neighbours. */
 export function keyTerms(text) {
   const terms = new Set();
@@ -254,8 +271,15 @@ export function grade(question, answer, { judged } = {}) {
     if (!['correct', 'partial', 'incorrect'].includes(judged)) throw new QuizError('judged must be correct, partial or incorrect');
     return { verdict: judged, score: judged === 'correct' ? 1 : judged === 'partial' ? 0.5 : 0, gradedBy: 'model' };
   }
+  const accepted = question.kind === 'blank' ? String(question.answer).split('|').map(s => s.trim()).filter(Boolean) : [question.answer];
+  const keys = accepted.map(mathKey);
+  if (keys.some(key => key !== undefined)) {
+    const given = mathKey(text);
+    const correct = keys.some((key, i) => key === undefined
+      ? normalizeAnswer(accepted[i]) === normalizeAnswer(text) : key === given);
+    return { verdict: correct ? 'correct' : 'incorrect', score: correct ? 1 : 0, gradedBy: 'rule' };
+  }
   if (question.kind === 'blank') {
-    const accepted = String(question.answer).split('|').map((s) => s.trim()).filter(Boolean);
     const normGiven = normalizeAnswer(text);
     if (accepted.some((a) => normalizeAnswer(a) === normGiven)) {
       return { verdict: 'correct', score: 1, gradedBy: 'rule' };
