@@ -517,7 +517,13 @@ function patchAgentContext(source) {
 }
 
 function patchPreparedRoute(source) {
-  return `import { bindFreehandRoute } from ${freehandRoute};\n` + replace(patchAnthropicCompat(source),
+  const contract = JSON.stringify(new URL('./responses-contract.mjs', import.meta.url).href);
+  const iterator = 'const iterator = toStreamChunks(snapshot.models.streamSimple(model, context, {';
+  source = replace(source, iterator, 'const native = model.api === "openai-responses" ? createResponsesContract() : null;\n\t\t\t\t' + iterator);
+  const profile = '...profileOptions(profile, reasoning, apiKey),';
+  source = replace(source, profile, profile + '\n\t\t\t\t\t...(native ? { onProviderStreamEvent: native.observe } : {}),');
+  source = replace(source, 'yield result.value;', 'yield native ? native.project(result.value) : result.value;');
+  return `import { createResponsesContract } from ${contract};\nimport { bindFreehandRoute } from ${freehandRoute};\n` + replace(patchAnthropicCompat(source),
     'return Promise.resolve({\n\t\t\tmodel: this.modelInfo(snapshot, provider, model),\n\t\t\tstream: (options) => this.streamWithSnapshot(options, snapshot)\n\t\t});',
     'return Promise.resolve(bindFreehandRoute({\n\t\t\tmodel: this.modelInfo(snapshot, provider, model),\n\t\t\tstream: (options) => this.streamWithSnapshot(options, snapshot)\n\t\t}, snapshot, this.modelOf(snapshot, provider, model), "pi-ai:0.2.2-rc.5"));');
 }

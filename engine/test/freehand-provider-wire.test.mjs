@@ -8,7 +8,7 @@ import { installModuleRedirects } from '../runtime/module-redirects.mjs';
 installModuleRedirects();
 const { BlockAssembler, LlmRuntime, createAssistantMessage, createToolResultMessage, createUserMessage } = await import('@deepseek-ai/dsh-llm');
 const { apply } = await import('@deepseek-ai/dsh-llm-pi-ai');
-const { admitContextTurn, contextCandidates, dispatchContextRequest, stageContextEdit } = await import('../runtime/freehand-context.mjs');
+const { admitContextTurn, contextCandidates, contextTurnMeter, dispatchContextRequest, stageContextEdit } = await import('../runtime/freehand-context.mjs');
 
 test('DSH carries a pinned adapter route through to its own prepared call', async (t) => {
   const context = new Context();
@@ -135,6 +135,14 @@ test('Responses stream replays phases and tool identity through a JSON round tri
   }, { providers: { get: () => ({ [provider]: { api: 'openai-responses', baseURL,
     apiKeyEnv: 'FIREFLY_TEST_LOOPBACK_TOKEN', models: [{ id: model, reasoningEfforts: { high: 'high' } }] } }) } });
 
+  const wireUsage = [
+    { input_tokens: 22, output_tokens: 8, total_tokens: 30, input_tokens_details: { cached_tokens: 0 },
+      output_tokens_details: { reasoning_tokens: 6 } },
+    { input_tokens: 22, output_tokens: 8, total_tokens: 30, input_tokens_details: { cached_tokens: 12, cache_write_tokens: 2 } },
+    { input_tokens: 22 },
+    undefined,
+  ];
+  const observations = [];
   const message = (id, phase, text) => ({ id, type: 'message', role: 'assistant', phase, status: 'completed',
     content: [{ type: 'output_text', text, annotations: [] }] });
   const call = { type: 'function_call', id: 'fc_doc', call_id: 'call_doc', name: 'read', arguments: '{"p":"x"}', status: 'completed' };
@@ -160,7 +168,7 @@ test('Responses stream replays phases and tool identity through a JSON round tri
         : { type: 'response.function_call_arguments.delta', ...slot, delta });
       events.push({ type: 'response.output_item.done', output_index, item });
     }
-    events.push({ type: 'response.completed', response: { id, model, status: 'completed', output } });
+    events.push({ type: 'response.completed', response: { id, model, status: 'completed', output, usage: wireUsage[bodies.length - 1] } });
     return new Response(events.map((event, sequence_number) =>
       'event: ' + event.type + '\ndata: ' + JSON.stringify({ ...event, sequence_number }) + '\n\n').join(''),
     { headers: { 'content-type': 'text/event-stream' } });
@@ -183,6 +191,9 @@ test('Responses stream replays phases and tool identity through a JSON round tri
       assembler.push(chunk);
       if (chunk.type === 'text-delta') streamed += chunk.text;
     }
+    const meter = contextTurnMeter(session);
+    observations.push(['inputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'outputTokens', 'reasoningTokens', 'totalTokens']
+      .map(key => meter.usage[key].observed));
     assert.equal(assembler.finish.kind, finish);
     assert.ok(assembler.replayState);
     assert.equal(streamed, finish === 'tool-calls' ? '先查资料' : '已找到');
@@ -228,6 +239,12 @@ test('Responses stream replays phases and tool identity through a JSON round tri
     assert.equal(invoke.call_id, reply.call_id);
     if (index < 3) assert.equal(invoke.call_id, call.call_id);
   }
+  // The adapter may require defaults, but cost/telemetry must distinguish
+  // missing counters from explicitly reported zero and avoid double-counting.
+  assert.deepEqual(observations, [
+    [22, 0, null, 8, 6, 30], [8, 12, 2, 8, null, 30],
+    [22, null, null, null, null, null], [null, null, null, null, null, null],
+  ]);
 });
 
 test('Gemini SSE replays same-name calls in order with a model-bound opaque signature', { timeout: 7000 }, async (t) => {

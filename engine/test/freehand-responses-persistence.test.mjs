@@ -30,7 +30,7 @@ const original = { provider, model: 'fixture-a', reasoningEffort: 'high' };
 const alternate = { ...original, model: 'fixture-b' };
 const text = (text) => ({ type: 'text', text });
 
-function response(issued, model, { compact, switchTo } = {}) {
+function response(issued, model, { compact, switchTo, editOutput, editEvents } = {}) {
   const index = issued.length + 1;
   const id = 'resp_' + index;
   const output = [{ id: 'msg_' + index, type: 'message', role: 'assistant', status: 'completed',
@@ -39,6 +39,7 @@ function response(issued, model, { compact, switchTo } = {}) {
   if (index === 1) output.push({ type: 'function_call', id: 'fc_lookup', call_id: 'call_lookup',
     name: switchTo ? 'learning_mode' : 'lookup',
     arguments: switchTo ? JSON.stringify({ mode: switchTo }) : '{}', status: 'completed' });
+  if (index === 1) editOutput?.(output);
   issued.push({ model, id, itemIds: output.map((item) => item.id) });
   const events = [{ type: 'response.created', response: { id, model, status: 'in_progress', output: [] } }];
   for (const [output_index, item] of output.entries()) {
@@ -53,11 +54,12 @@ function response(issued, model, { compact, switchTo } = {}) {
     events.push({ type: 'response.output_item.done', output_index, item });
   }
   events.push({ type: 'response.completed', response: { id, model, status: 'completed', output } });
+  if (index === 1) editEvents?.(events, output);
   return new Response(events.map((event, sequence_number) => 'event: ' + event.type + '\ndata: ' +
-    JSON.stringify({ ...event, sequence_number }) + '\n\n').join(''), { headers: { 'content-type': 'text/event-stream' } });
+    JSON.stringify({ ...event, sequence_number: event.sequence_number ?? sequence_number }) + '\n\n').join(''), { headers: { 'content-type': 'text/event-stream' } });
 }
 
-async function persistedFixture(t, { learning = false, compaction = false, switchTo, onLookup } = {}) {
+async function persistedFixture(t, { learning = false, compaction = false, switchTo, onLookup, editOutput, editEvents } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'firefly-responses-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   if (learning) {
@@ -81,7 +83,7 @@ async function persistedFixture(t, { learning = false, compaction = false, switc
     const body = JSON.parse(init?.body ?? await url.text());
     requests.push({ url: String(url.url ?? url), body });
     return response(issued, body.model, {
-      compact: JSON.stringify(body.input).includes('You are now acting as a compaction engine'), switchTo,
+      compact: JSON.stringify(body.input).includes('You are now acting as a compaction engine'), switchTo, editOutput, editEvents,
     });
   });
 
@@ -151,6 +153,107 @@ async function persistedFixture(t, { learning = false, compaction = false, switc
 
   return { withSession, follow, requests, issued, kinds, post, get calls() { return calls; } };
 }
+
+for (const [name, editEvents, editOutput] of [
+  ['byte-identical replay', events => {
+    const done = events.at(-2);
+    done.sequence_number = events.length - 2;
+    events.splice(-1, 0, done);
+  }],
+  ['terminal drops the tool', (events, output) => { events.at(-1).response.output = [output[0]]; }],
+  ['duplicate done', events => events.splice(-1, 0, events.at(-2))],
+  ['repeated call id', null, output => output.push({ ...output[1], id: 'fc_other' })],
+  ['repeated item id', null, output => output.push({ ...output[1], call_id: 'call_other' })],
+  ['missing call id', null, output => { delete output[1].call_id; }],
+  ['changed call id', events => { events.at(-2).item = { ...events.at(-2).item, call_id: 'other' }; }],
+  ['changed name', events => { events.at(-2).item = { ...events.at(-2).item, name: 'other' }; }],
+  ['crossed argument ids', events => { events.at(-3).item_id = 'fc_other'; }],
+  ['terminal mismatch', (events, output) => { events.at(-1).response.output = [output[0], { ...output[1], call_id: 'other' }]; }],
+]) {
+  test('ambiguous Responses calls never execute or damage resumable history: ' + name, { timeout: 12000 }, async t => {
+  const fixture = await persistedFixture(t, { editEvents, editOutput });
+    await fixture.withSession(false, async agent => {
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [text('查书')] }));
+      await agent.whenIdle();
+      assert.equal(fixture.calls, 0, 'no action from an ambiguous stream');
+      assert.equal(fixture.requests.length, 1, 'ambiguous streams are not retried as network failures');
+      const last = agent.session.snapshotEvents().at(-1);
+      assert.equal(last.type, 'turn/end');
+      assert.equal(last.data.reason.kind, 'error');
+      assert.match(last.data.reason.error.message, /OpenAI Responses.*工具.*未执行/);
+      assert.equal(fixture.requests[0].url, baseURL + '/responses');
+    });
+    await fixture.withSession(true, agent => fixture.follow(agent, '继续'));
+    assert.equal(fixture.calls, 0);
+    assert.ok(!fixture.requests.at(-1).body.input.some(item => item.type === 'function_call'));
+  });
+}
+
+test('two distinct Responses calls to the same tool run once each, including done-only items', async t => {
+  const fixture = await persistedFixture(t, {
+    editOutput: output => output.push({ ...output[1], id: 'fc_other', call_id: 'call_other' }),
+    editEvents: events => {
+      for (let i = events.length - 1; i >= 0; --i) {
+        if (events[i].output_index === 2 && events[i].type !== 'response.output_item.done') events.splice(i, 1);
+      }
+    },
+  });
+  await fixture.withSession(false, agent => fixture.follow(agent, '查两次'));
+  await fixture.withSession(true, agent => fixture.follow(agent, '继续'));
+  assert.equal(fixture.calls, 2);
+  for (const request of fixture.requests.slice(1)) {
+    const ids = type => request.body.input.filter(item => item.type === type).map(item => item.call_id).sort();
+    assert.deepEqual(ids('function_call'), ['call_lookup', 'call_other']);
+    assert.deepEqual(ids('function_call_output'), ids('function_call'));
+  }
+});
+
+test('two distinct Responses calls may interleave and finish in reverse order', { timeout: 12000 }, async t => {
+  const fixture = await persistedFixture(t, {
+    editOutput: output => output.push({ ...output[1], id: 'fc_other', call_id: 'call_other' }),
+    editEvents: events => {
+      const offset = events.findIndex(e => e.output_index === 1);
+      const [openA, deltaA, doneA, openB, deltaB, doneB] = events.splice(offset, 6);
+      events.splice(offset, 0, openA, openB, deltaA, deltaB, doneB, doneA);
+    },
+  });
+  await fixture.withSession(false, agent => fixture.follow(agent, '同时查两次'));
+  await fixture.withSession(true, agent => fixture.follow(agent, '继续'));
+  assert.equal(fixture.calls, 2);
+  for (const { url, body } of fixture.requests) {
+    assert.equal(url, baseURL + '/responses');
+    assert.equal(body.stream, true);
+    assert.equal(body.reasoning.effort, 'high');
+  }
+  for (const { body } of fixture.requests.slice(1)) {
+    const ids = type => body.input.filter(item => item.type === type).map(item => item.call_id).sort();
+    assert.deepEqual(ids('function_call'), ['call_lookup', 'call_other']);
+    assert.deepEqual(ids('function_call_output'), ids('function_call'));
+  }
+});
+
+test('Responses phase survives sparse native events by message id only', async t => {
+  for (const source of ['added', 'terminal', 'none', 'different id']) await t.test(source, async t => {
+    const fixture = await persistedFixture(t, { editEvents: (events, output) => {
+      for (const e of events) {
+        if (e.item?.type === 'message' && !(source === 'added' && e.type.endsWith('.added'))) {
+          e.item = { ...e.item, phase: undefined };
+        }
+      }
+      events.at(-1).response.output = [
+        { ...output[0], id: source === 'different id' ? 'msg_other' : output[0].id,
+          phase: ['terminal', 'different id'].includes(source) ? 'commentary' : undefined }, output[1],
+      ];
+    } });
+    await fixture.withSession(false, agent => fixture.follow(agent, '查书'));
+    await fixture.withSession(true, agent => fixture.follow(agent, '继续'));
+    assert.equal(fixture.calls, 1);
+    for (const request of fixture.requests.slice(1)) {
+      const item = request.body.input.find(item => item.role === 'assistant');
+      assert.equal(item.phase, ['added', 'terminal'].includes(source) ? 'commentary' : undefined);
+    }
+  });
+});
 
 test('Responses retains native history and tool pairing across disk resume and explicit model changes', { timeout: 12000 }, async (t) => {
   const fixture = await persistedFixture(t);

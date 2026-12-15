@@ -710,6 +710,8 @@ test('pinned real agent loop loads the dispatch seam and unknown bytes are untou
   assert.match(llm, /isAgentLoopRequest\(options\) \? markAgentLoopRequest\(projected\)/);
   const bound = patchedSource(adapter);
   assert.match(bound, /bindFreehandRoute\(/);
+  assert.match(bound, /model\.api === "openai-responses" \? createResponsesContract\(\) : null/);
+  assert.match(bound, /onProviderStreamEvent: native\.observe/);
   const revision = bound.match(/["']pi-ai:([^"']+)["']/)?.[1];
   assert.equal(revision, packages[`node_modules/${adapter}`].version, 'stale adapter route revision');
   installModuleRedirects();
