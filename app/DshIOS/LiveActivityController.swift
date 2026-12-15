@@ -33,6 +33,9 @@ final class LiveActivityController {
     private var submitted: State?
     private var updateTail: Task<Void, Never>?
     private var focusedTurn: FocusedTurn?
+    // If a queued item takes over during idle, the old running projection
+    // can lag behind the session list. Wait for a strictly newer start.
+    private var queuedAfterTurn: Int?
     private var focusedRemote: RemoteFocus?
     // Sign-out/re-adoption replaces the client; don't retain it or any account credentials.
     private weak var focusedClient: RemoteClient?
@@ -59,7 +62,12 @@ final class LiveActivityController {
     init() {}
 
     func attach(_ app: AppModel) {
-        if self.app !== app { focusedTurn = nil; focusedRemote = nil; focusedClient = nil }
+        if self.app !== app {
+            focusedTurn = nil
+            queuedAfterTurn = nil
+            focusedRemote = nil
+            focusedClient = nil
+        }
         self.app = app
         DshActivityBridge.handler = { [weak app] eventId, agentId, allow in
             guard let app else { return }
@@ -153,6 +161,7 @@ final class LiveActivityController {
             runStartedAt = nil
             guard activity != nil else {
                 focusedTurn = nil
+                queuedAfterTurn = nil
                 focusedRemote = nil
                 focusedClient = nil
                 return
@@ -162,8 +171,16 @@ final class LiveActivityController {
             if pendingFinish == nil, let tracked = focusedTurn, tracked.turn == nil,
                last?.sessionId == tracked.session, last?.phase == .running,
                tracked.generation == BackgroundKeeper.shared.turnEvidenceGeneration,
-               let start = BackgroundKeeper.shared.turnOutcome(session: tracked.session), start.phase == .running {
+               let start = BackgroundKeeper.shared.turnOutcome(session: tracked.session),
+               start.phase == .running, start.turn > (queuedAfterTurn ?? 0) {
                 focusedTurn = (tracked.session, start.turn, tracked.generation)
+                queuedAfterTurn = nil
+            }
+            if let tracked = focusedTurn, let turn = tracked.turn, last?.sessionId == tracked.session,
+               app?.control(tracked.session, "inbox")?["next-turn"].array.contains(where: {
+                   $0["source"]["kind"].string != "user-question-reply"
+               }) == true {
+                queuedAfterTurn = turn
             }
             let idleAt = Date.now
             publishCompletion(at: idleAt)
@@ -185,11 +202,20 @@ final class LiveActivityController {
             focusedClient = nil
             focusedRemote = nil
         }
+        // An ordinary brief pause, a question reply, or a still-queued item
+        // does not identify a different turn. Require a same-session takeover.
+        if focusedTurn?.session != next.sessionId ||
+            (queuedAfterTurn != nil && pendingFinish != nil &&
+             (next.phase != .running || app?.control(next.sessionId, "inbox")?["next-turn"] != .array([]))) {
+            queuedAfterTurn = nil
+        }
         let keeper = BackgroundKeeper.shared
         focusedTurn = RemoteStore.sessionId(of: next.sessionId) == nil ? Self.focus(
             next.sessionId, previous: focusedTurn, outcome: keeper.turnOutcome(session: next.sessionId),
-            generation: keeper.turnEvidenceGeneration, resuming: pendingFinish != nil || last?.phase == .done
+            generation: keeper.turnEvidenceGeneration, resuming: pendingFinish != nil || last?.phase == .done,
+            afterQueuedTurn: queuedAfterTurn
         ) : nil
+        if focusedTurn?.turn != nil { queuedAfterTurn = nil }
         pendingFinish?.cancel()
         pendingFinish = nil
         if let activity, activity.activityState == .active {
@@ -305,9 +331,13 @@ final class LiveActivityController {
     /// A queued turn can resume in the same session before its start reaches
     /// the control stream. Its predecessor's completed projection is not proof.
     nonisolated static func focus(
-        _ session: String, previous: FocusedTurn?, outcome: TurnOutcome?, generation: UInt64, resuming: Bool
+        _ session: String, previous: FocusedTurn?, outcome: TurnOutcome?, generation: UInt64, resuming: Bool,
+        afterQueuedTurn: Int? = nil
     ) -> FocusedTurn {
         let same = previous?.session == session ? previous : nil
+        if let afterQueuedTurn, same != nil, (outcome?.turn ?? 0) <= afterQueuedTurn {
+            return (session, nil, generation)
+        }
         if let outcome, outcome.phase == .running {
             if let same, same.turn == outcome.turn { return same }
             return (session, outcome.turn, generation)
@@ -376,6 +406,7 @@ final class LiveActivityController {
         last = nil
         submitted = nil
         focusedTurn = nil
+        queuedAfterTurn = nil
         focusedRemote = nil
         focusedClient = nil
         guard let done else {

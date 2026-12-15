@@ -92,6 +92,22 @@ final class ContinuedTurnLeaseTests: XCTestCase {
         }
     }
 
+    func testQueueTakeoverRejectsALaggingRunningProjectionButNormalPauseKeepsIt() {
+        let old: LiveActivityController.FocusedTurn = ("chat", 8, 1)
+        let running = outcome(8, "running")
+        XCTAssertEqual(LiveActivityController.focus("chat", previous: old, outcome: running,
+            generation: 1, resuming: true).turn, 8)
+        let waiting = LiveActivityController.focus("chat", previous: old, outcome: running,
+            generation: 1, resuming: true, afterQueuedTurn: 8)
+        XCTAssertNil(waiting.turn)
+        for stale in [running, outcome(8, "completed"), outcome(9, "completed")] {
+            XCTAssertNil(LiveActivityController.focus("chat", previous: waiting, outcome: stale,
+                generation: 1, resuming: false, afterQueuedTurn: 8).turn)
+        }
+        XCTAssertEqual(LiveActivityController.focus("chat", previous: waiting, outcome: outcome(9, "running"),
+            generation: 1, resuming: false, afterQueuedTurn: 8).turn, 9)
+    }
+
     func testRemoteEndNeedsANewSequenceAndCannotClaimSuccess() throws {
         func remote(_ status: String, _ end: JSON) throws -> RemoteSession {
             try XCTUnwrap(RemoteSession([
