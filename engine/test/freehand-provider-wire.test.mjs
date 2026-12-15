@@ -229,3 +229,171 @@ test('Responses stream replays phases and tool identity through a JSON round tri
     if (index < 3) assert.equal(invoke.call_id, call.call_id);
   }
 });
+
+test('Gemini SSE replays same-name calls in order with a model-bound opaque signature', { timeout: 7000 }, async (t) => {
+  const provider = 'gemini-replay', model = 'gemini-3-fixture', other = 'gemini-3-other';
+  const baseURL = 'http://127.0.0.1:1/v1beta';
+  const oldEnv = process.env.FIREFLY_TEST_LOOPBACK_TOKEN;
+  process.env.FIREFLY_TEST_LOOPBACK_TOKEN = 'fixture-token';
+  t.after(() => { if (oldEnv === undefined) delete process.env.FIREFLY_TEST_LOOPBACK_TOKEN; else process.env.FIREFLY_TEST_LOOPBACK_TOKEN = oldEnv; });
+  const context = new Context();
+  const fiber = context.plugin(LlmRuntime);
+  t.after(() => fiber.dispose());
+  await fiber;
+  const llm = context.get('llm');
+  apply({
+    inject() {}, on() {}, get() {}, fiber: {}, logger: { warn() {}, debug() {} }, llm,
+    waterfall: (_event, _request, headers) => headers,
+  }, { providers: { get: () => ({ [provider]: { api: 'google-generative-ai', baseURL,
+    apiKeyEnv: 'FIREFLY_TEST_LOOPBACK_TOKEN', models: [{ id: model }, { id: other }] } }) } });
+
+  // Generated sentinel, not a provider credential. Only the first parallel call carries it.
+  const signature = Buffer.from('fixture-first-part-only').toString('base64');
+  const calls = [{ id: 'call_z', name: 'lookup', args: { page: 8 } }, { id: 'call_a', name: 'lookup', args: { page: 2 } }];
+  const parts = [{ functionCall: calls[0], thoughtSignature: signature }, { functionCall: calls[1] }];
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push({ url: String(url.url ?? url), body: JSON.parse(init?.body ?? await url.text()) });
+    const output = requests.length === 1 ? parts : [{ text: '完成' }];
+    const events = output.map((part, index) => ({ candidates: [{ index: 0, content: { role: 'model', parts: [part] },
+      ...(index === output.length - 1 ? { finishReason: 'STOP' } : {}) }] }));
+    return new Response(events.map((event) => 'data: ' + JSON.stringify(event) + '\n\n').join(''),
+      { headers: { 'content-type': 'text/event-stream' } });
+  });
+
+  const signal = AbortSignal.timeout(4500);
+  const tools = [{ name: 'lookup', description: 'Look up a page',
+    parameters: { type: 'object', properties: { page: { type: 'integer' } }, required: ['page'] } }];
+  const run = async (id, history, finish) => {
+    const messages = JSON.parse(JSON.stringify(history));
+    const session = { surface: { contentGeneration: 0 }, deriveMessages: () => messages };
+    admitContextTurn(session, signal, 1);
+    const prepared = await llm.prepareCall({ provider, model: id }, signal);
+    const route = preparedFreehandRoute(prepared);
+    assert.ok(route);
+    const assembler = new BlockAssembler();
+    const request = { ...prepared.config, messages, signal, tools };
+    for await (const chunk of dispatchContextRequest(session, request, (input) => prepared.stream(input), { route })) {
+      assembler.push(chunk);
+    }
+    assert.equal(assembler.finish.kind, finish);
+    return assembler.message({ provider, model: id, replayState: assembler.replayState });
+  };
+  const text = (text) => ({ type: 'text', text });
+  const user = createUserMessage({ source: { kind: 'user' }, content: [text('查两页')] });
+  const answer = await run(model, [user], 'tool-calls');
+  assert.deepEqual(answer.content.map(({ type, id, name, arguments: args }) =>
+    [type, id, name, JSON.parse(args)]), calls.map(({ id, name, args }) => ['tool-call', id, name, args]));
+  const results = answer.content.map(({ id }, index) => createToolResultMessage({
+    callId: id, isError: index === 1, content: [text(index === 0 ? '第八页' : '第二页缺失')],
+  }));
+  const history = [user, answer, ...results];
+  assert.deepEqual((await run(model, history, 'stop')).content, [text('完成')]);
+  await run(other, history, 'stop');
+  // Neutral history still has the two calls; it must not acquire a signature by matching text or IDs.
+  const neutral = createAssistantMessage({ source: { provider, model }, content: answer.content });
+  await run(model, [user, neutral, ...results], 'stop');
+
+  const prompt = { role: 'user', parts: [{ text: '查两页' }] };
+  const replies = { role: 'user', parts: [
+    { functionResponse: { id: 'call_z', name: 'lookup', response: { output: '第八页' } } },
+    { functionResponse: { id: 'call_a', name: 'lookup', response: { error: '第二页缺失' } } },
+  ] };
+  const unsigned = calls.map((functionCall) => ({ functionCall }));
+  assert.deepEqual(requests.map(({ url }) => url), [model, model, other, model].map((id) =>
+    baseURL + '/models/' + id + ':streamGenerateContent?alt=sse'));
+  const fallback = [prompt, { role: 'model', parts: unsigned }, replies];
+  assert.deepEqual(requests.map(({ body }) => body.contents), [[prompt],
+    [prompt, { role: 'model', parts }, replies], fallback, fallback]);
+  for (const [index, { body }] of requests.entries()) {
+    assert.deepEqual(body.tools.flatMap((tool) => tool.functionDeclarations.map((fn) => fn.name)), ['lookup']);
+    assert.equal(JSON.stringify(body).split(signature).length - 1, index === 1 ? 1 : 0);
+  }
+});
+
+test('Gemini cancels an open native SSE response without a success or reroute', { timeout: 7000 }, async (t) => {
+  const provider = 'gemini-cancel', model = 'gemini-3-fixture';
+  const baseURL = 'http://127.0.0.1:1/v1beta';
+  const oldEnv = process.env.FIREFLY_TEST_LOOPBACK_TOKEN;
+  process.env.FIREFLY_TEST_LOOPBACK_TOKEN = 'fixture-token';
+  t.after(() => { if (oldEnv === undefined) delete process.env.FIREFLY_TEST_LOOPBACK_TOKEN; else process.env.FIREFLY_TEST_LOOPBACK_TOKEN = oldEnv; });
+  const context = new Context();
+  const fiber = context.plugin(LlmRuntime);
+  t.after(() => fiber.dispose());
+  await fiber;
+  const llm = context.get('llm');
+  apply({
+    inject() {}, on() {}, get() {}, fiber: {}, logger: { warn() {}, debug() {} }, llm,
+    waterfall: (_event, _request, headers) => headers,
+  }, { providers: { get: () => ({ [provider]: { api: 'google-generative-ai', baseURL,
+    apiKeyEnv: 'FIREFLY_TEST_LOOPBACK_TOKEN', models: [{ id: model }] } }) } });
+
+  const urls = [];
+  let transportSignal, transportAborts = 0, stopBody;
+  const owner = new AbortController();
+  const { signal } = owner;
+  const tearDownTransport = () => {
+    const reason = t.signal.reason ?? new Error('fixture teardown');
+    owner.abort(reason);
+    // Release the synthetic body even if the adapter never forwarded cancellation.
+    stopBody?.(reason);
+  };
+  t.signal.addEventListener('abort', tearDownTransport, { once: true });
+  t.after(() => {
+    t.signal.removeEventListener('abort', tearDownTransport);
+    tearDownTransport();
+  });
+
+  const opening = { candidates: [{ index: 0, content: { role: 'model', parts: [{ text: '开始' }] } }] };
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    urls.push(String(url.url ?? url));
+    if (urls.length > 1) throw new Error('unexpected second fixture request');
+    transportSignal = init?.signal;
+    const body = new ReadableStream({
+      start(stream) {
+        const onTransportAbort = () => {
+          transportAborts++;
+          stopBody(transportSignal.reason);
+        };
+        let open = true;
+        stopBody = (error) => {
+          if (!open) return;
+          open = false;
+          transportSignal?.removeEventListener('abort', onTransportAbort);
+          stream.error(error);
+        };
+        stream.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(opening) + '\n\n'));
+        // An in-memory fetch fixture has no network body to tear down automatically.
+        transportSignal?.addEventListener('abort', onTransportAbort, { once: true });
+        if (signal.aborted) stopBody(signal.reason);
+      },
+    });
+    return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+  });
+
+  const messages = [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '开始任务' }] })];
+  const session = { surface: { contentGeneration: 0 }, deriveMessages: () => messages };
+  admitContextTurn(session, signal, 1);
+  const prepared = await llm.prepareCall({ provider, model }, signal);
+  const route = preparedFreehandRoute(prepared);
+  assert.ok(route);
+  const chunks = [];
+  const request = { ...prepared.config, messages, signal, tools: [] };
+  for await (const chunk of dispatchContextRequest(session, request, (input) => prepared.stream(input), { route })) {
+    chunks.push(chunk);
+    // The real adapter has delivered the first delta; the fixture never sends EOF or a finish frame.
+    if (chunk.type === 'text-delta' && !signal.aborted) {
+      owner.abort();
+      // Fail at the transport assertion below instead of hanging if signal forwarding regresses.
+      if (!transportAborts) stopBody(new Error('fixture cleanup: transport did not abort'));
+    }
+  }
+
+  assert.deepEqual(chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text), ['开始']);
+  assert.equal(transportAborts, 1, 'the caller cancellation reached the active fetch signal');
+  assert.equal(transportSignal.aborted, true);
+  assert.ok(!chunks.some((chunk) => chunk.type === 'tool-call-delta' || chunk.blockType === 'tool-call' || chunk.block?.type === 'tool-call'));
+  assert.deepEqual(chunks.filter((chunk) => chunk.type === 'finish').map(({ reason, replayState }) =>
+    [reason.kind, reason.failure?.code, replayState]), [['aborted', 'ABORTED', undefined]]);
+  assert.deepEqual(urls, [baseURL + '/models/' + model + ':streamGenerateContent?alt=sse']);
+});
