@@ -492,6 +492,29 @@ struct FileContentView: View {
     let root: String?
     var lines: ClosedRange<Int>? = nil
 
+    var body: some View {
+        // A different file or session must not inherit a previous preview's
+        // decoded bytes, Quick Look URL, completion state or watch stream.
+        let target = FilePreviewTarget(client: ObjectIdentifier(app.client), sessionId: sessionId, path: path, root: root)
+        LocalFilePreview(target: target, lines: lines).id(target)
+    }
+}
+
+private struct FilePreviewTarget: Hashable {
+    let client: ObjectIdentifier
+    let sessionId: String
+    let path: String
+    let root: String?
+}
+
+private struct LocalFilePreview: View {
+    @Environment(AppModel.self) private var app
+    let target: FilePreviewTarget
+    let lines: ClosedRange<Int>?
+    private var sessionId: String { target.sessionId }
+    private var path: String { target.path }
+    private var root: String? { target.root }
+
     @State private var chosen: FileRenderer?
     @State private var firstLine = 1
     @State private var text: [String] = []
@@ -503,9 +526,10 @@ struct FileContentView: View {
     @State private var moreFailed: String?
     @State private var absolutePath: String?
     @State private var version: String?
-    /// The version `workspaceFiles/changes` last reported.
-    @State private var observed: String?
-    @State private var absent = false
+    @State private var observation = FilePreviewObservation()
+    private var observed: String? { observation.version }
+    private var absent: Bool { observation.absent }
+    @State private var resolvedStatRevision: Int?
     @State private var wrap = true
     @State private var preview: URL?
     @State private var pageExport: URL?
@@ -518,7 +542,12 @@ struct FileContentView: View {
     /// A `#L` link needs line anchors, which rendered Markdown does not have.
     private var renderer: FileRenderer { chosen ?? (lines != nil && renderers.contains(.text) ? .text : renderers[0]) }
 
+    private var loadKey: FilePreviewLoad {
+        FilePreviewLoad(renderer: renderer, revision: revision, generation: app.generation)
+    }
+
     var body: some View {
+        let key = loadKey, generation = app.generation
         Group {
             if let failure, !(renderer.pagesText && loaded) {
                 if failure.notText { unsupported } else { failed(failure) }
@@ -564,11 +593,10 @@ struct FileContentView: View {
         .sheet(isPresented: Binding(get: { pageExport != nil }, set: { if !$0 { pageExport = nil } })) {
             if let pageExport { PDFPageExportView(url: pageExport) }
         }
-        .task(id: LoadKey(renderer: renderer, revision: revision)) { await load() }
-        .task(id: app.generation) { await watch() }
+        .task(id: key) { await load(key) }
+        // The view itself is keyed by target. Reloading must not interrupt its watch.
+        .task(id: generation) { await watch(generation: generation) }
     }
-
-    private struct LoadKey: Hashable { let renderer: FileRenderer; let revision: Int }
 
     /// Older content stays readable under a notice with one way to catch up.
     @ViewBuilder
@@ -759,51 +787,61 @@ struct FileContentView: View {
         revision += 1
     }
 
-    private func load() async {
+    private func load(_ key: FilePreviewLoad) async {
+        guard !Task.isCancelled, key == loadKey, key.needsRead(resolvedStatRevision: resolvedStatRevision) else { return }
+        resolvedStatRevision = nil
         failure = nil
         moreFailed = nil
-        guard renderer != .unsupported else {
-            // Binary formats are not read; 快速查看 only needs the path.
-            await stat()
-            return
-        }
-        if renderer.pagesText { await loadText() } else { await loadBytes() }
+        if key.renderer.pagesText { await loadText() } else { await stat(key) }
     }
 
     /// Fresh metadata; the renderers read the bytes from disk themselves.
-    private func stat() async {
+    private func stat(_ key: FilePreviewLoad) async {
+        let client = app.client, start = observation.revision
+        func isCurrent() -> Bool {
+            !Task.isCancelled && ObjectIdentifier(app.client) == target.client && key == loadKey
+        }
         do {
-            let value = try await app.client.call("workspaceFiles/stat", ["workspaceFileScopeId": .string(sessionId), "path": .string(path)])
+            let value = try await FilePreviewStat.read(sessionId: sessionId, path: path,
+                retryConnectionLoss: key.renderer == .unsupported, isCurrent: isCurrent, call: client.call)
+            guard isCurrent() else { return }
             absolutePath = value["absolutePath"].string
             version = value["version"].string
-            observed = version
-            absent = false
+            observation.accept(version, startedAt: start)
             loaded = true
+            if key.renderer == .unsupported {
+                resolvedStatRevision = key.revision
+            } else if localURL == nil {
+                failure = FileFailure(message: String(localized: "文件不存在，可能已被移动或删除"), retry: true, external: false)
+            }
         } catch {
+            guard isCurrent() else { return }
+            // Only a lost transport can still benefit from the next connection.
+            // Keep explicit engine failures visible until the user reloads.
+            if key.renderer == .unsupported, (error as? URLError)?.code != .networkConnectionLost {
+                resolvedStatRevision = key.revision
+            }
             consume(error)
         }
-    }
-
-    private func loadBytes() async {
-        await stat()
-        if failure == nil, localURL == nil { failure = FileFailure(message: String(localized: "文件不存在，可能已被移动或删除"), retry: true, external: false) }
     }
 
     private func loadText() async {
         // Pages hold at most `limit` lines; start early enough to show the
         // linked lines with some context before them.
         let offset = lines.map { $0.lowerBound > limit - 500 ? $0.lowerBound - 500 : 1 } ?? 1
+        let start = observation.revision
         do {
             let value = try await read(offset)
+            guard !Task.isCancelled else { return }
             firstLine = offset
             text = Self.split(value)
             eof = value["eof"].bool ?? true
             absolutePath = value["absolutePath"].string
             version = value["version"].string
-            observed = version
-            absent = false
+            observation.accept(version, startedAt: start)
             loaded = true
         } catch {
+            guard !Task.isCancelled else { return }
             consume(error)
         }
     }
@@ -853,13 +891,13 @@ struct FileContentView: View {
     }
 
     /// `workspaceFiles/changes` for this file; a backend that cannot watch just never reports.
-    private func watch() async {
+    private func watch(generation: Int) async {
+        guard !Task.isCancelled, generation == app.generation else { return }
         do {
             for try await frame in app.mux.open("workspaceFiles/changes", ["workspaceFileScopeId": .string(sessionId), "path": .string(path)]) {
+                guard !Task.isCancelled, generation == app.generation else { return }
                 guard frame["kind"].string == "change" else { continue }
-                let change = frame["change"]
-                absent = change["absent"].bool ?? false
-                if let version = change["version"].string { observed = version }
+                observation.change(frame["change"])
             }
         } catch {}
     }
@@ -872,6 +910,74 @@ struct FileContentView: View {
         else if let root { url = EnginePaths.real(root).appendingPathComponent(path) }
         else { return nil }
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+}
+
+/// A new connection can recover an unresolved Quick Look read. It must not
+/// replace an open document's baseline or restart text/image renderers.
+struct FilePreviewLoad: Hashable {
+    let renderer: FileRenderer
+    let revision: Int
+    private let generation: Int?
+
+    init(renderer: FileRenderer, revision: Int, generation: Int) {
+        self.renderer = renderer
+        self.revision = revision
+        self.generation = renderer == .unsupported ? generation : nil
+    }
+
+    func needsRead(resolvedStatRevision: Int?) -> Bool {
+        renderer != .unsupported || resolvedStatRevision != revision
+    }
+}
+
+/// A watch event arriving during either attempt wins over the metadata reply,
+/// even when a delete and restore happen to leave exactly the old version.
+struct FilePreviewObservation {
+    private(set) var revision: UInt = 0
+    private(set) var absent = false
+    private(set) var version: String?
+
+    mutating func change(_ change: JSON) {
+        revision &+= 1
+        absent = change["absent"].bool ?? false
+        if let version = change["version"].string { self.version = version }
+    }
+
+    mutating func accept(_ version: String?, startedAt start: UInt) {
+        guard revision == start else { return }
+        self.version = version
+        absent = false
+    }
+}
+
+/// Only the read-only metadata lookup may be repeated. Other RPCs use POST too.
+@MainActor
+enum FilePreviewStat {
+    static func read(sessionId: String, path: String, retryConnectionLoss: Bool,
+                     isCurrent: () -> Bool, call: (String, JSON) async throws -> JSON) async throws -> JSON {
+        let args: JSON = ["workspaceFileScopeId": .string(sessionId), "path": .string(path)]
+        func checkCurrent() throws {
+            try Task.checkCancellation()
+            guard isCurrent() else { throw CancellationError() }
+        }
+        func request() async throws -> JSON {
+            try checkCurrent()
+            let value: JSON
+            do {
+                value = try await call("workspaceFiles/stat", args)
+            } catch {
+                try checkCurrent()
+                throw error
+            }
+            try checkCurrent()
+            return value
+        }
+        do {
+            return try await request()
+        } catch let error as URLError where retryConnectionLoss && error.code == .networkConnectionLost {
+            return try await request()
+        }
     }
 }
 
