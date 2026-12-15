@@ -6,6 +6,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { DAY_MS, KINDS, MASTERY, QUIZ_LIMITS, REVIEW_DAYS, SM2_RATINGS, letter } from './quiz.mjs';
 import { plain } from './wire.mjs';
+import { LearningError } from './store.mjs';
 
 export const TOOL = 'learning_quiz';
 
@@ -17,7 +18,15 @@ const DESCRIPTION = 'DeepTutor question bank & SM-2 spaced repetition engine. '
   + `(default review ${REVIEW_DAYS.join(', ')} days, ${MASTERY} right in a row to graduate, or adaptive SM-2 intervals up to 365 days). `
   + 'Never reveal the saved answer before the learner answers.';
 
-export function quizTool(open) {
+// Keep opaque practice receipts and recent call identities only for this open library.
+// A cache miss is not authority to write: ask to see the current item again.
+export function quizTool(open, { keyOf = id => id, allowed = () => true, turnOf = () => null } = {}) {
+  const libraries = new WeakMap();
+  const remember = (map, key, value) => {
+    map.delete(key);
+    map.set(key, value);
+    if (map.size > 512) map.delete(map.keys().next().value);
+  };
   return defineTool({
     name: TOOL,
     description: DESCRIPTION,
@@ -42,7 +51,7 @@ export function quizTool(open) {
           },
         },
       },
-      questionId: { type: 'number', description: 'grade/rate: the id `save` returned' },
+      questionId: { type: 'number', description: 'grade/rate: the id save or list returned. list: inspect one current question after a conflict; ask it again before grading' },
       answer: { type: 'string', description: 'grade: the learner\'s answer, as given' },
       judged: { type: 'string', enum: ['correct', 'partial', 'incorrect'], description: 'grade, short/blank answers: semantic verdict' },
       rating: { type: 'string', enum: SM2_RATINGS, description: 'rate: SM-2 recall rating (again | hard | good | easy)' },
@@ -55,11 +64,38 @@ export function quizTool(open) {
       render: (args, value) => [{ type: 'text', text: render(args.action, value) }],
     },
     // Every result as lossless JSON (wire.mjs): one undefined field fails the whole call.
-    execute: async (args, exec) => plain(await run(args, exec)),
+    execute: async (args, exec) => plain(run(args, exec)),
   });
 
-  async function run(args, exec) {
+  function run(args, exec) {
     const store = open();
+    const sessionId = exec?.agent?.session?.id;
+    const writing = ['save', 'grade', 'rate'].includes(args.action);
+    if (writing && args.action !== 'save' && !Number.isInteger(args.questionId)) {
+      throw new Error(`${TOOL}: ${args.action} needs questionId`);
+    }
+    exec?.signal?.throwIfAborted();
+    const owner = typeof sessionId === 'string' && sessionId && allowed(exec) ? keyOf(sessionId) : null;
+    if (!owner && (writing || exec?.agent)) throw new LearningError('conflict', 'quiz requires an active learning session');
+    if (!libraries.has(store)) libraries.set(store, { targets: new Map(), calls: new Map() });
+    const { targets, calls } = libraries.get(store);
+    const key = id => JSON.stringify([owner, id]);
+    const call = writing && exec?.callId && JSON.stringify([
+      sessionId, turnOf(exec.agent), exec.rootCallId, exec.callId, args.action, args.questionId,
+    ]);
+    if (call && calls.has(call)) throw new LearningError('conflict', 'quiz call already recorded; do not resubmit');
+    const rememberCall = () => { if (call) remember(calls, call, true); };
+    const present = read => {
+      if (!owner) return read();
+      const items = store.withNoteEdits(edits => read().map(row => ({
+        row, target: edits.quizTarget(row.id),
+      })), { readOnly: !writing });
+      for (const { row, target } of items) {
+        // A general listing must not silently refresh a different pending question.
+        if (writing || args.questionId === row.id || !targets.has(key(row.id))) remember(targets, key(row.id), target);
+      }
+      return items.map(item => item.row);
+    };
     if (args.action === 'explore') {
       return {
         topics: store.quizTopics(),
@@ -68,21 +104,29 @@ export function quizTool(open) {
         kbDocuments: store.listDocuments().slice(0, 15).map((d) => ({ id: d.id, title: d.title })),
       };
     }
-    if (args.action === 'rate') {
-      if (!Number.isInteger(args.questionId)) throw new Error(`${TOOL}: rate needs questionId`);
-      return store.rateQuestion({ id: args.questionId, rating: args.rating });
-    }
     if (args.action === 'save') {
-      const sessionId = exec?.agent?.session?.id;
-      const saved = store.saveQuestions({ questions: args.questions ?? [], sessionId: typeof sessionId === 'string' ? sessionId : undefined });
+      const saved = present(() => store.saveQuestions({ questions: args.questions ?? [], sessionId }));
+      rememberCall();
       return { saved: saved.map((q) => ({ id: q.id, kind: q.kind, options: q.options.length })) };
     }
-    if (args.action === 'grade') {
-      if (!Number.isInteger(args.questionId)) throw new Error(`${TOOL}: grade needs the questionId that save returned`);
-      if (typeof args.answer !== 'string' || !args.answer.trim()) throw new Error(`${TOOL}: grade needs the learner's answer`);
-      return store.answerQuestion({ id: args.questionId, answer: args.answer, judged: args.judged });
+    if (args.action === 'grade' || args.action === 'rate') {
+      const id = args.questionId;
+      const writeTarget = targets.get(key(id));
+      if (!writeTarget) throw new LearningError('conflict', 'list this questionId and ask the current question before submitting');
+      if (args.action === 'grade' && (typeof args.answer !== 'string' || !args.answer.trim())) throw new Error(`${TOOL}: grade needs the learner's answer`);
+      const { writeTarget: next, ...result } = args.action === 'rate'
+        ? store.rateQuestion({ id, rating: args.rating, writeTarget })
+        : store.answerQuestion({ id, answer: args.answer, judged: args.judged, writeTarget });
+      remember(targets, key(id), next);
+      rememberCall();
+      return result;
     }
-    const questions = store.listQuestions({ topic: args.topic, mistakes: args.mistakes === true, due: args.due === true, limit: 20 });
+    if (args.questionId !== undefined && (args.topic || args.mistakes || args.due)) {
+      throw new LearningError('invalid', 'list a single question without other filters');
+    }
+    const questions = present(() => args.questionId !== undefined
+      ? [store.getQuestion({ id: args.questionId, withAnswer: false })]
+      : store.listQuestions({ topic: args.topic, mistakes: args.mistakes === true, due: args.due === true, limit: 20 }));
     return { questions: questions.map((q) => ({ id: q.id, kind: q.kind, prompt: q.prompt, options: q.options, topic: q.topic, inMistakes: q.inMistakes })) };
   }
 }

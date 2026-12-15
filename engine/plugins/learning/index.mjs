@@ -781,7 +781,11 @@ export default class Learning {
         if (typeof sessionId !== 'string' || !sessionId || agent?.session?.header?.origin === 'subagent') return false;
         try { return quizAllowed(open(), team, sessionId); } catch { return false; }
       };
-      ctx.effect(() => ctx.tools.register(quizTool(open), { when: inLearning }), 'learning: quiz tool');
+      ctx.effect(() => ctx.tools.register(quizTool(open, {
+        allowed: inLearning,
+        keyOf: id => ownerKey(team, id),
+        turnOf: agent => researchTurns.get(agent.session)?.turn,
+      }), { when: inLearning }), 'learning: quiz tool');
       const mainSession = ({ agent }) => agent?.session?.header?.origin !== 'subagent' && !companion.isHeartbeatEngineSession(agent);
       ctx.effect(() => ctx.tools.register(kbTool(open, { embedder, requireCurrentLibrary }), { when: mainSession }), 'learning: kb tool');
       ctx.effect(() => ctx.tools.register(notebookTool(open), { when: mainSession }), 'learning: notebook tool');

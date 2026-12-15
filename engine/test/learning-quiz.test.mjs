@@ -12,7 +12,7 @@ import {
 
 /** 2026-11-27 01:00 UTC: 09:00 in China, still the 26th in California. */
 const T0 = Date.UTC(2026, 10, 27, 1);
-import { TOOL } from '../plugins/learning/quiz-tool.mjs';
+import { TOOL, quizTool } from '../plugins/learning/quiz-tool.mjs';
 import { APPLICATION_ID, LearningStore, MIGRATIONS, SCHEMA_VERSION } from '../plugins/learning/store.mjs';
 
 const choice = { kind: 'choice', prompt: '2 + 2 = ?', options: ['3', '4', '5', '22'], answer: 'B', explanation: '2 加 2 等于 4', topic: '算术' };
@@ -476,4 +476,85 @@ test('SM-2 ratings schedule reviews but do not grant extra right answers toward 
   now = again.dueAt;
   assert.equal(answer('B').mistakeBook, 'removed');
   assert.equal(store.listQuestions({ mistakes: true }).length, 0);
+});
+
+test('model practice cannot grade a reused id or a question not presented to this owner', async t => {
+  const p = plugin({ now: () => T0 });
+  t.after(p.dispose);
+  const { tool } = p.tools.find(entry => entry.tool.name === TOOL);
+  const invoke = (sessionId, args) => tool.execute(args, { agent: agent(sessionId) });
+  for (const sessionId of ['a', 'b', 'c']) await p.post('sessions.setMode', { sessionId, mode: 'quiz' });
+  const save = answer => ({ action: 'save', questions: [{ ...choice, answer }] });
+  const original = await invoke('a', save('A'));
+  const id = original.saved[0].id;
+  await p.post('quiz.questions.delete', { id });
+  assert.equal((await invoke('b', save('B'))).saved[0].id, id);
+  const grade = { action: 'grade', questionId: id, answer: 'A' };
+  const rate = { action: 'rate', questionId: id, rating: 'good' };
+  await invoke('a', { action: 'list' }); // A general listing must not silently rebind this pending answer.
+  for (const session of ['a', 'c']) {
+    await assert.rejects(invoke(session, grade), { kind: 'conflict' });
+    await assert.rejects(invoke(session, rate), { kind: 'conflict' });
+  }
+  assert.equal((await p.post('quiz.questions.get', { id })).body.result.attempts, 0);
+  assert.equal((await p.post('quiz.questions.get', { id })).body.result.inMistakes, false);
+  // Shared bank re-practice still works after inspecting the exact current item.
+  const shown = await invoke('a', { action: 'list', questionId: id });
+  assert.equal(shown.questions[0].id, id);
+  assert.ok(!('answer' in shown.questions[0]) && !('writeTarget' in shown.questions[0]));
+  assert.equal((await invoke('a', { ...grade, answer: 'B' })).verdict, 'correct');
+  await assert.rejects(invoke('b', grade), { kind: 'conflict' });
+});
+
+test('model practice consumes each admitted call once and checks the live learning mode', async t => {
+  const p = plugin();
+  t.after(p.dispose);
+  const { tool } = p.tools.find(entry => entry.tool.name === TOOL);
+  const sessionId = 'practice';
+  await p.post('sessions.setMode', { sessionId, mode: 'quiz' });
+  const invoke = (callId, args) => tool.execute(args, { agent: agent(sessionId), callId });
+  const save = { action: 'save', questions: [choice] };
+  const id = (await invoke('save-1', save)).saved[0].id;
+  const grade = { action: 'grade', questionId: id, answer: 'A' };
+  const rate = { action: 'rate', questionId: id, rating: 'good' };
+  const result = await invoke('grade-1', grade);
+  assert.equal(result.verdict, 'incorrect');
+  assert.ok(!('writeTarget' in result));
+  await assert.rejects(invoke('grade-1', grade), { kind: 'conflict' });
+  await assert.rejects(invoke('save-1', save), { kind: 'conflict' });
+  const recall = await invoke('rate-1', rate);
+  assert.equal(recall.reviewCount, 1);
+  assert.ok(!('writeTarget' in recall));
+  await assert.rejects(invoke('rate-1', rate), { kind: 'conflict' });
+  await p.post('sessions.setMode', { sessionId, mode: null });
+  await assert.rejects(invoke('grade-2', grade), { kind: 'conflict' });
+  await assert.rejects(invoke('rate-2', rate), { kind: 'conflict' });
+  assert.equal((await p.post('quiz.questions.list')).body.result.length, 1);
+  assert.equal((await p.post('quiz.questions.get', { id })).body.result.attempts, 1);
+});
+
+test('model quiz receipts follow the learning owner but cannot cross a library restore or authority change', async t => {
+  const first = new LearningStore(':memory:');
+  const second = new LearningStore(':memory:');
+  t.after(() => { first.close(); second.close(); });
+  let current = first, authorized = true, turn = 1;
+  const tool = quizTool(() => current, {
+    keyOf: id => id.startsWith('part-') ? 'bot:one' : 'room:other',
+    allowed: () => authorized, turnOf: () => turn,
+  });
+  const run = (session, args) => tool.execute(args, { agent: agent(session), callId: 'call_0' });
+  const id = (await run('part-a', { action: 'save', questions: [choice] })).saved[0].id;
+  const answer = { action: 'grade', answer: 'B', questionId: id };
+  await assert.rejects(run('other', answer), { kind: 'conflict' });
+  assert.equal((await run('part-b', answer)).verdict, 'correct');
+  await assert.rejects(run('part-b', answer), { kind: 'conflict' });
+  ++turn; // Some providers reuse their correlation ids in later turns.
+  assert.equal((await run('part-b', answer)).verdict, 'correct');
+  authorized = false;
+  await assert.rejects(run('part-a', answer), { kind: 'conflict' });
+  authorized = true;
+  current = second;
+  assert.equal(second.saveQuestions({ questions: [choice] })[0].id, id);
+  await assert.rejects(run('part-a', answer), { kind: 'conflict' });
+  assert.deepEqual(second.listAttempts({ questionId: id }), []);
 });
