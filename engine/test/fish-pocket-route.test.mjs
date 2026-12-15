@@ -43,6 +43,10 @@ async function mount(api, credentials, seen = {}, data = undefined, bundle = BUN
   setEnv('FISH_POCKET_CLIENT_BUNDLE', bundle);
   const ctx = new Context();
   seen.updates = [];
+  seen.listingErrors = [];
+  ctx.logger.exporter({ export({ name, type, args }) {
+    if (name === FishPocket.ROUTE && type === 'warn' && /model listing/.test(args[0])) seen.listingErrors.push(args[0]);
+  } });
   ctx.on('llm/models-updated', (provider) => seen.updates.push(provider));
   let adapter;
   ctx.provide('llm');
@@ -65,11 +69,13 @@ async function mount(api, credentials, seen = {}, data = undefined, bundle = BUN
   ctx.set('credentials', {
     resolve: async (ref) => (credentials.has(ref) ? { value: credentials.get(ref), source: 'store' } : undefined),
   });
-  ctx.plugin(FishPocket);
-  await new Promise((done) => setTimeout(done, 30));
-  setEnv('FISH_POCKET_API_URL', saved);
-  setEnv('DSH_IOS_DATA', savedData);
-  setEnv('FISH_POCKET_CLIENT_BUNDLE', savedBundle);
+  try {
+    await ctx.plugin(FishPocket);
+  } finally {
+    setEnv('FISH_POCKET_API_URL', saved);
+    setEnv('DSH_IOS_DATA', savedData);
+    setEnv('FISH_POCKET_CLIENT_BUNDLE', savedBundle);
+  }
   assert.ok(adapter, 'route registered');
   return adapter;
 }
@@ -164,34 +170,46 @@ test('the route keeps out of the Models page directory and discovery', async () 
   assert.equal(seen.discovery, undefined);
 });
 
-const settle = () => new Promise((done) => setTimeout(done, 50));
+// listModels returns the current snapshot, not the background refresh. Wait for
+// adoption (or an expected rejection) without asking again and triggering a retry.
+async function refresh(t, adapter, events) {
+  const before = events.length;
+  const snapshot = await adapter.listModels('fish-pocket');
+  await t.waitFor(() => assert.ok(events.length > before, 'no listing outcome'), { interval: 10, timeout: 2500 });
+  return snapshot;
+}
+
 const ids = async (adapter) => (await adapter.listModels('fish-pocket')).map((m) => m.id);
 
-test('models appear only once the runtime key is stored', async () => {
+test('models appear only once the runtime key is stored', async (t) => {
   const server = await gateway();
   try {
     const credentials = new Map();
-    const adapter = await mount(server.api, credentials);
+    const seen = {};
+    const adapter = await mount(server.api, credentials, seen);
+    const reads = t.mock.method(globalThis, 'fetch');
     assert.deepEqual(await adapter.listModels('fish-pocket'), []);
-    await settle();
+    assert.equal(reads.mock.callCount(), 0, 'no listing request was started');
+    reads.mock.restore();
     assert.equal(server.listings.length, 0, 'no listing is read without a key');
     credentials.set(REF, KEY);
-    // The built-in model serves until the listing arrives.
-    assert.deepEqual(await ids(adapter), ['deepseek-flash']);
+    // Check the first snapshot but let the refresh finish before closing the gateway.
+    const initial = await refresh(t, adapter, seen.updates);
+    assert.deepEqual(initial.map((m) => m.id), ['deepseek-flash']);
   } finally {
     server.close();
   }
 });
 
-test('the gateway\'s model listing replaces the built-in models and tells the app', async () => {
+test('the gateway\'s model listing replaces the built-in models and tells the app', async (t) => {
   const server = await gateway();
   try {
     const seen = {};
     const adapter = await mount(server.api, new Map([[REF, KEY]]), seen);
-    await adapter.listModels('fish-pocket');
-    await settle();
+    await refresh(t, adapter, seen.updates);
     assert.equal(server.listings[0].headers.authorization, `Bearer ${KEY}`);
     assert.deepEqual(seen.updates, ['fish-pocket']);
+    const reads = t.mock.method(globalThis, 'fetch');
     const listed = await adapter.listModels('fish-pocket');
     // The image model is not a chat model.
     assert.deepEqual(listed.map((m) => [m.id, m.name, m.inputModalities]), [
@@ -199,7 +217,8 @@ test('the gateway\'s model listing replaces the built-in models and tells the ap
       ['deepseek-v4-pro', 'DeepSeek-V4-Pro', ['text']],
     ]);
     // Fresh for an hour: asking again does not read it again.
-    await settle();
+    assert.equal(reads.mock.callCount(), 0, 'no fresh listing request was started');
+    reads.mock.restore();
     assert.equal(server.listings.length, 1);
     // A listed model takes requests, with the efforts the listing gave it.
     await run(adapter, turn('max', 'deepseek-v4-pro'));
@@ -210,21 +229,21 @@ test('the gateway\'s model listing replaces the built-in models and tells the ap
   }
 });
 
-test('a new runtime key reads the listing at once, even right after a refused read', async () => {
+test('a new runtime key reads the listing at once, even right after a refused read', async (t) => {
   let accept = false;
   const server = await gateway();
   const credentials = new Map([[REF, KEY]]);
   try {
-    const adapter = await mount(server.api, credentials);
+    const seen = {};
+    const adapter = await mount(server.api, credentials, seen);
     // The stand-in refuses the first key, as the gateway does a key from a deleted session.
     server.refuse = () => !accept;
-    await adapter.listModels('fish-pocket');
-    await settle();
+    await refresh(t, adapter, seen.listingErrors);
+    assert.match(seen.listingErrors[0], /HTTP 401/);
     assert.deepEqual(await ids(adapter), ['deepseek-flash']);
     accept = true;
     credentials.set(REF, `fpk_${'b'.repeat(43)}`);
-    await adapter.listModels('fish-pocket');
-    await settle();
+    await refresh(t, adapter, seen.updates);
     assert.deepEqual(await ids(adapter), ['deepseek-flash', 'deepseek-v4-pro']);
   } finally {
     server.close();
@@ -250,12 +269,12 @@ test('a request for a model the route does not know reads the listing first', as
   }
 });
 
-test('every request names the app, so the service offers its edition\'s models', async () => {
+test('every request names the app, so the service offers its edition\'s models', async (t) => {
   const server = await gateway();
   try {
-    const adapter = await mount(server.api, new Map([[REF, KEY]]));
-    await adapter.listModels('fish-pocket');
-    await settle();
+    const seen = {};
+    const adapter = await mount(server.api, new Map([[REF, KEY]]), seen);
+    await refresh(t, adapter, seen.updates);
     await run(adapter, turn('high'));
     assert.equal(server.listings[0].headers['x-client-bundle'], BUNDLE);
     assert.equal(server.requests[0].headers['x-client-bundle'], BUNDLE);
@@ -265,9 +284,9 @@ test('every request names the app, so the service offers its edition\'s models',
   // An app that does not say sends no header.
   const quiet = await gateway();
   try {
-    const adapter = await mount(quiet.api, new Map([[REF, KEY]]), {}, undefined, null);
-    await adapter.listModels('fish-pocket');
-    await settle();
+    const seen = {};
+    const adapter = await mount(quiet.api, new Map([[REF, KEY]]), seen, undefined, null);
+    await refresh(t, adapter, seen.updates);
     await run(adapter, turn('high'));
     assert.ok(!('x-client-bundle' in quiet.listings[0].headers));
     assert.ok(!('x-client-bundle' in quiet.requests[0].headers));
@@ -276,15 +295,14 @@ test('every request names the app, so the service offers its edition\'s models',
   }
 });
 
-test('an unusable or failed listing keeps the models the route has', async () => {
+test('an unusable or failed listing keeps the models the route has', async (t) => {
   const broken = { object: 'list', data: [{ id: 'deepseek-next', name: 'Next' }, { ...PRO, input_modalities: ['image'] }] };
   for (const listing of [503, broken, { models: [] }]) {
     const server = await gateway(200, listing);
     try {
       const seen = {};
       const adapter = await mount(server.api, new Map([[REF, KEY]]), seen);
-      await adapter.listModels('fish-pocket');
-      await settle();
+      await refresh(t, adapter, seen.listingErrors);
       assert.equal(server.listings.length, 1);
       assert.deepEqual(seen.updates, []);
       assert.deepEqual(await ids(adapter), ['deepseek-flash']);
@@ -323,15 +341,17 @@ test('a model of another family is spoken to the way its entry says', async () =
   }
 });
 
-test('a model whose switches this build does not take stays out, and the others keep working', async () => {
+test('a model whose switches this build does not take stays out, and the others keep working', async (t) => {
   const odd = { ...PRO, id: 'odd-switch', compat: { notAPiAiSwitch: true } };
   const refused = { ...PRO, id: 'bad-value', compat: { thinkingFormat: 'nope' } };
-  const server = await gateway(200, { object: 'list', data: [FLASH, odd, refused] });
+  // PRO guarantees a changed listing even when both probe models are rejected.
+  const server = await gateway(200, { object: 'list', data: [FLASH, PRO, odd, refused] });
   try {
-    const adapter = await mount(server.api, new Map([[REF, KEY]]));
-    await adapter.listModels('fish-pocket');
-    await settle();
+    const seen = {};
+    const adapter = await mount(server.api, new Map([[REF, KEY]]), seen);
+    await refresh(t, adapter, seen.updates);
     const listed = await ids(adapter);
+    assert.ok(listed.includes(PRO.id));
     assert.ok(!listed.includes('bad-value'));
     await run(adapter, turn('high'));
     assert.equal(server.requests.at(-1).body.model, 'deepseek-flash');
@@ -357,19 +377,19 @@ test('entries missing a fact are left out of the listing', () => {
   assert.equal(FishPocket.modelsFromListing(null), undefined);
 });
 
-test('the last listing serves from the next start, for the same service only', async () => {
+test('the last listing serves from the next start, for the same service only', async (t) => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-pocket-'));
   const server = await gateway();
   try {
-    const first = await mount(server.api, new Map([[REF, KEY]]), {}, data);
-    await first.listModels('fish-pocket');
-    await settle();
+    const seen = {};
+    const first = await mount(server.api, new Map([[REF, KEY]]), seen, data);
+    await refresh(t, first, seen.updates);
     server.close();
     // Restarted with the gateway unreachable: the kept listing serves.
     const again = await mount(server.api, new Map([[REF, KEY]]), {}, data);
     assert.deepEqual(await ids(again), ['deepseek-flash', 'deepseek-v4-pro']);
     // Another service's build does not take it.
-    const other = await mount('https://api.example.test', new Map([[REF, KEY]]), {}, data);
+    const other = await mount('http://127.0.0.1:0', new Map([[REF, KEY]]), {}, data);
     assert.deepEqual(await ids(other), ['deepseek-flash']);
   } finally {
     server.close();
