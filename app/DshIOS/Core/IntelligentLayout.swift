@@ -7,6 +7,7 @@ struct IntelligentLayout {
     let root: JSON?
 
     static let language = "firefly-view"
+    static let cardLimit = 4
     private static let byteLimit = 12_288
 
     private final class CacheEntry: NSObject {

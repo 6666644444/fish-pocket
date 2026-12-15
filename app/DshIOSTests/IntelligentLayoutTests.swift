@@ -236,4 +236,54 @@ final class IntelligentLayoutTests: XCTestCase {
         XCTAssertEqual(MarkdownBlock.assistantDisplayParts(["content": .array([four] + parts)]), [four] + parts)
     }
 
+    func testSplitCardCannotResetNativeBudget() {
+        let card = inlineSample
+        let limit = 4 // Same as the native MarkdownView gate.
+        let front = textPart("普通文字\n")
+        let tail = textPart("\n独立结尾")
+        func interactives(_ parts: [JSON]) -> Int {
+            parts.compactMap { $0["text"].string }.flatMap { MarkdownBlock.parse($0) }.filter {
+                if case .intelligentLayout(let code, true, _, let ordinal) = $0, ordinal < limit {
+                    return IntelligentLayout.cachedDecode(code)?.root != nil
+                }
+                return false
+            }.count
+        }
+        for cut in [2, 17, 30, card.count - 1] {
+            let first = textPart(String(card.prefix(cut)))
+            let rest = String(card.dropFirst(cut))
+            for count in [limit - 1, limit, limit + 1] {
+                let insideClosingSegment = [first, textPart(rest + String(repeating: "\n" + card, count: count))]
+                let separateSegments = [first, textPart(rest + "\n")] + Array(repeating: textPart(card + "\n"), count: count)
+                for fragments in [insideClosingSegment, separateSegments] {
+                    let original = [front] + fragments + [tail]
+                    let rendered = MarkdownBlock.assistantDisplayParts(["content": .array(original)])
+                    if count < limit {
+                        XCTAssertEqual(interactives(rendered), limit)
+                        XCTAssertEqual(rendered.last, tail)
+                        XCTAssertEqual(rendered.first, front)
+                    } else {
+                        XCTAssertTrue(rendered == original, "Do not join over budget at cut \(cut), count \(count)")
+                        XCTAssertEqual(interactives(rendered), interactives(original))
+                    }
+                }
+            }
+        }
+        // Already complete independent blocks are not rewritten. A restored card
+        // may not add an interactive root beyond four by crossing a phase/tool.
+        let existing = Array(repeating: textPart(card), count: limit + 1)
+        XCTAssertEqual(MarkdownBlock.assistantDisplayParts(["content": .array(existing)]), existing)
+        let partial = [textPart(String(card.prefix(30))), textPart(String(card.dropFirst(30)))]
+        let tool: JSON = ["type": "tool-call", "id": "fixture"]
+        let afterTool = partial + [tool] + Array(repeating: textPart(card), count: limit)
+        XCTAssertTrue(MarkdownBlock.assistantDisplayParts(["content": .array(afterTool)]) == afterTool)
+        let phaseFirst: JSON = ["type": "text", "textSignature": #"{"v":1,"id":"a","phase":"commentary"}"#]
+        let phaseLast: JSON = ["type": "text", "textSignature": #"{"v":1,"id":"b","phase":"final_answer"}"#]
+        let mixed = partial + Array(repeating: textPart(card + "\n"), count: limit)
+        let replay = [phaseFirst, phaseFirst] + Array(repeating: phaseLast, count: limit)
+        XCTAssertTrue(MarkdownBlock.assistantDisplayParts([
+            "content": .array(mixed), "source": ["replayState": ["blocks": .array(replay)]],
+        ]) == mixed)
+    }
+
 }

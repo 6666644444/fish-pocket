@@ -177,7 +177,7 @@ struct MarkdownView: View {
                         .font(.footnote)
                         .foregroundStyle(Palette.secondary)
                 } else if let card = IntelligentLayout.cachedDecode(code) {
-                    if closed, ordinal < 4, let root = card.root {
+                    if closed, ordinal < IntelligentLayout.cardLimit, let root = card.root {
                         IntelligentLayoutCard(root: root, stateKey: persistIntelligentState ? "\(intelligentScope):\(blockIndex)" : nil)
                             .disabled(!persistIntelligentState)
                         if addCardMenu && persistIntelligentState {

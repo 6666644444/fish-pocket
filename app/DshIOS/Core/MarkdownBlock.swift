@@ -68,7 +68,15 @@ enum MarkdownBlock {
         let metadata = replay["blocks"].array
         guard replay.isNull || metadata.count == parts.count else { return parts }
 
+        // Bound both the repair scan and the check across all resulting display parts.
+        var remainingBytes = 64 * 1024
+        for part in parts where part["type"].string == "text" {
+            let bytes = part["text"].string?.utf8.count ?? 0
+            guard bytes <= remainingBytes else { return parts }
+            remainingBytes -= bytes
+        }
         var display = parts
+        var projected = false
         var start = 0
         while start < parts.count {
             var end = start + 1
@@ -81,8 +89,6 @@ enum MarkdownBlock {
                   replay.isNull || metadata[end] == metadata[start] { end += 1 }
             guard end > start + 1 else { continue }
             let run = parts[start..<end].compactMap { $0["text"].string }
-            // Do not add unbounded concatenation or parsing to history replay.
-            guard run.reduce(0, { $0 + $1.utf8.count }) <= 64 * 1024 else { continue }
             let source = run.joined()
             guard source.contains(IntelligentLayout.language) else { continue }
 
@@ -98,7 +104,7 @@ enum MarkdownBlock {
             var original = [0]
             for text in run { original.append((original.last ?? 0) + text.utf8.count) }
             var cuts = original
-            _ = parse(source) { first, last in
+            let combined = parse(source) { first, last in
                 guard let open = delimiter(first), let close = delimiter(last), open < close else { return }
                 // Slide only interior cuts to the closing delimiter. A second card or
                 // trailing prose in the same part keeps its original block identity.
@@ -109,6 +115,10 @@ enum MarkdownBlock {
                     cuts[i] = onlySpacing ? end : after
                 }
             }
+            guard cuts != original else { continue }
+            // A split cannot reset the ordinal budget for the rest of this text.
+            guard layoutCount(combined) <= IntelligentLayout.cardLimit else { return parts }
+            projected = true
             for i in run.indices where cuts[i] != original[i] || cuts[i + 1] != original[i + 1] {
                 let range = cuts[i]..<cuts[i + 1]
                 var part = parts[start + i].object
@@ -116,7 +126,23 @@ enum MarkdownBlock {
                 display[start + i] = range.isEmpty ? .null : .object(part)
             }
         }
+        guard projected else { return parts }
+        var remainingCards = IntelligentLayout.cardLimit
+        for part in display where part["type"].string == "text" {
+            guard let text = part["text"].string, text.contains(IntelligentLayout.language) else { continue }
+            // Other boundaries (including tools or provider phases) still have their
+            // own Markdown views. Never admit extra card slots by moving a cut.
+            remainingCards -= layoutCount(parse(text))
+            guard remainingCards >= 0 else { return parts }
+        }
         return display
+    }
+
+    private static func layoutCount(_ blocks: [MarkdownBlock]) -> Int {
+        blocks.reduce(into: 0) { count, block in
+            // Match ordinal accounting: malformed or unclosed fences also use a slot.
+            if case .intelligentLayout = block { count += 1 }
+        }
     }
 
     static func parse(_ source: String) -> [MarkdownBlock] {
@@ -157,7 +183,7 @@ enum MarkdownBlock {
                 }
                 let body = code.joined(separator: "\n")
                 if isLayout {
-                    if closed, layoutCount < 4 { onLayout?(firstLine, lines.startIndex - 1) }
+                    if closed, layoutCount < IntelligentLayout.cardLimit { onLayout?(firstLine, lines.startIndex - 1) }
                     blocks.append(.intelligentLayout(body, closed: closed, endsAtEOF: lines.isEmpty, ordinal: layoutCount))
                     layoutCount += 1
                 } else {

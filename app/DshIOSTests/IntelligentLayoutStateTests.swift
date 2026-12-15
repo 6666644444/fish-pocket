@@ -125,6 +125,63 @@ final class IntelligentLayoutStateTests: XCTestCase {
         for event in [begin, packet(2, [first]), packet(3, [last]), end] { separate.apply(event) }
         guard case .assistant(_, let unjoined, _, _)? = separate.items.first else { return XCTFail("Missing answer") }
         XCTAssertEqual(unjoined, [.text(id: "2-0", text: first), .text(id: "3-0", text: last)])
+        let endText: JSON = ["type": "text", "text": .string(last)]
+        let startText: JSON = ["type": "text", "text": .string(first)]
+        let action: JSON = ["type": "tool-call", "id": "fixture", "name": "read", "arguments": "{}"]
+        let commentary: JSON = ["type": "text", "textSignature": #"{"v":1,"id":"note","phase":"commentary"}"#]
+        let final: JSON = ["type": "text", "textSignature": #"{"v":1,"id":"answer","phase":"final_answer"}"#]
+        let otherFinal: JSON = ["type": "text", "textSignature": #"{"v":1,"id":"other","phase":"final_answer"}"#]
+        let controls: [(parts: [JSON], replay: JSON, ids: [String])] = [
+            ([startText, endText], ["blocks": [commentary, final]], ["2-0", "2-1"]),
+            ([startText, endText], ["blocks": [otherFinal, final]], ["2-0", "2-1"]),
+            ([startText, action, endText], .null, ["2-0", "tool-fixture", "2-2"]),
+        ]
+        for control in controls {
+            let message: JSON = ["role": "assistant", "source": ["kind": "model", "replayState": control.replay],
+                "content": .array(control.parts)]
+            var timeline = TimelineBuilder()
+            timeline.apply(begin)
+            timeline.apply(["type": "assistant/message", "seq": 2, "data": ["turn": 1, "message": message]])
+            timeline.apply(end)
+            guard case .assistant(_, let blocks, _, _)? = timeline.items.first else { return XCTFail("Missing answer") }
+            XCTAssertEqual(blocks.map(\.id), control.ids)
+            XCTAssertEqual(blocks.first, .text(id: control.ids[0], text: first))
+            XCTAssertEqual(blocks.last, .text(id: control.ids[control.ids.count - 1], text: last))
+        }
+
+    }
+
+
+    func testTimelineSplitCardCannotResetNativeBudget() throws {
+        let body = #"{"version":1,"fallback":"2 件共 10 元","root":{"type":"slider","id":"n","label":"件数","min":1,"max":10,"step":1,"value":2}}"#
+        let card = ["```firefly-view", body, "```"].joined(separator: "\n")
+        func render(_ texts: [String]) throws -> [AssistantBlock] {
+            let content: [JSON] = texts.map { ["type": "text", "text": .string($0)] }
+            let answer: JSON = ["type": "assistant/message", "seq": 2, "data": ["turn": 1,
+                "message": ["role": "assistant", "source": ["kind": "model"], "content": .array(content)]]]
+            var timeline = TimelineBuilder()
+            timeline.apply(["type": "turn/start", "seq": 1, "data": ["turn": 1]])
+            timeline.apply(answer)
+            timeline.apply(["type": "turn/end", "seq": 3, "data": ["turn": 1, "reason": ["kind": "completed"]]])
+            XCTAssertTrue(timeline.turnInfo[1]?.inlineLayoutComplete == true)
+            XCTAssertEqual(timeline.turnInfo[1]?.closingText, texts.joined())
+            guard case .assistant(_, let blocks, _, _)? = timeline.items.first else {
+                XCTFail("Fixture did not produce an assistant item")
+                return []
+            }
+            return blocks
+        }
+        let first = String(card.prefix(17)), last = String(card.dropFirst(17))
+        let complete = Array(repeating: "\n" + card + "\n", count: 4)
+        let front = "说明\n", tail = "结尾"
+        let four = [front, first, last] + Array(complete.prefix(3)) + [tail]
+        let projected = try render(four)
+        XCTAssertEqual(projected, [.text(id: "2-0", text: front), .text(id: "2-1", text: card)]
+            + four.enumerated().dropFirst(3).map { .text(id: "2-\($0.offset)", text: $0.element) })
+        for middle in [[first, last + complete.joined()], [first, last] + complete] {
+            let five = [front] + middle + [tail]
+            XCTAssertTrue(try render(five) == five.enumerated().map { .text(id: "2-\($0.offset)", text: $0.element) })
+        }
     }
 
     func testTimelineOnlyCompletedTurnsEnableInlineControls() {
