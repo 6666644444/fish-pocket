@@ -79,19 +79,19 @@ extension LearningClient {
     func deleteQuestion(_ id: Int) async throws {
         _ = try await call("quiz.questions.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
     }
-    func answer(_ question: QuizQuestion, with answer: String) async throws -> QuizResult {
+    func answer(_ question: QuizQuestion, with answer: String, tzOffset: JSON) async throws -> QuizResult {
         var params = Self.quizMutationTarget(question)
         params["answer"] = .string(answer)
-        params["tzOffset"] = Self.tzOffset
+        params["tzOffset"] = tzOffset
         return try await call("quiz.answer", params)
     }
     /// The learner overrules the grade of their last answer.
-    func overrule(_ question: QuizQuestion, answer: String, as verdict: String) async throws -> QuizResult {
+    func overrule(_ question: QuizQuestion, answer: String, as verdict: String, tzOffset: JSON) async throws -> QuizResult {
         var params = Self.quizMutationTarget(question)
         params["answer"] = .string(answer)
         params["judged"] = .string(verdict)
         params["gradedBy"] = "user"
-        params["tzOffset"] = Self.tzOffset
+        params["tzOffset"] = tzOffset
         return try await call("quiz.answer", params)
     }
 
@@ -137,6 +137,16 @@ enum QuizText {
         case "partial": String(localized: "部分正确")
         case "incorrect": String(localized: "答错")
         default: String(localized: "未作答")
+        }
+    }
+
+    static func rating(_ rating: String) -> String {
+        switch rating {
+        case "again": String(localized: "重来")
+        case "hard": String(localized: "困难")
+        case "good": String(localized: "良好")
+        case "easy": String(localized: "简单")
+        default: rating
         }
     }
 
@@ -296,17 +306,149 @@ struct QuizBankPage: View {
     }
 }
 
-/// Prevents overlapping submissions, corrections and ratings in one practice view.
-struct QuizWriteGate {
-    private(set) var isBusy = false
+/// Freeze one user intent, including the old concurrency token and grading time zone.
+/// The token protects a write. It never proves who committed a change.
+struct QuizWrite: Equatable, Sendable {
+    enum Action: Equatable, Sendable {
+        case answer(String)
+        case overrule(answer: String, verdict: String)
+        case rate(String)
+    }
 
-    mutating func begin() -> Bool {
-        guard !isBusy else { return false }
-        isBusy = true
+    enum Receipt: Sendable {
+        case grade(QuizResult)
+        case rating(SM2RatingResult)
+    }
+
+    let question: QuizQuestion
+    let action: Action
+    let tzOffset = LearningClient.tzOffset
+
+    func send(using client: LearningClient) async throws -> Receipt {
+        switch action {
+        case .answer(let answer):
+            return .grade(try await client.answer(question, with: answer, tzOffset: tzOffset))
+        case .overrule(let answer, let verdict):
+            return .grade(try await client.overrule(question, answer: answer, as: verdict, tzOffset: tzOffset))
+        case .rate(let rating):
+            return .rating(try await client.rateQuestion(question, rating: rating))
+        }
+    }
+
+    func accepts(_ receipt: Receipt) -> Bool {
+        func matches(_ id: Int, _ next: String?) -> Bool {
+            guard id == question.id else { return false }
+            guard let target = question.writeTarget else { return true } // legacy engine
+            guard let next else { return false }
+            return !next.isEmpty && next != target
+        }
+        switch (action, receipt) {
+        case (.answer, .grade(let grade)):
+            return matches(grade.questionId, grade.writeTarget)
+        case (.overrule(_, let verdict), .grade(let grade)):
+            return grade.gradedBy == "user" && grade.verdict == verdict && matches(grade.questionId, grade.writeTarget)
+        case (.rate(let rating), .rating(let result)):
+            return result.rating == rating && matches(result.questionId, result.writeTarget)
+        default:
+            return false
+        }
+    }
+}
+
+/// Read-only summary from one practice snapshot. Never keep the new token or use a
+/// matching answer, rating, count or timestamp to claim that our request succeeded.
+struct QuizRecordCheck {
+    let attempts: Int
+    let lastVerdict: String?
+    let lastRating: String?
+    let reviewAt: Double?
+    let canRetry: Bool
+
+    init?(original: QuizQuestion, current: QuizQuestion) {
+        guard original.id == current.id, original.sessionId == current.sessionId,
+              original.createdAt == current.createdAt, original.source == current.source,
+              original.kind == current.kind, original.prompt == current.prompt, original.options == current.options,
+              original.answer == current.answer, original.explanation == current.explanation,
+              original.topic == current.topic, original.knowledgePoint == current.knowledgePoint,
+              original.difficulty == current.difficulty else { return nil }
+        attempts = current.attempts
+        lastVerdict = current.lastVerdict
+        lastRating = current.lastRating
+        reviewAt = current.reviewAt
+        // The original packet could still be in transit. Only the same *checked*
+        // write can race it safely: the store accepts at most one of the two.
+        if let target = original.writeTarget {
+            canRetry = !target.isEmpty && target == current.writeTarget
+        } else {
+            canRetry = false
+        }
+    }
+}
+
+/// One request at a time. A lost response ends the flight but not the pending intent.
+struct QuizWriteGate {
+    private(set) var ticket: UUID?
+    private(set) var pending: QuizWrite?
+    private(set) var checked: QuizRecordCheck?
+    private var checking = false
+    private var retrying = false
+    var isBusy: Bool { ticket != nil }
+    var awaitingConfirmation: Bool { pending != nil && (!isBusy || checking || retrying) }
+
+    mutating func begin(_ request: QuizWrite? = nil) -> Bool {
+        guard !isBusy, pending == nil else { return false }
+        pending = request
+        ticket = UUID()
         return true
     }
 
-    mutating func finish() { isBusy = false }
+    mutating func beginCheck() -> Bool {
+        guard !isBusy, pending != nil else { return false }
+        checked = nil
+        checking = true
+        ticket = UUID()
+        return true
+    }
+
+    mutating func didCheck(_ current: QuizQuestion, ticket: UUID) -> Bool {
+        guard self.ticket == ticket, checking, let pending else { return false }
+        finish()
+        checked = QuizRecordCheck(original: pending.question, current: current)
+        return checked != nil
+    }
+
+    mutating func beginRetry() -> Bool {
+        guard !isBusy, pending != nil, checked?.canRetry == true else { return false }
+        checked = nil
+        retrying = true
+        ticket = UUID()
+        return true
+    }
+
+    mutating func accept(_ receipt: QuizWrite.Receipt, ticket: UUID) -> Bool {
+        guard self.ticket == ticket, !checking, let pending else { return false }
+        finish()
+        guard pending.accepts(receipt) else { return false }
+        self.pending = nil
+        return true
+    }
+
+    /// Only a definite rejection of the initial request returns to ordinary editing.
+    mutating func failed(_ error: Error, ticket: UUID) -> Bool {
+        guard self.ticket == ticket, !checking, pending != nil else { return false }
+        defer { finish() }
+        guard !retrying, let failure = error as? LearningError,
+              failure.status == 400, failure.kind == "invalid" else { return false }
+        pending = nil
+        return true
+    }
+
+    mutating func finish() {
+        ticket = nil
+        checking = false
+        retrying = false
+        checked = nil
+    }
 }
 
 /// One question: answer it, see the grade and the explanation, overrule a short-answer grade.
@@ -341,14 +483,17 @@ struct QuizPracticePage: View {
                         Text("知识点：\(kp)").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                answerInputSection(question)
-                if let result {
+                if writes.awaitingConfirmation, let pending = writes.pending {
+                    confirmationSection(pending.action)
+                }
+                answerInputSection(question).disabled(writes.awaitingConfirmation)
+                if let result, !writes.awaitingConfirmation {
                     gradeResultSection(question: question, result: result)
                     sm2RatingSection(question: question)
                     if question.kind == "short" || question.kind == "blank" {
                         Section {
-                            if result.verdict != "correct" { Button("其实我答对了") { Task { await overrule("correct") } }.disabled(writes.isBusy) }
-                            if result.verdict != "incorrect" { Button("其实我答错了") { Task { await overrule("incorrect") } }.disabled(writes.isBusy) }
+                            if result.verdict != "correct" { Button("其实我答对了") { overrule("correct") }.disabled(writes.isBusy) }
+                            if result.verdict != "incorrect" { Button("其实我答错了") { overrule("incorrect") }.disabled(writes.isBusy) }
                         }
                     }
                 }
@@ -359,21 +504,78 @@ struct QuizPracticePage: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { Button("完成") { writes.finish(); dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                if result == nil {
-                    Button("提交") { Task { await submit() } }.disabled(writes.isBusy || !canSubmit)
+                if writes.awaitingConfirmation {
+                    if writes.isBusy { ProgressView() }
+                } else if result == nil {
+                    Button("提交") { submit() }.disabled(writes.isBusy || !canSubmit)
                 } else if let onNext {
-                    Button("下一题") { onNext() }.disabled(writes.isBusy)
+                    Button("下一题") {
+                        if !writes.isBusy, writes.pending == nil { onNext() }
+                    }.disabled(writes.isBusy)
                 } else {
                     Button("再做一次") {
-                        result = nil; sm2Result = nil; choice = nil; multiChoice = []; boolChoice = nil; text = ""
+                        guard !writes.isBusy, writes.pending == nil else { return }
+                        result = nil; sm2Result = nil; submitted = ""; choice = nil; multiChoice = []; boolChoice = nil; text = ""
                     }.disabled(writes.isBusy)
                 }
             }
         }
         .task {
-            do { question = try await client.question(questionId, forPractice: true) } catch { app.showToast(error.localizedDescription, tone: .warning); dismiss() }
+            // A reappearance must not refresh a stale token behind a pending action.
+            guard question == nil, writes.begin(), let ticket = writes.ticket else { return }
+            defer { if writes.ticket == ticket { writes.finish() } }
+            do {
+                let loaded = try await client.question(questionId, forPractice: true)
+                guard writes.ticket == ticket, !Task.isCancelled else { return }
+                guard loaded.id == questionId else {
+                    app.showToast(String(localized: "题目不一致，无法核对记录。"), tone: .warning)
+                    dismiss()
+                    return
+                }
+                question = loaded
+            } catch {
+                guard writes.ticket == ticket, !Task.isCancelled else { return }
+                app.showToast(error.localizedDescription, tone: .warning)
+                dismiss()
+            }
+        }
+        .onDisappear { writes.finish() }
+    }
+
+    private func confirmationSection(_ action: QuizWrite.Action) -> some View {
+        Section {
+            switch action {
+            case .answer:
+                Text("作答尚未确认。")
+            case .overrule(_, let verdict):
+                Text("改判为“\(QuizText.verdict(verdict))”的操作尚未确认。")
+            case .rate(let rating):
+                Text("SM-2 评分“\(QuizText.rating(rating))”尚未确认。")
+            }
+            Button("核对练习记录") { checkRecord() }.disabled(writes.isBusy)
+            if let record = writes.checked {
+                Text("作答记录：\(record.attempts) 条，最近一次：\(QuizText.verdict(record.lastVerdict))")
+                if let rating = record.lastRating {
+                    Text("已记录的 SM-2 评分：\(QuizText.rating(rating))")
+                }
+                if let reviewAt = record.reviewAt {
+                    if reviewAt > 0 {
+                        let due = Date(timeIntervalSince1970: reviewAt / 1000)
+                        Text("下次复习：\(due.formatted(date: .abbreviated, time: .shortened))")
+                    } else {
+                        Text("今天复习")
+                    }
+                }
+                if record.canRetry {
+                    Button("重试原操作") {
+                        if writes.beginRetry() { sendPending() }
+                    }
+                }
+            }
+        } footer: {
+            Text("记录不能证明本次提交成功。请先核对，不要重复提交。点“完成”可退出。")
         }
     }
 
@@ -448,20 +650,20 @@ struct QuizPracticePage: View {
     }
 
     private func sm2RatingSection(question: QuizQuestion) -> some View {
-        let options: [(id: String, title: String, color: Color)] = [
-            ("again", "重来", .red),
-            ("hard", "困难", .orange),
-            ("good", "良好", .blue),
-            ("easy", "简单", .green),
+        let options: [(id: String, color: Color)] = [
+            ("again", .red),
+            ("hard", .orange),
+            ("good", .blue),
+            ("easy", .green),
         ]
         return Section {
             HStack(spacing: 8) {
                 ForEach(options, id: \.id) { opt in
                     let active = sm2Result?.rating == opt.id
                     Button {
-                        Task { await rateSM2(question.id, rating: opt.id) }
+                        rateSM2(question.id, rating: opt.id)
                     } label: {
-                        Text(opt.title)
+                        Text(QuizText.rating(opt.id))
                             .font(.subheadline.weight(.medium))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
@@ -499,9 +701,8 @@ struct QuizPracticePage: View {
         }
     }
 
-    private func submit() async {
-        guard let question, result == nil, canSubmit, writes.begin() else { return }
-        defer { writes.finish() }
+    private func submit() {
+        guard let question, result == nil, canSubmit else { return }
         let answer: String
         switch question.kind {
         case "choice": answer = QuizQuestion.letter(choice ?? 0)
@@ -509,50 +710,70 @@ struct QuizPracticePage: View {
         case "boolean": answer = (boolChoice == true) ? "true" : "false"
         default: answer = text
         }
-        do {
-            let response = try await client.answer(question, with: answer)
-            acceptWriteTarget(response.writeTarget)
-            result = response
-            submitted = answer
-            onResult?(response)
-            if response.verdict == "correct" { Haptics.select() } else { Haptics.firm() }
-        } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
+        start(.answer(answer))
+    }
+
+    private func rateSM2(_ id: Int, rating: String) {
+        guard question?.id == id, result?.questionId == id, sm2Result?.rating != rating else { return }
+        start(.rate(rating))
+    }
+
+    private func overrule(_ verdict: String) {
+        guard let previous = result, previous.questionId == question?.id, previous.verdict != verdict else { return }
+        start(.overrule(answer: submitted, verdict: verdict))
+    }
+
+    private func start(_ action: QuizWrite.Action) {
+        guard let question, question.id == questionId,
+              writes.begin(QuizWrite(question: question, action: action)) else { return }
+        sendPending()
+    }
+
+    private func sendPending() {
+        guard let request = writes.pending, let ticket = writes.ticket else { return }
+        Task { @MainActor in
+            guard writes.ticket == ticket else { return }
+            do {
+                let receipt = try await request.send(using: client)
+                guard writes.accept(receipt, ticket: ticket) else { return }
+                switch receipt {
+                case .grade(let grade):
+                    if let next = grade.writeTarget { question?.writeTarget = next }
+                    result = grade
+                    sm2Result = nil
+                    if case .answer(let answer) = request.action {
+                        submitted = answer
+                        if grade.verdict == "correct" { Haptics.select() } else { Haptics.firm() }
+                    }
+                    onResult?(grade)
+                case .rating(let rating):
+                    if let next = rating.writeTarget { question?.writeTarget = next }
+                    sm2Result = rating
+                    Haptics.select()
+                }
+            } catch {
+                if writes.failed(error, ticket: ticket) {
+                    app.showToast(error.localizedDescription, tone: .warning)
+                }
+            }
         }
     }
 
-    private func rateSM2(_ id: Int, rating: String) async {
-        guard let question, question.id == id, result?.questionId == id,
-              sm2Result?.rating != rating, writes.begin() else { return }
-        defer { writes.finish() }
-        do {
-            let response = try await client.rateQuestion(question, rating: rating)
-            acceptWriteTarget(response.writeTarget)
-            sm2Result = response
-            Haptics.select()
-        } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
+    private func checkRecord() {
+        guard writes.beginCheck(), let ticket = writes.ticket else { return }
+        Task { @MainActor in
+            guard writes.ticket == ticket else { return }
+            do {
+                let current = try await client.question(questionId, forPractice: true)
+                guard writes.ticket == ticket else { return }
+                if !writes.didCheck(current, ticket: ticket) {
+                    app.showToast(String(localized: "题目不一致，无法核对记录。"), tone: .warning)
+                }
+            } catch {
+                guard writes.ticket == ticket else { return }
+                writes.finish()
+                app.showToast(String(localized: "刷新失败，请重试"), tone: .warning)
+            }
         }
-    }
-
-    private func overrule(_ verdict: String) async {
-        guard let question, let previous = result, previous.questionId == question.id,
-              previous.verdict != verdict, writes.begin() else { return }
-        defer { writes.finish() }
-        do {
-            let response = try await client.overrule(question, answer: submitted, as: verdict)
-            acceptWriteTarget(response.writeTarget)
-            result = response
-            sm2Result = nil
-            onResult?(response)
-        } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
-        }
-    }
-
-    private func acceptWriteTarget(_ next: String?) {
-        // Don't clear a real snapshot or request another one on a transport error:
-        // the previous request may already have changed the practice record.
-        if let next { question?.writeTarget = next }
     }
 }
