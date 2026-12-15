@@ -161,6 +161,22 @@ for (const [name, editEvents, editOutput] of [
     events.splice(-1, 0, done);
   }],
   ['terminal drops the tool', (events, output) => { events.at(-1).response.output = [output[0]]; }],
+  ['added missing id but done and terminal disagree', events => {
+    delete events.at(-4).item.id;
+    const response = events.at(-1).response;
+    response.output = [response.output[0], { ...events.at(-2).item, id: 'fc_other' }];
+  }],
+  ['added missing id but delta and done disagree', events => {
+    delete events.at(-4).item.id;
+    events.at(-3).item_id = 'fc_other';
+  }],
+  ['repeated id after sparse added', events => { delete events.at(-7).item.id; },
+    output => output.push({ ...output[1], call_id: 'call_other' })],
+  ['known argument id in an unrelated slot', events => { events.at(-3).output_index = 42; }],
+  ['reused message id', null, output => { output[1].id = output[0].id; }],
+  ['terminal arguments disagree', (events, output) => {
+    events.at(-1).response.output = [output[0], { ...output[1], arguments: '{"which":"B"}' }];
+  }],
   ['duplicate done', events => events.splice(-1, 0, events.at(-2))],
   ['repeated call id', null, output => output.push({ ...output[1], id: 'fc_other' })],
   ['repeated item id', null, output => output.push({ ...output[1], call_id: 'call_other' })],
@@ -206,6 +222,22 @@ test('two distinct Responses calls to the same tool run once each, including don
     assert.deepEqual(ids('function_call'), ['call_lookup', 'call_other']);
     assert.deepEqual(ids('function_call_output'), ids('function_call'));
   }
+});
+
+test('Responses accepts a late item id and equivalent terminal arguments', { timeout: 12000 }, async t => {
+  const fixture = await persistedFixture(t, {
+    editOutput: output => { output[1].arguments = '{"a":1,"b":{"c":3,"d":4}}'; },
+    editEvents: (events, output) => {
+      delete events.at(-4).item.id;
+      events.at(-1).response.output = [output[0], {
+        ...output[1], arguments: '{ "b": { "d":4, "c":3 }, "a":1 }',
+      }];
+    },
+  });
+  await fixture.withSession(false, agent => fixture.follow(agent, '查书'));
+  await fixture.withSession(true, agent => fixture.follow(agent, '继续'));
+  assert.equal(fixture.calls, 1);
+  assert.equal(fixture.requests.at(-1).body.input.find(i => i.type === 'function_call_output').call_id, 'call_lookup');
 });
 
 test('two distinct Responses calls may interleave and finish in reverse order', { timeout: 12000 }, async t => {

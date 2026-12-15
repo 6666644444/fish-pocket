@@ -1,5 +1,7 @@
 // Per-stream checks for the pinned pi-ai Responses adapter. Do not store raw
 // events, arguments or message text, alter requests, or synthesize tool calls.
+import { createHash } from 'node:crypto';
+
 const observedUsage = new WeakMap();
 
 // The engine requires concrete usage counters even when the provider omitted
@@ -29,54 +31,92 @@ const isCall = item => item?.type === 'function_call' || item?.type === 'custom_
 const validId = value => typeof value === 'string' && value.trim().length > 0;
 
 function rejectCall() {
-  throw new Error('OpenAI Responses：工具调用标识缺失、重复或冲突，本次响应的工具未执行。');
+  throw new Error('OpenAI Responses：工具调用标识或参数缺失、重复或冲突，本次响应的工具未执行。');
 }
 
-function sameCall(previous, item) {
-  return previous.type === item.type && previous.name === item.name && previous.call_id === item.call_id
-    && (!previous.id || !item.id || previous.id === item.id);
+// Some relays repeat completed arguments with different spacing/key order.
+// Compare only final representations; never keep the raw payload in a record.
+function verifyArguments(call, item) {
+  let text = item.type === 'function_call' ? item.arguments : item.input;
+  if (typeof text !== 'string') return;
+  if (item.type === 'function_call') {
+    try {
+      text = JSON.stringify(JSON.parse(text), (_key, value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+        return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+      });
+    } catch { /* Compare malformed bytes verbatim; the SDK validates the call. */ }
+  }
+  const digest = createHash('sha256').update(text).digest('hex');
+  if (call.digest && call.digest !== digest) rejectCall();
+  call.digest = digest;
 }
 
 export function createResponsesContract() {
-  const slots = new Map(), calls = new Map(), items = new Set(), phases = new Map();
+  const slots = new Map(), calls = new Map(), items = new Map(), phases = new Map();
   let usage;
 
-  function rememberPhase(item) {
-    if (item?.type === 'message' && validId(item.id)
-        && (item.phase === 'commentary' || item.phase === 'final_answer')) phases.set(item.id, item.phase);
+  // item.id is optional on some added frames. Bind it as soon as a delta,
+  // done frame or terminal item supplies it, and never let it change owners.
+  function bindItem(index, id) {
+    if (id == null) return;
+    if (!validId(id) || (items.has(id) && items.get(id) !== index)) rejectCall();
+    items.set(id, index);
+    const call = slots.get(index);
+    if (!call) return;
+    if (call.id && call.id !== id) rejectCall();
+    call.id = id;
+  }
+
+  function rememberMessage(item) {
+    if (isCall(item) || !validId(item?.id)) return;
+    bindItem(-1, item.id); // non-tool items cannot supply a tool's identity
+    if (item.type === 'message' && (item.phase === 'commentary' || item.phase === 'final_answer')) {
+      phases.set(item.id, item.phase);
+    }
+  }
+
+  function verifyCall(call, item) {
+    if (call.type !== item?.type || call.name !== item.name || call.call_id !== item.call_id) rejectCall();
+    bindItem(call.index, item.id);
+    verifyArguments(call, item);
   }
 
   function observe(event) {
     const { type, item, output_index: index } = event;
     if (typeof type !== 'string') return;
     if (type === 'response.output_item.added' || type === 'response.output_item.done') {
-      rememberPhase(item);
-      const prior = slots.get(index);
+      rememberMessage(item);
       const done = type === 'response.output_item.done';
-      if (prior) {
-        if (!done || prior.done || !sameCall(prior, item)) rejectCall();
-        prior.done = true;
-      } else if (isCall(item)) {
-        if (count(index) === null || !validId(item.call_id) || !validId(item.name)
-            || calls.has(item.call_id) || (item.id && items.has(item.id))) rejectCall();
-        const call = { type: item.type, id: item.id, name: item.name, call_id: item.call_id, done };
+      let call = slots.get(index);
+      if (call) {
+        if (!done || call.done) rejectCall();
+      } else {
+        if (!isCall(item)) return;
+        if (count(index) === null || !validId(item.call_id) || !validId(item.name) || calls.has(item.call_id)) rejectCall();
+        call = { index, type: item.type, name: item.name, call_id: item.call_id };
         slots.set(index, call);
         calls.set(call.call_id, call);
-        if (call.id) items.add(call.id);
       }
+      if (done) {
+        verifyCall(call, item);
+        call.done = true;
+      } else bindItem(index, item.id);
     } else if (type.startsWith('response.function_call_arguments.') || type.startsWith('response.custom_tool_call_input.')) {
       const call = slots.get(index);
-      if (call && (call.done || (event.item_id && call.id && event.item_id !== call.id))) rejectCall();
+      if (call?.done) rejectCall();
+      bindItem(index, event.item_id);
     } else if (type === 'response.completed' || type === 'response.incomplete') {
       usage = counters(event.response?.usage);
       const output = event.response?.output;
       if (!Array.isArray(output)) return;
       const final = new Set();
       for (const terminal of output) {
-        rememberPhase(terminal);
+        rememberMessage(terminal);
         if (!isCall(terminal) || type !== 'response.completed') continue;
         const call = calls.get(terminal.call_id);
-        if (!call?.done || !sameCall(call, terminal) || final.has(terminal.call_id)) rejectCall();
+        if (!call?.done || final.has(terminal.call_id)) rejectCall();
+        verifyCall(call, terminal);
         final.add(terminal.call_id);
       }
       if (type === 'response.completed' && final.size !== calls.size) rejectCall();
