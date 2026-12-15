@@ -569,8 +569,8 @@ const DESCRIPTION = 'Deep research: plans the question, researches each part wit
 /**
  * @param {() => object} open
  * @param {ResearchRunner} runner
- * @param {{ backgroundTurn?: (sessionId: string) => boolean }} [options] - whether the session's
- *   current turn was opened by a background-job notice alone (index.mjs records it per turn).
+ * @param {{ backgroundTurn?: (agent: object) => boolean }} [options] - whether the current
+ *   agent's research mutations are held after a notice, pending fresh learner input.
  */
 export function researchTool(open, runner, { backgroundTurn = () => false } = {}) {
   return defineTool({
@@ -599,9 +599,11 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
       const store = open();
       const agent = exec?.agent;
       if (args.action === 'list') return { jobs: store.listResearchJobs({ limit: 10 }) };
-      // A turn no one asked for (a job's completion notice) never spends on research.
-      if (['start', 'resume', 'confirm_clarification', 'confirm_outline'].includes(args.action) && backgroundTurn(agent?.session?.id)) {
-        const reason = 'not started: this turn was opened by a background job ending, not by the user. Tell the user what happened; research starts or continues only when they ask';
+      // A job notice is not itself a learner request, even when it steers an active turn.
+      const changesResearch = ['start', 'resume', 'confirm_clarification', 'confirm_outline'].includes(args.action);
+      if (changesResearch) exec?.signal?.throwIfAborted?.();
+      if (changesResearch && backgroundTurn(agent)) {
+        const reason = 'not started: the latest input was a background job ending, not a new learner request. Tell the learner what happened; research starts or continues only when they ask';
         const known = Number.isInteger(args.id) ? (() => { try { return store.getResearchJob({ id: args.id, withReport: false }); } catch { return undefined; } })() : undefined;
         return known ? { started: false, reason, job: known } : { started: false, reason, refused: true };
       }

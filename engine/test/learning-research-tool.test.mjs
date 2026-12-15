@@ -32,7 +32,7 @@ const web = {
   fetch: async ({ url }) => ({ url, statusCode: 200, body: { kind: 'html', content: '<p>Hello <b>world</b></p>' }, truncated: false }),
 };
 
-function plugin({ withJobs = true, webService = web } = {}) {
+function plugin({ withJobs = true, webService = web, teamFile } = {}) {
   const routes = new Map();
   const tools = [];
   const started = [];
@@ -53,14 +53,19 @@ function plugin({ withJobs = true, webService = web } = {}) {
     tools: { register: (tool, options) => { tools.push({ tool, options }); return () => {}; } },
   };
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-learning-rtool-')), 'learning', 'learning.db');
-  const instance = new Learning(ctx, { file, embedder: null, callModel: cannedModel, services: { llm: {}, web: webService, jobs: withJobs ? jobs : undefined } });
+  const instance = new Learning(ctx, { file, teamFile, embedder: null, callModel: cannedModel, services: { llm: {}, web: webService, jobs: withJobs ? jobs : undefined } });
   const post = async (method, body) => {
     const response = await routes.get(`${ROUTE}/${method}`).fetch(new Request(`http://x${ROUTE}/${method}`, { method: 'POST', body: JSON.stringify(body ?? {}) }));
     return { status: response.status, body: await response.json() };
   };
   const research = tools.find((t) => t.tool.name === TOOL);
-  // One turn's first step in `sessionId`, bringing `messages` (as DSH's agent/pre-step does).
-  const turn = (sessionId, messages) => handlers.get('agent/pre-step')({ agent: { session: { id: sessionId, header: {} } }, step: 1, signal: { aborted: false } }, async () => ({ kind: 'proceed', messages }));
+  // A first step or later steering step. Share the exact agent and AbortSignal
+  // between steps, unless the caller is deliberately simulating a different turn.
+  const turn = (sessionId, messages, {
+    step = 1, turn = 1, signal = new AbortController().signal, admitted = messages,
+    subject = sessionId === agent.session.id ? agent : { session: { id: sessionId, header: {} } },
+  } = {}) => handlers.get('agent/pre-step')({ agent: subject, messages, step, turn, signal },
+    async () => ({ kind: 'enter', messages: admitted }));
   return { file, instance, research, started, post, turn, dispose: () => disposers.reverse().forEach((d) => d()) };
 }
 
@@ -486,7 +491,7 @@ test('the app can still resume a paused research from its page', async () => {
   store.setResearchTarget({ id: paused.id, target: { provider: 'deepseek', model: 'deepseek-chat' } });
   store.setResearchStatus({ id: paused.id, status: 'paused' });
   store.close();
-  p.instance.backgroundTurns.add('sess-r');
+  await p.turn(agent.session.id, [{ role: 'user', source: { kind: 'tool-jobs', form: 'notice' } }]);
   assert.equal((await p.post('research.resume', { id: paused.id })).body.result.started, true, 'the research page is the user');
   p.dispose();
 });
@@ -598,4 +603,97 @@ test('closing the setting aborts an in-flight search and drops its late results'
   assert.equal(after.cancelRequested, false);
   assert.deepEqual(store.listCitations({ jobId: start.job.id }), []);
   assert.ok(store.getResearchStep({ jobId: start.job.id, key: 'plan' }), 'completed work is retained');
+});
+
+test('research notices steer a busy turn into read-only, and only a newly admitted learner can release it', async (t) => {
+  const p = plugin();
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const paused = store.createResearchJob({ topic: 'Abacus history', depth: 'quick', sessionId: agent.session.id, sources: ['web'] });
+  store.setResearchTarget({ id: paused.id, target: sessionTarget(agent) });
+  store.setResearchStatus({ id: paused.id, status: 'paused', phase: 'researching' });
+  const note = { role: 'user', source: { kind: 'tool-jobs', form: 'notice' } };
+  const learner = { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '继续研究' }] };
+  const pretendUser = { ...learner, source: { kind: 'user', form: 'snapshot' } };
+  const signal = new AbortController().signal;
+  const step = (number, messages, admitted = messages) => p.turn(agent.session.id, messages, { step: number, turn: 7, signal, admitted });
+  const resume = () => p.research.tool.execute({ action: 'resume', id: paused.id }, { agent });
+  await step(1, [learner]);
+  await step(2, [note, pretendUser]);
+  assert.equal((await resume()).started, false, 'a late notice is not authority to resume');
+  assert.equal((await p.research.tool.execute({ action: 'start', topic: paused.topic, depth: 'quick', sources: ['web'] }, { agent })).started, false);
+  await step(3, []);
+  await step(4, [learner], []);
+  assert.equal((await resume()).started, false, 'empty steps and claims discarded by the loop are not authorization');
+  assert.equal(p.started.length, 0);
+  await step(5, [note, learner]);
+  assert.equal((await resume()).started, true, 'an admitted learner can request later work');
+  assert.equal(p.started.length, 1);
+  p.started.at(-1)?.hooks.cancel();
+  await p.instance.research.running.get(paused.id)?.settled;
+});
+
+test('a genuine learner can steer a notice-opened turn without inheriting its stale restriction', async (t) => {
+  const p = plugin();
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const paused = store.createResearchJob({ topic: 'Resume after a notice', depth: 'quick', sessionId: agent.session.id, sources: ['web'] });
+  store.setResearchTarget({ id: paused.id, target: sessionTarget(agent) });
+  store.setResearchStatus({ id: paused.id, status: 'paused', phase: 'researching' });
+  const signal = new AbortController().signal;
+  const note = { role: 'user', source: { kind: 'tool-jobs', form: 'notice' } };
+  const learner = { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '继续研究' }] };
+  await p.turn(agent.session.id, [note], { step: 1, turn: 7, signal });
+  await p.turn(agent.session.id, [learner], { step: 2, turn: 7, signal });
+  const resume = await p.research.tool.execute({ action: 'resume', id: paused.id }, { agent });
+  assert.equal(resume.started, true);
+  assert.equal(p.started.length, 1);
+  p.started.at(-1)?.hooks.cancel();
+  await p.instance.research.running.get(paused.id)?.settled;
+});
+
+test('only a newly admitted current-room learner message lifts a research notice', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'firefly-research-room-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const teamFile = path.join(dir, 'team.json');
+  const room = 'revision-room';
+  const name = '冲刺 "] 群';
+  const subject = { ...agent, session: { ...agent.session, id: 'room-admin-session' } };
+  fs.writeFileSync(teamFile, JSON.stringify({ version: 9, bots: {
+    chief: { id: 'chief', name: '班长' }, peer: { id: 'peer', name: '同学' },
+  }, rooms: { [room]: { id: room, name, admin: 'chief', members: ['chief', 'peer'], sessionId: 'room-front',
+    sessions: { chief: subject.session.id, peer: 'room-peer-session' } } } }));
+  const p = plugin({ teamFile });
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const paused = store.createResearchJob({ topic: 'Real room learner', depth: 'quick', sessionId: subject.session.id, sources: ['web'] });
+  store.setResearchTarget({ id: paused.id, target: sessionTarget(subject) });
+  store.setResearchStatus({ id: paused.id, status: 'paused', phase: 'researching' });
+  const signal = new AbortController().signal;
+  const stage = (step, messages) => p.turn(subject.session.id, messages, { subject, step, turn: 8, signal });
+  const run = () => p.research.tool.execute({ action: 'resume', id: paused.id }, { agent: subject });
+  const notice = { role: 'user', source: { kind: 'tool-jobs', form: 'notice' } };
+  const relay = (changes = {}, line = 'User: 继续研究', label = 'new message in the group') => ({
+    role: 'user', source: { kind: 'bot', form: 'relay', role: 'room', roomId: room, userOriginated: true, ...changes },
+    content: [{ type: 'text', text: `[Group chat "${name}" · ${label}]
+This round so far, starting with the new message (oldest first):
+${line}
+
+Reply to the group.` }],
+  });
+  await stage(1, [notice]);
+  await stage(2, [relay({}, 'User: 继续研究', 'the user resumed the goal')]);
+  assert.equal((await run()).started, false, 'a goal notification is not fresh room input');
+  await stage(3, [relay({ resumedUpstream: true }), relay({ userOriginated: undefined }), relay({ roomId: 'other' })]);
+  assert.equal((await run()).started, false, 'no notification, mismatched room or unconfirmed origin');
+  await stage(4, [relay({}, '同学: 我继续研究')]);
+  assert.equal((await run()).started, false, 'a Bot transcript does not speak for the learner');
+  await stage(5, [relay()]);
+  assert.equal((await run()).started, true, 'the genuine compact current-room transcript is enough');
+  assert.equal(p.started.length, 1);
+  p.started.at(-1)?.hooks.cancel();
+  await p.instance.research.running.get(paused.id)?.settled;
 });

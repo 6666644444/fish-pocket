@@ -16,6 +16,8 @@ import {
   searchKeyRef,
 } from '../plugins/learning/research-config.mjs';
 import { TOOL } from '../plugins/learning/research-tool.mjs';
+import { runResearch } from '../plugins/learning/research.mjs';
+import { LearningStore } from '../plugins/learning/store.mjs';
 
 function fakeCredentials() {
   const map = new Map();
@@ -137,6 +139,131 @@ test('callCustomModel handles OpenAI completions, Responses, Anthropic, and Gemi
   assert.equal(await callCustomModel({ api: 'openai-responses', baseURL: 'https://api.example/v1', model: 'm2' }, 'k', { system: 's', user: 'u' }, undefined, fetchImpl), 'ok-resp');
   assert.equal(await callCustomModel({ api: 'anthropic-messages', baseURL: 'https://api.example', model: 'm3' }, 'k', { system: 's', user: 'u' }, undefined, fetchImpl), 'ok-anth');
   assert.equal(await callCustomModel({ api: 'google-generative-ai', baseURL: 'https://api.example', model: 'm4' }, 'k', { system: 's', user: 'u' }, undefined, fetchImpl), 'ok-gem');
+});
+
+const responsesProfile = { id: 'native', api: 'openai-responses', baseURL: 'https://relay.invalid/v1', model: 'fixture' };
+const responseMessage = (phase, ...parts) => ({
+  type: 'message', role: 'assistant', status: 'completed', phase,
+  content: parts.map(text => ({ type: 'output_text', text })),
+});
+
+test('custom research Responses selects final content without changing legacy replies', async (t) => {
+  const progress = responseMessage('commentary', 'Checking…');
+  const final = responseMessage('final_answer', '结论', '。');
+  for (const [name, body, expected] of [
+    ['structured phases', { output: [progress, final] }, '结论。'],
+    ['SDK aggregate includes commentary', { output_text: 'Checking…结论。', output: [progress, final] }, '结论。'],
+    ['explicit finals in order', { output: [progress, final, responseMessage('final_answer', '依据')] }, '结论。依据'],
+    ['aggregate only', { output_text: 'legacy' }, 'legacy'],
+    ['missing phase', { output: [responseMessage(undefined, 'old'), responseMessage(null, ' reply')] }, 'old reply'],
+    ['legacy aggregate priority', { output_text: 'legacy', output: [responseMessage(null, 'other')] }, 'legacy'],
+    ['unrecognized phase alone', { output: [responseMessage('vendor_phase', 'unchanged')] }, 'unchanged'],
+  ]) {
+    await t.test(name, async () => {
+      const urls = [];
+      const answer = await callCustomModel(responsesProfile, '', { user: 'fixture' }, undefined, async (url) => {
+        urls.push(url);
+        return jsonResponse(body);
+      });
+      assert.equal(answer, expected);
+      assert.deepEqual(urls, ['https://relay.invalid/v1/responses']);
+    });
+  }
+});
+
+test('custom research Responses does not return progress, refusal or incomplete output as a reply', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  const store = { db }, credentials = fakeCredentials();
+  await updateResearchConfig(store, credentials, {
+    upsertProfile: responsesProfile, searchMode: 'app-web',
+    fallbackModels: [{ provider: 'app', model: 'other' }],
+  });
+  const progress = responseMessage('commentary', 'Checking…');
+  const partial = responseMessage('final_answer', 'partial');
+  const refused = { ...responseMessage('final_answer'), content: [{ type: 'refusal', refusal: 'declined' }] };
+  const calls = [], usage = [];
+  let next;
+  const runtime = await resolveResearchRuntime({ store, credentials, get: () => ({}),
+    fetchImpl: async (url) => { calls.push(url); return next; },
+    defaultCall: async () => { calls.push('fallback'); return 'other'; },
+    onUsage: row => usage.push(row),
+  });
+  for (const [name, body, code] of [
+    ['commentary alone', { output: [progress] }, 'EMPTY_RESPONSE'],
+    ['commentary aggregate', { output_text: 'Checking…', output: [progress] }, 'EMPTY_RESPONSE'],
+    ['empty final', { output: [progress, responseMessage('final_answer', ' ')] }, 'EMPTY_RESPONSE'],
+    ['unconfirmed final', { output: [progress, responseMessage(undefined, 'ambiguous')] }, 'EMPTY_RESPONSE'],
+    ['explicit refusal', { output_text: 'Checking…', output: [progress, refused] }, 'MODEL_REFUSAL'],
+    ['unphased refusal', { output_text: 'not a result', output: [{ ...refused, phase: null }] }, 'MODEL_REFUSAL'],
+    ['uncompleted message', { output: [{ ...partial, status: 'in_progress' }] }, 'INCOMPLETE_RESPONSE'],
+    ['uncompleted response', { status: 'incomplete', output: [partial] }, 'INCOMPLETE_RESPONSE'],
+    ['filter', { incomplete_details: { reason: 'content_filter' }, output: [partial] }, 'INCOMPLETE_RESPONSE'],
+    ['output limit', { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [partial] }, 'OUTPUT_LIMIT'],
+  ]) {
+    await t.test(name, async () => {
+      calls.length = usage.length = 0;
+      next = jsonResponse({ ...body, usage: { input_tokens: 12, output_tokens: 7 } });
+      await assert.rejects(runtime.llmCall({ user: 'fixture' }), { code });
+      assert.deepEqual(calls, ['https://relay.invalid/v1/responses']);
+      assert.equal(usage.length, 1);
+      assert.equal(usage[0].outputTokens, 7);
+      assert.equal(usage[0].estimated, false);
+    });
+  }
+  // Prove the configured fallback was actually reachable, but only on a transient failure.
+  calls.length = 0;
+  next = jsonResponse({ error: { message: 'busy' } }, 503);
+  assert.equal(await runtime.llmCall({ user: 'fixture' }), 'other');
+  assert.deepEqual(calls, ['https://relay.invalid/v1/responses', 'fallback']);
+});
+
+test('custom research Responses only retries eligible output limits on the same route', async (t) => {
+  const store = new LearningStore(':memory:'), credentials = fakeCredentials();
+  t.after(() => store.close());
+  await updateResearchConfig(store, credentials, {
+    upsertProfile: responsesProfile, searchMode: 'app-web',
+    fallbackModels: [{ provider: 'app', model: 'other' }],
+  });
+  const reason = value => ({ incomplete_details: { reason: value } });
+  const refusal = { ...responseMessage('final_answer'), content: [{ type: 'refusal', refusal: 'declined' }] };
+  for (const [name, extra, outcome] of [
+    ['missing reason', {}, 'limit'],
+    ['missing reason on details', { incomplete_details: {} }, 'limit'],
+    ['progress is not an answer', { output: [responseMessage('commentary', 'checking…')] }, 'limit'],
+    ['refusal beats explicit limit', { ...reason('max_output_tokens'), output: [refusal] }, 'refused'],
+    ['filtered', reason('content_filter'), 'failed'],
+    ['steered', reason('steered'), 'failed'],
+    ['provider error', { error: { message: 'bad request' } }, 'failed'],
+    ['partial answer without reason', { output: [responseMessage('final_answer', 'partial')] }, 'failed'],
+    ['below token bound', { usage: { output_tokens: 1499 } }, 'failed'],
+    ['cancelled by caller', {}, 'aborted'],
+  ]) {
+    await t.test(name, async () => {
+      const controller = new AbortController(), calls = [];
+      const job = store.createResearchJob({ topic: name, depth: 'quick', sources: ['kb'] });
+      const runtime = await resolveResearchRuntime({ store, credentials, signal: controller.signal,
+        get: () => ({}), defaultCall: async () => { calls.push('fallback'); return 'other'; },
+        fetchImpl: async (url, init) => {
+          const limit = JSON.parse(init.body).max_output_tokens;
+          calls.push([url, limit]);
+          if (outcome === 'aborted') controller.abort();
+          init.signal.throwIfAborted();
+          return jsonResponse({ status: 'incomplete', incomplete_details: null, output: [],
+            usage: { output_tokens: limit }, ...extra });
+        },
+      });
+      const result = await runResearch(store, job.id, { llm: runtime.llmCall, signal: controller.signal,
+        tools: { kb: async () => ({ results: [] }) }, confirmOutline: true, sleep: async () => assert.fail('unexpected retry') });
+      const limits = outcome === 'limit' ? [1500, 4096] : [1500];
+      assert.deepEqual(calls, limits.map(limit => ['https://relay.invalid/v1/responses', limit]));
+      assert.equal(store.getResearchStep({ jobId: job.id, key: 'plan' }), null);
+      assert.equal(result.status, ['limit', 'aborted'].includes(outcome) ? 'paused' : 'failed');
+      if (outcome === 'limit') assert.equal(result.phase, 'model-incomplete');
+      if (outcome === 'refused') assert.match(result.error, /declined/);
+    });
+  }
 });
 
 test('filterRelevantSources rejects unrelated anti-bot decoy pages', () => {

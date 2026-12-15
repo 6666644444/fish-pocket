@@ -724,28 +724,60 @@ export async function callCustomModel(profile, apiKey, { system, user, maxTokens
   try { body = JSON.parse(text); } catch {
     throw Object.assign(new Error('model returned non-JSON response'), { code: 'TRANSPORT' });
   }
-  const reply = extractModelReply(body, profile.api);
+  // Usage includes intermediary text, even when it cannot become a research result.
+  const aggregate = extractModelReply(body, profile.api);
   const actualUsage = extractModelUsage(body, profile.api);
   if (typeof onUsage === 'function') {
     const usage = actualUsage ?? {
       inputTokens: estimateTokens(`${system ?? ''}\n${user ?? ''}`),
-      outputTokens: estimateTokens(reply),
+      outputTokens: estimateTokens(aggregate),
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
       estimated: true,
     };
-    if (actualUsage || reply.trim()) onUsage({
+    if (actualUsage || aggregate.trim()) onUsage({
       provider: `custom:${profile.id ?? profile.name ?? 'custom'}`, model, ...usage,
       ...(new URL(cleanBase).origin === 'https://api.deepseek.com' ? { pricingProvider: 'deepseek' } : {}),
     });
   }
+  const messages = profile.api === 'openai-responses'
+    ? (Array.isArray(body?.output) ? body.output.filter(item => item?.type === 'message') : []) : null;
+  const reply = messages ? finalResponseText(messages, aggregate) : aggregate;
+  const reason = body?.incomplete_details?.reason;
   const stopped = body?.choices?.[0]?.finish_reason ?? body?.stop_reason ?? body?.candidates?.[0]?.finishReason;
-  if (['length', 'max_tokens', 'MAX_TOKENS'].includes(stopped) || body?.incomplete_details?.reason === 'max_output_tokens'
-    || (!reply.trim() && actualUsage?.outputTokens >= maxTokens)) {
+  // The Responses SDK allows an incomplete result with no reason. Preserve
+  // the existing same-route token retry only when its usage supports it.
+  const inferred = !reply.trim() && actualUsage?.outputTokens >= maxTokens && (!messages || (reason == null && stopped == null));
+  const limited = ['length', 'max_tokens', 'MAX_TOKENS'].includes(stopped) || reason === 'max_output_tokens' || inferred;
+  if (messages) {
+    if (messages.some(item => Array.isArray(item.content) && item.content.some(part => part?.type === 'refusal'))) {
+      throw Object.assign(new Error('the model declined the research request'), { code: 'MODEL_REFUSAL' });
+    }
+    const unfinished = item => item?.status != null && item.status !== 'completed' && !(limited && item.status === 'incomplete');
+    if (body?.error || (reason != null && reason !== 'max_output_tokens') || (body?.incomplete_details && !limited)
+      || unfinished(body) || messages.some(unfinished)) {
+      throw Object.assign(new Error('the model did not complete its response'), { code: 'INCOMPLETE_RESPONSE' });
+    }
+  }
+  if (limited) {
     throw Object.assign(new Error('model reached its output token limit'), { code: 'OUTPUT_LIMIT' });
   }
   if (!reply.trim()) throw Object.assign(new Error('the model returned no text'), { code: 'EMPTY_RESPONSE' });
   return reply;
+}
+
+// Responses output_text can concatenate commentary and final messages. Preserve
+// legacy extraction unless the response itself uses a recognized phase.
+function finalResponseText(messages, aggregate) {
+  if (!messages.some(item => item.phase === 'commentary' || item.phase === 'final_answer')) return aggregate;
+  const chunks = [];
+  for (const item of messages) {
+    if (item.phase !== 'final_answer' || !Array.isArray(item.content)) continue;
+    for (const part of item.content) {
+      if (part?.type === 'output_text' && typeof part.text === 'string') chunks.push(part.text);
+    }
+  }
+  return chunks.join('');
 }
 
 function extractModelReply(body, api) {

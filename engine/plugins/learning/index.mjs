@@ -34,10 +34,11 @@ import { SkillFiles, skillsDir } from './skills.mjs';
 import { appleEmbedder, appleQueryVectors, embedPending } from './embed.mjs';
 import { quizTool } from './quiz-tool.mjs';
 import { gradePhotoQuiz, photoQuizModels } from './quiz-photo.mjs';
+import { isBotContext, roomUserText } from '../../runtime/bot-compatibility.mjs';
 import { learnerCanSwitch, learningModeTool, switchOwner } from './mode-tool.mjs';
 import { botPdfTool } from '../ios-documents/index.mjs';
 import { skillProposalRoute } from './skill-proposal-tool.mjs';
-import { ResearchRunner, backgroundOnly, researchTool } from './research-tool.mjs';
+import { ResearchRunner, researchTool } from './research-tool.mjs';
 import { describeResearchConfig, listProfileModels, testCustomProfile, updateResearchConfig } from './research-config.mjs';
 import {
   BEFORE_RESTORE, backupLibrary, deleteBackup, deleteLearningData, exportLibrary, importExport, importLibrary, listBackups, restoreLibrary, retainBlockedLibrary,
@@ -54,6 +55,26 @@ function summary(store) {
     notebooks: count('notebooks'), notes: count('notes'), memories: count('memories'), documents: count('kb_documents'),
     questions: count('quiz_questions'), mistakes: count('quiz_mistakes'), research: count('research_jobs'),
   };
+}
+
+const ROOM_LEARNER_LABELS = ['new message in the group', 'new message from the user', 'the user mentioned you'];
+
+function roomLearnerForResearch(room, messages) {
+  return typeof room?.name === 'string' && messages.some(({ role, source, content }) => {
+    if (role !== 'user' || source?.kind !== 'bot' || source.form !== 'relay' || source.role !== 'room'
+        || source.roomId !== room.id || source.userOriginated !== true || isBotContext(source)
+        || source.askedBy || source.resumed || source.deferred || source.retried || source.resumedUpstream
+        || source.abandoned || source.work || source.batchKey || source.resultRef || source.taskId) return false;
+    const text = content?.[0]?.text;
+    if (typeof text !== 'string') return false;
+    // A compact ds-bot delivery can start the current transcript immediately
+    // after this single-line header. Strip only an exact trusted-room user label.
+    for (const label of ROOM_LEARNER_LABELS) {
+      const header = `[Group chat "${room.name}" · ${label}]\n`;
+      if (text.startsWith(header)) return Boolean(roomUserText(source, text.slice(header.length)));
+    }
+    return false;
+  });
 }
 
 export const ROUTE = '/api/learning';
@@ -646,8 +667,9 @@ export default class Learning {
       }), `learning: ${method}`);
     }
 
-    // Sessions whose current turn a background-job notice opened (set at each turn's first step).
-    const backgroundTurns = new Set();
+    // A job notice can open a turn or be injected into a busy one. Track the
+    // latest eligible input using the runtime's Session, Agent, turn and signal.
+    const researchTurns = new WeakMap();
     const learnerTurns = new WeakMap();
     const sameModeOwner = (a, b) => a?.kind === b?.kind && a?.id === b?.id && a?.botId === b?.botId;
     const modeOwner = (agent) => companion.isHeartbeatEngineSession(agent) ? undefined : switchOwner(team, agent);
@@ -664,10 +686,12 @@ export default class Learning {
     if (typeof ctx.tools?.resolve === 'function') installChatPluginPolicies(ctx, open, team, companion, proposals);
     ctx.on('session/event', (session, event) => {
       const learner = learnerTurns.get(session);
-      if (event.type === 'turn/end' && learner?.turn === event.data?.turn) learnerTurns.delete(session);
+      if (event.type === 'turn/end') {
+        if (learner?.turn === event.data?.turn) learnerTurns.delete(session);
+        if (researchTurns.get(session)?.turn === event.data?.turn) researchTurns.delete(session);
+      }
       proposals.finish(session, event);
     });
-    this.backgroundTurns = backgroundTurns;
     if (ctx.tools?.register) {
       ctx.effect(() => ctx.tools.register(proposals.tool, { when: proposals.when }), 'learning: stage skill proposal');
       const privateBot = agent => {
@@ -722,7 +746,10 @@ export default class Learning {
       ctx.effect(() => ctx.tools.register(visualizeTool(open), { when: mainSession }), 'learning: visualize tool');
       // M5: deep research, offered in every main session (not to subagents). A turn opened by a
       // background job's notice alone may not start or resume research (research-tool.mjs).
-      ctx.effect(() => ctx.tools.register(researchTool(open, runner, { backgroundTurn: (id) => backgroundTurns.has(id) }), { when: mainSession }), 'learning: research tool');
+      ctx.effect(() => ctx.tools.register(researchTool(open, runner, { backgroundTurn: (agent) => {
+        const current = researchTurns.get(agent?.session);
+        return Boolean(current && current.agent === agent && (current.noticeOnly || current.signal?.aborted));
+      } }), { when: mainSession }), 'learning: research tool');
     }
 
     // Track which turns can switch modes. Only add the usual learning note at the start
@@ -745,11 +772,26 @@ export default class Learning {
           learnerTurns.set(agent.session, { owner, agent, turn, signal });
         }
       }
-      if (decision.kind === 'reject' || signal?.aborted || step !== 1 || !decision.messages?.length) return decision;
-      const sessionId = agent?.session?.id;
-      if (typeof sessionId !== 'string' || !sessionId) return decision;
-      if (companion.isHeartbeatEngineSession(agent)) return decision;
-      if (backgroundOnly(decision.messages)) backgroundTurns.add(sessionId); else backgroundTurns.delete(sessionId);
+      const session = agent?.session;
+      const sessionId = session?.id;
+      const isChatSession = typeof sessionId === 'string' && Boolean(sessionId) && !companion.isHeartbeatEngineSession(agent);
+      if (isChatSession) {
+        let research = researchTurns.get(session);
+        if (step === 1 || research?.agent !== agent || research?.turn !== turn || research?.signal !== signal) {
+          research = { agent, turn, signal, noticeOnly: false };
+          researchTurns.set(session, research);
+        }
+        if (admittedClaims.length) {
+          const owner = learningOwner(team, sessionId);
+          const directLearner = ['session', 'bot'].includes(owner.kind) && admittedClaims.some((m) =>
+            m?.role === 'user' && m.source?.kind === 'user' && !isBotContext(m.source));
+          const roomLearner = owner.kind === 'room' && modeOwner(agent)?.kind === 'room'
+            && roomLearnerForResearch(team.room(owner.id), admittedClaims);
+          if (directLearner || roomLearner) research.noticeOnly = false;
+          else if (admittedClaims.some((m) => m?.role === 'user' && m.source?.kind === 'tool-jobs')) research.noticeOnly = true;
+        }
+      }
+      if (decision.kind === 'reject' || signal?.aborted || step !== 1 || !decision.messages?.length || !isChatSession) return decision;
       const notes = [];
       try {
         // Only the learner's own turns (dsbot.mjs learningTurn): not a reminder, a Bot's errand,
