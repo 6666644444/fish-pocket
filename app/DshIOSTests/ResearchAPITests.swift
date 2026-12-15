@@ -47,6 +47,49 @@ final class ResearchAPITests: XCTestCase {
         XCTAssertNil(old.researchWeb)
     }
 
+    func testResearchDraftRejectsStaleProbesAfterChangingRouteAndBack() throws {
+        var draft = ResearchProfileProbes(models: ["saved"])
+        let oldList = try XCTUnwrap(draft.beginListing())
+        let oldTest = try XCTUnwrap(draft.beginTesting())
+        draft.routeChanged()
+        draft.routeChanged()
+        XCTAssertTrue(draft.models.isEmpty)
+        let newList = try XCTUnwrap(draft.beginListing())
+        let newTest = try XCTUnwrap(draft.beginTesting())
+        XCTAssertFalse(draft.finishListing(oldList, models: ["wrong"]))
+        draft.finishTesting(oldTest, ok: true, text: "wrong")
+        XCTAssertTrue(draft.fetchingModels)
+        XCTAssertTrue(draft.testing)
+        XCTAssertNil(draft.testStatus)
+        XCTAssertTrue(draft.models.isEmpty)
+        XCTAssertTrue(draft.finishListing(newList, models: ["fresh"]))
+        draft.finishTesting(newTest, ok: true, text: "current")
+        XCTAssertFalse(draft.finishListing(oldList, error: "late"))
+        draft.finishTesting(oldTest, ok: false, text: "late")
+        XCTAssertEqual(draft.models, ["fresh"])
+        XCTAssertNil(draft.fetchError)
+        XCTAssertEqual(draft.testStatus?.text, "current")
+    }
+
+    func testResearchDraftModelChangeKeepsTheCatalogButInvalidatesConnectionOnly() throws {
+        var draft = ResearchProfileProbes(models: ["saved"])
+        let list = try XCTUnwrap(draft.beginListing())
+        let connection = try XCTUnwrap(draft.beginTesting())
+        XCTAssertNil(draft.beginListing())
+        XCTAssertNil(draft.beginTesting())
+        draft.modelChanged()
+        draft.finishTesting(connection, ok: true, text: "old model")
+        XCTAssertNil(draft.testStatus)
+        XCTAssertTrue(draft.finishListing(list, models: ["fresh"]))
+        XCTAssertEqual(draft.models, ["fresh"])
+        let retry = try XCTUnwrap(draft.beginTesting())
+        draft.finishTesting(retry, ok: false, text: "current error")
+        XCTAssertEqual(draft.testStatus?.ok, false)
+        draft.routeChanged()
+        XCTAssertNil(draft.testStatus)
+        XCTAssertTrue(draft.models.isEmpty)
+    }
+
     func testDecodesResearchConfigAndModels() throws {
         let raw = #"{"ok":true,"result":{"modelMode":"custom","appProvider":null,"activeProfileId":"eazy","profiles":[{"id":"eazy","name":"中转站","api":"openai-completions","baseURL":"https://relay.example/v1","model":"deepseek-v4.1-flash-1017","models":["deepseek-v4-pro","deepseek-v4.1-flash-1017"],"hasKey":true}],"searchMode":"bocha","searchKeys":{"bocha":true,"tavily":false,"brave":false,"exa":false}}}"#
         let cfg = try LearningAPI.decode(ResearchConfig.self, data: data(raw), status: 200)

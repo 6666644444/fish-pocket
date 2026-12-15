@@ -980,6 +980,58 @@ struct ResearchAPIConfigPage: View {
     }
 }
 
+// A returned catalog belongs to one draft route, a connection result to one
+// route AND model. Tokens must not retain a key or compare only the final text
+// of fields (switching A → B → A must not revive a request made under A).
+struct ResearchProfileProbes {
+    private(set) var models: [String]
+    private(set) var fetchError: String?
+    private(set) var testStatus: (ok: Bool, text: String)?
+    private var listing: UUID?
+    private var checking: UUID?
+
+    init(models: [String]) { self.models = models }
+
+    var fetchingModels: Bool { listing != nil }
+    var testing: Bool { checking != nil }
+
+    mutating func routeChanged() { self = Self(models: []) }
+
+    mutating func modelChanged() {
+        checking = nil
+        testStatus = nil
+    }
+
+    mutating func beginListing() -> UUID? {
+        guard !fetchingModels else { return nil }
+        listing = UUID()
+        fetchError = nil
+        return listing
+    }
+
+    @discardableResult
+    mutating func finishListing(_ request: UUID, models: [String]? = nil, error: String? = nil) -> Bool {
+        guard listing == request else { return false }
+        listing = nil
+        if let models { self.models = models }
+        fetchError = error
+        return true
+    }
+
+    mutating func beginTesting() -> UUID? {
+        guard !testing else { return nil }
+        checking = UUID()
+        testStatus = nil
+        return checking
+    }
+
+    mutating func finishTesting(_ request: UUID, ok: Bool, text: String) {
+        guard checking == request else { return }
+        checking = nil
+        testStatus = (ok, text)
+    }
+}
+
 private struct ResearchAPIProfileSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -992,11 +1044,7 @@ private struct ResearchAPIProfileSheet: View {
     @State private var baseURL: String
     @State private var apiKey = ""
     @State private var model: String
-    @State private var models: [String]
-    @State private var fetchingModels = false
-    @State private var fetchError: String?
-    @State private var testing = false
-    @State private var testStatus: (ok: Bool, text: String)?
+    @State private var probes: ResearchProfileProbes
     @State private var saving = false
 
     private var client: LearningClient { LearningClient(engine: app.client) }
@@ -1008,7 +1056,7 @@ private struct ResearchAPIProfileSheet: View {
         _api = State(initialValue: existing?.api ?? "openai-completions")
         _baseURL = State(initialValue: existing?.baseURL ?? "")
         _model = State(initialValue: existing?.model ?? "")
-        _models = State(initialValue: existing?.models ?? [])
+        _probes = State(initialValue: ResearchProfileProbes(models: existing?.models ?? []))
     }
 
     private var trimmedURL: String { baseURL.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -1019,17 +1067,17 @@ private struct ResearchAPIProfileSheet: View {
             List {
                 Section("接口信息") {
                     TextField("配置名称（如：官方 DeepSeek / 中转站）", text: $name)
-                    Picker("接口协议", selection: $api) {
+                    Picker("接口协议", selection: field($api)) {
                         Text("OpenAI 兼容").tag("openai-completions")
                         Text("OpenAI Responses").tag("openai-responses")
                         Text("Anthropic Messages").tag("anthropic-messages")
                         Text("Google Gemini").tag("google-generative-ai")
                     }
-                    TextField("API 地址（如 https://api.deepseek.com/v1）", text: $baseURL)
+                    TextField("API 地址（如 https://api.deepseek.com/v1）", text: field($baseURL))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                    SecureField(existing?.hasKey == true ? "API Key（已保存，留空保持不变）" : "API Key", text: $apiKey)
+                    SecureField(existing?.hasKey == true ? "API Key（已保存，留空保持不变）" : "API Key", text: field($apiKey))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     if existing?.requiresKeyConfirmation == true {
@@ -1047,35 +1095,35 @@ private struct ResearchAPIProfileSheet: View {
                         HStack {
                             Label("读取 API 模型列表", systemImage: "arrow.clockwise")
                             Spacer()
-                            if fetchingModels { ProgressView() }
+                            if probes.fetchingModels { ProgressView() }
                         }
                     }
-                    .disabled(fetchingModels || trimmedURL.isEmpty)
+                    .disabled(probes.fetchingModels || trimmedURL.isEmpty)
 
-                    if let fetchError {
+                    if let fetchError = probes.fetchError {
                         Text(verbatim: fetchError).font(.footnote).foregroundStyle(.red)
                     }
 
-                    if !models.isEmpty {
+                    if !probes.models.isEmpty {
                         NavigationLink {
-                            ResearchModelPickerPage(models: models, selected: $model)
+                            ResearchModelPickerPage(models: probes.models, selected: field($model, modelOnly: true))
                         } label: {
                             LabeledContent("从列表选择模型") {
-                                Text(verbatim: trimmedModel.isEmpty ? "共 \(models.count) 个模型" : trimmedModel)
+                                Text(verbatim: trimmedModel.isEmpty ? "共 \(probes.models.count) 个模型" : trimmedModel)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
                         }
                     }
 
-                    TextField("模型 ID（可从上方选择或手动填写）", text: $model)
+                    TextField("模型 ID（可从上方选择或手动填写）", text: field($model, modelOnly: true))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 } header: {
                     Text("研究模型")
                 } footer: {
-                    if !models.isEmpty {
-                        Text("已从接口读取 \(models.count) 个可用模型，随时可进来重新拉取并切换。")
+                    if !probes.models.isEmpty {
+                        Text("已从接口读取 \(probes.models.count) 个可用模型，随时可进来重新拉取并切换。")
                     } else {
                         Text("填好 API 地址和 Key 后点「读取 API 模型列表」，即可自动获取该中转/官方支持的全部真实模型 ID。")
                     }
@@ -1089,12 +1137,12 @@ private struct ResearchAPIProfileSheet: View {
                         HStack {
                             Label("测试连通", systemImage: "bolt.horizontal")
                             Spacer()
-                            if testing { ProgressView() }
+                            if probes.testing { ProgressView() }
                         }
                     }
-                    .disabled(testing || trimmedURL.isEmpty || trimmedModel.isEmpty)
+                    .disabled(probes.testing || trimmedURL.isEmpty || trimmedModel.isEmpty)
 
-                    if let testStatus {
+                    if let testStatus = probes.testStatus {
                         Text(verbatim: testStatus.text)
                             .font(.footnote)
                             .foregroundStyle(testStatus.ok ? Color.green : Color.red)
@@ -1129,31 +1177,33 @@ private struct ResearchAPIProfileSheet: View {
         return params
     }
 
+    private func field(_ value: Binding<String>, modelOnly: Bool = false) -> Binding<String> {
+        Binding(get: { value.wrappedValue }, set: { next in
+            guard next != value.wrappedValue else { return }
+            if modelOnly { probes.modelChanged() } else { probes.routeChanged() }
+            value.wrappedValue = next
+        })
+    }
+
     private func fetchModels() async {
-        guard !fetchingModels else { return }
-        fetchingModels = true
-        fetchError = nil
-        defer { fetchingModels = false }
+        guard let request = probes.beginListing() else { return }
         do {
             let reply = try await client.fetchResearchModels(buildRequestParams(includeModel: false))
-            models = reply.models
+            let warning = reply.models.isEmpty ? "接口返回成功，但模型列表为空，可手动填写模型 ID。" : nil
+            guard probes.finishListing(request, models: reply.models, error: warning) else { return }
             if trimmedModel.isEmpty, let first = reply.models.first { model = first }
-            if reply.models.isEmpty { fetchError = "接口返回成功，但模型列表为空，可手动填写模型 ID。" }
         } catch {
-            fetchError = error.localizedDescription
+            probes.finishListing(request, error: error.localizedDescription)
         }
     }
 
     private func testConnection() async {
-        guard !testing else { return }
-        testing = true
-        testStatus = nil
-        defer { testing = false }
+        guard let request = probes.beginTesting() else { return }
         do {
             let reply = try await client.testResearchAPI(buildRequestParams(includeModel: true))
-            testStatus = (true, "连接成功（\(reply.latencyMs) ms）：\(reply.reply)")
+            probes.finishTesting(request, ok: true, text: "连接成功（\(reply.latencyMs) ms）：\(reply.reply)")
         } catch {
-            testStatus = (false, error.localizedDescription)
+            probes.finishTesting(request, ok: false, text: error.localizedDescription)
         }
     }
 
@@ -1166,7 +1216,7 @@ private struct ResearchAPIProfileSheet: View {
             "api": .string(api),
             "baseURL": .string(trimmedURL),
             "model": .string(trimmedModel),
-            "models": .array(models.map { .string($0) }),
+            "models": .array(probes.models.map { .string($0) }),
         ]
         if let existing { profile["id"] = .string(existing.id) }
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
