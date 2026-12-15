@@ -83,7 +83,11 @@ struct DshLiveActivity: Widget {
                 CompactLeading(state: state)
             } compactTrailing: {
                 Group {
-                    if state.phase == .approval || state.phase == .question {
+                    if state.phase == .done {
+                        Text("已完成")
+                            .font(.caption2.weight(.semibold))
+                            .frame(maxWidth: 56)
+                    } else if state.phase == .approval || state.phase == .question {
                         Text(state.phase == .approval ? "待允许" : "待回答")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(Tint.of(state.phase))
@@ -97,7 +101,13 @@ struct DshLiveActivity: Widget {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             } minimal: {
-                Dot(phase: state.phase)
+                if state.phase == .done {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Tint.running)
+                        .accessibilityLabel("已完成")
+                } else {
+                    Dot(phase: state.phase)
+                }
             }
             .widgetURL(state.url)
             .keylineTint(Tint.of(state.phase))

@@ -51,6 +51,8 @@ final class BackgroundKeeper {
     private var running: [String] = []
     private var runningSessions = Set<String>()
     private var turnOutcomes: [String: TurnOutcome] = [:]
+    /// A replay after a lost stream cannot certify a turn tracked before the gap.
+    private(set) var turnEvidenceGeneration: UInt64 = 0
     private var systemCompletions: [String: Int] = [:]
     private var lease = ContinuedTurnLease()
     private var pendingOutcome: Task<Void, Never>?
@@ -154,6 +156,7 @@ final class BackgroundKeeper {
 
     func markContinuedOutcomeUncertain() {
         // Losing a stream removes our proof of success, not the system's execution window.
+        turnEvidenceGeneration &+= 1
         if submitted != nil || continued != nil { lease.markEvidenceInterrupted() }
     }
 

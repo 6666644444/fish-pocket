@@ -8,13 +8,15 @@ import SwiftUI
 /// A turn that starts and ends in front of them shows nothing: the activity is
 /// started as the app leaves the screen (the last moment iOS allows it), or
 /// once work has gone on for a while, then updated as sessions run, wait for
-/// approval or ask a question, and ended a little after all is idle. 已完成
-/// stays on the lock screen only if they were away, until they come back.
+/// approval or ask a question, and ended a little after all is idle. A confirmed
+/// local reply can show 已完成 during that handoff; only the lock screen can
+/// retain it after the activity ends, while they are away.
 /// Updates are local; the engine keeps running off screen (BackgroundKeeper),
 /// so no push service is involved.
 @MainActor
 final class LiveActivityController {
     typealias State = DshActivityAttributes.ContentState
+    typealias FocusedTurn = (session: String, turn: Int, generation: UInt64)
 
     /// Work that runs longer than this gets an activity even if the app stays on screen.
     private static let startDelay = Duration.seconds(10)
@@ -27,7 +29,7 @@ final class LiveActivityController {
     /// Keep the existing background grace until ActivityKit has received the final state.
     var needsBackgroundGrace: Bool { activity != nil || activitiesEnding > 0 }
     private var last: State?
-    private var focusedTurn: (session: String, turn: Int)?
+    private var focusedTurn: FocusedTurn?
     private var cleaned = false
     /// The session list briefly reads idle between a prompt and its turn; end only after a quiet spell.
     private var pendingFinish: Task<Void, Never>?
@@ -95,7 +97,12 @@ final class LiveActivityController {
         // A voice call has its own activity (`CallActivity`): the agent's waits until it ends.
         let next = withObservationTracking {
             let state = currentState(in: app, held: held)
-            if let state { _ = app.control(state.sessionId, "fireflyTurnOutcome") }
+            // Session status and the durable end arrive independently. Keep observing
+            // the last local turn while idle, including a queued reply taking over.
+            if let id = state?.sessionId ?? last?.sessionId, RemoteStore.sessionId(of: id) == nil {
+                _ = app.control(id, "fireflyTurnOutcome")
+                if state == nil { _ = app.control(id, "inbox") }
+            }
             return state
         } onChange: { [weak self] in
             // Not at once: what it reads changes with every piece of a reply as it streams, and
@@ -137,8 +144,10 @@ final class LiveActivityController {
             pendingStart?.cancel()
             pendingStart = nil
             runStartedAt = nil
-            guard activity != nil, pendingFinish == nil else { return }
+            guard activity != nil else { return }
             let idleAt = Date.now
+            publishCompletion(at: idleAt)
+            guard pendingFinish == nil else { return }
             pendingFinish = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(6))
                 guard !Task.isCancelled else { return }
@@ -147,9 +156,10 @@ final class LiveActivityController {
             }
             return
         }
-        if focusedTurn?.session != next.sessionId { focusedTurn = nil }
-        if let outcome = BackgroundKeeper.shared.turnOutcome(session: next.sessionId), outcome.phase == .running {
-            focusedTurn = (next.sessionId, outcome.turn)
+        if focusedTurn?.session != next.sessionId || last?.phase == .done { focusedTurn = nil }
+        if let outcome = BackgroundKeeper.shared.turnOutcome(session: next.sessionId),
+           outcome.phase == .running, outcome.turn != focusedTurn?.turn {
+            focusedTurn = (next.sessionId, outcome.turn, BackgroundKeeper.shared.turnEvidenceGeneration)
         }
         pendingFinish?.cancel()
         pendingFinish = nil
@@ -212,38 +222,80 @@ final class LiveActivityController {
         }
     }
 
-    /// Leave a completion on the lock screen only after a confirmed successful local turn.
-    private func finish(at endedAt: Date) {
-        guard let activity, var state = last else { return }
-        self.activity = nil
-        last = nil
-        let tracked = focusedTurn
-        focusedTurn = nil
-        let outcome = BackgroundKeeper.shared.turnOutcome(session: state.sessionId)
-        if let tracked, tracked.session == state.sessionId {
-            guard outcome?.turn == tracked.turn, outcome?.phase == .completed,
-                  !BackgroundKeeper.shared.showedSystemCompletion(session: tracked.session, turn: tracked.turn) else {
-                end(activity, content: nil, policy: .immediate)
-                return
-            }
-        } else if let outcome, outcome.phase == .failed || outcome.phase == .cancelled {
-            end(activity, content: nil, policy: .immediate)
-            return
-        } else if RemoteStore.sessionId(of: state.sessionId) == nil {
-            // An idle local list alone cannot confirm the activity's turn.
-            end(activity, content: nil, policy: .immediate)
-            return
+    /// An end, even one retained on the lock screen, removes the island immediately.
+    /// Publish once on the still-active island during the existing queued-reply handoff.
+    /// Never manufacture an alert, request permission, or lengthen that handoff.
+    private func publishCompletion(at endedAt: Date) {
+        guard let activity, activity.activityState == .active, let state = last,
+              state.phase != .done else { return }
+        Task { [weak self] in
+            guard let self, let app = self.app, self.activity?.id == activity.id, self.last == state,
+                  self.wanted == nil, self.currentState(in: app, held: self.held) == nil,
+                  let done = self.completion(of: state, at: endedAt, forUpdate: true) else { return }
+            self.last = done
+            await activity.update(ActivityContent(state: done, staleDate: nil))
         }
+    }
+
+    private func completion(of state: State, at endedAt: Date, forUpdate: Bool) -> State? {
+        let keeper = BackgroundKeeper.shared
+        let id = state.sessionId
+        let outcome = keeper.turnOutcome(session: id)
+        if RemoteStore.sessionId(of: id) != nil {
+            // Remote sessions have a different event source. Keep their existing
+            // lock-screen policy; never use a local turn to announce them on the island.
+            guard !forUpdate, outcome?.phase != .failed, outcome?.phase != .cancelled else { return nil }
+            return Self.completed(state, at: endedAt)
+        }
+        guard let app, app.connected, !CallCenter.shared.active, app.sessions[id]?.running == false else { return nil }
+        let pending = app.control(id, "inbox")?["next-turn"].array.isEmpty == false ||
+            app.sessions.values.contains { $0.running && $0.isSubagent && app.rootSession(of: $0.id) == id }
+        let handled = outcome.map { keeper.showedSystemCompletion(session: id, turn: $0.turn) } ?? false
+        return Self.localCompletion(of: state, tracked: focusedTurn, outcome: outcome,
+            generation: keeper.turnEvidenceGeneration, systemHandled: handled, hasPendingWork: pending,
+            at: endedAt, forUpdate: forUpdate)
+    }
+
+    nonisolated static func localCompletion(
+        of state: State, tracked: FocusedTurn?, outcome: TurnOutcome?,
+        generation: UInt64, systemHandled: Bool, hasPendingWork: Bool, at endedAt: Date, forUpdate: Bool
+    ) -> State? {
+        guard let tracked, tracked.session == state.sessionId, tracked.generation == generation,
+              outcome?.turn == tracked.turn, outcome?.phase == .completed, !systemHandled, !hasPendingWork,
+              !forUpdate || state.phase != .done else { return nil }
+        return completed(state, at: endedAt)
+    }
+
+    private nonisolated static func completed(_ original: State, at endedAt: Date) -> State {
+        var state = original
         state.phase = .done
         state.detail = nil
         state.step = nil
         state.stepSymbol = nil
         state.approval = nil
         state.others = 0
-        state.endedAt = endedAt
+        state.endedAt = state.endedAt ?? endedAt
+        return state
+    }
+
+    private func finish(at endedAt: Date) {
+        guard let activity, let state = last else { return }
+        // A new session can already be in the model while its throttled observer is waiting.
+        if let app, let next = currentState(in: app, held: held) {
+            apply(next)
+            return
+        }
+        let done = completion(of: state, at: endedAt, forUpdate: false)
+        self.activity = nil
+        last = nil
+        focusedTurn = nil
+        guard let done else {
+            end(activity, content: nil, policy: .immediate)
+            return
+        }
         let policy: ActivityUIDismissalPolicy = onScreen ? .immediate : .after(.now.addingTimeInterval(5 * 60))
         if !onScreen { finished = activity }
-        end(activity, content: ActivityContent(state: state, staleDate: nil), policy: policy)
+        end(activity, content: ActivityContent(state: done, staleDate: nil), policy: policy)
     }
 
     private func end(_ activity: Activity<DshActivityAttributes>, content: ActivityContent<State>?, policy: ActivityUIDismissalPolicy) {
