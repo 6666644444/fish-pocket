@@ -161,10 +161,26 @@ function encodeResearchConfig(config) {
 // Re-entering a different key can leave the serialized profile byte-identical.
 // A successful settings write retires all requests made under the prior binding.
 const pendingCatalogs = new WeakMap();
+const credentialWrites = new WeakMap();
+const configRevisions = new WeakMap();
 
-export function writeResearchConfig(store, config) {
-  store.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)').run(META_KEY, encodeResearchConfig(config));
-  pendingCatalogs.delete(store.db);
+function configConflict() {
+  return new LearningError('conflict', '研究设置已更改，请刷新后重试。');
+}
+
+export function writeResearchConfig(store, config, snapshot) {
+  const db = store.db;
+  const value = encodeResearchConfig(config);
+  if (!snapshot) {
+    db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)').run(META_KEY, value);
+  } else {
+    const saved = snapshot.value === undefined
+      ? db.prepare('INSERT OR IGNORE INTO meta(key, value) VALUES (?, ?)').run(META_KEY, value)
+      : db.prepare('UPDATE meta SET value = ? WHERE key = ? AND value = ?').run(value, META_KEY, snapshot.value);
+    if (!saved.changes) throw configConflict();
+  }
+  configRevisions.set(db, Symbol());
+  pendingCatalogs.delete(db);
   return readResearchConfig(store);
 }
 
@@ -274,7 +290,13 @@ export async function describeResearchConfig(store, credentials) {
 
 /** Apply a partial update to the research config (and any key writes/deletes). */
 export async function updateResearchConfig(store, credentials, patch = {}) {
-  const cfg = readResearchConfig(store);
+  const db = store.db;
+  // Serialize only credential writes. A delayed credential read must not block
+  // revocation or let a stale snapshot resurrect a deleted account.
+  while (credentialWrites.has(db)) await credentialWrites.get(db);
+  const snapshot = { value: storedConfig(store), revision: configRevisions.get(db) };
+  const cfg = decodeResearchConfig(snapshot.value);
+  const writes = [];
 
   if (patch.modelMode !== undefined) {
     if (!RESEARCH_MODEL_MODES.includes(patch.modelMode)) {
@@ -358,7 +380,7 @@ export async function updateResearchConfig(store, credentials, patch = {}) {
     if (idx >= 0) cfg.profiles[idx] = next;
     else cfg.profiles.push(next);
 
-    if (suppliedKey || input.clearApiKey === true) await setProfileKey(credentials, next, suppliedKey);
+    if (suppliedKey || input.clearApiKey === true) writes.push(() => setProfileKey(credentials, next, suppliedKey));
     if (key) next.requiresStoredKey = true;
 
     if (patch.activate !== false) {
@@ -370,7 +392,7 @@ export async function updateResearchConfig(store, credentials, patch = {}) {
   if (typeof patch.deleteProfileId === 'string' && patch.deleteProfileId.trim()) {
     const targetId = patch.deleteProfileId.trim().toLowerCase();
     cfg.profiles = cfg.profiles.filter((p) => p.id !== targetId);
-    try { await setProfileKey(credentials, { id: targetId }, ''); } catch { /* best effort */ }
+    writes.push(() => setProfileKey(credentials, { id: targetId }, '').catch(() => {})); // best effort
     if (cfg.activeProfileId === targetId) {
       cfg.activeProfileId = cfg.profiles[0]?.id ?? null;
       if (!cfg.activeProfileId && cfg.modelMode === 'custom') cfg.modelMode = 'session';
@@ -390,8 +412,8 @@ export async function updateResearchConfig(store, credentials, patch = {}) {
   if (patch.searchApiKey && typeof patch.searchApiKey === 'object') {
     const provider = String(patch.searchApiKey.provider ?? '').trim().toLowerCase();
     const ref = searchKeyRef(provider);
-    if (patch.searchApiKey.clear === true) await storeSecret(credentials, ref, '');
-    else if (typeof patch.searchApiKey.apiKey === 'string') await storeSecret(credentials, ref, patch.searchApiKey.apiKey);
+    if (patch.searchApiKey.clear === true) writes.push(() => storeSecret(credentials, ref, ''));
+    else if (typeof patch.searchApiKey.apiKey === 'string') writes.push(() => storeSecret(credentials, ref, patch.searchApiKey.apiKey));
   }
 
   const recovery = quarantined.get(cfg);
@@ -401,7 +423,24 @@ export async function updateResearchConfig(store, credentials, patch = {}) {
     recovery.rejected = recovery.rejected.filter((item) => !replaced.includes(item?.id?.toLowerCase?.()));
     if (patch.activeProfileId !== undefined || (patch.upsertProfile && patch.activate !== false)) recovery.invalidActive = false;
   }
-  writeResearchConfig(store, cfg);
+  if (!db.isOpen || credentialWrites.has(db) || configRevisions.get(db) !== snapshot.revision
+      || storedConfig(store) !== snapshot.value) throw configConflict();
+  // Validate the entire patch before touching the separate credential store.
+  const lock = writes.length ? Promise.withResolvers() : null;
+  if (lock) {
+    credentialWrites.set(db, lock.promise);
+    pendingCatalogs.delete(db);
+  }
+  try {
+    for (const write of writes) await write();
+    if (!db.isOpen || configRevisions.get(db) !== snapshot.revision) throw configConflict();
+    writeResearchConfig(store, cfg, snapshot);
+  } finally {
+    if (lock) {
+      credentialWrites.delete(db);
+      lock.resolve();
+    }
+  }
   return describeResearchConfig(store, credentials);
 }
 
@@ -537,7 +576,8 @@ function extractModelIds(body, api) {
   const list = Array.isArray(body?.data) ? body.data
     : Array.isArray(body?.models) ? body.models
     : Array.isArray(body) ? body
-    : [];
+    : null;
+  if (!list || body?.error) throw new LearningError('unavailable', '接口未返回有效的模型列表。');
   const ids = [];
   for (const item of list) {
     if (typeof item === 'string') { ids.push(item.trim()); continue; }
@@ -878,6 +918,7 @@ export async function listProfileModels({ store, credentials, params, signal, fe
       || (typeof params?.apiKey === 'string' && params.apiKey.trim())) return fetchModels();
 
   const db = store.db;
+  if (credentialWrites.has(db)) throw configConflict();
   const current = pendingCatalogs.get(db) ?? new Map();
   pendingCatalogs.set(db, current);
   const token = Symbol();
@@ -891,8 +932,9 @@ export async function listProfileModels({ store, credentials, params, signal, fe
     if (!db.isOpen || pendingCatalogs.get(db) !== current || current.get(existing.id) !== token ||
         !db.prepare('UPDATE meta SET value = ? WHERE key = ? AND value = ?')
           .run(encodeResearchConfig(cfg), META_KEY, before).changes) {
-      throw new LearningError('conflict', '研究设置已更改，请重新读取模型列表。');
+      throw configConflict();
     }
+    configRevisions.set(db, Symbol());
     return result;
   } finally {
     if (current.get(existing.id) === token) current.delete(existing.id);

@@ -1050,6 +1050,94 @@ test('delayed model discovery cannot restore old settings, deleted profiles or p
   });
 });
 
+test('invalid model catalogs preserve cached choices; a real empty array clears them', async (t) => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const profile = { id: 'list', baseURL: 'https://one.invalid', model: 'm', models: ['ok'] };
+  await updateResearchConfig(store, undefined, { upsertProfile: profile });
+  const list = body => listProfileModels({ store, params: { profileId: profile.id }, fetchImpl: async () => jsonResponse(body) });
+  for (const body of [{ error: { message: 'rate limited' } }, {}, { data: 'bad' }, { data: [], error: 'retry' }]) {
+    await assert.rejects(list(body), { kind: 'unavailable' });
+    assert.deepEqual(readResearchConfig(store).profiles[0].models, ['ok']);
+  }
+  assert.deepEqual((await list({ data: [] })).models, []);
+  assert.deepEqual(readResearchConfig(store).profiles[0].models, []);
+});
+
+test('late profile edits do not undo deletion, search settings, model choices or a credential rotation', async (t) => {
+  for (const action of ['delete', 'settings', 'catalog', 'rekey']) await t.test(action, async t => {
+    const store = new LearningStore(':memory:');
+    t.after(() => store.close());
+    const credentials = fakeCredentials();
+    const save = patch => updateResearchConfig(store, credentials, patch);
+    const profile = { id: 'list', baseURL: 'https://one.invalid', model: 'm', models: ['ok'], apiKey: 'original-test-key' };
+    await save({ upsertProfile: profile });
+    const started = Promise.withResolvers(), release = Promise.withResolvers();
+    const resolve = credentials.resolve;
+    credentials.resolve = async ref => {
+      credentials.resolve = resolve;
+      const value = await resolve(ref);
+      started.resolve();
+      await release.promise;
+      return value;
+    };
+    const rename = save({ upsertProfile: { id: profile.id, baseURL: profile.baseURL, name: 'late' } });
+    await started.promise;
+    if (action === 'delete') await save({ deleteProfileId: profile.id });
+    if (action === 'settings') await save({ searchMode: 'app-web' });
+    if (action === 'catalog') await listProfileModels({ store, credentials, params: { profileId: profile.id },
+      fetchImpl: async () => jsonResponse({ data: ['new'] }) });
+    if (action === 'rekey') await save({ upsertProfile: { ...profile, apiKey: 'updated-test-key' } });
+    const latest = readResearchConfig(store);
+    release.resolve();
+    await assert.rejects(rename, { kind: 'conflict' });
+    assert.deepEqual(readResearchConfig(store), latest);
+  });
+});
+
+test('profile edits validate the complete patch before writing credentials', async t => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const credentials = fakeCredentials();
+  const profile = { id: 'list', baseURL: 'https://one.invalid', model: 'm', apiKey: 'original-test-key' };
+  await updateResearchConfig(store, credentials, { upsertProfile: profile });
+  const before = new Map(credentials.map);
+  await assert.rejects(updateResearchConfig(store, credentials, {
+    upsertProfile: { ...profile, apiKey: 'updated-test-key' }, activeProfileId: 'missing'
+  }), { kind: 'not-found' });
+  assert.ok([...before].every(([ref, value]) => credentials.map.get(ref) === value));
+});
+
+test('overlapping credential edits commit pairs in order and unblock following settings', async t => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const credentials = fakeCredentials();
+  const save = patch => updateResearchConfig(store, credentials, patch);
+  const profile = { id: 'list', baseURL: 'https://one.invalid', model: 'm', apiKey: 'original-test-key' };
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const set = credentials.set;
+  credentials.set = async (ref, value) => {
+    credentials.set = set;
+    await set(ref, value);
+    started.resolve();
+    await release.promise;
+  };
+  const first = save({ upsertProfile: profile });
+  await started.promise;
+  const second = save({ upsertProfile: { ...profile, apiKey: 'updated-test-key' } });
+  const third = save({ searchMode: 'app-web' });
+  release.resolve();
+  await Promise.all([first, second, third]);
+  assert.equal(readResearchConfig(store).searchMode, 'app-web');
+  assert.equal((await describeResearchConfig(store, credentials)).profiles[0].hasKey, true);
+  const result = await listProfileModels({ store, credentials, params: { profileId: profile.id },
+    fetchImpl: async (_url, init) => {
+      assert.ok(new Headers(init.headers).get('authorization') === 'Bearer updated-test-key');
+      return jsonResponse({ data: ['new'] });
+    } });
+  assert.deepEqual(result.models, ['new']);
+});
+
 test('research binding: Gemini v1 and Anthropic gateway paths allow both listing and generation', async (t) => {
   const host = 'https://relay.invalid/tenant';
   const calls = [];
