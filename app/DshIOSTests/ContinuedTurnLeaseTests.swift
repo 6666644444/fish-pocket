@@ -67,6 +67,56 @@ final class ContinuedTurnLeaseTests: XCTestCase {
         }
     }
 
+    func testRemoteEndNeedsANewSequenceAndCannotClaimSuccess() throws {
+        func remote(_ status: String, _ end: JSON) throws -> RemoteSession {
+            try XCTUnwrap(RemoteSession([
+                "id": "chat", "connectorId": "desktop", "runtimeId": "agent",
+                "connectorStatus": "online", "takeover": true,
+                "latestTurnEndSeq": end, "status": .string(status)
+            ]))
+        }
+        let tracked = try XCTUnwrap(LiveActivityController.RemoteFocus(try remote("running", 4)))
+        let state = LiveActivityController.State(
+            phase: .approval, sessionId: RemoteStore.selection("chat"), title: "Remote", others: 1,
+            detail: "old request", approval: .init(eventId: "request", agentId: "chat"), startedAt: .now
+        )
+        func result(_ current: RemoteSession) -> LiveActivityController.State? {
+            LiveActivityController.remoteEnd(of: state, tracked: tracked, current: current, at: .now)
+        }
+        let idle = try remote("idle", 5)
+        let ended = try XCTUnwrap(result(idle))
+        XCTAssertEqual(ended.phase, .ended)
+        XCTAssertNil(ended.detail)
+        XCTAssertNil(ended.approval)
+        XCTAssertEqual(ended.others, 0)
+        XCTAssertNotNil(ended.endedAt)
+        for status in ["stopping", "blocked", "disconnected", "error", "unknown", "running", "waiting_approval"] {
+            XCTAssertNil(result(try remote(status, 5)))
+        }
+        for seq: JSON in [4, 3, .null, .number(5.5)] { XCTAssertNil(result(try remote("idle", seq))) }
+        XCTAssertNil(LiveActivityController.RemoteFocus(try remote("running", .null)))
+        XCTAssertNil(LiveActivityController.RemoteFocus(try remote("idle", 0)))
+        var other = state
+        other.sessionId = RemoteStore.selection("other")
+        XCTAssertNil(LiveActivityController.remoteEnd(of: other, tracked: tracked, current: idle, at: .now))
+        XCTAssertNil(LiveActivityController.remoteEnd(of: state, tracked: nil, current: idle, at: .now))
+        var changed = idle
+        changed.archived = true
+        XCTAssertNil(result(changed))
+        changed = idle
+        changed.takeover = false
+        XCTAssertNil(result(changed))
+        changed = idle
+        changed.deviceOnline = false
+        XCTAssertNil(result(changed))
+        changed = idle
+        changed.deviceId = "other"
+        XCTAssertNil(result(changed))
+        changed = idle
+        changed.agentId = "other"
+        XCTAssertNil(result(changed))
+    }
+
     @MainActor
     func testLiveActivityKeepsBackgroundGraceUntilEveryEndReturns() async {
         let controller = LiveActivityController()

@@ -140,7 +140,9 @@ struct RemoteSession: Identifiable, Hashable {
     var archived: Bool
     var unread: Bool
     var lastReadSeq: Int
-    var latestTurnEndSeq: Int
+    /// A missing sequence isn't an observed zero. Unread bookkeeping still defaults to zero.
+    var reportedTurnEndSeq: Int?
+    var latestTurnEndSeq: Int { reportedTurnEndSeq ?? 0 }
     var sortAt: Date
     var updatedSeq: Int
 
@@ -162,7 +164,7 @@ struct RemoteSession: Identifiable, Hashable {
         archived = json["archived"].bool ?? false
         unread = json["unread"].bool ?? false
         lastReadSeq = json["lastReadSeq"].int ?? 0
-        latestTurnEndSeq = json["latestTurnEndSeq"].int ?? 0
+        reportedTurnEndSeq = json["latestTurnEndSeq"].double.flatMap { Int(exactly: $0) }
         sortAt = RemoteTime.date(json["sortAt"]) ?? RemoteTime.date(json["lastActivityAt"]) ?? RemoteTime.date(json["createdAt"]) ?? .distantPast
         updatedSeq = json["updatedSeq"].int ?? 0
     }

@@ -30,6 +30,9 @@ final class LiveActivityController {
     var needsBackgroundGrace: Bool { activity != nil || activitiesEnding > 0 }
     private var last: State?
     private var focusedTurn: FocusedTurn?
+    private var focusedRemote: RemoteFocus?
+    // Sign-out/re-adoption replaces the client; don't retain it or any account credentials.
+    private weak var focusedClient: RemoteClient?
     private var cleaned = false
     /// The session list briefly reads idle between a prompt and its turn; end only after a quiet spell.
     private var pendingFinish: Task<Void, Never>?
@@ -38,7 +41,7 @@ final class LiveActivityController {
     private var pendingStart: Task<Void, Never>?
     /// When the work behind `pendingStart` began, so the timer counts from there.
     private var runStartedAt: Date?
-    /// 已完成 still on the lock screen; a return to the app clears it.
+    /// A terminal card still on the lock screen; a return to the app clears it.
     private var finished: Activity<DshActivityAttributes>?
     private var onScreen = true
     /// The latest running session of this phone, followed while it runs so its current step can
@@ -53,6 +56,7 @@ final class LiveActivityController {
     init() {}
 
     func attach(_ app: AppModel) {
+        if self.app !== app { focusedRemote = nil; focusedClient = nil }
         self.app = app
         DshActivityBridge.handler = { [weak app] eventId, agentId, allow in
             guard let app else { return }
@@ -156,6 +160,14 @@ final class LiveActivityController {
             }
             return
         }
+        if let id = RemoteStore.sessionId(of: next.sessionId), let app,
+           let session = app.remote.sessions[id], app.remote.device(session.deviceId)?.online == true {
+            focusedClient = app.remote.client
+            focusedRemote = RemoteFocus(session)
+        } else {
+            focusedClient = nil
+            focusedRemote = nil
+        }
         if focusedTurn?.session != next.sessionId || last?.phase == .done { focusedTurn = nil }
         if let outcome = BackgroundKeeper.shared.turnOutcome(session: next.sessionId),
            outcome.phase == .running, outcome.turn != focusedTurn?.turn {
@@ -240,13 +252,15 @@ final class LiveActivityController {
     private func completion(of state: State, at endedAt: Date, forUpdate: Bool) -> State? {
         let keeper = BackgroundKeeper.shared
         let id = state.sessionId
-        let outcome = keeper.turnOutcome(session: id)
-        if RemoteStore.sessionId(of: id) != nil {
-            // Remote sessions have a different event source. Keep their existing
-            // lock-screen policy; never use a local turn to announce them on the island.
-            guard !forUpdate, outcome?.phase != .failed, outcome?.phase != .cancelled else { return nil }
-            return Self.completed(state, at: endedAt)
+        if let remote = RemoteStore.sessionId(of: id) {
+            // Disappearing from attention isn't success. A background dashboard lacks
+            // the per-turn result; at most it can confirm an end for the same owner.
+            guard !forUpdate, let app, !CallCenter.shared.active, let client = focusedClient,
+                  client === app.remote.client, let session = app.remote.sessions[remote],
+                  app.remote.device(session.deviceId)?.online == true else { return nil }
+            return Self.remoteEnd(of: state, tracked: focusedRemote, current: session, at: endedAt)
         }
+        let outcome = keeper.turnOutcome(session: id)
         guard let app, app.connected, !CallCenter.shared.active, app.sessions[id]?.running == false else { return nil }
         let pending = app.control(id, "inbox")?["next-turn"].array.isEmpty == false ||
             app.sessions.values.contains { $0.running && $0.isSubagent && app.rootSession(of: $0.id) == id }
@@ -263,12 +277,37 @@ final class LiveActivityController {
         guard let tracked, tracked.session == state.sessionId, tracked.generation == generation,
               outcome?.turn == tracked.turn, outcome?.phase == .completed, !systemHandled, !hasPendingWork,
               !forUpdate || state.phase != .done else { return nil }
-        return completed(state, at: endedAt)
+        return terminal(state, phase: .done, at: endedAt)
     }
 
-    private nonisolated static func completed(_ original: State, at endedAt: Date) -> State {
+    struct RemoteFocus {
+        let session: String
+        let device: String
+        let agent: String
+        let endSequence: Int
+
+        init?(_ value: RemoteSession) {
+            guard value.needsAttention, let seq = value.reportedTurnEndSeq, seq >= 0 else { return nil }
+            session = value.id
+            device = value.deviceId
+            agent = value.agentId
+            endSequence = seq
+        }
+    }
+
+    nonisolated static func remoteEnd(
+        of state: State, tracked: RemoteFocus?, current: RemoteSession, at endedAt: Date
+    ) -> State? {
+        guard let tracked, state.sessionId == RemoteStore.selection(tracked.session),
+              current.id == tracked.session, current.deviceId == tracked.device, current.agentId == tracked.agent,
+              current.followed, current.deviceOnline, current.status == .idle,
+              let seq = current.reportedTurnEndSeq, seq > tracked.endSequence else { return nil }
+        return terminal(state, phase: .ended, at: endedAt)
+    }
+
+    private nonisolated static func terminal(_ original: State, phase: State.Phase, at endedAt: Date) -> State {
         var state = original
-        state.phase = .done
+        state.phase = phase
         state.detail = nil
         state.step = nil
         state.stepSymbol = nil
@@ -289,6 +328,8 @@ final class LiveActivityController {
         self.activity = nil
         last = nil
         focusedTurn = nil
+        focusedRemote = nil
+        focusedClient = nil
         guard let done else {
             end(activity, content: nil, policy: .immediate)
             return

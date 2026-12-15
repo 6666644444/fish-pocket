@@ -306,7 +306,7 @@ private enum Tint {
         switch phase {
         case .running: running
         case .approval, .question: waiting
-        case .done: .secondary
+        case .done, .ended: .secondary
         }
     }
 }
@@ -318,6 +318,7 @@ private enum Label {
         case .approval: String(localized: "等你允许")
         case .question: String(localized: "等你回答")
         case .done: String(localized: "已完成")
+        case .ended: String(localized: "已结束")
         }
         return state.others > 0 ? base + String(localized: " · 另有 \(state.others) 个") : base
     }
