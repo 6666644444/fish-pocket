@@ -640,8 +640,7 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
         // Never substitute a previous job whose source permissions differ from this request.
         const sameSources = sourceKey(sources);
         const paused = topic.trim()
-          ? store.listResearchJobs({ limit: 50 }).find((j) => owns(j.sessionId)
-            && (j.status === 'paused' || j.status === 'planned') && !j.cancelRequested
+          ? store.listResearchJobs({ limit: 50 }, owns).find((j) => (j.status === 'paused' || j.status === 'planned') && !j.cancelRequested
             && !j.awaitingOutline && !j.awaitingClarification && sourceKey(j.sources) === sameSources
             && topicSimilarity(j.topic, topic) >= 0.6)
           : undefined;

@@ -844,3 +844,23 @@ test('restoring research web access permits an explicit extension in a separate 
   assert.deepEqual(store.getResearchJob({ id: extra.job.id }).sources, ['web']);
   assert.equal(store.getResearchJob({ id: extra.job.id }).status, 'done');
 });
+
+test('unrelated research volume cannot hide a paused job or induce duplicate same-source starts', async (t) => {
+  const p = plugin();
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const sessionId = agent.session.id;
+  const original = store.createResearchJob({ sessionId, topic: 'Abacus', depth: 'quick', sources: ['web'] });
+  store.setResearchStatus({ id: original.id, status: 'paused' });
+  for (let i = 0; i < 55; i++) store.createResearchJob({ sessionId: 'another', topic: 'Other ' + i });
+  const note = pausedResearchNote(store, sessionId, { running: new Map(), told: new Set() });
+  assert.ok(note?.content[0].text.includes('#' + original.id + ' '));
+  const result = await p.research.tool.execute({ action: 'start', topic: original.topic, sources: ['web'] }, { agent });
+  assert.equal(result.started, true);
+  assert.equal(result.resumed, true);
+  assert.equal(result.job.id, original.id);
+  await p.started.at(-1).hooks.done;
+  assert.equal(store.listResearchJobs({ limit: 100 }).length, 56);
+  assert.equal(store.getResearchJob({ id: original.id }).status, 'done');
+});

@@ -400,8 +400,9 @@ export function call(open, method, params, skills = () => new SkillFiles(skillsD
  */
 export function pausedResearchNote(store, sessionId, { running, told, keyOf = (id) => id }) {
   const key = keyOf(sessionId);
-  const paused = store.listResearchJobs({ limit: 50 })
-    .filter((j) => j.sessionId && keyOf(j.sessionId) === key && j.status === 'paused' && !running.has(j.id) && !told.has(j.id));
+  if (!key) return;
+  const paused = store.listResearchJobs({ limit: 50 }, id => Boolean(id && keyOf(id) === key))
+    .filter((j) => j.status === 'paused' && !running.has(j.id) && !told.has(j.id));
   if (!paused.length) return undefined;
   for (const j of paused) told.add(j.id);
   const lines = paused.map((j) => {
