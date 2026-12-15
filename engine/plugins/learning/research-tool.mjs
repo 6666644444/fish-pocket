@@ -408,7 +408,7 @@ export class ResearchRunner {
     const other = this.runningIn(owner);
     if (other !== undefined) return { started: false, reason: `research #${other} is already running in this conversation; one runs at a time` };
     const cfg = readResearchConfig(store);
-    requireResearchSelection(cfg);
+    requireResearchSelection(cfg, { agent, job });
     const activeCustom = cfg.modelMode === 'custom' && cfg.activeProfileId
       ? cfg.profiles.find((p) => p.id === cfg.activeProfileId)
       : null;
@@ -419,7 +419,6 @@ export class ResearchRunner {
 
     let target;
     if (activeCustom) {
-      if (!activeCustom.model) throw new LearningError('invalid', `${TOOL}: 深度研究自定义 API「${activeCustom.name}」尚未选择模型`);
       target = { provider: `custom:${activeCustom.id}`, model: activeCustom.model };
     } else if (cfg.modelMode === 'app-provider' && cfg.appProvider) {
       if (!this.get('llm')) throw new LearningError('unavailable', `${TOOL}: no model is available for research in this session`);
@@ -543,7 +542,7 @@ export class ResearchRunner {
     if (this.running.has(job.id) || this.runningIn(owner) !== undefined) {
       return { started: false, reason: 'a research job is already running in this conversation', job };
     }
-    requireResearchSelection(readResearchConfig(store));
+    requireResearchSelection(readResearchConfig(store), { agent: options.agent, job });
     const confirmed = kind === 'outline' ? store.confirmResearchOutline(params) : store.confirmResearchClarification(params);
     return { ...this.start(confirmed.id, { ...options, clarify: false }), job: confirmed };
   }

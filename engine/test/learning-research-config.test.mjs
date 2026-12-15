@@ -425,6 +425,41 @@ test('missing research selection neither consumes an outline nor creates a phant
   assert.deepEqual(store.getResearchJob({ id }), before);
 });
 
+test('an empty custom model fails before creating a job, accepting the outline or running a saved route', async (t) => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const agent = { session: { id: 'lesson' }, options: { provider: 'app', model: 'current' } };
+  const open = () => store;
+  const runner = new ResearchRunner({ open, get: () => ({}) });
+  const tool = researchTool(open, runner);
+  const { id } = store.createResearchJob({ topic: '历史', depth: 'quick', sources: ['kb'], sessionId: 'lesson' });
+  store.setResearchTarget({ id, target: { provider: 'custom:old', model: 'previous' } });
+  store.setResearchStatus({ id, status: 'paused', phase: 'outline-review' });
+  store.setResearchOutline({ id, outline: [{ title: 'Part one', overview: 'Original' }] });
+  const before = store.getResearchJob({ id });
+  const profile = { id: 'old', baseURL: 'https://fixture.invalid/v1', model: '  ', api: 'openai-responses' };
+  await updateResearchConfig(store, undefined, { upsertProfile: profile });
+  await assert.rejects(tool.execute({ action: 'start', topic: 'Unrelated', sources: ['kb'] }, { agent }),
+    { kind: 'invalid' });
+  assert.equal(store.listResearchJobs().length, 1);
+  for (const modelMode of ['custom', 'session']) {
+    await updateResearchConfig(store, undefined, { modelMode });
+    const caller = modelMode === 'session' ? {} : { agent };
+    assert.throws(() => runner.confirmStep('outline', { id, subtopics: [{ title: 'Replace' }] }, caller),
+      { kind: 'invalid' });
+    assert.deepEqual(store.getResearchJob({ id }), before);
+    await assert.rejects(resolveResearchRuntime({ store, job: before, ...caller, get: () => ({}) }),
+      { kind: 'invalid' });
+  }
+  await updateResearchConfig(store, undefined, { modelMode: 'session', upsertProfile: { ...profile, model: 'explicit' } });
+  const resumed = await resolveResearchRuntime({ store, job: before, get: () => ({}) });
+  assert.deepEqual(resumed.target, { provider: 'custom:old', model: 'explicit' });
+  const live = await resolveResearchRuntime({ store, job: before, agent, get: () => ({}) });
+  assert.deepEqual(live.target, agent.options);
+  await updateResearchConfig(store, undefined, { deleteProfileId: profile.id });
+  await assert.rejects(resolveResearchRuntime({ store, job: before, get: () => ({}) }), { kind: 'unavailable' });
+});
+
 test('unselected app-provider never substitutes a session, a saved job or fallback route', async (t) => {
   const store = new LearningStore(':memory:');
   t.after(() => store.close());

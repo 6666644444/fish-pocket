@@ -1098,13 +1098,21 @@ function withFallbackModels(candidates, signal, now) {
 
 // The settings picker saves the source before the specific model is selected.
 // An incomplete choice is not permission to run on the session or a past job.
-export function requireResearchSelection(cfg) {
-  if (cfg.modelMode === 'custom' && (!cfg.activeProfileId || quarantined.get(cfg)?.invalidActive)) {
-    throw new LearningError('unavailable', 'Select a valid custom research profile before continuing.');
-  }
+export function requireResearchSelection(cfg, { agent, job } = {}) {
   if (cfg.modelMode === 'app-provider' && !cfg.appProvider) {
     throw new LearningError('unavailable', '请先在「设置 → 学习 → 深度研究」中选择提供商和模型。');
   }
+  // An app resume has no live session. A saved custom route still needs a
+  // valid profile; it is not an app provider with a name starting in "custom:".
+  const saved = !agent && cfg.modelMode === 'session' && typeof job?.target?.provider === 'string'
+    && job.target.provider.startsWith('custom:');
+  if (cfg.modelMode !== 'custom' && !saved) return;
+  const id = saved ? job.target.provider.slice('custom:'.length) : cfg.activeProfileId;
+  const profile = cfg.profiles.find(p => p.id === id);
+  if (!profile || (!saved && quarantined.get(cfg)?.invalidActive)) {
+    throw new LearningError('unavailable', 'Select a valid custom research profile before continuing.');
+  }
+  if (!profile.model) throw new LearningError('invalid', `deep_research: 深度研究自定义 API「${profile.name}」尚未选择模型`);
 }
 
 /**
@@ -1113,7 +1121,7 @@ export function requireResearchSelection(cfg) {
  */
 export async function resolveResearchRuntime({ store, credentials, get, agent, job, defaultCall, signal, fetchImpl = fetch, onUsage, now = Date.now }) {
   const cfg = readResearchConfig(store);
-  requireResearchSelection(cfg);
+  requireResearchSelection(cfg, { agent, job });
   const customProfile = cfg.modelMode === 'custom' && cfg.activeProfileId
     ? cfg.profiles.find((p) => p.id === cfg.activeProfileId)
     : null;
