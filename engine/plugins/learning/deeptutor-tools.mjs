@@ -75,15 +75,24 @@ export async function smartSearchKnowledge(store, { query, queries, collectionId
   // intersect both filters on each lookup, including after async embedding.
   if (Array.isArray(documentIds) && !documentIds.length) return { mode: 'none', queries: effective, results: [] };
 
-  const perQuery = [];
-  const byChunk = new Map();
-  let mode = 'none';
+  // Collect vectors before reading any excerpts: a deletion during another query's
+  // await must not survive fusion. A scoped id can be reused by a different document.
+  const scoped = embedder && store.getSettings().appleEmbedding
+    ? store.knowledgeScopeRevisions({ documentIds, collectionId }) : null;
+  const prepared = [];
   for (const q of effective) {
     let queryVectors;
     if (embedder && store.getSettings().appleEmbedding) {
       try { queryVectors = await appleQueryVectors(store, embedder, q); } catch { queryVectors = undefined; }
     }
     requireCurrentLibrary(store);
+    prepared.push({ q, queryVectors });
+  }
+
+  const perQuery = [];
+  const byChunk = new Map();
+  let mode = 'none';
+  for (const { q, queryVectors } of prepared) {
     const res = store.searchKnowledge({
       query: q.slice(0, 200),
       queryVectors: queryVectors?.length ? queryVectors : undefined,
@@ -92,8 +101,9 @@ export async function smartSearchKnowledge(store, { query, queries, collectionId
     });
     if (res.mode === 'hybrid') mode = 'hybrid';
     else if (mode === 'none' && res.mode !== 'none') mode = res.mode;
-    perQuery.push(res.results.map((r) => r.chunkId));
-    for (const hit of res.results) {
+    const hits = scoped ? res.results.filter(hit => scoped.get(hit.documentId) === hit.sourceRevision) : res.results;
+    perQuery.push(hits.map((r) => r.chunkId));
+    for (const hit of hits) {
       if (!byChunk.has(hit.chunkId)) byChunk.set(hit.chunkId, hit);
     }
   }
@@ -168,6 +178,7 @@ export function kbTool(open, { embedder = null, requireCurrentLibrary } = {}) {
       embedder,
       requireCurrentLibrary,
     });
+    requireCurrentLibrary?.(store);
     lastSearch.set(scope, new Map(result.results.map(r => [r.chunkId, r.sourceRevision])));
     return result;
   }

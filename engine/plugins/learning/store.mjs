@@ -638,6 +638,11 @@ function id(value, field = 'id') {
   return value;
 }
 
+function checkedDocumentIds(documentIds) {
+  if (!Array.isArray(documentIds) || documentIds.length > 200) throw new LearningError('invalid', 'documentIds must be an array of at most 200 ids');
+  return documentIds.map(value => id(value, 'documentIds'));
+}
+
 const notebookRow = (row) => row && ({
   id: row.id, title: row.title, noteCount: row.note_count ?? 0, createdAt: row.created_at, updatedAt: row.updated_at,
 });
@@ -1586,6 +1591,26 @@ export class LearningStore {
     return { deleted: Number(changes) };
   }
 
+  /** Pin only identities (not excerpts) for scoped searches that wait for embeddings. */
+  knowledgeScopeRevisions({ documentIds, collectionId }) {
+    const params = [], clauses = [];
+    if (documentIds !== undefined) {
+      const docs = checkedDocumentIds(documentIds);
+      if (!docs.length) return new Map();
+      params.push(...docs);
+      clauses.push(`id IN (${docs.map(() => '?').join(', ')})`);
+    }
+    if (collectionId != null) {
+      params.push(id(collectionId, 'collectionId'));
+      clauses.push('collection_id = ?');
+    }
+    if (!clauses.length) return null;
+    const revisions = new Map();
+    const sql = 'SELECT id, source_revision FROM kb_documents WHERE ' + clauses.join(' AND ');
+    for (const doc of this.db.prepare(sql).iterate(...params)) revisions.set(doc.id, doc.source_revision);
+    return revisions;
+  }
+
   /**
    * Chunks for `query`, best first, each with its citation. Keyword search always runs
    * (trigram FTS when every word has three characters or more, LIKE otherwise, the same
@@ -1598,8 +1623,7 @@ export class LearningStore {
     let inDocs = '';
     let docArgs = [];
     if (documentIds !== undefined) {
-      if (!Array.isArray(documentIds) || documentIds.length > 200) throw new LearningError('invalid', 'documentIds must be an array of at most 200 ids');
-      docArgs = documentIds.map((value) => id(value, 'documentIds'));
+      docArgs = checkedDocumentIds(documentIds);
       if (!docArgs.length) return { mode: 'none', results: [] };
       inDocs = ` AND c.document_id IN (${docArgs.map(() => '?').join(', ')})`;
     }

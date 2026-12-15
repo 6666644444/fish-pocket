@@ -255,3 +255,31 @@ test('mastery paths protect prerequisites and scores without converting model gu
   await mark(1);
   assert.equal((await mark(3)).path.status, 'completed');
 });
+
+test('learning_kb never mixes deleted or replaced sources into a multi-query result across async embedding', async (t) => {
+  for (const change of ['delete', 'replace', 'remove-collection', 'replace-on-first-query', 'none']) {
+    const s = new LearningStore(':memory:');
+    t.after(() => s.close());
+    const collectionId = s.createCollection({ name: 'Scope' }).id;
+    const put = title => s.importDocument({ title, collectionId, kind: 'txt', text: 'quartzbird hummingbird' });
+    const old = put('old');
+    const { chunkId, sourceRevision } = s.searchKnowledge({ query: 'quartzbird' }).results[0];
+    const model = 'apple-nl-sentence/en/r1';
+    s.putVectors({ model, items: [{ chunkId, sourceRevision, vector: [1, 0] }] });
+    let calls = 0;
+    const embedder = { async embed() {
+      if (++calls === (change === 'replace-on-first-query' ? 1 : 2)) {
+        if (change === 'delete' || change.startsWith('replace')) s.deleteDocument({ id: old.id });
+        if (change.startsWith('replace')) assert.equal(put('new').id, old.id);
+        if (change === 'remove-collection') s.deleteCollection({ id: collectionId });
+      }
+      return { available: true, model, vectors: [[1, 0]] };
+    } };
+    const kb = kbTool(() => s, { embedder });
+    const result = await kb.execute({
+      action: 'search', query: 'quartzbird', queries: ['hummingbird'], collectionId, documentIds: [old.id],
+    });
+    assert.deepEqual(result.results.map(hit => hit.documentTitle), change === 'none' ? ['old'] : [], change);
+    if (change !== 'replace-on-first-query') assert.equal(calls, 2);
+  }
+});
