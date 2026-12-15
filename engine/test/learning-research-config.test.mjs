@@ -496,6 +496,7 @@ test('Dot recovery: quarantine corrupt profiles without erasing records, credent
   for (const broken of [
     { id: 'bad', baseURL: 'broken' }, { id: 'bad', baseURL: 'broken', name: 'Bad' },
     { id: 'bad', baseURL: 'file:///fixture' }, { id: 'bad', baseURL: 'https://user:secret@fixture.invalid' },
+    { id: 'bad', baseURL: 'https://fixture.invalid/v1', api: 'unsupported-protocol' },
   ]) {
     const raw = { modelMode: 'custom', activeProfileId: 'bad', profiles: [broken, good],
       fallbackModels: [{ provider: 'custom:bad' }, { provider: 'custom:ok' }] };
@@ -817,6 +818,20 @@ test('research binding: a live runtime rechecks its route before model and nativ
   assert.equal(fallback, 0);
 });
 
+test('a new key equal to the selected model is rejected before any credential or settings write', async (t) => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const profile = { id: 'local', baseURL: 'http://localhost:9000/v1', model: 'fixture' };
+  const credentials = fakeCredentials();
+  await updateResearchConfig(store, credentials, { upsertProfile: profile });
+  const before = readResearchConfig(store);
+  await assert.rejects(updateResearchConfig(store, credentials, {
+    upsertProfile: { ...profile, apiKey: 'fixture' },
+  }), { kind: 'invalid' });
+  assert.equal(credentials.map.size, 0);
+  assert.deepEqual(readResearchConfig(store), before);
+});
+
 test('research binding: explicit keyless routes still work, but an absent or unavailable keyed profile is not keyless', async (t) => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
@@ -833,7 +848,8 @@ test('research binding: explicit keyless routes still work, but an absent or una
   });
   await save({});
   await list();
-  await save({ apiKey: 'fixture' });
+  // The exact collision with model "fixture" is rejected in the preceding test.
+  await save({ apiKey: 'fixture-independent-key' });
   const resolve = credentials.resolve;
   credentials.resolve = async () => { throw new Error('synthetic-provider-error'); };
   await assert.rejects(list(), /API Key/);
@@ -878,7 +894,7 @@ test('research binding: validation, transport and provider diagnostics contain n
 test('research binding: a model ID cannot echo this request credential into the picker, SQLite, or its backup', async (t) => {
   const apiKey = 'synthetic-model-echo-47';
   const p = setupPlugin({ fetchImpl: async () => jsonResponse({ data: [
-    { id: apiKey }, { name: 'Bearer ' + apiKey }, 'fixture',
+    { id: apiKey }, { name: 'Bearer ' + apiKey }, 'bearer ' + apiKey, 'prefix/' + apiKey, 'fixture',
   ] }) });
   t.after(p.dispose);
   const profile = { id: 'safe', baseURL: 'https://model.invalid/v1', model: 'fixture', apiKey };
@@ -902,6 +918,97 @@ test('research binding: a model ID cannot echo this request credential into the 
   }, { reply: false, live: false, backup: false });
   assert.deepEqual(listed.body.result.models, ['fixture']);
   assert.deepEqual((await p.post('research.config.get')).body.result.profiles[0].models, ['fixture']);
+});
+
+test('model catalogs reject embedded header echoes but keep legitimate short-key substrings', async (t) => {
+  const apiKey = 'fixture-echo-88194';
+  const aliases = ['bearer ' + apiKey, 'BEARER  ' + apiKey, 'BEARER\t' + apiKey, 'prefix/' + apiKey, apiKey + ':suffix'];
+  const p = setupPlugin({ fetchImpl: async () => jsonResponse({ data: [...aliases, 'clean'] }) });
+  t.after(p.dispose);
+  const base = { id: 'safe', baseURL: 'https://catalog.invalid', model: 'clean' };
+  assert.equal((await p.post('research.config.set', { upsertProfile: { ...base, apiKey } })).status, 200);
+  const list = await p.post('research.models', { profileId: base.id });
+  const config = await p.post('research.config.get');
+  assert.deepEqual(list.body.result.models, ['clean']);
+  assert.deepEqual(config.body.result.profiles[0].models, ['clean']);
+  for (const override of [{ model: apiKey }, { model: 'Bearer  ' + apiKey }, { model: apiKey, apiKey }]) {
+    const rejected = await p.post('research.config.set', { upsertProfile: { ...base, ...override } });
+    assert.equal(rejected.status, 400);
+    assert.ok(!JSON.stringify(rejected.body).includes(apiKey));
+  }
+  const updated = await p.post('research.config.set', { upsertProfile: { ...base, models: [apiKey, ...aliases, 'real'] } });
+  assert.deepEqual(updated.body.result.profiles[0].models, ['real']);
+  const raw = new DatabaseSync(p.file, { readOnly: true });
+  try {
+    const { value } = raw.prepare("SELECT value FROM meta WHERE key = 'research_config'").get();
+    assert.ok(!value.includes(apiKey));
+  } finally { raw.close(); }
+  const short = await fetchApiModels({ apiKey: 'local', baseURL: base.baseURL,
+    fetchImpl: async () => jsonResponse({ data: ['local', 'bearer local', 'my-local-model'] }) });
+  assert.deepEqual(short.models, ['my-local-model']);
+});
+
+test('saving a changed route clears its inherited catalog without silently switching protocol', async (t) => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const credentials = fakeCredentials();
+  const profile = { id: 'catalog', baseURL: 'https://one.invalid', model: 'm' };
+  const save = async (patch) => (await updateResearchConfig(store, credentials,
+    { upsertProfile: { ...profile, ...patch } })).profiles[0];
+  await save({ api: 'openai-responses', models: ['one'], apiKey: 'fixture-first' });
+  const renamed = await save({ name: 'renamed' });
+  assert.equal(renamed.api, 'openai-responses');
+  assert.deepEqual(renamed.models, ['one']);
+  assert.deepEqual((await save({ apiKey: 'fixture-other' })).models, []);
+  await save({ models: ['two'] });
+  assert.deepEqual((await save({ api: 'anthropic-messages' })).models, []);
+  await save({ models: ['three'] });
+  assert.deepEqual((await save({ baseURL: 'https://two.invalid', apiKey: 'fixture-new' })).models, []);
+});
+
+test('draft model lookup never writes a different API or temporary credential into the saved catalog', async (t) => {
+  const p = setupPlugin({ fetchImpl: async () => jsonResponse({ data: ['preview'] }) });
+  t.after(p.dispose);
+  const profile = { id: 'catalog', api: 'openai-responses', baseURL: 'https://one.invalid', model: 'm',
+    models: ['saved'], apiKey: 'fixture-first' };
+  assert.equal((await p.post('research.config.set', { upsertProfile: profile })).status, 200);
+  for (const args of [{ api: 'anthropic-messages' }, { apiKey: 'fixture-other' }]) {
+    const preview = await p.post('research.models', { profileId: profile.id, ...args });
+    assert.deepEqual(preview.body.result.models, ['preview']);
+    assert.deepEqual((await p.post('research.config.get')).body.result.profiles[0].models, ['saved']);
+  }
+});
+
+test('delayed model discovery cannot restore old settings, deleted profiles or previous account models', async (t) => {
+  for (const change of ['delete', 'move', 'rekey', 'settings', 'refresh']) await t.test(change, async (t) => {
+    const started = Promise.withResolvers(), release = Promise.withResolvers();
+    let n = 0;
+    const p = setupPlugin({ fetchImpl: async () => {
+      if (++n > 1) return jsonResponse({ data: ['newest'] });
+      started.resolve();
+      await release.promise;
+      return jsonResponse({ data: ['stale'] });
+    } });
+    t.after(p.dispose);
+    const profile = { id: 'catalog', baseURL: 'https://one.invalid', model: 'm', apiKey: 'fixture-first' };
+    const save = async patch => assert.equal((await p.post('research.config.set', patch)).status, 200);
+    const config = async () => (await p.post('research.config.get')).body.result;
+    await save({ upsertProfile: profile });
+    const list = () => p.post('research.models', { profileId: profile.id });
+    const slow = list();
+    await started.promise;
+    if (change === 'delete') await save({ deleteProfileId: profile.id });
+    if (change === 'move') await save({ upsertProfile: { ...profile, baseURL: 'https://two.invalid', apiKey: 'fixture-new' } });
+    if (change === 'rekey') await save({ upsertProfile: { ...profile, apiKey: 'fixture-new' } });
+    if (change === 'settings') await save({ modelMode: 'session', searchMode: 'app-web' });
+    if (change === 'refresh') assert.deepEqual((await list()).body.result.models, ['newest']);
+    const now = await config();
+    release.resolve();
+    const late = await slow;
+    assert.deepEqual(await config(), now);
+    assert.equal(late.status, 409);
+    assert.ok(!JSON.stringify(late.body).includes('stale'));
+  });
 });
 
 test('research binding: Gemini v1 and Anthropic gateway paths allow both listing and generation', async (t) => {

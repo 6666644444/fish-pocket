@@ -73,7 +73,9 @@ function normalizeProfile(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const id = String(raw.id ?? '').trim().toLowerCase();
   if (!PROFILE_ID_RE.test(id)) return null;
-  const api = RESEARCH_APIS.includes(raw.api) ? raw.api : 'openai-completions';
+  // Only legacy profiles without a protocol may use the original default.
+  const api = raw.api ?? 'openai-completions';
+  if (!RESEARCH_APIS.includes(api)) return null;
   if (typeof raw.baseURL !== 'string') return null;
   const baseURL = cleanHttpUrl(raw.baseURL);
   const name = String(raw.name ?? '').trim().slice(0, 80) || new URL(baseURL).host;
@@ -106,11 +108,18 @@ function normalizeFallbackModels(values, profiles) {
 // to the broken route must not erase it or implicitly activate a different model.
 const quarantined = new WeakMap();
 
+function storedConfig(store) {
+  return store.db.prepare('SELECT value FROM meta WHERE key = ?').get(META_KEY)?.value;
+}
+
 export function readResearchConfig(store) {
-  const row = store.db.prepare('SELECT value FROM meta WHERE key = ?').get(META_KEY);
-  if (!row?.value) return defaultConfig();
+  return decodeResearchConfig(storedConfig(store));
+}
+
+function decodeResearchConfig(value) {
+  if (!value) return defaultConfig();
   let parsed;
-  try { parsed = JSON.parse(row.value); } catch { return defaultConfig(); }
+  try { parsed = JSON.parse(value); } catch { return defaultConfig(); }
   const profiles = [];
   const rejected = [];
   for (const record of Array.isArray(parsed?.profiles) ? parsed.profiles : []) {
@@ -139,14 +148,23 @@ export function readResearchConfig(store) {
   return config;
 }
 
-export function writeResearchConfig(store, config) {
+function encodeResearchConfig(config) {
   const saved = { ...config };
   const recovery = quarantined.get(config);
   if (recovery) {
     saved.profiles = [...config.profiles, ...recovery.rejected];
     if (recovery.invalidActive) saved.activeProfileId = recovery.active;
   }
-  store.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)').run(META_KEY, JSON.stringify(saved));
+  return JSON.stringify(saved);
+}
+
+// Re-entering a different key can leave the serialized profile byte-identical.
+// A successful settings write retires all requests made under the prior binding.
+const pendingCatalogs = new WeakMap();
+
+export function writeResearchConfig(store, config) {
+  store.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)').run(META_KEY, encodeResearchConfig(config));
+  pendingCatalogs.delete(store.db);
   return readResearchConfig(store);
 }
 
@@ -309,13 +327,13 @@ export async function updateResearchConfig(store, credentials, patch = {}) {
   if (patch.upsertProfile) {
     const input = patch.upsertProfile;
     const baseURL = cleanHttpUrl(input.baseURL);
-    const api = input.api ?? 'openai-completions';
-    if (!RESEARCH_APIS.includes(api)) throw new LearningError('invalid', `api must be one of ${RESEARCH_APIS.join(', ')}`);
     const rawId = typeof input.id === 'string' && input.id.trim()
       ? input.id.trim().toLowerCase()
       : `p_${crypto.randomBytes(4).toString('hex')}`;
     if (!PROFILE_ID_RE.test(rawId)) throw new LearningError('invalid', 'profile id must match [a-z0-9_]{1,32}');
     const existing = cfg.profiles.find((p) => p.id === rawId);
+    const api = input.api ?? existing?.api ?? 'openai-completions';
+    if (!RESEARCH_APIS.includes(api)) throw new LearningError('invalid', `api must be one of ${RESEARCH_APIS.join(', ')}`);
     const replacedBroken = quarantined.get(cfg)?.rejected.some((item) =>
       typeof item?.id === 'string' && item.id.trim().toLowerCase() === rawId);
     if ((existing ? profileEndpoint(existing.baseURL) !== profileEndpoint(baseURL) : replacedBroken)
@@ -324,23 +342,24 @@ export async function updateResearchConfig(store, credentials, patch = {}) {
       throw new LearningError('invalid', 'Confirm a new API key or clear the saved credential for this endpoint.');
     }
     const name = String(input.name ?? existing?.name ?? '').trim().slice(0, 80) || new URL(baseURL).host;
-    const model = String(input.model ?? existing?.model ?? '').trim().slice(0, 200);
+    const rawModel = String(input.model ?? existing?.model ?? '').trim();
+    const model = rawModel.slice(0, 200);
+    const suppliedKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
+    const newCatalog = !existing || suppliedKey || input.clearApiKey === true || existing.api !== api
+      || profileEndpoint(existing.baseURL) !== profileEndpoint(baseURL);
     const models = Array.isArray(input.models)
       ? [...new Set(input.models.map((m) => String(m ?? '').trim()).filter(Boolean))].slice(0, 500)
-      : (existing?.models ?? []);
-    const next = { id: rawId, name, api, baseURL, model, models };
+      : (newCatalog ? [] : existing.models);
+    const key = suppliedKey || (input.clearApiKey === true ? '' : await savedProfileKey(credentials,
+      { id: rawId, baseURL, requiresStoredKey: existing?.requiresStoredKey }));
+    if (echoesCredential(rawModel, key)) throw new LearningError('invalid', '模型 ID 不能包含 API Key。');
+    const next = { id: rawId, name, api, baseURL, model, models: models.filter(id => !echoesCredential(id, key)) };
     const idx = cfg.profiles.findIndex((p) => p.id === rawId);
     if (idx >= 0) cfg.profiles[idx] = next;
     else cfg.profiles.push(next);
 
-    if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
-      await setProfileKey(credentials, next, input.apiKey.trim());
-      next.requiresStoredKey = true;
-    } else if (input.clearApiKey === true) {
-      await setProfileKey(credentials, next, '');
-    } else if (await savedProfileKey(credentials, { ...next, requiresStoredKey: existing?.requiresStoredKey })) {
-      next.requiresStoredKey = true;
-    }
+    if (suppliedKey || input.clearApiKey === true) await setProfileKey(credentials, next, suppliedKey);
+    if (key) next.requiresStoredKey = true;
 
     if (patch.activate !== false) {
       cfg.activeProfileId = rawId;
@@ -451,6 +470,13 @@ async function fetchProfile(fetchImpl, url, init) {
 
 // Fetching remote model list (`/models`)
 
+// Match the original secret case-sensitively; the Authorization scheme is
+// case-insensitive. Avoid treating short local placeholders as substrings.
+function echoesCredential(id, key) {
+  return Boolean(key && (id === key || id.replace(/^bearer[ \t]+/i, '') === key
+    || (key.length >= 8 && id.includes(key))));
+}
+
 export async function fetchApiModels({ api = 'openai-completions', baseURL, apiKey, signal, fetchImpl = fetch }) {
   const cleanBase = cleanHttpUrl(baseURL);
   if (!RESEARCH_APIS.includes(api)) throw new LearningError('invalid', `unsupported api: ${api}`);
@@ -501,9 +527,7 @@ export async function fetchApiModels({ api = 'openai-completions', baseURL, apiK
     try { body = JSON.parse(text); } catch {
       throw new LearningError('unavailable', '接口返回的不是有效的 JSON');
     }
-    // Never return or cache a relay's literal credential or Authorization value
-    // as a model ID. Short local placeholder keys may be substrings of real IDs.
-    const models = extractModelIds(body, api).filter((id) => !key || (id !== key && id !== `Bearer ${key}`));
+    const models = extractModelIds(body, api).filter((id) => !echoesCredential(id, key));
     return { models, endpoint: candidate.url };
   }
   throw lastError ?? new LearningError('unavailable', '未能读取模型列表');
@@ -836,20 +860,43 @@ export async function testCustomProfile({ store, credentials, params, signal, fe
 }
 
 export async function listProfileModels({ store, credentials, params, signal, fetchImpl = fetch }) {
-  const cfg = readResearchConfig(store);
+  const before = storedConfig(store);
+  const cfg = decodeResearchConfig(before);
   const existing = params?.profileId ? cfg.profiles.find((p) => p.id === String(params.profileId).toLowerCase()) : null;
   const api = params?.api ?? existing?.api ?? 'openai-completions';
   const baseURL = params?.baseURL ?? existing?.baseURL;
-  const apiKey = await profileRequestKey(existing, params, baseURL, credentials);
-  // Anthropic also accepts the full /messages endpoint; its model list is a sibling.
-  const scope = api === 'anthropic-messages' && cleanHttpUrl(baseURL).endsWith('/messages')
-    ? anthropicRoot(cleanHttpUrl(baseURL)) + '/models' : baseURL;
-  const result = await fetchApiModels({ api, baseURL, apiKey, signal, fetchImpl: profileFetch(fetchImpl, scope) });
-  if (existing && cleanHttpUrl(baseURL) === existing.baseURL && result.models.length) {
+  const fetchModels = async () => {
+    const apiKey = await profileRequestKey(existing, params, baseURL, credentials);
+    // Anthropic also accepts the full /messages endpoint; its model list is a sibling.
+    const scope = api === 'anthropic-messages' && cleanHttpUrl(baseURL).endsWith('/messages')
+      ? anthropicRoot(cleanHttpUrl(baseURL)) + '/models' : baseURL;
+    return fetchApiModels({ api, baseURL, apiKey, signal, fetchImpl: profileFetch(fetchImpl, scope) });
+  };
+  // The sheet can preview an unsaved API, account or endpoint. Only a lookup
+  // made using the saved profile can change its persisted suggestions.
+  if (!existing || api !== existing.api || cleanHttpUrl(baseURL) !== existing.baseURL
+      || (typeof params?.apiKey === 'string' && params.apiKey.trim())) return fetchModels();
+
+  const db = store.db;
+  const current = pendingCatalogs.get(db) ?? new Map();
+  pendingCatalogs.set(db, current);
+  const token = Symbol();
+  current.set(existing.id, token);
+  try {
+    const result = await fetchModels();
+    signal?.throwIfAborted();
     existing.models = result.models;
-    writeResearchConfig(store, cfg);
+    // A late response cannot undo a deletion, account change, newer refresh
+    // or an edit via another SQLite connection. Do not return stale choices.
+    if (!db.isOpen || pendingCatalogs.get(db) !== current || current.get(existing.id) !== token ||
+        !db.prepare('UPDATE meta SET value = ? WHERE key = ? AND value = ?')
+          .run(encodeResearchConfig(cfg), META_KEY, before).changes) {
+      throw new LearningError('conflict', '研究设置已更改，请重新读取模型列表。');
+    }
+    return result;
+  } finally {
+    if (current.get(existing.id) === token) current.delete(existing.id);
   }
-  return result;
 }
 
 // ---------------------------------------------------------------------------
