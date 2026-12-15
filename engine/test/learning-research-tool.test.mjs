@@ -697,3 +697,66 @@ Reply to the group.` }],
   p.started.at(-1)?.hooks.cancel();
   await p.instance.research.running.get(paused.id)?.settled;
 });
+
+test('the model may not resume, inspect, modify or copy research for a different learning owner', async (t) => {
+  const p = plugin();
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const tool = p.research.tool;
+  const other = { session: { ...agent.session, id: 'sess-other' }, options: {} };
+  const make = topic => store.createResearchJob({ topic, sessionId: 'sess-other', sources: ['kb'] }).id;
+  const id = make('Original project');
+  store.setResearchStatus({ id, status: 'paused' });
+  store.setResearchTarget({ id, target: { provider: 'saved-owner', model: 'fixture' } });
+  const original = store.getResearchJob({ id });
+  const outline = make('Pending outline');
+  store.setResearchStatus({ id: outline, status: 'paused' });
+  store.setResearchOutline({ id: outline, outline: [{ title: 'original' }] });
+  const clarification = make('Pending clarification');
+  store.setResearchStatus({ id: clarification, status: 'paused' });
+  store.setResearchClarification({ id: clarification, questions: ['original'] });
+  const done = make('Finished project');
+  store.finishResearch({ id: done, status: 'done', report: 'Owner-only synthetic fixture' });
+  const notebooks = store.listNotebooks();
+  for (const args of [
+    { action: 'resume', id }, { action: 'cancel', id }, { action: 'status', id },
+    { action: 'confirm_outline', id: outline }, { action: 'confirm_clarification', id: clarification, answers: 'other' },
+    { action: 'report', id: done }, { action: 'save_to_notebook', id: done },
+  ]) {
+    await assert.rejects(tool.execute(args, { agent }), { kind: 'not-found' });
+  }
+  await p.turn('sess-r', [{ role: 'user', source: { kind: 'tool-jobs' } }]);
+  await assert.rejects(tool.execute({ action: 'resume', id }, { agent }), { kind: 'not-found' });
+  const notice = await tool.execute({ action: 'start', topic: 'another', id }, { agent });
+  assert.equal(notice.started, false);
+  assert.equal(notice.job, undefined);
+  assert.equal(p.started.length, 0);
+  assert.deepEqual(store.getResearchJob({ id }), original);
+  assert.equal(store.getResearchJob({ id: outline }).awaitingOutline, true);
+  assert.equal(store.getResearchJob({ id: clarification }).awaitingClarification, true);
+  assert.deepEqual(store.listNotebooks(), notebooks);
+  assert.equal((await tool.execute({ action: 'report', id: done }, { agent: other })).job.report, 'Owner-only synthetic fixture');
+  assert.equal((await p.post('research.get', { id: done })).body.result.report, 'Owner-only synthetic fixture');
+});
+
+test('research list scopes before pagination; Bot parts and room members still share their own jobs', async (t) => {
+  const p = plugin();
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const tool = p.research.tool;
+  const runner = p.instance.research;
+  runner.keyOf = id => id === agent.session.id || id === 'sibling-part' ? 'bot:one' : 'room:other';
+  const first = store.createResearchJob({ topic: 'First part', sessionId: 'sibling-part' });
+  const own = store.createResearchJob({ topic: 'Current part', sessionId: agent.session.id });
+  for (let i = 0; i < 15; ++i) store.createResearchJob({ topic: 'Other room', sessionId: 'room-member' });
+  const orphan = store.createResearchJob({ topic: 'App only' });
+  const list = (await tool.execute({ action: 'list' }, { agent })).jobs;
+  assert.deepEqual(list.map(j => j.id), [own.id, first.id]);
+  assert.equal((await tool.execute({ action: 'status', id: first.id }, { agent })).job.topic, first.topic);
+  assert.equal((await tool.execute({ action: 'cancel', id: first.id }, { agent })).job.status, 'cancelled');
+  await assert.rejects(tool.execute({ action: 'status', id: orphan.id }, { agent }), { kind: 'not-found' });
+  await assert.rejects(tool.execute({ action: 'list' }, {}), { kind: 'invalid' });
+  assert.equal((await p.post('research.list')).body.result.length, 18);
+});

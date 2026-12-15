@@ -598,17 +598,27 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
     execute: async (args, exec) => plain(await (async () => {
       const store = open();
       const agent = exec?.agent;
-      if (args.action === 'list') return { jobs: store.listResearchJobs({ limit: 10 }) };
+      const sessionId = agent?.session?.id;
+      if (typeof sessionId !== 'string' || !sessionId) throw new LearningError('invalid', 'research needs a current conversation');
+      // Match the same owner used for paused notices and concurrent runs.
+      // The app's separate management routes can still handle unowned jobs.
+      const owner = runner.keyOf(sessionId);
+      const owns = id => Boolean(id && owner && runner.keyOf(id) === owner);
+      if (args.action === 'list') return { jobs: store.listResearchJobs({ limit: 10 }, owns) };
+      let known;
+      if (args.action !== 'start') {
+        if (!Number.isInteger(args.id)) throw new Error(`${TOOL}: ${args.action} needs the job id`);
+        known = store.getResearchJob({ id: args.id, withReport: false });
+        if (!owns(known.sessionId)) throw new LearningError('not-found', `no research job ${args.id}`);
+      }
       // A job notice is not itself a learner request, even when it steers an active turn.
       const changesResearch = ['start', 'resume', 'confirm_clarification', 'confirm_outline'].includes(args.action);
       if (changesResearch) exec?.signal?.throwIfAborted?.();
       if (changesResearch && backgroundTurn(agent)) {
         const reason = 'not started: the latest input was a background job ending, not a new learner request. Tell the learner what happened; research starts or continues only when they ask';
-        const known = Number.isInteger(args.id) ? (() => { try { return store.getResearchJob({ id: args.id, withReport: false }); } catch { return undefined; } })() : undefined;
         return known ? { started: false, reason, job: known } : { started: false, reason, refused: true };
       }
       if (args.action === 'start') {
-        const sessionId = agent?.session?.id;
         // One research at a time in a conversation: a second start reports the running one.
         const running = runner.runningIn(sessionId);
         if (running !== undefined) {
@@ -620,8 +630,8 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
         if (!sources.length) throw new Error(`${TOOL}: web search for research is turned off in Settings → Learning, and no other source was chosen`);
         // Never substitute a previous job whose source permissions differ from this request.
         const sameSources = sourceKey(sources);
-        const paused = typeof sessionId === 'string' && topic.trim()
-          ? store.listResearchJobs({ limit: 50 }).find((j) => j.sessionId && runner.keyOf(j.sessionId) === runner.keyOf(sessionId)
+        const paused = topic.trim()
+          ? store.listResearchJobs({ limit: 50 }).find((j) => owns(j.sessionId)
             && (j.status === 'paused' || j.status === 'planned') && !j.cancelRequested
             && !j.awaitingOutline && !j.awaitingClarification && sourceKey(j.sources) === sameSources
             && topicSimilarity(j.topic, topic) >= 0.6)
@@ -629,10 +639,9 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
         if (paused) return { ...runner.start(paused.id, { agent, toolCall: exec?.toolCall }), resumed: true, job: store.getResearchJob({ id: paused.id, withReport: false }) };
         const cfg = readResearchConfig(store);
         const mode = RESEARCH_MODES.includes(args.mode) ? args.mode : (cfg.defaultMode || 'report');
-        const job = store.createResearchJob({ topic: args.topic ?? '', depth: args.depth ?? 'standard', mode, sources, sessionId: typeof sessionId === 'string' ? sessionId : undefined });
+        const job = store.createResearchJob({ topic: args.topic ?? '', depth: args.depth ?? 'standard', mode, sources, sessionId });
         return { ...runner.start(job.id, { agent, toolCall: exec?.toolCall, confirmOutline: args.confirmOutline === true, ...(typeof args.clarify === 'boolean' ? { clarify: args.clarify } : {}) }), job };
       }
-      if (!Number.isInteger(args.id)) throw new Error(`${TOOL}: ${args.action} needs the job id`);
       if (args.action === 'confirm_clarification') {
         return runner.confirmStep('clarification', { id: args.id, answers: args.answers ?? '', refinedTopic: args.refinedTopic ?? '' },
           { agent, toolCall: exec?.toolCall });
@@ -653,7 +662,7 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
       }
       if (args.action === 'resume') return { ...runner.start(args.id, { agent }), job: store.getResearchJob({ id: args.id, withReport: false }) };
       if (args.action === 'cancel') return { job: runner.cancel(args.id) };
-      const job = args.action === 'report' ? researchResult(store, args.id) : store.getResearchJob({ id: args.id, withReport: false });
+      const job = args.action === 'report' ? researchResult(store, args.id) : known;
       return { job };
     })()),
   });

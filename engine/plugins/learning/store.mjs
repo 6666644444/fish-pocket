@@ -1975,13 +1975,27 @@ export class LearningStore {
     return researchRow(row, withReport, usage);
   }
 
-  listResearchJobs({ limit = 50 } = {}) {
+  listResearchJobs({ limit = 50 } = {}, includeSession) {
+    const page = Math.min(Math.max(1, Number(limit) || 50), LIMITS.page);
+    if (includeSession) {
+      // Filter identifiers before pagination: unrelated jobs must not crowd
+      // out this conversation's history or require loading their reports.
+      const jobs = [];
+      for (const { id, session_id } of this.db.prepare(
+        'SELECT id, session_id FROM research_jobs ORDER BY updated_at DESC, id DESC',
+      ).iterate()) {
+        if (!includeSession(session_id)) continue;
+        jobs.push(this.getResearchJob({ id, withReport: false }));
+        if (jobs.length >= page) break;
+      }
+      return jobs;
+    }
     return this.db.prepare(`
       SELECT j.*, (SELECT count(*) FROM research_blocks b WHERE b.job_id = j.id) AS blocks,
         (SELECT count(*) FROM research_blocks b WHERE b.job_id = j.id AND b.status = 'done') AS blocks_done,
         (SELECT count(*) FROM research_citations c WHERE c.job_id = j.id) AS citations
       FROM research_jobs j ORDER BY j.updated_at DESC, j.id DESC LIMIT ?
-    `).all(Math.min(Math.max(1, Number(limit) || 50), LIMITS.page)).map((row) => researchRow(row, false, this.getResearchUsageSummary({ jobId: row.id })));
+    `).all(page).map((row) => researchRow(row, false, this.getResearchUsageSummary({ jobId: row.id })));
   }
 
   reopenFailedResearch(jobId) {
