@@ -785,6 +785,11 @@ export default class Learning {
         allowed: inLearning,
         keyOf: id => ownerKey(team, id),
         turnOf: agent => researchTurns.get(agent.session)?.turn,
+        canWrite: ({ agent }) => {
+          const current = researchTurns.get(agent.session);
+          return Boolean(current?.quizOwner && current.agent === agent && !current.signal?.aborted
+            && sameModeOwner(current.quizOwner, learningOwner(team, agent.session.id)));
+        },
       }), { when: inLearning }), 'learning: quiz tool');
       const mainSession = ({ agent }) => agent?.session?.header?.origin !== 'subagent' && !companion.isHeartbeatEngineSession(agent);
       ctx.effect(() => ctx.tools.register(kbTool(open, { embedder, requireCurrentLibrary }), { when: mainSession }), 'learning: kb tool');
@@ -836,6 +841,13 @@ export default class Learning {
         if (step === 1 || research?.agent !== agent || research?.turn !== turn || research?.signal !== signal) {
           research = { agent, turn, signal, noticeOnly: false };
           researchTurns.set(session, research);
+        }
+        // Quiz changes are user-directed, not implied by leaving a learning mode on.
+        // In-flight continuation may reuse the last admitted learner input only until
+        // another input (including a notice, schedule, or dropped claim) takes over.
+        if (!admitted || messages?.length) {
+          const owner = learningOwner(team, sessionId);
+          research.quizOwner = admittedMemoryQuery(team, owner, admittedClaims) !== null ? owner : undefined;
         }
         if (admittedClaims.length) {
           const owner = learningOwner(team, sessionId);

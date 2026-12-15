@@ -39,8 +39,11 @@ async function study(open, rpc, document) {
     kind: 'choice', prompt: hit.excerpt + ' 速度是多少？', options: ['3 m/s', '4 m/s'],
     answer: 'B', explanation: '12 ÷ 3 = 4 m/s', sourceRef: hit.label,
   };
-  const { saved: [{ id }] } = await quizTool(open).execute(
-    { action: 'save', questions: [question] }, { agent: { session: { id: 'study-smoke' } } },
+  const learner = { session: { id: 'study-smoke' } };
+  // This process exercises learning storage without the agent loop. Production
+  // derives the admission from pre-step; its separate integration tests do not stub it.
+  const { saved: [{ id }] } = await quizTool(open, { canWrite: ({ agent }) => agent === learner }).execute(
+    { action: 'save', questions: [question] }, { agent: learner },
   );
   const grade = await rpc('quiz.answer', { id, answer: 'A', tzOffset });
   assert.deepEqual([grade.verdict, grade.gradedBy, grade.mistakeBook], ['incorrect', 'rule', 'added']);

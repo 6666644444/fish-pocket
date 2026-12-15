@@ -69,10 +69,12 @@ function plugin(dir, options = {}) {
   const step = (sessionId, messages, agent = { session: { id: sessionId, header: {} } }, number = 1, extra = {}) =>
     preStep({ agent, messages, step: number, signal: { aborted: false }, ...extra.position }, extra.next ?? (async () => ({ kind: 'proceed', messages })));
   const notes = async (sessionId, messages) => (await step(sessionId, messages)).messages.slice(messages.length);
-  const quizWhen = tools.find((t) => t.tool.name === QUIZ).options.when;
+  const quizEntry = tools.find((t) => t.tool.name === QUIZ);
+  const quizWhen = quizEntry.options.when;
+  const quizTool = quizEntry.tool;
   const modeTool = tools.find((t) => t.tool.name === 'learning_mode');
   const proposal = tools.find((t) => t.tool.name === 'propose_learning_skill');
-  return { instance, post, notes, quizWhen, modeTool, proposal, step, event: handlers.get('session/event'), dispose: () => disposers.reverse().forEach((dispose) => dispose()) };
+  return { instance, post, notes, quizWhen, quizTool, modeTool, proposal, step, event: handlers.get('session/event'), dispose: () => disposers.reverse().forEach((dispose) => dispose()) };
 }
 
 const user = (text) => ({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] });
@@ -610,4 +612,36 @@ test('a newly created ds-bot Bot without a stored sessionId field still owns its
   assert.match(text(notes), /learning-socratic/);
   assert.equal((await p.post('owners.get', { kind: 'bot', id: 'bot-fresh' })).body.result.mode, 'socratic');
   assert.equal(p.quizWhen({ agent }), true);
+});
+
+test('actual quiz ingress distinguishes current Bot and room learners from relays and old context', async t => {
+  const dir = home();
+  const p = plugin(dir);
+  t.after(() => { p.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const bot = { session: { id: 's-hei-2', header: {} } }, admin = { session: { id: 's-g3-hei', header: {} } };
+  for (const [kind, id] of [['bot', 'bot-hei'], ['room', 'room-g3']]) {
+    assert.equal((await p.post('owners.set', { kind, id, mode: 'quiz' })).status, 200);
+  }
+  const step = (agent, messages, turn, signal = new AbortController().signal) =>
+    p.step(agent.session.id, messages, agent, 1, { position: { turn, signal } });
+  const quiz = (agent, a) => p.quizTool.execute(a, { agent });
+  const save = { action: 'save', questions: [{ kind: 'choice', prompt: '2 + 2?', options: ['3', '4'], answer: 'B' }] };
+  await step(bot, [user('请出题')], 1);
+  const botId = (await quiz(bot, save)).saved[0].id;
+  await step(bot, [relay('continue', '上一次模型任务已完成', { userOriginated: true, resumed: true })], 2);
+  await assert.rejects(quiz(bot, { action: 'grade', questionId: botId, answer: 'B' }), { kind: 'conflict' });
+  await step(bot, [user('B')], 3);
+  assert.equal((await quiz(bot, { action: 'grade', questionId: botId, answer: 'B' })).verdict, 'correct');
+  const roomMessage = (extra = {}, label = 'new message in the group') => relay(
+    'room', `[Group chat "高三" · ${label}]\nThis round so far, starting with the new message (oldest first):\nUser: 测验 B\n\nReply to the group.`,
+    { roomId: 'room-g3', userOriginated: true, ...extra },
+  );
+  await step(admin, [roomMessage()], 4);
+  const id = (await quiz(admin, save)).saved[0].id;
+  for (const invalid of [roomMessage({ resumedUpstream: true }), roomMessage({ roomId: 'other' }), roomMessage({}, 'the user resumed the goal')]) {
+    await step(admin, [invalid], 5);
+    await assert.rejects(quiz(admin, { action: 'grade', questionId: id, answer: 'B' }), { kind: 'conflict' });
+  }
+  await step(admin, [roomMessage()], 6);
+  assert.equal((await quiz(admin, { action: 'grade', questionId: id, answer: 'B' })).verdict, 'correct');
 });

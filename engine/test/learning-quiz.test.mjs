@@ -305,10 +305,16 @@ function plugin(storeOptions) {
     const response = await routes.get(`${ROUTE}/${method}`).fetch(new Request(`http://x${ROUTE}/${method}`, { method: 'POST', body: JSON.stringify(body ?? {}) }));
     return { status: response.status, body: await response.json() };
   };
-  return { tools, post, dispose: () => disposers.reverse().forEach((d) => d()) };
+  const preStep = (agent, turn, messages, { step = 1, signal = new AbortController().signal, accepted = messages } = {}) =>
+    handlers.get('agent/pre-step')({ agent, turn, step, messages, signal }, async () => ({ kind: 'enter', messages: accepted }));
+  const end = (agent, turn) => handlers.get('session/event')(agent.session, { type: 'turn/end', data: { turn } });
+  return { tools, post, preStep, end, dispose: () => disposers.reverse().forEach((d) => d()) };
 }
 
 const agent = (id) => ({ session: { id, header: {} } });
+const learner = (kind = 'user', fields = {}) => ({
+  role: 'user', source: { kind, ...fields }, content: [{ type: 'text', text: 'Synthetic practice input' }],
+});
 
 test('the learning_quiz tool is offered only in learning sessions, saves and grades', async () => {
   const p = plugin();
@@ -319,10 +325,12 @@ test('the learning_quiz tool is offered only in learning sessions, saves and gra
   assert.equal(options.when({ agent: agent('quiz-1') }), true);
   assert.equal(options.when({ agent: { session: { id: 'quiz-1', header: { origin: 'subagent' } } } }), false);
 
-  const saved = await tool.execute({ action: 'save', questions: [choice] }, { agent: agent('quiz-1') });
+  const student = agent('quiz-1');
+  await p.preStep(student, 1, [learner()]);
+  const saved = await tool.execute({ action: 'save', questions: [choice] }, { agent: student });
   const id = saved.saved[0].id;
   assert.match(tool.output.render({ action: 'save' }, saved)[0].text, /do not reveal the answer/);
-  const graded = await tool.execute({ action: 'grade', questionId: id, answer: '我选 A' }, { agent: agent('quiz-1') });
+  const graded = await tool.execute({ action: 'grade', questionId: id, answer: '我选 A' }, { agent: student });
   assert.equal(graded.verdict, 'incorrect');
   assert.match(tool.output.render({ action: 'grade' }, graded)[0].text, /mistake book/);
   const listed = await tool.execute({ action: 'list', mistakes: true }, {});
@@ -349,6 +357,7 @@ test('every learning_quiz result is lossless JSON', async () => {
   const { tool } = p.tools.find((entry) => entry.tool.name === TOOL);
   await p.post('sessions.setMode', { sessionId: 'quiz-json', mode: 'quiz' });
   const ctx = { agent: agent('quiz-json') };
+  await p.preStep(ctx.agent, 1, [learner()]);
   const lossless = (value, what) => assert.ok(isRemoteJsonValue(value), `${what}: ${JSON.stringify(value)}`);
   const saved = await tool.execute({ action: 'save', questions: [choice, short, { kind: 'choice', prompt: '3 + 3 = ?', options: ['6', '7'], answer: 'A' }] }, ctx);
   lossless(saved, 'save');
@@ -482,8 +491,12 @@ test('model practice cannot grade a reused id or a question not presented to thi
   const p = plugin({ now: () => T0 });
   t.after(p.dispose);
   const { tool } = p.tools.find(entry => entry.tool.name === TOOL);
-  const invoke = (sessionId, args) => tool.execute(args, { agent: agent(sessionId) });
-  for (const sessionId of ['a', 'b', 'c']) await p.post('sessions.setMode', { sessionId, mode: 'quiz' });
+  const students = new Map(['a', 'b', 'c'].map(id => [id, agent(id)]));
+  const invoke = (sessionId, args) => tool.execute(args, { agent: students.get(sessionId) });
+  for (const [sessionId, student] of students) {
+    await p.post('sessions.setMode', { sessionId, mode: 'quiz' });
+    await p.preStep(student, 1, [learner()]);
+  }
   const save = answer => ({ action: 'save', questions: [{ ...choice, answer }] });
   const original = await invoke('a', save('A'));
   const id = original.saved[0].id;
@@ -512,7 +525,9 @@ test('model practice consumes each admitted call once and checks the live learni
   const { tool } = p.tools.find(entry => entry.tool.name === TOOL);
   const sessionId = 'practice';
   await p.post('sessions.setMode', { sessionId, mode: 'quiz' });
-  const invoke = (callId, args) => tool.execute(args, { agent: agent(sessionId), callId });
+  const student = agent(sessionId);
+  await p.preStep(student, 1, [learner()]);
+  const invoke = (callId, args) => tool.execute(args, { agent: student, callId });
   const save = { action: 'save', questions: [choice] };
   const id = (await invoke('save-1', save)).saved[0].id;
   const grade = { action: 'grade', questionId: id, answer: 'A' };
@@ -540,7 +555,7 @@ test('model quiz receipts follow the learning owner but cannot cross a library r
   let current = first, authorized = true, turn = 1;
   const tool = quizTool(() => current, {
     keyOf: id => id.startsWith('part-') ? 'bot:one' : 'room:other',
-    allowed: () => authorized, turnOf: () => turn,
+    allowed: () => authorized, canWrite: () => authorized, turnOf: () => turn,
   });
   const run = (session, args) => tool.execute(args, { agent: agent(session), callId: 'call_0' });
   const id = (await run('part-a', { action: 'save', questions: [choice] })).saved[0].id;
@@ -557,4 +572,52 @@ test('model quiz receipts follow the learning owner but cannot cross a library r
   assert.equal(second.saveQuestions({ questions: [choice] })[0].id, id);
   await assert.rejects(run('part-a', answer), { kind: 'conflict' });
   assert.deepEqual(second.listAttempts({ questionId: id }), []);
+});
+
+test('actual quiz ingress blocks notice, schedule and discarded-message writes without blocking reads', async t => {
+  const p = plugin({ now: () => T0 });
+  t.after(p.dispose);
+  const { tool } = p.tools.find(entry => entry.tool.name === TOOL);
+  const student = agent('study');
+  await p.post('sessions.setMode', { sessionId: 'study', mode: 'quiz' });
+  let callId = 0;
+  const call = (args, signal) => tool.execute(args, { agent: student, callId: String(++callId), signal });
+  const save = { action: 'save', questions: [choice] };
+  const signal = new AbortController().signal;
+  await p.preStep(student, 1, [learner()], { signal });
+  const id = (await call(save)).saved[0].id;
+  const grade = { action: 'grade', questionId: id, answer: 'B' };
+  const rate = { action: 'rate', questionId: id, rating: 'good' };
+  await p.preStep(student, 1, [], { step: 2, signal });
+  assert.equal((await call(grade)).verdict, 'correct', 'empty steps retain directly admitted learner input');
+  for (const [input, accepted] of [
+    [learner('tool-jobs'), true], [learner('schedule'), true],
+    [learner(), false], [learner('user', { handoff: true }), true],
+  ]) {
+    await p.preStep(student, 1, [input], { step: 3, signal, accepted: accepted ? [input] : [] });
+    for (const action of [save, grade, rate]) await assert.rejects(call(action), { kind: 'conflict' });
+    assert.equal((await call({ action: 'list', questionId: id })).questions[0].id, id);
+    assert.equal((await p.post('quiz.questions.get', { id })).body.result.attempts, 1);
+    assert.equal((await p.post('quiz.questions.list')).body.result.length, 1);
+  }
+  await p.preStep(student, 2, [learner('schedule')], { signal });
+  await assert.rejects(call(grade), { kind: 'conflict' });
+  await p.preStep(student, 2, [learner(), learner('tool-jobs')], { step: 2, signal });
+  assert.equal((await call(rate)).reviewCount, 1, 'the admitted learner can request rating after a real answer');
+  assert.equal((await call(grade)).verdict, 'correct');
+  p.end(student, 2);
+  await assert.rejects(call(grade), { kind: 'conflict' });
+  const cancelled = new AbortController();
+  await p.preStep(student, 3, [learner()], { signal: cancelled.signal });
+  cancelled.abort();
+  await assert.rejects(call(grade), { kind: 'conflict' });
+  await p.post('quiz.questions.delete', { id });
+  assert.equal((await p.post('quiz.questions.create', { questions: [choice] })).body.result[0].id, id);
+  // Background read access must not reconnect a stale target to a different question.
+  await p.preStep(student, 4, [learner('tool-jobs')]);
+  assert.equal((await call({ action: 'list', questionId: id })).questions[0].id, id);
+  await p.preStep(student, 5, [learner()]);
+  await assert.rejects(call(grade), { kind: 'conflict' });
+  await call({ action: 'list', questionId: id });
+  assert.equal((await call(grade)).verdict, 'correct');
 });

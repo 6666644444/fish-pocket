@@ -20,7 +20,7 @@ const DESCRIPTION = 'DeepTutor question bank & SM-2 spaced repetition engine. '
 
 // Keep opaque practice receipts and recent call identities only for this open library.
 // A cache miss is not authority to write: ask to see the current item again.
-export function quizTool(open, { keyOf = id => id, allowed = () => true, turnOf = () => null } = {}) {
+export function quizTool(open, { keyOf = id => id, allowed = () => true, turnOf = () => null, canWrite = () => false } = {}) {
   const libraries = new WeakMap();
   const remember = (map, key, value) => {
     map.delete(key);
@@ -77,6 +77,8 @@ export function quizTool(open, { keyOf = id => id, allowed = () => true, turnOf 
     exec?.signal?.throwIfAborted();
     const owner = typeof sessionId === 'string' && sessionId && allowed(exec) ? keyOf(sessionId) : null;
     if (!owner && (writing || exec?.agent)) throw new LearningError('conflict', 'quiz requires an active learning session');
+    const writable = owner && canWrite(exec);
+    if (writing && !writable) throw new LearningError('conflict', 'quiz writes require current learner input');
     if (!libraries.has(store)) libraries.set(store, { targets: new Map(), calls: new Map() });
     const { targets, calls } = libraries.get(store);
     const key = id => JSON.stringify([owner, id]);
@@ -86,7 +88,7 @@ export function quizTool(open, { keyOf = id => id, allowed = () => true, turnOf 
     if (call && calls.has(call)) throw new LearningError('conflict', 'quiz call already recorded; do not resubmit');
     const rememberCall = () => { if (call) remember(calls, call, true); };
     const present = read => {
-      if (!owner) return read();
+      if (!writable) return read(); // A reminder may read but cannot bind a new write target.
       const items = store.withNoteEdits(edits => read().map(row => ({
         row, target: edits.quizTarget(row.id),
       })), { readOnly: !writing });
