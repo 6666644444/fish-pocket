@@ -59,6 +59,27 @@ final class QueuedMessageTests: XCTestCase {
     }
 
     @MainActor
+    func testReconnectRetainsOnlyAProvenUnbrokenTurn() throws {
+        let app = AppModel(launchURL: try XCTUnwrap(URL(string: "http://127.0.0.1:1")))
+        let model = SessionModel(sessionId: "call-reconnect", app: app)
+        let start: JSON = ["event": ["seq": 5, "type": "turn/start", "data": ["turn": 1]]]
+        let step: JSON = ["event": ["seq": 6, "type": "step/start", "data": ["turn": 1, "step": 1]]]
+        model.apply(["type": "snapshot", "cursor": 5, "records": [start]])
+        model.apply(["type": "snapshot", "cursor": 6, "records": [start, step]])
+        XCTAssertEqual(model.observedTurn, 5)
+        model.apply(["type": "snapshot", "cursor": 8, "records": [start, step,
+            ["event": ["seq": 7, "type": "turn/end", "data": ["turn": 1, "reason": ["kind": "completed"]]]],
+            ["event": ["seq": 8, "type": "turn/start", "data": ["turn": 2]]],
+        ]])
+        XCTAssertEqual(model.observedTurn, 8)
+        model.apply(["type": "snapshot", "cursor": 12, "records": [
+            ["event": ["seq": 11, "type": "turn/start", "data": ["turn": 3]]],
+            ["event": ["seq": 12, "type": "step/start", "data": ["turn": 3, "step": 1]]],
+        ]])
+        XCTAssertEqual(model.observedTurn, 12)
+    }
+
+    @MainActor
     func testTurnObservationIsStableAcrossStepsButNotAcrossTurns() async throws {
         let app = AppModel(launchURL: try XCTUnwrap(URL(string: "http://127.0.0.1:1")))
         let model = SessionModel(sessionId: "turn-fixture", app: app)

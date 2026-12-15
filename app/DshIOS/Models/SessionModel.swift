@@ -232,6 +232,22 @@ final class SessionModel {
         waitTimers = [:]
     }
 
+    /// A reconnect can replace the page while a call is still answering. Keep its
+    /// witness only if every event since the previous cut is here and none opens
+    /// or closes a turn. A gap or a new turn needs a fresh witness.
+    private func snapshotObservation(through next: Int) -> Int? {
+        guard timeline.running, next >= 0 else { return nil }
+        guard let observedTurn, observedTurn <= cursor, cursor <= next else { return next }
+        var expected = next
+        for event in events.reversed() {
+            if expected == cursor { break }
+            guard event["seq"].int == expected, let type = event["type"].string,
+                  type != "turn/start", type != "turn/end" else { return next }
+            expected -= 1
+        }
+        return expected == cursor ? observedTurn : next
+    }
+
     func apply(_ frame: JSON) {
         switch frame["type"].string {
         case "snapshot":
@@ -245,8 +261,9 @@ final class SessionModel {
             setHistoryAvailability(frame["hasMore"].bool ?? false)
             // A long turn's start can lie before the window: the session list still knows it runs.
             refold(running: app.sessions[sessionId]?.running ?? false)
-            cursor = frame["cursor"].int ?? -1
-            observedTurn = timeline.running && cursor >= 0 ? cursor : nil
+            let next = frame["cursor"].int ?? -1
+            observedTurn = snapshotObservation(through: next)
+            cursor = next
             deskPetLiveAfter = cursor
             if PetDefaults.isEnabled { clearDeskPetCompletion() }
             applyProjections(frame["projections"]["values"])

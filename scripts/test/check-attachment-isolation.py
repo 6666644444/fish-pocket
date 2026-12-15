@@ -49,18 +49,21 @@ struct ComposerContext {
     func resolve(line: String) -> (Descriptor,String)? { nil }
 }
 @MainActor final class Session {
+    var observedTurn: Int? = 5
     var running = false
     var replies = [CheckedContinuation<Void, Error>]()
     var issued = [[String]]()
     func keepPreview(_ image: String, for id: String) {}
     func clearDeskPetCompletion() {}
-    func prompt(content: [JSON], steer: Bool, requestId: String, authorize: (() throws -> Void)? = nil) async throws {
+    func prompt(content: [JSON], steer: Bool, requestId: String, observed: Int?, authorize: (() throws -> Void)? = nil) async throws {
         try authorize?()
+        precondition(observed == (steer ? observedTurn : nil))
         issued.append(content.compactMap { $0["receiptId"].string ?? $0["text"].string })
         try await withCheckedThrowingContinuation { replies.append($0) }
     }
-    func updateQueue(_ itemID:String, action:JSON) async throws {
-        precondition(itemID=="queued-a" && action["kind"].string=="remove")
+    func updateQueue(_ row:QueueRow, action:JSON) async throws {
+        precondition(row.id=="queued-a" && action["kind"].string=="remove")
+        precondition(row.observation()["requestId"].string != nil && row.observation()["lane"].string == row.lane)
         try await withCheckedThrowingContinuation { replies.append($0) }
     }
     func reject() {

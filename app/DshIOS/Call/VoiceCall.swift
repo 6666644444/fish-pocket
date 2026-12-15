@@ -267,8 +267,10 @@ final class VoiceCall {
 
     /// A message went out; its turn has not started yet.
     @ObservationIgnored private var armed = false
-    /// The turn answering the last message is running: its text is spoken.
-    @ObservationIgnored private var inTurn = false
+    /// The call owns only an answer it saw start, not whatever happens to be
+    /// running when an audio callback arrives (or while the prompt is queued).
+    @ObservationIgnored private var answerTurn: Int?
+    private var inTurn: Bool { answerTurn != nil }
     /// The reply being spoken (`CallSynthesizer`), and whether all of it has been made.
     @ObservationIgnored private var reply: Int?
     @ObservationIgnored private var replyMade = false
@@ -391,9 +393,7 @@ final class VoiceCall {
     /// rest of the turn.
     private func hangUpAfterGoodbye() {
         log("goodbye heard: hanging up")
-        if let session, session.running {
-            Task { [observed = session.observedTurn] in await session.cancel(observed: observed) }
-        }
+        cancelAnswer()
         let reason = String(localized: "对方已挂断")
         endReason = reason
         app.showToast(reason)
@@ -691,6 +691,11 @@ final class VoiceCall {
         }
     }
 
+    private func cancelAnswer() {
+        guard let observed = answerTurn, let session, session.running, observed == session.observedTurn else { return }
+        Task { await session.cancel(observed: observed) }
+    }
+
     /// The user talks over the answer, or while it is being worked on: it stops, and so does the
     /// turn. What they said comes next.
     private func interrupt() {
@@ -698,10 +703,8 @@ final class VoiceCall {
         log("interrupted while \(phase)")
         farewell.cancel()
         stopSpeaking()
-        if inTurn || armed, let session, session.running {
-            Task { [observed = session.observedTurn] in await session.cancel(observed: observed) }
-        }
-        inTurn = false
+        cancelAnswer()
+        answerTurn = nil
         armed = false
         watchdog?.cancel()
         phase = .listening
@@ -764,14 +767,14 @@ final class VoiceCall {
         guard !ended else { return }
         switch signal {
         case .turnStarted:
-            guard armed else { return }
+            guard armed, !farewell.asked else { return }
             log("turn started")
             armed = false
-            inTurn = true
+            answerTurn = session?.observedTurn
             speakable = SpeakableStream()
             watchdog?.cancel()
         case .text(let text):
-            guard inTurn, !farewell.asked, let synthesizer else { return }
+            guard inTurn, answerTurn == session?.observedTurn, !farewell.asked, let synthesizer else { return }
             // Code is for reading, not for hearing: a fenced block stays in the conversation only.
             let spoken = speakable.take(text)
             guard !spoken.isEmpty else { return }
@@ -786,7 +789,7 @@ final class VoiceCall {
         case .turnEnded(let failed):
             guard inTurn else { return }
             log("turn ended, failed: \(failed), spoken: \(reply != nil)")
-            inTurn = false
+            answerTurn = nil
             if let reply {
                 // Asked to hang up, it was ended then.
                 if !farewell.asked { synthesizer?.end(reply: reply) }

@@ -8,6 +8,7 @@ import tempfile
 ios = Path(__file__).resolve().parents[2] / "app/DshIOS"
 model = (ios / "Models/ComposerModel.swift").read_text()
 view = (ios / "Views/ComposerView.swift").read_text()
+call = (ios / "Call/VoiceCall.swift").read_text()
 prompt = (ios / "Models/SessionModel.swift").read_text().split("func prompt(content:", 1)[1]
 assert prompt.index("await modelCatalog?.adoptRoutableModel") < prompt.index("try authorize?()") < prompt.index("try await client.call(")
 
@@ -120,6 +121,9 @@ enum ShareSuggestions { static func didSend(in id: String, app: App) {} }
     func selection(_ model: Session) -> (provider: String, model: String, effort: String?)? { (provider,"test",nil) }
 }
 @MainActor final class Session {
+    var observedTurn: Int? = 5
+    var stops = [Int?]()
+    func cancel(observed: Int?) async { stops.append(observed) }
     let sessionId = "A"
     var running = false, loaded = true
     var runningSince: Date?, permission: String?, subagentAddress: JSON?, modelCatalog: ComposerContext?
@@ -127,9 +131,10 @@ enum ShareSuggestions { static func didSend(in id: String, app: App) {} }
     var issued = [[JSON]](), steered = [Bool]()
     func keepPreview(_ image: String, for id: String) {}
     func clearDeskPetCompletion() {}
-    func prompt(content: [JSON], steer: Bool, requestId: String, authorize: (() throws -> Void)? = nil) async throws {
+    func prompt(content: [JSON], steer: Bool, requestId: String, observed: Int?, authorize: (() throws -> Void)? = nil) async throws {
         if delayed { await withCheckedContinuation { gated = $0 } }
         try authorize?()
+        precondition(observed == (steer ? observedTurn : nil))
         issued.append(content); steered.append(steer)
     }
 }
@@ -186,6 +191,51 @@ enum MicrophoneAccess {
     __HOLD__
 }
 
+// Replay the real voice-call lifecycle with synthetic audio completion and
+// deterministic Task delivery. Record raw stop requests before the host guard.
+__CALL_SIGNAL__
+@MainActor final class CallReplay {
+    enum Phase { case thinking, speaking, listening }
+    enum Notice { case problem(String) }
+    struct SpeakableStream { mutating func take(_ text:String) -> String { text } }
+    final class IO {
+        var output = 0
+        func end(reply: Int) {}; func cancel(reply: Int) {}; func cancel() {}; func flush() {}
+        func begin() -> Int { 1 }; func say(_ text: String, reply: Int) {}; func setContext(_ text: String) {}
+    }
+    var session: Session? = Session(), app = App(), levels = IO()
+    var synthesizer: IO? = IO(), audio: IO? = IO(), recognizer: IO?, watchdog: IO?
+    var armed = true, ended = false, replyMade = false, endReason: String?
+    var reply: Int? = 1, replyText = "", sentence = 0, unheard = [Int:Int]()
+    var answerTurn: Int?
+    var inTurn: Bool { answerTurn != nil }
+    var phase = Phase.speaking, farewell = CallFarewell(), speakable = SpeakableStream()
+    var jobs = [() async -> Void]()
+    func Task(_ job: @escaping () async -> Void) { jobs.append(job) }
+    func hangUp() { ended = true }
+    func show(_ notice: Notice) {}; func log(_ text: String) {}; func context() -> String { "" }
+    init() { session!.running = true }
+    __CALL__
+    func test(_ scenario: String) async -> [Int?] {
+        if scenario != "waiting" { conversation(.turnStarted) }
+        if scenario == "replaced" { session!.observedTurn = 17 }
+        if scenario == "waiting" || scenario == "interrupt" || scenario == "replaced" {
+            interrupt()
+        } else {
+            endAfterSpeaking()
+            if scenario == "late" {
+                conversation(.turnEnded(failed: false))
+                session!.observedTurn = 17
+                conversation(.turnStarted)
+            }
+            doneSpeaking()
+            precondition(ended)
+        }
+        for job in jobs { await job() }
+        return session!.stops
+    }
+}
+
 @main @MainActor struct Checks {
     static var count = 0
     static func expect(_ ok: Bool, _ label: String) {
@@ -200,6 +250,10 @@ enum MicrophoneAccess {
         }
     }
     static func main() async throws {
+        for mode in ["waiting","interrupt","goodbye","late","replaced"] {
+            let stops = await CallReplay().test(mode)
+            expect(stops == (["interrupt","goodbye"].contains(mode) ? [5] : []), "call stop ownership: " + mode)
+        }
         let changes: [(String, @MainActor (Harness) -> Void)] = [
             ("new draft", { $0.composer.text = "B" }),
             ("ABA edit", { $0.composer.text = "B"; $0.composer.text = "" }),
@@ -228,8 +282,8 @@ enum MicrophoneAccess {
         let cases = changes.map { _ in Harness() }
         let normal = Harness(), slash = Harness(), after = Harness(), swapped = Harness(), stale = Harness()
         let cancelled = Harness(), armed = Harness(), interrupted = Harness(), bot = Harness(), busy = Harness(), covered = Harness()
-        let turn = Harness()
-        let all = cases + [normal,slash,after,swapped,stale,cancelled,armed,interrupted,bot,busy,covered,turn]
+        let turn = Harness(), replacement = Harness()
+        let all = cases + [normal,slash,after,swapped,stale,cancelled,armed,interrupted,bot,busy,covered,turn,replacement]
         for h in [normal,after,swapped] {
             h.composer.setFiles([DraftAttachment()]); h.composer.setQuote(["original"])
         }
@@ -237,12 +291,14 @@ enum MicrophoneAccess {
         // The normal voice input below still contains literal @A and must stay literal.
         after.model.delayed = true; swapped.model.delayed = true
         bot.botComposer = .bot("assistant"); bot.app.currentSession = nil
-        busy.model.running = true
+        busy.model.running = true; replacement.model.running = true
         for h in all { h.start() }
         await wait { all.allSatisfy { $0.voice.holding } }
         try await Task.sleep(for: .milliseconds(650)) // actual minDuration is 600ms
         interrupted.lift(true); armed.voice.track(armed:true); armed.lift()
         turn.model.running = true; turn.change()
+        // Both turns are busy. A truncated history can leave both wall-clock start times nil.
+        replacement.model.observedTurn = 17; replacement.change()
         covered.press.connected = false; covered.lift()
         await wait { !armed.voice.holding && !interrupted.voice.holding && !covered.voice.holding }
         expect(covered.stt.finishing == nil, "no new recognition when host is already covered")
@@ -291,6 +347,8 @@ enum MicrophoneAccess {
         expect(busy.model.steered == [true] && bot.model.issued.count == 1, "valid busy and private Bot routes")
         expect(slash.model.issued.isEmpty, "no implicit command execution")
         expect(turn.model.issued.isEmpty && turn.composer.failedDraftCount == 1, "state changed during recording: retain only")
+        expect(replacement.model.issued.isEmpty && replacement.composer.failedDraftCount == 1,
+               "a later busy turn must not receive a hold begun in the previous turn")
         for h in [cancelled,stale] {
             expect(h.voice.holding && h.model.issued.isEmpty && h.composer.failedDraftCount == 0, "old finish lost ownership")
         }
@@ -357,6 +415,10 @@ sources = [
 fixture = (fixture.replace("__PROVIDERS__", "\n".join(sources))
            .replace("__PENDING__", section(model, "struct PendingSubmission:", "/// One attachment"))
            .replace("__DRAFT__", draft)
+           .replace("__CALL_SIGNAL__", section(call, "enum CallSignal {", "/// The voices"))
+           .replace("__CALL__", "\n".join(method(call, name) for name in (
+               "conversation","endAfterSpeaking","doneSpeaking","hangUpAfterGoodbye",
+               "cancelAnswer","interrupt","stopSpeaking")))
            .replace("__HOLD__", section(view, "    private struct VoiceRoute:", "    private func stopButton")))
 with tempfile.TemporaryDirectory(prefix="voice-handoff-") as tmp:
     path = Path(tmp) / "Replay.swift"
@@ -365,5 +427,5 @@ with tempfile.TemporaryDirectory(prefix="voice-handoff-") as tmp:
     subprocess.run([*(sys.argv[1:] or ["xcrun", "swiftc"]), "-module-cache-path", str(Path(tmp) / "modules"),
                     "-parse-as-library", str(ios / "Core/JSON.swift"),
                     *(str(ios / "Models" / f) for f in ("VoiceInput.swift", "SessionMentionDraft.swift", "DraftReferenceRecord.swift")),
-                    str(path), "-o", str(output)], check=True)
+                    str(ios / "Call/CallFarewell.swift"), str(path), "-o", str(output)], check=True)
     subprocess.run([str(output)], check=True, timeout=30)

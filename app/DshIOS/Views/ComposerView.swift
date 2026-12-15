@@ -694,6 +694,7 @@ struct ComposerView: View {
         let provider, model, effort, permission: String?
         let source, busyEnter: String
         let running: Bool
+        let observedTurn: Int?
         let started: Date?
     }
 
@@ -721,7 +722,8 @@ struct ComposerView: View {
                           commands: app.commandsRevision, plan: composer.planActive, team: composer.teamEnabled,
                           provider: selection?.provider, model: selection?.model, effort: selection?.effort,
                           permission: model.permission, source: VoicePreferences.shared.source.rawValue,
-                          busyEnter: context.busyEnter, running: model.running, started: model.runningSince)
+                          busyEnter: context.busyEnter, running: model.running,
+                          observedTurn: model.observedTurn, started: model.runningSince)
     }
 
     private var monitoredVoiceRoute: VoiceRoute? {
