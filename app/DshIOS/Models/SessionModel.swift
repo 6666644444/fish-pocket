@@ -64,6 +64,14 @@ final class SessionModel {
     private(set) var turnInfo: [Int: TurnInfo] = [:]
     private(set) var runningSince: Date?
     private(set) var hasMoreHistory = false
+    /// A visible spinner may outlive a snapshot or a page. The live upper cursor
+    /// can advance during streaming; only the lower boundary identifies the page.
+    struct OlderPage: Equatable {
+        let owner: ObjectIdentifier
+        let epoch: UInt64
+        let before: Int
+    }
+    private(set) var automaticHistoryPage: OlderPage?
     private(set) var loadingOlder = false
     private(set) var loaded = false
     /// Every projection value of the latest snapshot or refresh, for the composer docks.
@@ -231,7 +239,7 @@ final class SessionModel {
             if !composer.pending.isEmpty || composer.failedDraftCount > 0 {
                 for event in events { composer.observe(event) }
             }
-            hasMoreHistory = frame["hasMore"].bool ?? false
+            setHistoryAvailability(frame["hasMore"].bool ?? false)
             // A long turn's start can lie before the window: the session list still knows it runs.
             refold(running: app.sessions[sessionId]?.running ?? false)
             cursor = frame["cursor"].int ?? -1
@@ -432,7 +440,7 @@ final class SessionModel {
         stop()
         debugHistoryRecords = nil
         events = fixture
-        hasMoreHistory = false
+        setHistoryAvailability(false)
         refold(running: false)
         publishTimeline()
         loaded = true
@@ -467,7 +475,7 @@ final class SessionModel {
     func debugExposeOlderHistory() -> Bool {
         guard debugHistoryRecords?.count == 240, !hasMoreHistory, !loadingOlder,
               items.count == 30, items.first?.id == "u211", items.last?.id == "u240" else { return false }
-        hasMoreHistory = true
+        setHistoryAvailability(true)
         timeline.historyComplete = false
         return true
     }
@@ -482,8 +490,18 @@ final class SessionModel {
         self.timeline = timeline
     }
 
+    private func setHistoryAvailability(_ more: Bool) {
+        hasMoreHistory = more
+        if more, let before = events.first?["seq"].int {
+            automaticHistoryPage = OlderPage(owner: ObjectIdentifier(self), epoch: historyEpoch, before: before)
+        } else {
+            automaticHistoryPage = nil
+        }
+    }
+
     private func invalidateHistoryRequests() {
         historyEpoch &+= 1
+        automaticHistoryPage = nil
         loadingOlder = false
     }
 
@@ -531,7 +549,7 @@ final class SessionModel {
             }
             beforePrepending?()
             events.insert(contentsOf: page.events, at: 0)
-            hasMoreHistory = page.hasMore
+            setHistoryAvailability(page.hasMore)
             refold(running: timeline.running)
             publishTimeline()
         } catch {

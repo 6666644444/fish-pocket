@@ -1039,16 +1039,60 @@ private struct TimelineBottomFollow: ViewModifier {
 /// Lets a row keep the reader's place after the rows above it change.
 struct TimelineScroll: Equatable {
     final class Box {
-        weak var scrollView: UIScrollView?
+        @MainActor weak var scrollView: UIScrollView? {
+            didSet { if oldValue !== scrollView { sentinel?.watchViewport() } }
+        }
         private let anchors = NSMapTable<NSString, UIView>(keyOptions: .strongMemory, valueOptions: .weakMemory)
         private var observation: NSKeyValueObservation?
         private var adjustment: UUID?
+        var restoring: Bool { adjustment != nil }
+        @MainActor weak var sentinel: HistorySentinel?
+
+        // A new edge distinguishes leaving and re-entering the same page even
+        // when SwiftUI coalesces the two changes into a single update.
+        struct Offer: Equatable {
+            let page: SessionModel.OlderPage
+            let edge = UUID()
+        }
+        private let published = Tracked<Offer?>(nil)
+        private var current: Offer?
+        var historyOffer: Offer? { published.value }
+
+        @MainActor
+        private var visiblePage: SessionModel.OlderPage? {
+            guard !restoring, let scrollView, scrollView.window != nil,
+                  let sentinel, sentinel.window === scrollView.window, let page = sentinel.page,
+                  let rect = position(of: sentinel, in: scrollView) else { return nil }
+            let inset = scrollView.adjustedContentInset
+            let top = scrollView.bounds.minY + inset.top
+            let bottom = scrollView.bounds.maxY - inset.bottom
+            return top < bottom && rect.maxY > top && rect.minY < bottom ? page : nil
+        }
+
+        @MainActor
+        func refreshHistoryOffer() {
+            let visible = visiblePage
+            guard current?.page != visible else { return }
+            current = visible.map { Offer(page: $0) }
+            // UIKit can report this edge during a SwiftUI layout/update pass.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.published.value = self.current
+            }
+        }
+
+        @MainActor
+        func canLoadOlder(_ offer: Offer, in model: SessionModel) -> Bool {
+            refreshHistoryOffer()
+            return current == offer && model.automaticHistoryPage == offer.page
+        }
+
         #if DEBUG && targetEnvironment(simulator)
         weak var historyMeter: HistoryScrollProbe.Meter?
 
         @MainActor
         func adjustedRowY(_ key: NSString, in scroll: UIScrollView) -> CGFloat? {
-            guard adjustment == nil, let view = anchors.object(forKey: key) else { return nil }
+            guard !restoring, let view = anchors.object(forKey: key) else { return nil }
             return position(of: view, in: scroll)?.minY
         }
         #endif
@@ -1093,6 +1137,7 @@ struct TimelineScroll: Equatable {
             historyMeter?.willPrepend(in: scrollView, key: initialRowKey, y: initialRowY)
             #endif
             adjustment = id
+            refreshHistoryOffer()
             observation = scrollView.observe(\.contentSize, options: [.new]) { [weak self, weak scrollView] _, _ in
                 // A content-size notification can arrive inside layout. Restore after UIKit
                 // has finished laying out the new rows and adjusting its own anchor.
@@ -1102,7 +1147,7 @@ struct TimelineScroll: Equatable {
                     let rowDelta = initialRowKey.flatMap { self.anchors.object(forKey: $0) }
                         .flatMap { self.position(of: $0, in: scrollView) }.map { $0.minY - initialRowY }
                     guard abs(delta) > 0.5 || abs(rowDelta ?? 0) > 0.5 else { return }
-                    self.clearAdjustment(id)
+                    defer { self.clearAdjustment(id) }
                     let inset = scrollView.adjustedContentInset
                     let minimum = -inset.top
                     let maximum = max(minimum, scrollView.contentSize.height - scrollView.bounds.height + inset.bottom)
@@ -1120,10 +1165,11 @@ struct TimelineScroll: Equatable {
             guard adjustment == id else { return }
             adjustment = nil
             observation = nil
+            refreshHistoryOffer()
         }
     }
 
-    private let box: Box
+    fileprivate let box: Box
     /// Where the visible timeline starts on screen, below the top bar.
     let top: CGFloat
     let height: CGFloat
@@ -1660,26 +1706,110 @@ private struct TimelineList: View {
 
 }
 
+// Deliberately not a timeline row: the spinner is never a preservation anchor.
+final class HistorySentinel: UIView {
+    private weak var box: TimelineScroll.Box?
+    private var observations: [NSKeyValueObservation] = []
+    private(set) var page: SessionModel.OlderPage?
+
+    func bind(to box: TimelineScroll.Box, page: SessionModel.OlderPage?) {
+        if self.box !== box || box.sentinel !== self {
+            detach()
+            box.sentinel?.detach()
+            self.box = box
+            box.sentinel = self
+            watchViewport()
+        }
+        self.page = page
+        box.refreshHistoryOffer()
+    }
+
+    func detach() {
+        observations.removeAll()
+        page = nil
+        if box?.sentinel === self {
+            box?.sentinel = nil
+            box?.refreshHistoryOffer()
+        }
+        box = nil
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        watchViewport()
+    }
+
+    private func sampleViewport() { box?.refreshHistoryOffer() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        sampleViewport()
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        sampleViewport()
+    }
+
+    // Just sample UIKit on movement. Only a change of eligibility or page
+    // publishes an offer, never a per-pixel SwiftUI update or a polling loop.
+    func watchViewport() {
+        observations.removeAll()
+        defer { box?.refreshHistoryOffer() }
+        guard window != nil, let scroll = box?.scrollView else { return }
+        let changed: @Sendable () -> Void = { [weak self] in
+            guard let self else { return }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self.sampleViewport() }
+            } else {
+                DispatchQueue.main.async { [weak self] in self?.sampleViewport() }
+            }
+        }
+        observations = [
+            scroll.observe(\.contentOffset) { _, _ in changed() },
+            scroll.observe(\.bounds) { _, _ in changed() },
+            scroll.observe(\.contentInset) { _, _ in changed() },
+            scroll.observe(\.adjustedContentInset) { _, _ in changed() },
+        ]
+    }
+}
+
+private struct HistorySentinelView: UIViewRepresentable {
+    let box: TimelineScroll.Box
+    let page: SessionModel.OlderPage?
+
+    func makeUIView(context: Context) -> HistorySentinel {
+        let view = HistorySentinel()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        return view
+    }
+
+    func updateUIView(_ view: HistorySentinel, context: Context) {
+        view.bind(to: box, page: page)
+    }
+
+    static func dismantleUIView(_ view: HistorySentinel, coordinator: ()) { view.detach() }
+}
+
 private struct LoadOlderTrigger: View {
     let model: SessionModel
     @Environment(\.timelineScroll) private var scroll
-    @State private var inView = false
 
     var body: some View {
+        let offer = scroll.box.historyOffer
         ProgressView()
             .controlSize(.small)
             .frame(maxWidth: .infinity, minHeight: 36)
-            .onGeometryChange(for: Bool.self) {
-                scroll.containsVertically($0.frame(in: .global))
-            } action: { inView = $0 }
-            // Again for each page: one that leaves the top in view needs the next.
-            .task(id: "\(inView)-\(model.items.first?.id ?? "")") {
-                guard inView else { return }
+            .background(HistorySentinelView(box: scroll.box, page: model.automaticHistoryPage))
+            .task(id: offer) {
+                guard let offer else { return }
                 // The first layout has this in view until the bottom anchor takes hold.
                 try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled else { return }
                 // Its own task: scrolling on must not cancel the request halfway.
-                Task {
+                Task { @MainActor in
+                    guard scroll.box.canLoadOlder(offer, in: model) else { return }
                     await model.loadOlder(beforePrepending: scroll.preservePosition)
                 }
             }

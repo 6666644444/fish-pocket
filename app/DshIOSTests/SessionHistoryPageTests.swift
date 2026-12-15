@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import DshIOS
 
@@ -73,6 +74,126 @@ final class SessionHistoryPageTests: XCTestCase {
         }, ["older", "existing", "live"])
         XCTAssertFalse(model.hasMoreHistory)
         XCTAssertFalse(model.loadingOlder)
+    }
+
+    @MainActor
+    func testAutomaticHistoryChecksTheRestoredViewportBeforeAnotherRequest() async throws {
+        let app = AppModel(launchURL: try XCTUnwrap(URL(string: "http://127.0.0.1:1")))
+        let model = SessionModel(sessionId: "history-fixture", app: app)
+        model.apply(["type": "snapshot", "cursor": 240, "hasMore": true,
+                     "records": .array((211...240).map { userRecord($0, "existing") })])
+
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow()
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.contentSize = CGSize(width: 320, height: 8000)
+        defer { scroll.removeFromSuperview(); window.isHidden = true }
+        let box = TimelineScroll.Box()
+        box.scrollView = scroll
+        let sentinel = HistorySentinel(frame: CGRect(x: 0, y: 20, width: 320, height: 36))
+        scroll.addSubview(sentinel)
+        let oldRow = UIView(frame: CGRect(x: 0, y: 76, width: 320, height: 100))
+        scroll.addSubview(oldRow)
+        box.track(oldRow, id: "u211")
+
+        // Visibility is published on the next main turn, not from inside layout.
+        func flush() async {
+            await withCheckedContinuation { (settled: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { settled.resume() }
+            }
+        }
+        let first = try XCTUnwrap(model.automaticHistoryPage)
+        sentinel.bind(to: box, page: first)
+        await flush()
+        XCTAssertNil(box.historyOffer)
+        window.addSubview(scroll) // Late mount, unchanged geometry.
+        await flush()
+        let original = try XCTUnwrap(box.historyOffer)
+        XCTAssertTrue(box.canLoadOlder(original, in: model))
+        await model.loadOlder(beforePrepending: box.preservePosition) { request in
+            XCTAssertEqual(request["request"]["beforeSeq"].int, 211)
+            return ["cursor": 240, "hasMore": true,
+                    "records": .array((181...210).map { self.userRecord($0, "older") })]
+        }
+
+        let next = try XCTUnwrap(model.automaticHistoryPage)
+        XCTAssertEqual(next.before, 181)
+        XCTAssertFalse(box.canLoadOlder(original, in: model))
+        sentinel.bind(to: box, page: next)
+        XCTAssertTrue(box.restoring)
+        await flush()
+        XCTAssertNil(box.historyOffer)
+        oldRow.frame.origin.y += 5220
+        scroll.contentSize.height += 5244 // Includes 24 pt of streaming below the old row.
+        await flush()
+        await flush()
+        XCTAssertFalse(box.restoring)
+        XCTAssertEqual(scroll.contentOffset.y, 5220, accuracy: 0.5)
+        XCTAssertNil(box.historyOffer)
+
+        // [20,56] intersects the whole window at offset 55 but not the
+        // inset-adjusted viewport. Going to 0 must wake a genuinely new offer.
+        scroll.contentInset.top = 10
+        for start in [CGFloat(5220), CGFloat(80)] {
+            scroll.contentOffset.y = start
+            await flush()
+            XCTAssertNil(box.historyOffer)
+            scroll.contentOffset.y = 55
+            await flush()
+            XCTAssertNil(box.historyOffer)
+            scroll.contentOffset.y = 0
+            await flush()
+            let visible = try XCTUnwrap(box.historyOffer)
+            XCTAssertEqual(visible.page, next)
+            XCTAssertTrue(box.canLoadOlder(visible, in: model))
+            scroll.contentOffset.y = 12
+            await flush()
+            XCTAssertEqual(box.historyOffer, visible, "Moving within the clip must not reset the debounce")
+        }
+        scroll.contentOffset.y = 55
+        await flush()
+        XCTAssertNil(box.historyOffer)
+        scroll.contentInset.top = 0
+        await flush()
+        let partial = try XCTUnwrap(box.historyOffer)
+        XCTAssertTrue(box.canLoadOlder(partial, in: model), "Visible by one point")
+        scroll.contentOffset.y = 56
+        scroll.contentOffset.y = 55
+        await flush()
+        XCTAssertNotNil(box.historyOffer)
+        XCTAssertNotEqual(box.historyOffer, partial)
+        XCTAssertFalse(box.canLoadOlder(partial, in: model), "A queued task cannot reuse a later edge")
+        sentinel.removeFromSuperview()
+        await flush()
+        XCTAssertNil(box.historyOffer)
+    }
+
+    @MainActor
+    func testAutomaticPageIsBoundToOwnerSnapshotAndOldestEventNotLiveTail() async throws {
+        let app = AppModel(launchURL: try XCTUnwrap(URL(string: "http://127.0.0.1:1")))
+        let model = SessionModel(sessionId: "history-fixture", app: app)
+        let other = SessionModel(sessionId: "other", app: app)
+        let snapshot: JSON = ["type": "snapshot", "cursor": 42, "hasMore": true,
+                              "records": .array([userRecord(20, "same")])]
+        model.apply(snapshot)
+        other.apply(snapshot)
+        let first = try XCTUnwrap(model.automaticHistoryPage)
+        XCTAssertNotEqual(model.automaticHistoryPage, other.automaticHistoryPage)
+        model.apply(snapshot)
+        let current = try XCTUnwrap(model.automaticHistoryPage)
+        XCTAssertNotEqual(first, current)
+        model.apply(["type": "event", "event": userRecord(43, "live")["event"]])
+        XCTAssertEqual(model.automaticHistoryPage, current)
+        // An event-only page can leave the same first visible row. A visible
+        // spinner must still be able to fetch the following, terminal page.
+        await model.loadOlder { _ in self.reply([19], cursor: 43, more: true) }
+        XCTAssertEqual(model.automaticHistoryPage?.before, 19)
+        XCTAssertNotEqual(model.automaticHistoryPage, current)
+        await model.loadOlder { _ in self.reply([], cursor: 43) }
+        XCTAssertNil(model.automaticHistoryPage)
+        other.stop()
+        XCTAssertNil(other.automaticHistoryPage)
     }
 
     private func reply(_ sequences: [Int], cursor: Int = 42, more: Bool = false) -> JSON {
