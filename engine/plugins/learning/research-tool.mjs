@@ -32,7 +32,7 @@ async function runPythonSnippet(code, signal) {
 import { appleQueryVectors } from './embed.mjs';
 import { extractPdfBuffer, isPdfBytes, isPdfUrl, MAX_PDF_BYTES, parsePageRange, renderPdfView } from './pdf.mjs';
 import { LearningError, RESEARCH_MODES } from './store.mjs';
-import { estimateResearchCostCny, estimateTokens, readResearchConfig, resolveResearchRuntime } from './research-config.mjs';
+import { estimateResearchCostCny, estimateTokens, readResearchConfig, requireResearchSelection, resolveResearchRuntime } from './research-config.mjs';
 import { plain } from './wire.mjs';
 import { fetchLegacy, htmlTitle, htmlToText, legacyCharset, LegacyPageLimit, metaCharset, refusedCharset } from './webtext.mjs';
 
@@ -408,6 +408,7 @@ export class ResearchRunner {
     const other = this.runningIn(owner);
     if (other !== undefined) return { started: false, reason: `research #${other} is already running in this conversation; one runs at a time` };
     const cfg = readResearchConfig(store);
+    requireResearchSelection(cfg);
     const activeCustom = cfg.modelMode === 'custom' && cfg.activeProfileId
       ? cfg.profiles.find((p) => p.id === cfg.activeProfileId)
       : null;
@@ -542,6 +543,7 @@ export class ResearchRunner {
     if (this.running.has(job.id) || this.runningIn(owner) !== undefined) {
       return { started: false, reason: 'a research job is already running in this conversation', job };
     }
+    requireResearchSelection(readResearchConfig(store));
     const confirmed = kind === 'outline' ? store.confirmResearchOutline(params) : store.confirmResearchClarification(params);
     return { ...this.start(confirmed.id, { ...options, clarify: false }), job: confirmed };
   }
@@ -646,6 +648,7 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
           : undefined;
         if (paused) return { ...runner.start(paused.id, { agent, toolCall: exec?.toolCall }), resumed: true, job: store.getResearchJob({ id: paused.id, withReport: false }) };
         const cfg = readResearchConfig(store);
+        requireResearchSelection(cfg);
         const mode = RESEARCH_MODES.includes(args.mode) ? args.mode : (cfg.defaultMode || 'report');
         const job = store.createResearchJob({ topic: args.topic ?? '', depth: args.depth ?? 'standard', mode, sources, sessionId });
         return { ...runner.start(job.id, { agent, toolCall: exec?.toolCall, confirmOutline: args.confirmOutline === true, ...(typeof args.clarify === 'boolean' ? { clarify: args.clarify } : {}) }), job };

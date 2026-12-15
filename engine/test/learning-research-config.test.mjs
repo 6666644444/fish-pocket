@@ -15,7 +15,7 @@ import {
   profileKeyRef,
   searchKeyRef,
 } from '../plugins/learning/research-config.mjs';
-import { TOOL } from '../plugins/learning/research-tool.mjs';
+import { ResearchRunner, researchTool, TOOL } from '../plugins/learning/research-tool.mjs';
 import { runResearch } from '../plugins/learning/research.mjs';
 import { LearningStore } from '../plugins/learning/store.mjs';
 
@@ -384,6 +384,68 @@ test('research config routes manage multiple profiles securely, fetch models, te
   assert.equal(deleted.body.result.profiles.length, 0);
   assert.equal(deleted.body.result.modelMode, 'session');
   assert.equal(p.credentials.map.has(profileKeyRef('eazy')), false);
+});
+
+test('an incomplete route blocks research before claiming a job or changing its saved target', async (t) => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const { id } = store.createResearchJob({ topic: '选课', depth: 'quick', sources: ['kb'], sessionId: 'lesson' });
+  store.setResearchTarget({ id, target: { provider: 'app', model: 'saved' } });
+  store.setResearchStatus({ id, status: 'paused' });
+  const record = store.getResearchJob({ id });
+  const runner = new ResearchRunner({ open: () => store, get: () => ({}) });
+  const agent = { session: { id: 'lesson' }, options: { provider: 'app', model: 'current' } };
+  for (const modelMode of ['app-provider', 'custom']) {
+    await updateResearchConfig(store, undefined, { modelMode });
+    for (const args of [{ agent }, {}]) {
+      assert.throws(() => runner.start(id, args), { kind: 'unavailable' });
+      assert.equal(runner.running.size, 0);
+      assert.deepEqual(store.getResearchJob({ id }), record);
+    }
+  }
+});
+
+test('missing research selection neither consumes an outline nor creates a phantom job', async (t) => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const agent = { session: { id: 'lesson' }, options: { provider: 'app', model: 'current' } };
+  const open = () => store;
+  const runner = new ResearchRunner({ open, get: () => ({}) });
+  const tool = researchTool(open, runner);
+  const { id } = store.createResearchJob({ topic: '选课', depth: 'quick', sources: ['kb'], sessionId: 'lesson' });
+  store.setResearchStatus({ id, status: 'paused', phase: 'outline-review' });
+  store.setResearchOutline({ id, outline: [{ title: 'Part one', overview: 'Original' }] });
+  const before = store.getResearchJob({ id });
+  await updateResearchConfig(store, undefined, { modelMode: 'app-provider' });
+  await assert.rejects(tool.execute({ action: 'start', topic: 'Unrelated', sources: ['kb'] }, { agent }),
+    { kind: 'unavailable' });
+  assert.equal(store.listResearchJobs().length, 1);
+  assert.throws(() => runner.confirmStep('outline', { id, subtopics: [{ title: 'Replace' }] }, { agent }),
+    { kind: 'unavailable' });
+  assert.deepEqual(store.getResearchJob({ id }), before);
+});
+
+test('unselected app-provider never substitutes a session, a saved job or fallback route', async (t) => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const fallbackModels = [{ provider: 'app', model: 'other' }];
+  await updateResearchConfig(store, undefined, { modelMode: 'app-provider', fallbackModels });
+  const target = { provider: 'session', model: 'default' };
+  const selected = { provider: 'app', model: 'explicit' };
+  const calls = [];
+  for (const caller of [{ agent: { options: target } }, { job: { target } }]) {
+    const resolve = () => resolveResearchRuntime({
+      store, ...caller, get: () => ({}),
+      defaultCall: async (_llm, route) => { calls.push(route); return 'ok'; },
+    });
+    await assert.rejects(resolve, { kind: 'unavailable' });
+    await updateResearchConfig(store, undefined, { appProvider: selected });
+    const runtime = await resolve();
+    assert.deepEqual(runtime.target, selected);
+    assert.equal(await runtime.llmCall({}), 'ok');
+    await updateResearchConfig(store, undefined, { appProvider: null });
+  }
+  assert.deepEqual(calls, [selected, selected]);
 });
 
 test('Dot recovery: quarantine corrupt profiles without erasing records, credentials or changing paid routes', async (t) => {

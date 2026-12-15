@@ -1096,15 +1096,24 @@ function withFallbackModels(candidates, signal, now) {
   };
 }
 
+// The settings picker saves the source before the specific model is selected.
+// An incomplete choice is not permission to run on the session or a past job.
+export function requireResearchSelection(cfg) {
+  if (cfg.modelMode === 'custom' && (!cfg.activeProfileId || quarantined.get(cfg)?.invalidActive)) {
+    throw new LearningError('unavailable', 'Select a valid custom research profile before continuing.');
+  }
+  if (cfg.modelMode === 'app-provider' && !cfg.appProvider) {
+    throw new LearningError('unavailable', '请先在「设置 → 学习 → 深度研究」中选择提供商和模型。');
+  }
+}
+
 /**
  * Resolve the active LLM runner + search function for one Deep Research run.
  * Reads the live configuration so switching API/model/search in settings applies immediately.
  */
 export async function resolveResearchRuntime({ store, credentials, get, agent, job, defaultCall, signal, fetchImpl = fetch, onUsage, now = Date.now }) {
   const cfg = readResearchConfig(store);
-  if (cfg.modelMode === 'custom' && (!cfg.activeProfileId || quarantined.get(cfg)?.invalidActive)) {
-    throw new LearningError('unavailable', 'Select a valid custom research profile before continuing.');
-  }
+  requireResearchSelection(cfg);
   const customProfile = cfg.modelMode === 'custom' && cfg.activeProfileId
     ? cfg.profiles.find((p) => p.id === cfg.activeProfileId)
     : null;
