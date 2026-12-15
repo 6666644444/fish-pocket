@@ -785,15 +785,22 @@ export default class Learning {
       ctx.effect(() => ctx.tools.register(kbTool(open, { embedder, requireCurrentLibrary }), { when: mainSession }), 'learning: kb tool');
       ctx.effect(() => ctx.tools.register(notebookTool(open), { when: mainSession }), 'learning: notebook tool');
       ctx.effect(() => ctx.tools.register(memoryTool(open), { when: mainSession }), 'learning: memory tool');
-      ctx.effect(() => ctx.tools.register(paperSearchTool({ fetchImpl: config.fetchImpl }), { when: mainSession }), 'learning: paper search tool');
+      const backgroundTurn = (agent) => {
+        const current = researchTurns.get(agent?.session);
+        return Boolean(current && current.agent === agent && (current.noticeOnly || current.signal?.aborted));
+      };
+      ctx.effect(() => ctx.tools.register(paperSearchTool({
+        fetchImpl: config.fetchImpl,
+        authorize: ({ agent } = {}) => {
+          if (!agent?.session?.id || !mainSession({ agent }) || backgroundTurn(agent) || !open().getSettings().researchWeb) return;
+          return AbortSignal.any([runner.paperQueries.signal, stop.signal]);
+        },
+      }), { when: mainSession }), 'learning: paper search tool');
       ctx.effect(() => ctx.tools.register(masteryTool(open), { when: mainSession }), 'learning: mastery tool');
       ctx.effect(() => ctx.tools.register(visualizeTool(open), { when: mainSession }), 'learning: visualize tool');
       // M5: deep research, offered in every main session (not to subagents). A turn opened by a
       // background job's notice alone may not start or resume research (research-tool.mjs).
-      ctx.effect(() => ctx.tools.register(researchTool(open, runner, { backgroundTurn: (agent) => {
-        const current = researchTurns.get(agent?.session);
-        return Boolean(current && current.agent === agent && (current.noticeOnly || current.signal?.aborted));
-      } }), { when: mainSession }), 'learning: research tool');
+      ctx.effect(() => ctx.tools.register(researchTool(open, runner, { backgroundTurn }), { when: mainSession }), 'learning: research tool');
     }
 
     // Track which turns can switch modes. Only add the usual learning note at the start

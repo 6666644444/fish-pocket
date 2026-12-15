@@ -382,6 +382,7 @@ export class ResearchRunner {
     /** What groups Sessions for "one at a time": the plugin sets it to the Bot or group (dsbot.mjs). */
     this.keyOf = (sessionId) => sessionId;
     this.stopped = new AbortController();
+    this.paperQueries = new AbortController();
   }
 
   /**
@@ -528,6 +529,8 @@ export class ResearchRunner {
 
   /** Closing the setting pauses web-enabled jobs without deleting their progress. */
   pauseWebRuns() {
+    this.paperQueries.abort();
+    this.paperQueries = new AbortController();
     for (const entry of this.running.values()) if (entry.usesWeb) entry.controller.abort();
   }
 
@@ -581,7 +584,7 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
       topic: { type: 'string', description: 'start: the research question, specific and self-contained' },
       depth: { type: 'string', enum: ['quick', 'standard', 'deep'], description: 'start: quick (2 parts), standard (4, default) or deep (6)' },
       mode: { type: 'string', enum: RESEARCH_MODES, description: 'start: output format — report (full report, default), notes (concise structured notes), comparison (side-by-side comparison table), or learning_path (ordered study roadmap)' },
-      sources: { type: 'array', items: { type: 'string', enum: ['web', 'kb'] }, description: 'start: web and/or kb (the learner\'s knowledge base); default both' },
+      sources: { type: 'array', items: { type: 'string', enum: ['web', 'kb'] }, description: 'start: web and/or kb (the learner\'s knowledge base); default both. Resuming or confirming cannot change saved sources; start a new job for a different scope' },
       clarify: { type: 'boolean', description: 'start: true to run Phase 0 clarification when topic is broad/ambiguous, false to skip directly to planning' },
       confirmOutline: { type: 'boolean', description: 'start: true to pause after planning sub-topics so the user can review/edit the outline before searching' },
       answers: { type: 'string', description: 'confirm_clarification: user answers to the clarification questions' },
@@ -618,6 +621,12 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
         const reason = 'not started: the latest input was a background job ending, not a new learner request. Tell the learner what happened; research starts or continues only when they ask';
         return known ? { started: false, reason, job: known } : { started: false, reason, refused: true };
       }
+      if (changesResearch && args.sources !== undefined) {
+        if (!args.sources.length) throw new LearningError('invalid', 'select a non-empty research source list');
+        if (known && sourceKey(args.sources) !== sourceKey(known.sources)) {
+          return { started: false, reason: 'saved sources differ; start a new research job with the requested sources', job: known };
+        }
+      }
       if (args.action === 'start') {
         // One research at a time in a conversation: a second start reports the running one.
         const running = runner.runningIn(sessionId);
@@ -625,7 +634,7 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
           return { started: false, reason: `research #${running} is already running in this conversation; wait for it or cancel it first`, job: store.getResearchJob({ id: running, withReport: false }) };
         }
         const topic = String(args.topic ?? '');
-        let sources = Array.isArray(args.sources) && args.sources.length ? args.sources : ['web', 'kb'];
+        let sources = args.sources ?? ['web', 'kb'];
         if (!webAllowed(store)) sources = sources.filter((source) => source !== 'web');
         if (!sources.length) throw new Error(`${TOOL}: web search for research is turned off in Settings → Learning, and no other source was chosen`);
         // Never substitute a previous job whose source permissions differ from this request.

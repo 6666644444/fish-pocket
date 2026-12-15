@@ -353,7 +353,7 @@ function renderMemory(action, value) {
   return lines.join('\n\n') || 'No learning memory recorded yet.';
 }
 
-export function paperSearchTool({ fetchImpl } = {}) {
+export function paperSearchTool({ fetchImpl, authorize } = {}) {
   return defineTool({
     name: 'learning_paper_search',
     description: 'Search academic preprints and papers on arXiv (title, authors, publication date, abstract, PDF link). '
@@ -371,7 +371,15 @@ export function paperSearchTool({ fetchImpl } = {}) {
           : 'No matching arXiv papers found.',
       }],
     },
-    execute: async (args, exec) => plain(await searchArxiv(args.query, { maxResults: args.maxResults, fetchImpl, signal: exec?.signal })),
+    execute: async (args, exec) => {
+      const grant = authorize?.(exec);
+      if (!grant) throw new LearningError('conflict', 'online paper search is not authorized for this turn');
+      const signal = AbortSignal.any([grant, exec?.signal, AbortSignal.timeout(15_000)].filter(Boolean));
+      signal.throwIfAborted();
+      const result = await searchArxiv(args.query, { maxResults: args.maxResults, fetchImpl, signal });
+      signal.throwIfAborted(); // A late response cannot survive revocation followed by re-enabling.
+      return plain(result);
+    },
   });
 }
 

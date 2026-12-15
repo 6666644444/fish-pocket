@@ -32,7 +32,7 @@ const web = {
   fetch: async ({ url }) => ({ url, statusCode: 200, body: { kind: 'html', content: '<p>Hello <b>world</b></p>' }, truncated: false }),
 };
 
-function plugin({ withJobs = true, webService = web, teamFile } = {}) {
+function plugin({ withJobs = true, webService = web, teamFile, fetchImpl } = {}) {
   const routes = new Map();
   const tools = [];
   const started = [];
@@ -53,7 +53,7 @@ function plugin({ withJobs = true, webService = web, teamFile } = {}) {
     tools: { register: (tool, options) => { tools.push({ tool, options }); return () => {}; } },
   };
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-learning-rtool-')), 'learning', 'learning.db');
-  const instance = new Learning(ctx, { file, teamFile, embedder: null, callModel: cannedModel, services: { llm: {}, web: webService, jobs: withJobs ? jobs : undefined } });
+  const instance = new Learning(ctx, { file, teamFile, fetchImpl, embedder: null, callModel: cannedModel, services: { llm: {}, web: webService, jobs: withJobs ? jobs : undefined } });
   const post = async (method, body) => {
     const response = await routes.get(`${ROUTE}/${method}`).fetch(new Request(`http://x${ROUTE}/${method}`, { method: 'POST', body: JSON.stringify(body ?? {}) }));
     return { status: response.status, body: await response.json() };
@@ -66,7 +66,8 @@ function plugin({ withJobs = true, webService = web, teamFile } = {}) {
     subject = sessionId === agent.session.id ? agent : { session: { id: sessionId, header: {} } },
   } = {}) => handlers.get('agent/pre-step')({ agent: subject, messages, step, turn, signal },
     async () => ({ kind: 'enter', messages: admitted }));
-  return { file, instance, research, started, post, turn, dispose: () => disposers.reverse().forEach((d) => d()) };
+  const papers = tools.find(t => t.tool.name === 'learning_paper_search').tool;
+  return { file, instance, research, papers, started, post, turn, dispose: () => disposers.reverse().forEach((d) => d()) };
 }
 
 const agent = {
@@ -759,4 +760,87 @@ test('research list scopes before pagination; Bot parts and room members still s
   await assert.rejects(tool.execute({ action: 'status', id: orphan.id }, { agent }), { kind: 'not-found' });
   await assert.rejects(tool.execute({ action: 'list' }, {}), { kind: 'invalid' });
   assert.equal((await p.post('research.list')).body.result.length, 18);
+});
+
+test('standalone learning paper search honors revocation, fresh opt-in and notice-only turns', { timeout: 5000 }, async (t) => {
+  let requests = 0, blockNext = false;
+  const entered = Promise.withResolvers(), finish = Promise.withResolvers();
+  const p = plugin({ fetchImpl: async (_url, { signal }) => {
+    requests++;
+    if (blockNext) {
+      blockNext = false;
+      entered.resolve(signal);
+      await finish.promise; // Simulate a transport that ignores cancellation.
+    }
+    return new Response('<feed><entry><title>Fixture</title></entry></feed>');
+  } });
+  t.after(() => { finish.resolve(); p.dispose(); });
+  const set = researchWeb => p.post('settings.update', { researchWeb });
+  const query = () => p.papers.execute({ query: 'fixture' }, { agent });
+  await set(false);
+  await assert.rejects(query(), { kind: 'conflict' });
+  assert.equal(requests, 0);
+  await set(true);
+  blockNext = true;
+  const pending = query();
+  const signal = await entered.promise;
+  await set(false);
+  await set(true);
+  finish.resolve();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(signal.aborted, true);
+  await p.turn(agent.session.id, [{ role: 'user', source: { kind: 'tool-jobs' } }]);
+  await assert.rejects(query(), { kind: 'conflict' });
+  assert.equal(requests, 1);
+  await p.turn(agent.session.id, [{ role: 'user', source: { kind: 'user' } }]);
+  assert.equal((await query()).papers[0].title, 'Fixture');
+  assert.equal(requests, 2);
+});
+
+test('a supplied research scope is never broadened by a new, resumed or confirmed job', async (t) => {
+  let searches = 0;
+  const p = plugin({ webService: { ...web, search: (...args) => { searches++; return web.search(...args); } } });
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const invoke = args => p.research.tool.execute(args, { agent });
+  await assert.rejects(invoke({ action: 'start', topic: 'No sources', sources: [] }), { kind: 'invalid' });
+  assert.equal(store.listResearchJobs().length, 0);
+  const job = store.createResearchJob({ sessionId: agent.session.id, topic: 'Abacus', depth: 'quick', sources: ['web'] });
+  const { id } = job;
+  store.setResearchStatus({ id, status: 'paused' });
+  const before = store.getResearchJob({ id });
+  assert.equal((await invoke({ action: 'resume', id, sources: ['kb'] })).started, false);
+  assert.deepEqual(store.getResearchJob({ id }), before);
+  store.setResearchOutline({ id, outline: [{ title: 'Original' }] });
+  assert.equal((await invoke({ action: 'confirm_outline', id, sources: ['kb'] })).started, false);
+  assert.equal(store.getResearchJob({ id }).awaitingOutline, true);
+  assert.equal(p.started.length, 0);
+  assert.equal(searches, 0);
+  assert.equal((await invoke({ action: 'confirm_outline', id, sources: ['web'] })).started, true);
+  await p.instance.research.running.get(id)?.settled;
+  assert.equal(store.getResearchJob({ id }).status, 'done');
+  assert.ok(searches > 0);
+});
+
+test('restoring research web access permits an explicit extension in a separate job only', async (t) => {
+  const p = plugin();
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const invoke = args => p.research.tool.execute(args, { agent });
+  const original = store.createResearchJob({ sessionId: agent.session.id, topic: 'Abacus', depth: 'quick', sources: ['kb'] });
+  store.setResearchStatus({ id: original.id, status: 'paused' });
+  const before = store.getResearchJob({ id: original.id });
+  await p.post('settings.update', { researchWeb: false });
+  await assert.rejects(invoke({ action: 'start', topic: original.topic, sources: ['web'] }), /turned off/);
+  await p.post('settings.update', { researchWeb: true });
+  assert.equal((await invoke({ action: 'resume', id: original.id, sources: ['kb', 'web'] })).started, false);
+  const extra = await invoke({ action: 'start', topic: original.topic, depth: 'quick', sources: ['web'] });
+  assert.equal(extra.started, true);
+  assert.notEqual(extra.job.id, original.id);
+  await p.started.at(-1).hooks.done;
+  assert.deepEqual(store.getResearchJob({ id: original.id }), before);
+  assert.deepEqual(store.getResearchJob({ id: extra.job.id }).sources, ['web']);
+  assert.equal(store.getResearchJob({ id: extra.job.id }).status, 'done');
 });
