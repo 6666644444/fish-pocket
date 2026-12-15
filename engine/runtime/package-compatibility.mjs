@@ -537,7 +537,8 @@ function patchCarryPreparedRoute(source) {
 
 // Use a new action kind so an old host rejects the request before mutating
 // anything. Additional fields on the old edit action may be stripped by Zod.
-function patchQueueSchemas(source) {
+function patchQueueSchemas(source, url) {
+  source = patchObservations(source, url);
   for (const object of ['object', 'strictObject']) {
     const remove = `}), z.${object}({\n  'kind': z.literal("remove").readonly(),\n}), z.${object}({\n  'kind': z.literal("steer").readonly(),`;
     source = replace(source, remove, [
@@ -576,10 +577,59 @@ function patchQueueSchemas(source) {
   return source.slice(0, start) + entry + source.slice(end);
 }
 
+// Both halves must be pinned. An unpatched controller could otherwise ignore
+// an extra positional argument even if the generated codec accepted it.
+function patchObservations(source, url) {
+  const controller = readFileSync(new URL('index.js', url), 'utf8').replace(/\r\n/g, '\n');
+  const [hashes] = patches['@deepseek-ai/dsh-api-session-controller/lib/index.js'];
+  if (!hashes.includes(createHash('sha256').update(controller).digest('hex'))) return source;
+  patchQueueController(controller); // validate all pinned replacements before exposing the argument
+  for (const method of ['cancel', 'prompt', 'updateQueue']) {
+    const start = source.indexOf("    'session/" + method + "': {");
+    const end = source.indexOf('\n      ],', start);
+    if (start < 0 || end < start) throw new Error('missing session command metadata: ' + method);
+    source = source.slice(0, end) + "\n        observationParameter('" + method + "', z)," + source.slice(end);
+  }
+  return 'import { observationParameter } from ' + sessionObservation + ';\n' + source;
+}
+
+const sessionObservation = JSON.stringify(new URL('./session-observation.mjs', import.meta.url).href);
+function patchSessionActions(source) {
+  // Retain the sessionId/authorization, existing admission and same-request
+  // deduplication paths. Check each observation at the last synchronous mutation.
+  source = replace(source, 'cancel(request) {\n\t\t\treturn this.commands.cancel(request);',
+    'cancel(request, observed) {\n\t\t\treturn this.commands.cancel(request, observed);');
+  source = replace(source, 'cancel(request) {\n\t\tconst agent =', 'cancel(request, observed) {\n\t\tconst agent =');
+  source = replace(source, 'agent.cancel({ kind: "user" }, { keepInbox: true });',
+    'if (observed !== undefined) checkOpenTurn(this.ctx, agent, observed);\n\t\tagent.cancel({ kind: "user" }, { keepInbox: true });');
+  source = replace(source, 'updateQueue(request) {\n\t\t\treturn this.commands.updateQueue(request);',
+    'updateQueue(request, observed) {\n\t\t\treturn this.commands.updateQueue(request, observed);');
+  source = replace(source, 'async updateQueue(request) {', 'async updateQueue(request, observed) {');
+  source = replace(source, 'const { target, message } = located;',
+    'const { target, message } = located;\n\t\tcheckQueueRow(this.ctx, agent, request, target, message, observed);');
+  source = replace(source, 'async prompt(request, signal) {',
+    'async prompt(request, observed, signal) {\n\t\t\tif (signal === undefined) { signal = observed; observed = undefined; }');
+  source = replace(source, 'return this.commands.prompt(request, source);',
+    'return this.commands.prompt(request, source, observed);');
+  source = replace(source, 'async prompt(request, source) {', 'async prompt(request, source, observed) {');
+  source = replace(source, 'if (request.mode !== "queue" || this.continuation.stateOf(agent.session).ending === null', [
+    'const ending = this.continuation.stateOf(agent.session).ending;',
+    '\t\t\t\tcheckRetry(this.ctx, agent, observed, ending);',
+    '\t\t\t\tif (request.mode !== "queue" || ending === null',
+  ].join('\n'));
+  // Do not even start attachment admission for a stale steer. Recheck at
+  // mutation too: model/attachment admission may itself outlive the turn.
+  source = replace(source, 'const admission = resolvePromptFileReceipts(request.content,',
+    'if (observed !== undefined) checkOpenTurn(this.ctx, agent, observed);\n\t\tconst admission = resolvePromptFileReceipts(request.content,');
+  source = replace(source, 'if (request.mode === "steer") agent.steer(message);',
+    'if (observed !== undefined) checkOpenTurn(this.ctx, agent, observed);\n\t\t\t\t\tif (request.mode === "steer") agent.steer(message);');
+  return 'import { checkOpenTurn, checkRetry, checkQueueRow } from ' + sessionObservation + ';\n' + source;
+}
+
 function patchQueueController(source) {
   source = replace(source, 'async updateQueue(request) {\n\t\tif (request.action.kind === "edit") {',
     'async updateQueue(request) {\n\t\tif (request.action.kind === "edit" || request.action.kind === "edit-if-current") {');
-  return replace(source, 'case "edit":\n\t\t\t\tagent.inbox.replace(request.itemId, freezeMessage({', [
+  source = replace(source, 'case "edit":\n\t\t\t\tagent.inbox.replace(request.itemId, freezeMessage({', [
     'case "edit-if-current": {',
     '\t\t\t\tconst { expectedLane, expectedText } = request.action;',
     '\t\t\t\tif (target !== expectedLane || message.source?.kind !== "user" ||',
@@ -592,6 +642,7 @@ function patchQueueController(source) {
     '\t\t\tcase "edit":',
     '\t\t\t\tagent.inbox.replace(request.itemId, freezeMessage({',
   ].join('\n'));
+  return patchSessionActions(source);
 }
 
 // Match the exact upstream files or the bytes produced by chat-plugin-repairs.mjs.
@@ -630,7 +681,7 @@ export function patchInstalledModule(url, result) {
   const source = bytes.toString().replace(/\r\n/g, '\n');
   if (!expected.includes(createHash('sha256').update(source).digest('hex'))) return result;
   try {
-    let patched = apply(source);
+    let patched = apply(source, url);
     if (match[1] === heartbeatPackage && managedHeartbeat(url)) {
       patched = heartbeatModules[match[2].slice('dist/'.length)](patched);
     }

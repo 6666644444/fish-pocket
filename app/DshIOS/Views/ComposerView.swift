@@ -814,7 +814,8 @@ struct ComposerView: View {
     }
 
     private func stopButton(prominent: Bool) -> some View {
-        Button { Haptics.firm(); Task { await model.cancel() } } label: {
+        let observed = model.observedTurn
+        return Button { Haptics.firm(); Task { await model.cancel(observed: observed) } } label: {
             Image(systemName: "stop.fill").font(.system(size: 13)).foregroundStyle(prominent ? Palette.onInk : Palette.ink)
                 .frame(width: 38, height: 38).background(prominent ? Palette.ink : Palette.control, in: Circle())
                 .hitTarget()
@@ -845,8 +846,14 @@ struct ComposerView: View {
             if model.running {
                 if context.busyEnter == "steer" {
                     Button { send(.queue) } label: { Label("排队发送", systemImage: "clock") }
-                } else {
-                    Button { send(.steer) } label: { Label("插话发送", systemImage: "arrow.up") }
+                } else if let observed = model.observedTurn {
+                    Button {
+                        guard model.running, observed == model.observedTurn else {
+                            app.showToast(String(localized: "暂时不可用，请重新打开菜单重试"))
+                            return
+                        }
+                        send(.steer)
+                    } label: { Label("插话发送", systemImage: "arrow.up") }
                 }
             }
         }

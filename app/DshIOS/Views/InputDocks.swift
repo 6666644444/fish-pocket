@@ -433,9 +433,9 @@ struct QueuedMessages: View {
                 ForEach(rows) { row in
                     message(row) { Text("排队发送").foregroundStyle(Palette.secondary) }
                         .contextMenu {
-                            if model.running {
+                            if model.running, let throughSeq = model.observedTurn {
                                 // DSH's steer: the running turn takes it at its next step, nothing is stopped.
-                                Button { steer(row) } label: { Label("插话发送", systemImage: "paperplane") }
+                                Button { steer(row, throughSeq: throughSeq) } label: { Label("插话发送", systemImage: "paperplane") }
                             }
                             editButton(row)
                             Button { withdraw(row) } label: { Label("取消", systemImage: "arrow.uturn.backward") }
@@ -514,8 +514,8 @@ struct QueuedMessages: View {
         run(row) { await composer.withdrawQueued(row) }
     }
 
-    private func steer(_ row: QueueRow) {
-        run(row) { await composer.steerQueued(row.id) }
+    private func steer(_ row: QueueRow, throughSeq: Int) {
+        run(row) { await composer.steerQueued(row, throughSeq: throughSeq) }
     }
 
     private func run(_ row: QueueRow, _ work: @escaping () async -> Void) {

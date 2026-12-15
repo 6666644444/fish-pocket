@@ -16,6 +16,9 @@ final class SessionModel {
     private(set) var hasItems = false
     private(set) var live: [AssistantBlock] = []
     private(set) var running = false
+    /// A durable event witnessed in the open turn. Keep it stable across steps;
+    /// the start may be outside the history window when reconnecting.
+    private(set) var observedTurn: Int?
     private(set) var deskPetCompletion: Int?
     private(set) var deskPetLiveAfter = -1
     @ObservationIgnored private var seenDeskPetCompletion = -1
@@ -243,6 +246,7 @@ final class SessionModel {
             // A long turn's start can lie before the window: the session list still knows it runs.
             refold(running: app.sessions[sessionId]?.running ?? false)
             cursor = frame["cursor"].int ?? -1
+            observedTurn = timeline.running && cursor >= 0 ? cursor : nil
             deskPetLiveAfter = cursor
             if PetDefaults.isEnabled { clearDeskPetCompletion() }
             applyProjections(frame["projections"]["values"])
@@ -255,6 +259,8 @@ final class SessionModel {
             let event = frame["event"]
             guard let seq = event["seq"].int, seq > cursor else { return }
             cursor = seq
+            if event["type"].string == "turn/start" { observedTurn = seq }
+            if event["type"].string == "turn/end" { observedTurn = nil }
             composer.observe(event)
             events.append(event)
             if timeline.apply(event) { publishTimeline() } else { publishTimelineState() }
@@ -641,7 +647,8 @@ final class SessionModel {
         if !text.isEmpty { content.append(["type": "text", "text": .string(text)]) }
         guard !content.isEmpty else { return }
         do {
-            try await prompt(content: content, steer: steer, requestId: UUID().uuidString.lowercased())
+            try await prompt(content: content, steer: steer, requestId: UUID().uuidString.lowercased(),
+                             observed: steer ? observedTurn : nil)
         } catch let error as EngineError where error.code == "session/writer-held" {
             app.showToast(String(localized: "当前会话已被占用，可能是其他正在运行的 DSH 导致的（如其他 dsh web、桌面端），请退出其他正在运行的 DSH 后重试。"), duration: 6)
         } catch {
@@ -689,10 +696,16 @@ final class SessionModel {
 
     /// `session/prompt` as the web sends it: attachments before the text, the
     /// client's request id (it comes back as `source.rpcId` on the durable message).
-    func prompt(content: [JSON], steer: Bool, requestId: String, authorize: (() throws -> Void)? = nil) async throws {
+    func prompt(content: [JSON], steer: Bool, requestId: String, observed: Int? = nil,
+                authorize: (() throws -> Void)? = nil) async throws {
         await modelCatalog?.adoptRoutableModel(self, app: app)
         // A Mini App page or engine may have been replaced while selecting a model.
         try authorize?()
+        if steer || content.isEmpty {
+            guard let observed, (steer ? running && observedTurn == observed : canContinue(after: observed)) else {
+                throw EngineError(code: "session/turn-changed", message: String(localized: "暂时不可用，请重新打开菜单重试"), detail: [:])
+            }
+        }
         if let subagentAddress {
             try await client.call("subagents/prompt", ["request": [
                 "requestId": .string(requestId),
@@ -705,13 +718,15 @@ final class SessionModel {
         }
         // The list shows the conversation from its first message, before the engine says so.
         app.noteEngaged(sessionId)
-        try await client.call("session/prompt", ["request": [
+        var args: [String: JSON] = ["request": [
             "requestId": .string(requestId),
             "sessionId": .string(sessionId),
             "mode": .string(steer ? "steer" : "queue"),
             "content": .array(content),
             "clientTimeZone": .string(TimeZone.current.identifier),
-        ]])
+        ]]
+        if let observed { args["observed"] = .number(Double(observed)) }
+        try await client.call("session/prompt", .object(args))
     }
 
     /// Whether the Host would run the failed turn that ended at `seq` again (`conversationContinuation`
@@ -723,9 +738,13 @@ final class SessionModel {
     }
 
     /// 继续生成: a prompt with no content, which the Host records as a retry of that turn.
-    func continueGeneration() async {
+    func continueGeneration(after seq: Int) async {
+        guard canContinue(after: seq) else { return }
         do {
-            try await prompt(content: [], steer: false, requestId: UUID().uuidString.lowercased())
+            try await prompt(content: [], steer: false, requestId: UUID().uuidString.lowercased(), observed: seq)
+        } catch let error as EngineError where error.code == "session/turn-changed" {
+            refreshProjections()
+            toast(composer.errorText(error))
         } catch {
             self.error = error.localizedDescription
         }
@@ -733,7 +752,8 @@ final class SessionModel {
 
     func toast(_ text: String, duration: Double = 4) { app.showToast(text, duration: duration) }
 
-    func cancel() async {
+    func cancel(observed: Int?) async {
+        guard let observed, observed == observedTurn, running else { return }
         do {
             if let subagentAddress {
                 // 0.2.2-rc.3 replaced interruptByParent: the Gateway authorizes on the child Session,
@@ -742,16 +762,24 @@ final class SessionModel {
                     "childSessionId": subagentAddress["childSessionId"],
                 ])
             } else {
-                try await client.call("session/cancel", ["request": ["sessionId": .string(sessionId)]])
+                try await client.call("session/cancel", ["request": ["sessionId": .string(sessionId)],
+                                                         "observed": .number(Double(observed))])
             }
-        }
-        catch { self.error = error.localizedDescription }
+        } catch let error as EngineError where error.code == "session/turn-changed" {
+            refreshProjections()
+        } catch { self.error = error.localizedDescription }
     }
 
     /// Edit, remove or steer one queued message; throws so the queue dock can say which failed.
-    func updateQueue(_ itemId: String, action: JSON) async throws {
-        try await client.call("session/updateQueue", ["request": ["sessionId": .string(sessionId), "itemId": .string(itemId), "action": action]])
-        refreshProjections()
+    func updateQueue(_ row: QueueRow, action: JSON, throughSeq: Int? = nil) async throws {
+        if action["kind"].string == "steer" {
+            guard let throughSeq, throughSeq == observedTurn, running else { throw CancellationError() }
+        }
+        defer { refreshProjections() }
+        try await client.call("session/updateQueue", [
+            "request": ["sessionId": .string(sessionId), "itemId": .string(row.id), "action": action],
+            "observed": row.observation(throughSeq: throughSeq),
+        ])
     }
 
     /// A failure the sheet should show, or nil once the answer is on its way.

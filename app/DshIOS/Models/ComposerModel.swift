@@ -171,9 +171,22 @@ struct QueueRow: Identifiable, Equatable {
     var requestId: String?
     var preview: String
     var attachments: [String]
-    let isUserMessage: Bool
+    let sourceKind: String?
+    var isUserMessage: Bool { sourceKind == "user" }
     let lane: String
     let textBlocks: [String]
+    let content: [JSON]
+
+    /// A peer can edit in place. The joined preview and attachment display names
+    /// alone do not identify the ordered blocks (including attachment references).
+    func observation(throughSeq: Int? = nil) -> JSON {
+        var fields: [String: JSON] = [
+            "lane": .string(lane), "kind": sourceKind.map(JSON.string) ?? .null,
+            "requestId": requestId.map(JSON.string) ?? .null, "content": .array(content),
+        ]
+        if let throughSeq { fields["throughSeq"] = .number(Double(throughSeq)) }
+        return .object(fields)
+    }
 
     /// The pinned DSH edit operation replaces all blocks. Leave mixed content intact.
     var canEdit: Bool { isUserMessage && attachments.isEmpty && !text.isEmpty }
@@ -474,9 +487,10 @@ final class ComposerModel {
                 requestId: item["source"]["rpcId"].string,
                 preview: MessageQuotes.preview(joined),
                 attachments: attachments,
-                isUserMessage: kind == "user",
+                sourceKind: kind,
                 lane: lane,
-                textBlocks: texts
+                textBlocks: texts,
+                content: content
             )
         }
     }
@@ -597,7 +611,7 @@ final class ComposerModel {
         let running = session?.running ?? false
         let steer: Bool = switch gesture {
         case .queue: false
-        case .steer: running
+        case .steer: true
         case .preferred: running && context.busyEnter == "steer"
         }
         clearField()
@@ -640,6 +654,7 @@ final class ComposerModel {
             ? .ready(SessionMentionDraft(text: draft)) : referenceState
         let sentAssets = takingDraft ? libraryAssets : [:]
         let requestId = UUID().uuidString.lowercased()
+        let observed = steer ? session?.observedTurn : nil
         let stored = sent.compactMap(\.stored)
         let submission = PendingSubmission(
             id: requestId, text: shown, attachments: sent.map(\.name),
@@ -690,7 +705,8 @@ final class ComposerModel {
                 try authorize?()
                 var content = try Self.content(for: sent)
                 if !trimmed.isEmpty { content.append(["type": "text", "text": .string(trimmed)]) }
-                try await session.prompt(content: content, steer: steer, requestId: requestId, authorize: authorize)
+                try await session.prompt(content: content, steer: steer, requestId: requestId,
+                                         observed: observed, authorize: authorize)
                 ShareSuggestions.didSend(in: sessionId, app: app)
                 // The Host has the bytes now: the private copies are done with.
                 for attachment in sent { attachment.removeCopy() }
@@ -875,6 +891,8 @@ final class ComposerModel {
     func errorText(_ error: Error) -> String {
         guard let error = error as? EngineError, let code = error.code else { return error.localizedDescription }
         switch code {
+        case "session/turn-changed", "session/queue-item-changed":
+            return String(localized: "暂时不可用，请重新打开菜单重试")
         case "session/writer-held":
             return String(localized: "当前会话已被占用，可能是其他正在运行的 DSH 导致的（如其他 dsh web、桌面端），请退出其他正在运行的 DSH 后重试。")
         case "session/attachment-invalid", "subagent/attachment-invalid":
@@ -907,18 +925,18 @@ final class ComposerModel {
 
     func editQueued(_ row: QueueRow, text: String) async throws {
         guard let session, let action = row.editAction(text) else { throw CancellationError() }
-        guard let current = (queueRows + steerRows).first(where: { $0.id == row.id }),
-              current.canEdit, current.lane == row.lane, current.textBlocks == row.textBlocks else {
+        guard (queueRows + steerRows).contains(row) else {
             throw EngineError(code: "session/queue-item-changed", message: String(localized: "暂时不可用，请重新打开菜单重试"), detail: [:])
         }
-        try await session.updateQueue(row.id, action: action)
+        try await session.updateQueue(row, action: action)
     }
 
     /// 「立即发送」 on a message queued for the next turn: DSH's steer. One the agent could no
     /// longer take (stopped, or already picked up) is silent.
-    func steerQueued(_ id: String) async {
+    func steerQueued(_ row: QueueRow, throughSeq: Int) async {
         do {
-            try await session?.updateQueue(id, action: ["kind": "steer"])
+            guard let session, queueRows.contains(row) else { throw CancellationError() }
+            try await session.updateQueue(row, action: ["kind": "steer"], throughSeq: throughSeq)
         } catch {
             let code = (error as? EngineError)?.code
             if code == "session/steer-unavailable" || code == "session/queue-item-not-found" { return }
@@ -930,7 +948,7 @@ final class ComposerModel {
     func withdrawQueued(_ row: QueueRow) async {
         do {
             guard let session, (queueRows + steerRows).contains(row) else { throw CancellationError() }
-            try await session.updateQueue(row.id, action: ["kind": "remove"])
+            try await session.updateQueue(row, action: ["kind": "remove"])
         } catch {
             app.showToast(String(localized: "取消失败：这条消息可能已经开始发送。"))
             return

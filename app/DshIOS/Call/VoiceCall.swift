@@ -391,7 +391,9 @@ final class VoiceCall {
     /// rest of the turn.
     private func hangUpAfterGoodbye() {
         log("goodbye heard: hanging up")
-        if let session, session.running { Task { await session.cancel() } }
+        if let session, session.running {
+            Task { [observed = session.observedTurn] in await session.cancel(observed: observed) }
+        }
         let reason = String(localized: "对方已挂断")
         endReason = reason
         app.showToast(reason)
@@ -697,7 +699,7 @@ final class VoiceCall {
         farewell.cancel()
         stopSpeaking()
         if inTurn || armed, let session, session.running {
-            Task { await session.cancel() }
+            Task { [observed = session.observedTurn] in await session.cancel(observed: observed) }
         }
         inTurn = false
         armed = false
