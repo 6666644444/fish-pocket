@@ -67,6 +67,31 @@ final class ContinuedTurnLeaseTests: XCTestCase {
         }
     }
 
+    func testQueuedHandoffCannotReuseThePrecedingCompletionBeforeItsOwnStart() {
+        let first: LiveActivityController.FocusedTurn = ("chat", 1, 5)
+        let oldEnd = outcome(1, "completed")
+        func focus(_ previous: LiveActivityController.FocusedTurn, _ current: TurnOutcome?,
+                   resuming: Bool = false, generation: UInt64 = 5) -> LiveActivityController.FocusedTurn {
+            LiveActivityController.focus("chat", previous: previous, outcome: current,
+                                         generation: generation, resuming: resuming)
+        }
+        XCTAssertEqual(focus(first, oldEnd).turn, 1) // End can also arrive before idle.
+        let second = focus(first, oldEnd, resuming: true)
+        XCTAssertNil(second.turn)
+        XCTAssertNil(focus(second, oldEnd).turn)
+        XCTAssertNil(focus(second, outcome(2, "completed")).turn)
+        XCTAssertEqual(focus(second, outcome(2, "running")).turn, 2)
+        XCTAssertEqual(focus(first, outcome(1, "running"), resuming: true, generation: 6).generation, 5)
+        let state = LiveActivityController.State(
+            phase: .running, sessionId: "chat", title: "Chat", others: 0, startedAt: .now
+        )
+        for preview in [true, false] {
+            XCTAssertNil(LiveActivityController.localCompletion(of: state, tracked: second,
+                outcome: oldEnd, generation: 5, systemHandled: false,
+                hasPendingWork: false, at: .now, forUpdate: preview))
+        }
+    }
+
     func testRemoteEndNeedsANewSequenceAndCannotClaimSuccess() throws {
         func remote(_ status: String, _ end: JSON) throws -> RemoteSession {
             try XCTUnwrap(RemoteSession([

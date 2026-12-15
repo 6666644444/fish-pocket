@@ -16,7 +16,7 @@ import SwiftUI
 @MainActor
 final class LiveActivityController {
     typealias State = DshActivityAttributes.ContentState
-    typealias FocusedTurn = (session: String, turn: Int, generation: UInt64)
+    typealias FocusedTurn = (session: String, turn: Int?, generation: UInt64)
 
     /// Work that runs longer than this gets an activity even if the app stays on screen.
     private static let startDelay = Duration.seconds(10)
@@ -59,7 +59,7 @@ final class LiveActivityController {
     init() {}
 
     func attach(_ app: AppModel) {
-        if self.app !== app { focusedRemote = nil; focusedClient = nil }
+        if self.app !== app { focusedTurn = nil; focusedRemote = nil; focusedClient = nil }
         self.app = app
         DshActivityBridge.handler = { [weak app] eventId, agentId, allow in
             guard let app else { return }
@@ -151,7 +151,20 @@ final class LiveActivityController {
             pendingStart?.cancel()
             pendingStart = nil
             runStartedAt = nil
-            guard activity != nil else { return }
+            guard activity != nil else {
+                focusedTurn = nil
+                focusedRemote = nil
+                focusedClient = nil
+                return
+            }
+            // A late start can land in the same observation pass as the first idle
+            // frame. Never adopt a terminal-only replay or a start from another stream.
+            if pendingFinish == nil, let tracked = focusedTurn, tracked.turn == nil,
+               last?.sessionId == tracked.session, last?.phase == .running,
+               tracked.generation == BackgroundKeeper.shared.turnEvidenceGeneration,
+               let start = BackgroundKeeper.shared.turnOutcome(session: tracked.session), start.phase == .running {
+                focusedTurn = (tracked.session, start.turn, tracked.generation)
+            }
             let idleAt = Date.now
             publishCompletion(at: idleAt)
             guard pendingFinish == nil else { return }
@@ -160,7 +173,6 @@ final class LiveActivityController {
                 guard !Task.isCancelled else { return }
                 await self?.drainUpdates()
                 guard !Task.isCancelled else { return }
-                self?.pendingFinish = nil
                 self?.finish(at: idleAt)
             }
             return
@@ -173,11 +185,11 @@ final class LiveActivityController {
             focusedClient = nil
             focusedRemote = nil
         }
-        if focusedTurn?.session != next.sessionId || last?.phase == .done { focusedTurn = nil }
-        if let outcome = BackgroundKeeper.shared.turnOutcome(session: next.sessionId),
-           outcome.phase == .running, outcome.turn != focusedTurn?.turn {
-            focusedTurn = (next.sessionId, outcome.turn, BackgroundKeeper.shared.turnEvidenceGeneration)
-        }
+        let keeper = BackgroundKeeper.shared
+        focusedTurn = RemoteStore.sessionId(of: next.sessionId) == nil ? Self.focus(
+            next.sessionId, previous: focusedTurn, outcome: keeper.turnOutcome(session: next.sessionId),
+            generation: keeper.turnEvidenceGeneration, resuming: pendingFinish != nil || last?.phase == .done
+        ) : nil
         pendingFinish?.cancel()
         pendingFinish = nil
         if let activity, activity.activityState == .active {
@@ -256,10 +268,11 @@ final class LiveActivityController {
     /// Never manufacture an alert, request permission, or lengthen that handoff.
     private func publishCompletion(at endedAt: Date) {
         guard let activity, activity.activityState == .active, let state = last,
-              state.phase != .done else { return }
+              state.phase != .done, let owner = focusedTurn, let turn = owner.turn else { return }
         enqueueUpdate { [weak self] in
             guard let self, let app = self.app, self.activity?.id == activity.id,
-                  activity.activityState == .active, self.last == state,
+                  activity.activityState == .active, self.last == state, self.focusedTurn?.turn == turn,
+                  self.focusedTurn?.generation == owner.generation,
                   self.wanted == nil, self.currentState(in: app, held: self.held) == nil,
                   let done = self.completion(of: state, at: endedAt, forUpdate: true) else { return }
             self.last = done
@@ -289,12 +302,26 @@ final class LiveActivityController {
             at: endedAt, forUpdate: forUpdate)
     }
 
+    /// A queued turn can resume in the same session before its start reaches
+    /// the control stream. Its predecessor's completed projection is not proof.
+    nonisolated static func focus(
+        _ session: String, previous: FocusedTurn?, outcome: TurnOutcome?, generation: UInt64, resuming: Bool
+    ) -> FocusedTurn {
+        let same = previous?.session == session ? previous : nil
+        if let outcome, outcome.phase == .running {
+            if let same, same.turn == outcome.turn { return same }
+            return (session, outcome.turn, generation)
+        }
+        if !resuming, let same { return same }
+        return (session, nil, generation)
+    }
+
     nonisolated static func localCompletion(
         of state: State, tracked: FocusedTurn?, outcome: TurnOutcome?,
         generation: UInt64, systemHandled: Bool, hasPendingWork: Bool, at endedAt: Date, forUpdate: Bool
     ) -> State? {
-        guard let tracked, tracked.session == state.sessionId, tracked.generation == generation,
-              outcome?.turn == tracked.turn, outcome?.phase == .completed, !systemHandled, !hasPendingWork,
+        guard let tracked, let turn = tracked.turn, tracked.session == state.sessionId, tracked.generation == generation,
+              outcome?.turn == turn, outcome?.phase == .completed, !systemHandled, !hasPendingWork,
               !forUpdate || state.phase != .done else { return nil }
         return terminal(state, phase: .done, at: endedAt)
     }
@@ -337,6 +364,7 @@ final class LiveActivityController {
     }
 
     private func finish(at endedAt: Date) {
+        defer { pendingFinish = nil }
         guard let activity, let state = last else { return }
         // A new session can already be in the model while its throttled observer is waiting.
         if let app, let next = currentState(in: app, held: held) {
