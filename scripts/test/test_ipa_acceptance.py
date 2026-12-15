@@ -38,10 +38,11 @@ class IPAAcceptanceTests(unittest.TestCase):
             "Verify pinned offline chat plugins", "Full engine regression suite",
         )]
         self.jobs["jobs"][1]["steps"] = [dict(name=name, status="completed", conclusion="success") for name in (
-            "Build and test (iOS simulator)", "Test summary", "Verify Firefly native XCTest cases", "Learning SQLite on NodeMobile",
+            "Build and test (iOS simulator)", "Test summary", "Verify Firefly native XCTest cases",
+            "Verify Intelligent Layout XCTest cases", "Learning SQLite on NodeMobile",
             "Python packages on NodeMobile", "Capture Office previews in Firefly",
-            "Native engine and moved-container smoke test",
-            "Engine and UI route smoke test",
+            "Native engine and moved-container smoke test", "Engine and UI route smoke test",
+            "Verify native study layout and history interactions",
         )]
 
     def check(self, run=None, jobs=None):
@@ -51,6 +52,27 @@ class IPAAcceptanceTests(unittest.TestCase):
     def test_exact_success(self):
         self.check()
         self.check(run={**self.run, "event": "workflow_dispatch"})
+
+    def test_cli_emits_only_verified_commit_attempt_and_steps(self):
+        script = Path(__file__).resolve().parents[1] / "check-ipa-acceptance.py"
+        env = {**os.environ, "GITHUB_REPOSITORY": "owner/repo", "GITHUB_SHA": self.commit,
+               "ACCEPTANCE_RUN": "123", "ACCEPTANCE_METADATA": json.dumps(self.run)}
+
+        def run(**override):
+            return subprocess.run([sys.executable, str(script)], input=json.dumps(self.jobs), text=True,
+                                  capture_output=True, env={**env, **override})
+
+        valid = run()
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        self.assertEqual(json.loads(valid.stdout), {
+            "repository": "owner/repo", "head_sha": self.commit, "run_id": 123, "run_attempt": 2,
+            "verified_steps": {job["name"]: [step["name"] for step in job["steps"]] for job in self.jobs["jobs"]},
+        })
+        for overrides in ({"GITHUB_SHA": "b" * 40}, {"ACCEPTANCE_METADATA": json.dumps({**self.run, "run_attempt": 3})}):
+            with self.subTest(overrides=overrides):
+                invalid = run(**overrides)
+                self.assertNotEqual(invalid.returncode, 0)
+                self.assertEqual(invalid.stdout, "")
 
     def test_overall_success_without_required_xctest_step_cannot_authorize_packaging(self):
         jobs = copy.deepcopy(self.jobs)
@@ -88,18 +110,23 @@ class IPAAcceptanceTests(unittest.TestCase):
             with self.subTest(jobs=jobs), self.assertRaises(ValueError):
                 self.check(jobs={"jobs": jobs})
 
-    def test_successful_native_job_without_required_smoke_cannot_authorize_packaging(self):
-        for mode in ("absent", "skipped", "duplicate"):
-            jobs = copy.deepcopy(self.jobs)
-            steps = jobs["jobs"][1]["steps"]
-            if mode == "absent":
-                steps.pop()
-            elif mode == "skipped":
-                steps[-1]["conclusion"] = "skipped"
-            else:
-                steps.append(steps[-1])
-            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "Engine and UI route smoke test"):
-                self.check(jobs=jobs)
+    def test_successful_native_job_requires_smoke_layout_and_actual_ui_steps(self):
+        for name in ("Engine and UI route smoke test", "Verify Intelligent Layout XCTest cases",
+                     "Verify native study layout and history interactions"):
+            for mode in ("absent", "skipped", "duplicate", "failure", "in_progress"):
+                jobs = copy.deepcopy(self.jobs)
+                steps = jobs["jobs"][1]["steps"]
+                step = next(step for step in steps if step["name"] == name)
+                if mode == "absent":
+                    steps.remove(step)
+                elif mode == "duplicate":
+                    steps.append(step.copy())
+                elif mode == "in_progress":
+                    step["status"] = mode
+                else:
+                    step["conclusion"] = mode
+                with self.subTest(name=name, mode=mode), self.assertRaisesRegex(ValueError, name):
+                    self.check(jobs=jobs)
 
     def test_successful_native_job_without_mounted_office_evidence_cannot_authorize_packaging(self):
         jobs = copy.deepcopy(self.jobs)
@@ -353,6 +380,13 @@ class IPAArchiveTests(unittest.TestCase):
                                  verify_revisions=lambda baseline, target, candidate: baseline == target == candidate), **overrides})
 
         self.assertTrue(result()["ready"])
+        for name in ("Verify Intelligent Layout XCTest cases", "Verify native study layout and history interactions"):
+            jobs = copy.deepcopy(ci.jobs)
+            next(step for step in jobs["jobs"][1]["steps"] if step["name"] == name)["conclusion"] = "skipped"
+            with self.subTest(skipped=name):
+                rejected = result(jobs=jobs)
+                self.assertFalse(rejected["ready"])
+                self.assertTrue(any(name in error for error in rejected["missingOrInvalidEvidence"]))
         self.assertFalse(result(native_evidence=None)["ready"])
         for changes in ({"commit": "b" * 40}, {"runId": "124"}, {"runAttempt": 1}, {"runAttempt": "2"},
                         {"results": {"testNodes": []}}):

@@ -8,11 +8,13 @@ REQUIRED_NATIVE_STEPS = (
     "Build and test (iOS simulator)",
     "Test summary",
     "Verify Firefly native XCTest cases",
+    "Verify Intelligent Layout XCTest cases",
     "Learning SQLite on NodeMobile",
     "Python packages on NodeMobile",
     "Capture Office previews in Firefly",
     "Native engine and moved-container smoke test",
     "Engine and UI route smoke test",
+    "Verify native study layout and history interactions",
 )
 REQUIRED_ENGINE_STEPS = (
     "Upstream planner and translations",
@@ -22,6 +24,7 @@ REQUIRED_ENGINE_STEPS = (
     "Verify pinned offline chat plugins",
     "Full engine regression suite",
 )
+REQUIRED_STEPS = {"engine-tests": REQUIRED_ENGINE_STEPS, "build-and-test": REQUIRED_NATIVE_STEPS}
 
 
 def verify(run, jobs, repository, commit, run_id):
@@ -39,7 +42,7 @@ def verify(run, jobs, repository, commit, run_id):
     attempt = run.get("run_attempt")
     if type(attempt) is not int or attempt < 1:
         raise ValueError("Acceptance must name a valid run attempt")
-    for name, required_steps in (("engine-tests", REQUIRED_ENGINE_STEPS), ("build-and-test", REQUIRED_NATIVE_STEPS)):
+    for name, required_steps in REQUIRED_STEPS.items():
         matching = [job for job in jobs["jobs"] if job.get("name") == name]
         if len(matching) != 1:
             raise ValueError(f"Expected exactly one acceptance job: {name}")
@@ -58,7 +61,13 @@ def verify(run, jobs, repository, commit, run_id):
 
 if __name__ == "__main__":
     try:
-        verify(json.loads(os.environ["ACCEPTANCE_METADATA"]), json.load(sys.stdin),
-               os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"], os.environ["ACCEPTANCE_RUN"])
+        run = json.loads(os.environ["ACCEPTANCE_METADATA"])
+        verify(run, json.load(sys.stdin), os.environ["GITHUB_REPOSITORY"],
+               os.environ["GITHUB_SHA"], os.environ["ACCEPTANCE_RUN"])
+        print(json.dumps({
+            "repository": os.environ["GITHUB_REPOSITORY"], "head_sha": run["head_sha"],
+            "run_id": run["id"], "run_attempt": run["run_attempt"],
+            "verified_steps": REQUIRED_STEPS,
+        }))
     except (ValueError, KeyError, TypeError) as error:
         sys.exit(f"IPA acceptance rejected: {error}")

@@ -40,14 +40,20 @@ jobs:
           persist-credentials: false
 
       - name: Check final candidate acceptance
-        if: inputs.acceptance_run != ''
+        # Keep ordinary development packages, but never downgrade a release candidate to one.
+        if: >-
+          inputs.acceptance_run != '' ||
+          (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/sync/candidate-'))
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           ACCEPTANCE_RUN: ${{ inputs.acceptance_run }}
         run: |
           set -euo pipefail
-          [[ "$ACCEPTANCE_RUN" =~ ^[0-9]+$ ]]
+          [[ "$ACCEPTANCE_RUN" =~ ^[1-9][0-9]*$ ]] || {
+            echo "::error::A successful standalone iOS CI run ID is required for this candidate."
+            exit 1
+          }
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           run_path="repos/$GITHUB_REPOSITORY/actions/runs/$ACCEPTANCE_RUN"
           ACCEPTANCE_METADATA="$(gh api "$run_path" --jq '{id,head_sha,head_repository:{full_name:.head_repository.full_name},path,event,status,conclusion,run_attempt}')"

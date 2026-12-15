@@ -360,16 +360,22 @@ jobs:
             | tee app/build/Firefly-native-tests.json \
             | python3 scripts/check-v3-native-tests.py --evidence-out app/build/Firefly-native-evidence.json
 
-      # The learning plugin's SQLite on the real NodeMobile in the simulator booted above:
-      # node:sqlite, the trigram tokenizer and the store under /home/dsh (DECISIONS.md D1, D4).
-      # A new script beside upstream's test-root-sim.sh, which stays untouched.
       - name: Verify Intelligent Layout XCTest cases
-        if: github.ref == 'refs/heads/feat/firefly-intelligent-layout' || github.ref == 'refs/heads/fix/firefly-stability-p2' || github.ref == 'refs/heads/fix/firefly-visual-p3'
+        # Standalone release candidates only; upstream bundle checks are not release evidence.
+        if: >-
+          github.ref == 'refs/heads/feat/firefly-intelligent-layout' ||
+          github.ref == 'refs/heads/fix/firefly-stability-p2' || github.ref == 'refs/heads/fix/firefly-visual-p3' ||
+          (runner.environment == 'github-hosted' && inputs.candidate_sha == '' &&
+           (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+           startsWith(github.ref, 'refs/heads/sync/candidate-'))
         run: |
           set -o pipefail
           xcrun xcresulttool get test-results tests --path app/build/TestResults.xcresult --compact \
             | python3 scripts/test/check-intelligent-layout-xctest.py
 
+      # The learning plugin's SQLite on the real NodeMobile in the simulator booted above:
+      # node:sqlite, the trigram tokenizer and the store under /home/dsh (DECISIONS.md D1, D4).
+      # A new script beside upstream's test-root-sim.sh, which stays untouched.
       - name: Learning SQLite on NodeMobile
         timeout-minutes: 10
         env:
@@ -416,7 +422,12 @@ jobs:
       # that assertion or changing the earlier failure / release result. The separate
       # native history test can also produce its first evidence in this diagnostic mode.
       - name: Verify native study layout and history interactions
-        if: "!cancelled() && github.ref == 'refs/heads/fix/firefly-visual-p3' && runner.environment == 'github-hosted'"
+        if: >-
+          !cancelled() && runner.environment == 'github-hosted' &&
+          (github.ref == 'refs/heads/fix/firefly-visual-p3' ||
+           (success() && inputs.candidate_sha == '' &&
+            (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+            startsWith(github.ref, 'refs/heads/sync/candidate-')))
         working-directory: app
         shell: bash
         timeout-minutes: 18
