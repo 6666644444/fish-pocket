@@ -182,7 +182,7 @@ class NativeXCTestEvidenceTests(unittest.TestCase):
 
 
 class IPAArchiveTests(unittest.TestCase):
-    def test_v3_rejects_missing_or_stale_learning_source(self):
+    def test_v3_rejects_missing_or_stale_engine_assembly(self):
         commit, sources = ipa_verifier["source_blobs"]("HEAD", v3=True)
         root = "Payload/Test.app/"
         bundle = "example.test.firefly"
@@ -208,6 +208,22 @@ class IPAArchiveTests(unittest.TestCase):
             binary = bytearray(device)
             struct.pack_into("<I", binary, 12, 6)  # MH_DYLIB
             payload[root + target] = bytes(binary)
+        lock = json.loads(subprocess.check_output(
+            ["git", "show", f"{commit}:engine/package-lock.json"], cwd=Path(__file__).resolve().parents[2]))
+        package_names = ("@deepseek-ai/dsh-agent-loop", "@deepseek-ai/dsh-llm", "@deepseek-ai/dsh-llm-pi-ai",
+                         "@earendil-works/pi-ai", "openai")
+        versions = {name: lock["packages"]["node_modules/" + name]["version"] for name in package_names}
+        for name, version in versions.items():
+            payload[root + f"nodejs-project/node_modules/{name}/package.json"] = json.dumps(
+                {"name": name, "version": version}).encode()
+        adapter = "@deepseek-ai/dsh-llm-pi-ai"
+        manifest = root + f"nodejs-project/node_modules/{adapter}/package.json"
+        package_errors = {
+            "missing-package": "Missing engine package manifest",
+            "misplaced-package": "Missing engine package manifest",
+            "stale-package": "Engine package manifest differs from pinned lock",
+            "wrong-package-name": "Engine package manifest differs from pinned lock",
+        }
         candidate = root + "nodejs-project/plugins/learning/skills.mjs"
         auth = root + "nodejs-project/runtime/skill-candidate-auth.mjs"
         bootstrap = root + "nodejs-project/boot.mjs"
@@ -224,10 +240,17 @@ class IPAArchiveTests(unittest.TestCase):
             ipa = Path(directory) / "fixture.ipa"
             for version in ("exact", "missing", "stale", "missing-binary", "bad-pointer", "simulator-binary", "missing-template",
                             "stale-auth", "stale-bootstrap", "linked-auth", "unexpected-skill", "linked-office",
-                            "linked-pointer", "linked-framework", "linked-app-binary", "linked-extension-plist"):
+                            "linked-pointer", "linked-framework", "linked-app-binary", "linked-extension-plist", *package_errors):
                 with self.subTest(version=version):
                     with zipfile.ZipFile(ipa, "w") as archive:
                         for key, data in payload.items():
+                            if key == manifest:
+                                if version in ("missing-package", "misplaced-package"):
+                                    continue
+                                if version == "stale-package":
+                                    data = json.dumps({"name": adapter, "version": "0.0.0-stale"})
+                                if version == "wrong-package-name":
+                                    data = json.dumps({"name": "other", "version": versions[adapter]})
                             if key == candidate and version == "missing":
                                 continue
                             if key.endswith("/PIL._imaging") and version == "missing-binary":
@@ -255,6 +278,14 @@ class IPAArchiveTests(unittest.TestCase):
                             archive.writestr(bootstrap, b"old")
                         if version == "unexpected-skill":
                             archive.writestr(extra_skill, b"untracked bundled skill")
+                        if version == "misplaced-package":
+                            archive.writestr(manifest.replace("nodejs-project/", "Resources/nodejs-project/"),
+                                             payload[manifest])
+                        if version == "stale-package":
+                            # A staged lock can be rewritten by npm; it is not the authority.
+                            wrong_lock = copy.deepcopy(lock)
+                            wrong_lock["packages"]["node_modules/" + adapter]["version"] = "0.0.0-stale"
+                            archive.writestr(root + "nodejs-project/package-lock.json", json.dumps(wrong_lock))
                     check = ipa_verifier["verify"]
                     if version == "exact":
                         result = check(ipa, bundle, commit, v3=True)
@@ -262,7 +293,11 @@ class IPAArchiveTests(unittest.TestCase):
                         self.assertEqual(result["sha256"], hashlib.sha256(ipa.read_bytes()).hexdigest())
                         self.assertEqual(result["verifiedPythonModules"], ["PIL._imaging", "lxml.etree", "lxml.objectify"])
                         self.assertEqual(result["verifiedOfficeFiles"], list(office_files))
+                        self.assertEqual(result["verifiedEngineManifestVersions"], versions)
                         self.check_delivery(ipa, commit, result)
+                    elif version in package_errors:
+                        with self.assertRaisesRegex(ValueError, package_errors[version] + ": " + adapter):
+                            check(ipa, bundle, commit, v3=True)
                     elif version in ("missing", "stale"):
                         with self.assertRaisesRegex(ValueError, "plugins/learning/skills.mjs"):
                             check(ipa, bundle, commit, v3=True)

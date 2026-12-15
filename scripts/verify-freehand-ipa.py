@@ -26,6 +26,8 @@ SOURCE_MEMBERS = (
 # packages. package-lock.json is excluded because npm may rewrite it in staging.
 V3_RAW_FILES = ("package.json", "main.mjs", "boot.mjs", "ios.patch.yml")
 V3_RAW_DIRS = ("plugins/", "shims/", "runtime/", "skills/")
+ENGINE_ADAPTER_PACKAGES = ("@deepseek-ai/dsh-agent-loop", "@deepseek-ai/dsh-llm", "@deepseek-ai/dsh-llm-pi-ai",
+                           "@earendil-works/pi-ai", "openai")
 
 
 def source_blobs(source_ref: str, *, v3: bool = False) -> tuple[str, dict[str, bytes]]:
@@ -71,6 +73,30 @@ def regular_member(archive: zipfile.ZipFile, path: str) -> zipfile.ZipInfo:
     if member.is_dir() or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFREG):
         raise ValueError(f"Expected a regular IPA member: {path}")
     return member
+
+
+def verify_engine_manifests(archive: zipfile.ZipFile, engine: str, commit: str, names: set[str]) -> dict[str, str]:
+    # Read the lock at the verified checkout, not npm's possibly rewritten copy in the IPA.
+    repo = Path(__file__).resolve().parent.parent
+    locked = json.loads(subprocess.check_output(["git", "show", f"{commit}:engine/package-lock.json"], cwd=repo))
+    versions = {}
+    for package in ENGINE_ADAPTER_PACKAGES:
+        directory = "node_modules/" + package
+        path = engine + directory + "/package.json"
+        version = locked["packages"].get(directory, {}).get("version")
+        if not isinstance(version, str) or not version:
+            raise ValueError(f"Missing engine package version in pinned lock: {package}")
+        if path not in names:
+            raise ValueError(f"Missing engine package manifest: {package}")
+        member = regular_member(archive, path)
+        if not 0 < member.file_size <= 1024 * 1024:
+            raise ValueError(f"Invalid engine package manifest size: {package}")
+        manifest = json.loads(archive.read(member))
+        if not isinstance(manifest, dict) or (manifest.get("name"), manifest.get("version")) != (package, version):
+            raise ValueError(f"Engine package manifest differs from pinned lock: {package}")
+        versions[package] = version
+    # These are on-disk manifests, not a claim about JS bytes or runtime patch application.
+    return versions
 
 
 def verify_device_binary(archive: zipfile.ZipFile, path: str, expected_filetype: int) -> None:
@@ -209,6 +235,8 @@ def verify(ipa: Path, bundle_id: str, source_ref: str | None = None, app_group: 
                 raise ValueError("IPA engine files differ from pinned source: " + ", ".join(mismatched))
             details["matchedSourceCommit"] = commit
             details["matchedSourceFiles"] = len(sources)
+            if v3:
+                details["verifiedEngineManifestVersions"] = verify_engine_manifests(archive, engine, commit, name_set)
     with ipa.open("rb") as handle:
         details["sha256"] = hashlib.file_digest(handle, "sha256").hexdigest()
     details["bytes"] = ipa.stat().st_size
