@@ -1143,23 +1143,39 @@ function withFallbackModels(candidates, signal, now) {
   };
 }
 
-// The settings picker saves the source before the specific model is selected.
-// An incomplete choice is not permission to run on the session or a past job.
-export function requireResearchSelection(cfg, { agent, job } = {}) {
+/** The provider and model a session's agent uses, or undefined. */
+export function sessionTarget(agent) {
+  const header = agent?.session?.requestHeader?.()?.config;
+  if (header?.provider && header?.model) return { provider: header.provider, model: header.model };
+  const options = agent?.options;
+  if (options?.provider && options?.model) return { provider: options.provider, model: options.model };
+  return undefined;
+}
+
+// The same synchronous route preflight protects job creation, confirmation,
+// resumption and runtime. A partial agent is not necessarily a live session.
+export function requireResearchSelection(cfg, { agent, job, get }) {
   if (cfg.modelMode === 'app-provider' && !cfg.appProvider) {
     throw new LearningError('unavailable', '请先在「设置 → 学习 → 深度研究」中选择提供商和模型。');
   }
-  // An app resume has no live session. A saved custom route still needs a
-  // valid profile; it is not an app provider with a name starting in "custom:".
-  const saved = !agent && cfg.modelMode === 'session' && typeof job?.target?.provider === 'string'
+  const live = cfg.modelMode === 'session' ? sessionTarget(agent) : undefined;
+  const saved = cfg.modelMode === 'session' && !live && typeof job?.target?.provider === 'string'
     && job.target.provider.startsWith('custom:');
-  if (cfg.modelMode !== 'custom' && !saved) return;
-  const id = saved ? job.target.provider.slice('custom:'.length) : cfg.activeProfileId;
-  const profile = cfg.profiles.find(p => p.id === id);
-  if (!profile || (!saved && quarantined.get(cfg)?.invalidActive)) {
-    throw new LearningError('unavailable', 'Select a valid custom research profile before continuing.');
+  if (cfg.modelMode === 'custom' || saved) {
+    const id = saved ? job.target.provider.slice('custom:'.length) : cfg.activeProfileId;
+    const profile = cfg.profiles.find(p => p.id === id);
+    if (!profile || (!saved && quarantined.get(cfg)?.invalidActive)) {
+      throw new LearningError('unavailable', 'Select a valid custom research profile before continuing.');
+    }
+    if (!profile.model) throw new LearningError('invalid', `deep_research: 深度研究自定义 API「${profile.name}」尚未选择模型`);
+    return { profile, target: { provider: `custom:${profile.id}`, model: profile.model } };
   }
-  if (!profile.model) throw new LearningError('invalid', `deep_research: 深度研究自定义 API「${profile.name}」尚未选择模型`);
+  const target = cfg.modelMode === 'app-provider' ? cfg.appProvider : live ?? job?.target;
+  const llm = get?.('llm');
+  if (!llm || !target?.provider || !target.model) {
+    throw new LearningError('unavailable', 'deep_research: no model is available for research in this session');
+  }
+  return { target: { provider: target.provider, model: target.model }, llm };
 }
 
 /**
@@ -1168,13 +1184,8 @@ export function requireResearchSelection(cfg, { agent, job } = {}) {
  */
 export async function resolveResearchRuntime({ store, credentials, get, agent, job, defaultCall, signal, fetchImpl = fetch, onUsage, now = Date.now }) {
   const cfg = readResearchConfig(store);
-  requireResearchSelection(cfg, { agent, job });
-  const customProfile = cfg.modelMode === 'custom' && cfg.activeProfileId
-    ? cfg.profiles.find((p) => p.id === cfg.activeProfileId)
-    : null;
-
+  const { profile, target, llm } = requireResearchSelection(cfg, { agent, job, get });
   let llmCall;
-  let target;
   const callProfile = (profile) => async (prompt, meta = {}) => {
     const key = await savedProfileKey(credentials, profile);
     return callCustomModel(profile, key, prompt, signal, profileFetch(fetchImpl, profile.baseURL), { onUsage: wrapUsage(meta) });
@@ -1184,39 +1195,11 @@ export async function resolveResearchRuntime({ store, credentials, get, agent, j
     if (typeof onUsage === 'function') onUsage({ ...meta, ...usage });
   };
 
-  if (customProfile) {
-    await savedProfileKey(credentials, customProfile);
-    target = { provider: `custom:${customProfile.id}`, model: customProfile.model };
-    llmCall = callProfile(customProfile);
-  } else if (cfg.modelMode === 'app-provider' && cfg.appProvider) {
-    const llm = get('llm');
-    if (!llm) throw new LearningError('unavailable', 'deep_research: llm service is not available');
-    target = { provider: cfg.appProvider.provider, model: cfg.appProvider.model };
-    llmCall = (prompt, meta = {}) => defaultCall(llm, target, prompt, signal, { onUsage: wrapUsage(meta) });
+  if (profile) {
+    await savedProfileKey(credentials, profile);
+    llmCall = callProfile(profile);
   } else {
-    // Follow session model (or previously recorded job target on resume).
-    const llm = get('llm');
-    const savedCustomId = typeof job?.target?.provider === 'string' && job.target.provider.startsWith('custom:')
-      ? job.target.provider.slice('custom:'.length)
-      : null;
-    const savedProfile = savedCustomId ? cfg.profiles.find((p) => p.id === savedCustomId) : null;
-    if (!agent && savedProfile) {
-      await savedProfileKey(credentials, savedProfile);
-      target = { provider: `custom:${savedProfile.id}`, model: savedProfile.model };
-      llmCall = callProfile(savedProfile);
-    } else {
-      const header = agent?.session?.requestHeader?.()?.config;
-      const sessionTarget = (header?.provider && header?.model)
-        ? { provider: header.provider, model: header.model }
-        : (agent?.options?.provider && agent?.options?.model)
-          ? { provider: agent.options.provider, model: agent.options.model }
-          : undefined;
-      target = sessionTarget ?? job?.target ?? undefined;
-      if (!llm || !target) {
-        throw new LearningError('unavailable', 'deep_research: no model is available for research; configure one in Settings → 学习 → 深度研究');
-      }
-      llmCall = (prompt, meta = {}) => defaultCall(llm, target, prompt, signal, { onUsage: wrapUsage(meta) });
-    }
+    llmCall = (prompt, meta = {}) => defaultCall(llm, target, prompt, signal, { onUsage: wrapUsage(meta) });
   }
 
   const candidates = [{ key: JSON.stringify([target.provider, target.model]), call: llmCall }];
@@ -1249,6 +1232,8 @@ export async function resolveResearchRuntime({ store, credentials, get, agent, j
     return base.filter((p) => Boolean(configuredSearchKeys[p]));
   };
 
+  // Resuming with an old model does not re-enable that profile for native web search.
+  const customProfile = cfg.modelMode === 'custom' ? profile : null;
   const nativeCache = new Map();
   const web = selected ? null : get('web');
   const search = async (query) => {

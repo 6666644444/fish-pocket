@@ -460,6 +460,45 @@ test('an empty custom model fails before creating a job, accepting the outline o
   await assert.rejects(resolveResearchRuntime({ store, job: before, get: () => ({}) }), { kind: 'unavailable' });
 });
 
+test('a missing llm service or session target does not create a job or consume a proposal', async (t) => {
+  for (const modelMode of ['app-provider', 'session', 'missing-target']) {
+    const store = new LearningStore(':memory:');
+    t.after(() => store.close());
+    const agent = { session: { id: 'lesson' }, options: modelMode === 'missing-target' ? {} : { provider: 'app', model: 'current' } };
+    const open = () => store;
+    const runner = new ResearchRunner({ open, get: () => modelMode === 'missing-target' ? {} : undefined });
+    const { id } = store.createResearchJob({ topic: '历史', depth: 'quick', sources: ['kb'], sessionId: 'lesson' });
+    store.setResearchStatus({ id, status: 'paused', phase: 'outline-review' });
+    store.setResearchOutline({ id, outline: [{ title: 'Part one', overview: 'Original' }] });
+    const before = store.getResearchJob({ id });
+    if (modelMode === 'app-provider') await updateResearchConfig(store, undefined, {
+      modelMode, appProvider: { provider: 'app', model: 'configured' }
+    });
+    await assert.rejects(researchTool(open, runner).execute(
+      { action: 'start', topic: 'Another topic', sources: ['kb'] }, { agent }), { kind: 'unavailable' });
+    assert.equal(store.listResearchJobs().length, 1, modelMode);
+    assert.throws(() => runner.confirmStep('outline', { id, subtopics: [{ title: 'Replace' }] }, { agent }),
+      { kind: 'unavailable' });
+    assert.deepEqual(store.getResearchJob({ id }), before);
+  }
+});
+
+test('an agent without a live target still resolves saved custom profiles as custom', async (t) => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const profile = { id: 'old', baseURL: 'https://fixture.invalid/v1', model: '  ', api: 'openai-responses' };
+  const job = { target: { provider: 'custom:old', model: 'previous' } };
+  const agent = { session: { id: 'lesson' }, options: {} };
+  await updateResearchConfig(store, undefined, { modelMode: 'session', upsertProfile: profile });
+  await assert.rejects(resolveResearchRuntime({ store, agent, job, get: () => ({}) }), { kind: 'invalid' });
+  await updateResearchConfig(store, undefined, { modelMode: 'session', upsertProfile: { ...profile, model: 'new' } });
+  const custom = await resolveResearchRuntime({ store, agent, job, get: () => undefined });
+  assert.deepEqual(custom.target, { provider: 'custom:old', model: 'new' });
+  agent.session.requestHeader = () => ({ config: { provider: 'app', model: 'live' } });
+  const live = await resolveResearchRuntime({ store, agent, job, get: () => ({}) });
+  assert.deepEqual(live.target, { provider: 'app', model: 'live' });
+});
+
 test('unselected app-provider never substitutes a session, a saved job or fallback route', async (t) => {
   const store = new LearningStore(':memory:');
   t.after(() => store.close());

@@ -88,14 +88,7 @@ export async function callModel(llm, target, { system, user, maxTokens, blocks =
   return text;
 }
 
-/** The provider and model a session's agent uses, or undefined. */
-export function sessionTarget(agent) {
-  const header = agent?.session?.requestHeader?.()?.config;
-  if (header?.provider && header?.model) return { provider: header.provider, model: header.model };
-  const options = agent?.options;
-  if (options?.provider && options?.model) return { provider: options.provider, model: options.model };
-  return undefined;
-}
+export { sessionTarget } from './research-config.mjs';
 
 class PdfDownloadLimit extends Error {
   constructor() { super(`PDF exceeds ${MAX_PDF_BYTES / (1024 * 1024)} MB limit`); }
@@ -408,29 +401,7 @@ export class ResearchRunner {
     const other = this.runningIn(owner);
     if (other !== undefined) return { started: false, reason: `research #${other} is already running in this conversation; one runs at a time` };
     const cfg = readResearchConfig(store);
-    requireResearchSelection(cfg, { agent, job });
-    const activeCustom = cfg.modelMode === 'custom' && cfg.activeProfileId
-      ? cfg.profiles.find((p) => p.id === cfg.activeProfileId)
-      : null;
-    const savedCustomId = typeof job.target?.provider === 'string' && job.target.provider.startsWith('custom:')
-      ? job.target.provider.slice('custom:'.length)
-      : null;
-    const savedCustom = !agent && savedCustomId ? cfg.profiles.find((p) => p.id === savedCustomId) : null;
-
-    let target;
-    if (activeCustom) {
-      target = { provider: `custom:${activeCustom.id}`, model: activeCustom.model };
-    } else if (cfg.modelMode === 'app-provider' && cfg.appProvider) {
-      if (!this.get('llm')) throw new LearningError('unavailable', `${TOOL}: no model is available for research in this session`);
-      target = { provider: cfg.appProvider.provider, model: cfg.appProvider.model };
-    } else if (savedCustom) {
-      if (!savedCustom.model) throw new LearningError('invalid', `${TOOL}: 深度研究自定义 API「${savedCustom.name}」尚未选择模型`);
-      target = { provider: `custom:${savedCustom.id}`, model: savedCustom.model };
-    } else {
-      target = sessionTarget(agent) ?? job.target ?? undefined;
-      const llm = this.get('llm');
-      if (!llm || !target) throw new LearningError('unavailable', `${TOOL}: no model is available for research in this session`);
-    }
+    const { target } = requireResearchSelection(cfg, { agent, job, get: this.get });
     if (job.status === 'failed') store.reopenFailedResearch(jobId);
     if (!job.target || job.target.provider !== target.provider || job.target.model !== target.model) store.setResearchTarget({ id: jobId, target });
     const shouldClarify = typeof clarify === 'boolean' ? clarify : Boolean(cfg.clarifyBeforeRun);
@@ -542,7 +513,7 @@ export class ResearchRunner {
     if (this.running.has(job.id) || this.runningIn(owner) !== undefined) {
       return { started: false, reason: 'a research job is already running in this conversation', job };
     }
-    requireResearchSelection(readResearchConfig(store), { agent: options.agent, job });
+    requireResearchSelection(readResearchConfig(store), { agent: options.agent, job, get: this.get });
     const confirmed = kind === 'outline' ? store.confirmResearchOutline(params) : store.confirmResearchClarification(params);
     return { ...this.start(confirmed.id, { ...options, clarify: false }), job: confirmed };
   }
@@ -647,7 +618,7 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
           : undefined;
         if (paused) return { ...runner.start(paused.id, { agent, toolCall: exec?.toolCall }), resumed: true, job: store.getResearchJob({ id: paused.id, withReport: false }) };
         const cfg = readResearchConfig(store);
-        requireResearchSelection(cfg);
+        requireResearchSelection(cfg, { agent, get: runner.get });
         const mode = RESEARCH_MODES.includes(args.mode) ? args.mode : (cfg.defaultMode || 'report');
         const job = store.createResearchJob({ topic: args.topic ?? '', depth: args.depth ?? 'standard', mode, sources, sessionId });
         return { ...runner.start(job.id, { agent, toolCall: exec?.toolCall, confirmOutline: args.confirmOutline === true, ...(typeof args.clarify === 'boolean' ? { clarify: args.clarify } : {}) }), job };
