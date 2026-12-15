@@ -8,6 +8,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { appleQueryVectors } from './embed.mjs';
 import { fuseRanks } from './kb.mjs';
+import { LearningError } from './store.mjs';
 import { plain } from './wire.mjs';
 
 function decodeXml(str) {
@@ -70,12 +71,9 @@ export async function smartSearchKnowledge(store, { query, queries, collectionId
   const effective = variants.slice(0, 4);
   if (!effective.length) return { mode: 'none', queries: [], results: [] };
 
-  let scopedDocIds = Array.isArray(documentIds) && documentIds.length ? documentIds : undefined;
-  if (!scopedDocIds && Number.isInteger(collectionId)) {
-    const docs = store.listDocuments().filter((d) => d.collectionId === collectionId).map((d) => d.id);
-    if (!docs.length) return { mode: 'none', queries: effective, results: [] };
-    scopedDocIds = docs;
-  }
+  // An explicit empty list means no documents. Let the store validate and
+  // intersect both filters on each lookup, including after async embedding.
+  if (Array.isArray(documentIds) && !documentIds.length) return { mode: 'none', queries: effective, results: [] };
 
   const perQuery = [];
   const byChunk = new Map();
@@ -89,7 +87,7 @@ export async function smartSearchKnowledge(store, { query, queries, collectionId
     const res = store.searchKnowledge({
       query: q.slice(0, 200),
       queryVectors: queryVectors?.length ? queryVectors : undefined,
-      documentIds: scopedDocIds,
+      documentIds, collectionId,
       limit: Math.max(limit, 8),
     });
     if (res.mode === 'hybrid') mode = 'hybrid';
@@ -112,6 +110,9 @@ export async function smartSearchKnowledge(store, { query, queries, collectionId
 }
 
 export function kbTool(open, { embedder = null, requireCurrentLibrary } = {}) {
+  // Legacy chunkId-only calls can refer to the last search in this session.
+  // Keep at most one page of identities per live session, never the text.
+  const lastSearch = new WeakMap();
   return defineTool({
     name: 'learning_kb',
     description: 'Search and read the learner\'s imported knowledge base (PDFs, textbooks, Markdown, DOCX, OCR scans). '
@@ -125,6 +126,8 @@ export function kbTool(open, { embedder = null, requireCurrentLibrary } = {}) {
       collectionId: { type: 'number', description: 'search: limit to one KB collection id' },
       documentIds: { type: 'array', items: { type: 'number' }, description: 'search: limit to specific document ids' },
       chunkId: { type: 'number', description: 'read_chunk: chunk id from search results' },
+      documentId: { type: 'number', description: 'read_chunk: document id from the same search result' },
+      sourceRevision: { type: 'string', description: 'read_chunk: copy the source revision from the same search result; search again if changed' },
       contextChunks: { type: 'number', description: 'read_chunk: number of neighboring chunks before/after to include (0-2)' },
       limit: { type: 'number', description: 'search: max citations to return (1-15, default 6)' },
     },
@@ -132,26 +135,31 @@ export function kbTool(open, { embedder = null, requireCurrentLibrary } = {}) {
       schema: { type: 'json' },
       render: (args, value) => [{ type: 'text', text: renderKb(args.action, value) }],
     },
-    execute: async (args) => plain(await run(args)),
+    execute: async (args, exec) => plain(await run(args, exec?.agent?.session)),
   });
 
-  async function run(args) {
+  async function run(args, session) {
     const store = open();
+    const scope = session ?? store;
     if (args.action === 'collections') return { collections: store.listCollections() };
     if (args.action === 'list') {
       const docs = store.listDocuments();
       return { documents: docs.map((d) => ({ id: d.id, title: d.title, kind: d.kind, chunkCount: d.chunkCount, collectionId: d.collectionId ?? null })) };
     }
     if (args.action === 'read_chunk') {
-      const center = store.getChunk({ id: args.chunkId });
-      const radius = Math.max(0, Math.min(Number(args.contextChunks) || 1, 2));
+      const sourceRevision = args.sourceRevision === undefined
+        ? lastSearch.get(scope)?.get(args.chunkId) : args.sourceRevision;
+      if (!sourceRevision) throw new LearningError('conflict', 'search again to get the current knowledge source revision');
+      const center = store.getChunk({ id: args.chunkId, documentId: args.documentId, sourceRevision });
+      const radius = Math.max(0, Math.min(Number(args.contextChunks ?? 1) || 0, 2));
       const neighbors = store.db.prepare(
-        'SELECT c.*, d.title AS document_title, d.chunk_count FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE c.document_id = ? AND c.ordinal BETWEEN ? AND ? ORDER BY c.ordinal',
-      ).all(center.documentId, Math.max(0, center.ordinal - radius), center.ordinal + radius)
+        'SELECT c.* FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE c.document_id = ? AND d.source_revision = ? AND c.ordinal BETWEEN ? AND ? ORDER BY c.ordinal',
+      ).all(center.documentId, sourceRevision, Math.max(0, center.ordinal - radius), center.ordinal + radius)
         .map((r) => ({ chunkId: r.id, ordinal: r.ordinal, heading: r.heading || undefined, text: r.text }));
+      if (!neighbors.length) throw new LearningError('conflict', 'the cited knowledge source has changed');
       return { documentTitle: center.documentTitle, chunkCount: center.chunkCount, chunks: neighbors };
     }
-    return smartSearchKnowledge(store, {
+    const result = await smartSearchKnowledge(store, {
       query: args.query,
       queries: args.queries,
       collectionId: args.collectionId,
@@ -160,6 +168,8 @@ export function kbTool(open, { embedder = null, requireCurrentLibrary } = {}) {
       embedder,
       requireCurrentLibrary,
     });
+    lastSearch.set(scope, new Map(result.results.map(r => [r.chunkId, r.sourceRevision])));
+    return result;
   }
 }
 
@@ -176,7 +186,7 @@ function renderKb(action, value) {
     return `《${value.documentTitle}》\n` + value.chunks.map((c) => `[Chunk ${c.ordinal + 1}/${value.chunkCount}${c.heading ? ` · ${c.heading}` : ''}]\n${c.text}`).join('\n---\n');
   }
   if (!value.results.length) return 'No matching passages found in the knowledge base.';
-  return value.results.map((r, i) => `${i + 1}. ${r.label} (chunkId=${r.chunkId})\n${r.excerpt}`).join('\n\n');
+  return value.results.map((r, i) => `${i + 1}. ${r.label} (chunkId=${r.chunkId}, documentId=${r.documentId}, sourceRevision=${r.sourceRevision})\n${r.excerpt}`).join('\n\n');
 }
 
 export function notebookTool(open) {

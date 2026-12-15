@@ -161,3 +161,51 @@ test('DeepTutor arXiv search parser, new solve/mastery skills, and confirmable p
     store.close();
   }
 });
+
+test('learning_kb applies every scope to every query, including an empty whitelist', async (t) => {
+  const s = new LearningStore(':memory:');
+  t.after(() => s.close());
+  const a = s.createCollection({ name: 'A' }), b = s.createCollection({ name: 'B' });
+  const put = (title, collectionId) => s.importDocument({ title, collectionId, kind: 'txt', text: 'quartzbird hummingbird' });
+  const inside = put('inside', a.id), outside = put('outside', b.id);
+  const kb = kbTool(() => s);
+  const titles = async filter => (await kb.execute({
+    action: 'search', query: 'quartzbird', queries: ['hummingbird', 'qu'], ...filter,
+  })).results.map(r => r.documentTitle);
+  assert.deepEqual(await titles({ documentIds: [] }), []);
+  assert.deepEqual(await titles({ documentIds: [], collectionId: a.id }), []);
+  assert.deepEqual(await titles({ documentIds: [outside.id], collectionId: a.id }), []);
+  assert.deepEqual(await titles({ documentIds: [inside.id, outside.id], collectionId: a.id }), ['inside']);
+  assert.deepEqual(await titles({ documentIds: [outside.id] }), ['outside']);
+  assert.deepEqual(await titles({ collectionId: b.id }), ['outside']);
+  await assert.rejects(titles({ collectionId: 0.5 }), { kind: 'invalid' });
+  await assert.rejects(titles({ documentIds: [0] }), { kind: 'invalid' });
+});
+
+test('learning_kb binds cited chunk reads to the searched revision and respects a zero radius', async (t) => {
+  const s = new LearningStore(':memory:');
+  t.after(() => s.close());
+  const put = title => s.importDocument({ title, kind: 'txt', text: 'quartzbird '.repeat(400) });
+  const old = put('old');
+  const kb = kbTool(() => s);
+  const session = { agent: { session: { id: 'ordinary' } } };
+  const search = () => kb.execute({ action: 'search', query: 'quartzbird' }, session);
+  const result = await search();
+  const { chunkId, documentId, sourceRevision } = result.results[0];
+  const read = { action: 'read_chunk', chunkId, contextChunks: 0 };
+  assert.ok(old.chunkCount > 1);
+  assert.equal((await kb.execute(read, session)).chunks.length, 1);
+  await assert.rejects(kb.execute(read, { agent: { session: { id: 'other' } } }), { kind: 'conflict' });
+  assert.match(kb.output.render({ action: 'search' }, result)[0].text, new RegExp(sourceRevision));
+  assert.ok((await kb.execute({ ...read, contextChunks: 1, documentId, sourceRevision }, session)).chunks.length > 1);
+  s.deleteDocument({ id: old.id });
+  const fresh = put('replacement');
+  assert.equal(fresh.id, documentId);
+  await assert.rejects(kb.execute(read, session), { kind: 'conflict' });
+  await assert.rejects(kb.execute({ ...read, documentId, sourceRevision }, session), { kind: 'conflict' });
+  const replacement = (await search()).results[0];
+  assert.equal(replacement.chunkId, chunkId);
+  assert.notEqual(replacement.sourceRevision, sourceRevision);
+  assert.equal((await kb.execute({ ...read, documentId, sourceRevision: replacement.sourceRevision }, session)).documentTitle, 'replacement');
+  await assert.rejects(kb.execute({ ...read, documentId, sourceRevision }, session), { kind: 'conflict' });
+});
