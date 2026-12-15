@@ -8,7 +8,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { appleQueryVectors } from './embed.mjs';
 import { fuseRanks } from './kb.mjs';
-import { LearningError } from './store.mjs';
+import { LearningError, readyMasteryNodes } from './store.mjs';
 import { plain } from './wire.mjs';
 
 function decodeXml(str) {
@@ -389,7 +389,7 @@ export function masteryTool(open) {
     description: 'Manage Mastery Paths (structured knowledge-point DAGs with prerequisites, mastery scores, and evidence). '
       + 'Use `create_path` to decompose a learning goal into ordered nodes with prerequisites; '
       + '`get_path` / `next_node` to pick the next unlocked concept to teach; '
-      + '`update_node` to record learning progress and unlock downstream nodes once mastered.',
+      + '`update_node` to record learning progress. Mastering an unlocked node requires a positive masteryScore and concrete learner evidence.',
     parameters: {
       action: { type: 'string', enum: ['create_path', 'list_paths', 'get_path', 'update_node', 'next_node'], required: true, description: 'mastery path operation' },
       pathId: { type: 'number', description: 'path id' },
@@ -426,6 +426,9 @@ export function masteryTool(open) {
     if (args.action === 'create_path') return { path: store.createMasteryPath({ title: args.title, goal: args.goal ?? '', nodes: args.nodes ?? [] }) };
     if (args.action === 'get_path') return { path: store.getMasteryPath({ id: args.pathId }) };
     if (args.action === 'update_node') {
+      if (args.status === 'mastered' && (!Number.isFinite(args.masteryScore) || typeof args.evidence !== 'string' || !args.evidence.trim())) {
+        throw new LearningError('invalid', 'provide a score and observed evidence before marking mastery');
+      }
       return {
         path: store.updateMasteryNode({
           pathId: args.pathId, ordinal: args.ordinal,
@@ -434,7 +437,9 @@ export function masteryTool(open) {
       };
     }
     const p = store.getMasteryPath({ id: args.pathId });
-    const next = p.nodes.find((n) => n.status === 'learning') ?? p.nodes.find((n) => n.status === 'available') ?? null;
+    const ready = readyMasteryNodes(p.nodes);
+    const next = p.nodes.find((n) => n.status === 'learning' && ready.has(n.ordinal))
+      ?? p.nodes.find((n) => n.status === 'available' && ready.has(n.ordinal)) ?? null;
     return { pathId: p.id, title: p.title, masteredNodes: p.masteredNodes, totalNodes: p.totalNodes, nextNode: next };
   }
 }
@@ -446,6 +451,7 @@ function renderMastery(action, value) {
       : 'No mastery paths yet.';
   }
   if (action === 'next_node') {
+    if (!value.nextNode && value.masteredNodes !== value.totalNodes) return 'No node is currently unlocked. Review prerequisites before continuing.';
     if (!value.nextNode) return `Mastery path #${value.pathId} "${value.title}" is complete (${value.masteredNodes}/${value.totalNodes}).`;
     return `Next node in "${value.title}": #${value.nextNode.ordinal} ${value.nextNode.title} [${value.nextNode.status}] — ${value.nextNode.description}`;
   }

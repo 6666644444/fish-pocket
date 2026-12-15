@@ -209,3 +209,49 @@ test('learning_kb binds cited chunk reads to the searched revision and respects 
   assert.equal((await kb.execute({ ...read, documentId, sourceRevision: replacement.sourceRevision }, session)).documentTitle, 'replacement');
   await assert.rejects(kb.execute({ ...read, documentId, sourceRevision }, session), { kind: 'conflict' });
 });
+
+test('mastery paths reject broken DAGs atomically but allow valid forward references', async (t) => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const tool = masteryTool(() => store);
+  const create = edges => tool.execute({
+    action: 'create_path', title: 'DAG', nodes: edges.map((prerequisites, i) => ({ title: 'N' + i, prerequisites })),
+  });
+  for (const edges of [[[1]], [[2], [1]], [[], [3], [4], [2]], [[3], []], [[0]], [[1.5]]]) {
+    await assert.rejects(create(edges), { kind: 'invalid' });
+  }
+  assert.deepEqual(store.listMasteryPaths(), []);
+  const { path } = await create([[3, 2], [3], []]);
+  assert.deepEqual(path.nodes.map(n => n.status), ['locked', 'locked', 'available']);
+  assert.equal((await tool.execute({ action: 'next_node', pathId: path.id })).nextNode.ordinal, 3);
+});
+
+test('mastery paths protect prerequisites and scores without converting model guesses into completed nodes', async (t) => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const tool = masteryTool(() => store);
+  const path = store.createMasteryPath({ title: 'DAG', nodes: [
+    { title: 'n1' }, { title: 'n2', prerequisites: [1] }, { title: 'n3', prerequisites: [2] },
+  ] });
+  const pathId = path.id;
+  const mark = (ordinal, overrides = {}) => {
+    const args = { action: 'update_node', pathId, ordinal, status: 'mastered', masteryScore: 0.9, evidence: 'two worked derivations', ...overrides };
+    return tool.execute(JSON.parse(JSON.stringify(args))); // Omit unavailable fields as on the model wire.
+  };
+  await assert.rejects(mark(2), { kind: 'conflict' });
+  for (const change of [{ masteryScore: 0 }, { masteryScore: -1 }, { masteryScore: 2 }, { masteryScore: undefined }, { evidence: ' ' }, { evidence: undefined }]) {
+    await assert.rejects(mark(1, change), { kind: 'invalid' });
+  }
+  assert.deepEqual(store.getMasteryPath({ id: pathId }), path);
+  // A learner's manual mark in the app need not invent model evidence.
+  const manual = store.updateMasteryNode({ pathId, ordinal: 1, status: 'mastered', masteryScore: 1 });
+  assert.equal(manual.nodes[1].status, 'available');
+  const { path: progress } = await mark(2);
+  assert.equal(progress.nodes[2].status, 'available');
+  const reset = store.updateMasteryNode({ pathId, ordinal: 1, status: 'available', masteryScore: 0 });
+  assert.equal(reset.nodes[2].status, 'locked', 'a reset closes unstarted descendants');
+  assert.deepEqual(reset.nodes[1], progress.nodes[1], 'preserve completed work and its evidence');
+  await assert.rejects(mark(3), { kind: 'conflict' });
+  await mark(1);
+  assert.equal((await mark(3)).path.status, 'completed');
+});

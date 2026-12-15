@@ -694,6 +694,25 @@ function checkReferences(db, beforeRebuild) {
   if (db.prepare('PRAGMA foreign_key_check').get()) throw new LearningReferenceConflict(db, beforeRebuild);
 }
 
+// A completed descendant keeps its history after a reset, but cannot unlock further
+// work until the full prerequisite chain is satisfied again. Paths contain at most 40 nodes.
+export function readyMasteryNodes(nodes, { validateGraph = false } = {}) {
+  const ready = new Set(), satisfied = new Set();
+  let pending = nodes;
+  while (pending.length) {
+    const blocked = [];
+    for (const node of pending) {
+      if (node.prerequisites.every(p => satisfied.has(p))) {
+        ready.add(node.ordinal);
+        if (validateGraph || (node.status === 'mastered' && node.masteryScore > 0)) satisfied.add(node.ordinal);
+      } else blocked.push(node);
+    }
+    if (blocked.length === pending.length) break;
+    pending = blocked;
+  }
+  return ready;
+}
+
 export class LearningStore {
   /**
    * @param {string} file - the database, or ':memory:'.
@@ -2263,6 +2282,15 @@ export class LearningStore {
     if (!Array.isArray(nodes) || !nodes.length || nodes.length > 40) {
       throw new LearningError('invalid', 'nodes must have 1 to 40 items');
     }
+    const graph = nodes.map((n, i) => {
+      if (!n || typeof n !== 'object' || (n.prerequisites !== undefined && !Array.isArray(n.prerequisites))) {
+        throw new LearningError('invalid', 'invalid mastery node or prerequisite list');
+      }
+      return { ordinal: i + 1, prerequisites: [...new Set(n.prerequisites)] };
+    });
+    if (readyMasteryNodes(graph, { validateGraph: true }).size !== nodes.length) {
+      throw new LearningError('invalid', 'mastery prerequisites must reference existing nodes without cycles');
+    }
     return this.transaction(() => {
       const now = this.now();
       const { lastInsertRowid } = this.db.prepare(
@@ -2274,7 +2302,7 @@ export class LearningStore {
         VALUES (?, ?, ?, ?, ?, ?, 0, '[]', ?)
       `);
       nodes.forEach((n, idx) => {
-        const prereqs = Array.isArray(n.prerequisites) ? n.prerequisites.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x >= 1 && x <= nodes.length && x !== idx + 1) : [];
+        const prereqs = graph[idx].prerequisites;
         const status = prereqs.length === 0 ? 'available' : 'locked';
         ins.run(pathId, idx + 1, text(String(n.title ?? `节点 ${idx + 1}`), 'node.title', 200).trim(), text(String(n.description ?? ''), 'node.description', 1_000).trim(), JSON.stringify(prereqs), status, now);
       });
@@ -2324,7 +2352,13 @@ export class LearningStore {
       if (!['locked', 'available', 'learning', 'mastered'].includes(nextStatus)) {
         throw new LearningError('invalid', 'invalid mastery status');
       }
-      const nextScore = masteryScore !== undefined ? Math.max(0, Math.min(1, Number(masteryScore) || 0)) : node.masteryScore;
+      if (['learning', 'mastered'].includes(nextStatus) && !readyMasteryNodes(pathObj.nodes).has(node.ordinal)) {
+        throw new LearningError('conflict', 'master the prerequisites before advancing this node');
+      }
+      const nextScore = masteryScore !== undefined ? masteryScore : node.masteryScore;
+      if (!Number.isFinite(nextScore) || nextScore < 0 || nextScore > 1 || (nextStatus === 'mastered' && nextScore === 0)) {
+        throw new LearningError('invalid', 'mastery score must be within 0–1 and positive for mastery');
+      }
       const nextEv = evidence !== undefined
         ? [...node.evidence, ...(Array.isArray(evidence) ? evidence : [evidence]).map((e) => String(e).slice(0, 300))].slice(-20)
         : node.evidence;
@@ -2332,15 +2366,16 @@ export class LearningStore {
       this.db.prepare('UPDATE mastery_nodes SET status = ?, mastery_score = ?, evidence_json = ?, updated_at = ? WHERE id = ?')
         .run(nextStatus, nextScore, JSON.stringify(nextEv), now, node.id);
 
-      // Recompute locked/available for downstream nodes whose prerequisites are now all mastered.
       const updated = this.getMasteryPath({ id: pathId });
-      const masteredOrdinals = new Set(updated.nodes.filter((n) => n.status === 'mastered').map((n) => n.ordinal));
+      const ready = readyMasteryNodes(updated.nodes);
       for (const n of updated.nodes) {
-        if (n.status === 'locked' && n.prerequisites.every((p) => masteredOrdinals.has(p))) {
-          this.db.prepare("UPDATE mastery_nodes SET status = 'available', updated_at = ? WHERE id = ?").run(now, n.id);
+        if (n.status !== 'locked' && n.status !== 'available') continue;
+        const access = ready.has(n.ordinal) ? 'available' : 'locked';
+        if (access !== n.status) {
+          this.db.prepare('UPDATE mastery_nodes SET status = ?, updated_at = ? WHERE id = ?').run(access, now, n.id);
         }
       }
-      const allMastered = updated.nodes.every((n) => n.status === 'mastered');
+      const allMastered = ready.size === updated.nodes.length && updated.nodes.every((n) => n.status === 'mastered' && n.masteryScore > 0);
       this.db.prepare('UPDATE mastery_paths SET status = ?, updated_at = ? WHERE id = ?')
         .run(allMastered ? 'completed' : 'active', now, pathId);
       this.recordTrace({ surface: 'mastery', kind: nextStatus, label: `${pathObj.title} · ${node.title}`, payload: { pathId, ordinal: node.ordinal, score: nextScore } });
