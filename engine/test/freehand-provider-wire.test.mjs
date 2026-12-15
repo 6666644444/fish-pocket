@@ -6,7 +6,7 @@ import { preparedFreehandRoute } from '../runtime/freehand-route.mjs';
 import { installModuleRedirects } from '../runtime/module-redirects.mjs';
 
 installModuleRedirects();
-const { LlmRuntime, createAssistantMessage, createToolResultMessage, createUserMessage } = await import('@deepseek-ai/dsh-llm');
+const { BlockAssembler, LlmRuntime, createAssistantMessage, createToolResultMessage, createUserMessage } = await import('@deepseek-ai/dsh-llm');
 const { apply } = await import('@deepseek-ai/dsh-llm-pi-ai');
 const { admitContextTurn, contextCandidates, dispatchContextRequest, stageContextEdit } = await import('../runtime/freehand-context.mjs');
 
@@ -117,4 +117,115 @@ ${'b'.repeat(2300)}`)] });
   // The route used when staging must already have been seen by this turn.
   await drain(dispatchContextRequest(session, request, (input) => moved.stream(input), { route: movedRoute }));
   assert.deepEqual(bodies[2], bodies[0]);
+});
+
+test('Responses stream replays phases and tool identity through a JSON round trip', { timeout: 7000 }, async (t) => {
+  const provider = 'wire-replay', model = 'fixture', baseURL = 'http://127.0.0.1:1/v1';
+  const oldEnv = process.env.FIREFLY_TEST_LOOPBACK_TOKEN;
+  process.env.FIREFLY_TEST_LOOPBACK_TOKEN = 'fixture-token';
+  t.after(() => { if (oldEnv === undefined) delete process.env.FIREFLY_TEST_LOOPBACK_TOKEN; else process.env.FIREFLY_TEST_LOOPBACK_TOKEN = oldEnv; });
+  const context = new Context();
+  const fiber = context.plugin(LlmRuntime);
+  t.after(() => fiber.dispose());
+  await fiber;
+  const llm = context.get('llm');
+  apply({
+    inject() {}, on() {}, get() {}, fiber: {}, logger: { warn() {}, debug() {} }, llm,
+    waterfall: (_event, _request, headers) => headers,
+  }, { providers: { get: () => ({ [provider]: { api: 'openai-responses', baseURL,
+    apiKeyEnv: 'FIREFLY_TEST_LOOPBACK_TOKEN', models: [{ id: model, reasoningEfforts: { high: 'high' } }] } }) } });
+
+  const message = (id, phase, text) => ({ id, type: 'message', role: 'assistant', phase, status: 'completed',
+    content: [{ type: 'output_text', text, annotations: [] }] });
+  const call = { type: 'function_call', id: 'fc_doc', call_id: 'call_doc', name: 'read', arguments: '{"p":"x"}', status: 'completed' };
+  const bodies = [];
+  // Only the transport is synthetic. Keep the production SSE parser, adapter and block assembler.
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const body = JSON.parse(init?.body ?? await url.text());
+    bodies.push({ url: String(url.url ?? url), body });
+    const id = 'resp_' + bodies.length;
+    const output = bodies.length === 1 ? [message('msg_note', 'commentary', '先查资料'), call]
+      : [message('msg_answer', 'final_answer', '已找到')];
+    const events = [{ type: 'response.created', response: { id, model, status: 'in_progress', output: [] } }];
+    for (const [output_index, item] of output.entries()) {
+      const slot = { output_index, item_id: item.id };
+      const isText = item.type === 'message';
+      events.push({ type: 'response.output_item.added', output_index, item: { ...item, status: 'in_progress',
+        ...(isText ? { content: [] } : { arguments: '' }) } });
+      if (isText) events.push({ type: 'response.content_part.added', ...slot, content_index: 0,
+        part: { type: 'output_text', text: '', annotations: [] } });
+      const value = isText ? item.content[0].text : item.arguments;
+      for (const delta of [value.slice(0, 1), value.slice(1)]) events.push(isText
+        ? { type: 'response.output_text.delta', ...slot, content_index: 0, delta }
+        : { type: 'response.function_call_arguments.delta', ...slot, delta });
+      events.push({ type: 'response.output_item.done', output_index, item });
+    }
+    events.push({ type: 'response.completed', response: { id, model, status: 'completed', output } });
+    return new Response(events.map((event, sequence_number) =>
+      'event: ' + event.type + '\ndata: ' + JSON.stringify({ ...event, sequence_number }) + '\n\n').join(''),
+    { headers: { 'content-type': 'text/event-stream' } });
+  });
+
+  const signal = AbortSignal.timeout(4500);
+  const tools = [{ name: 'read', description: 'Read a test document',
+    parameters: { type: 'object', properties: { p: { type: 'string' } }, required: ['p'] } }];
+  const run = async (history, finish) => {
+    const messages = JSON.parse(JSON.stringify(history));
+    const session = { surface: { contentGeneration: 0 }, deriveMessages: () => messages };
+    admitContextTurn(session, signal, 1);
+    const prepared = await llm.prepareCall({ provider, model, reasoningEffort: 'high' }, signal);
+    const route = preparedFreehandRoute(prepared);
+    assert.ok(route);
+    const request = { ...prepared.config, messages, signal, tools };
+    const assembler = new BlockAssembler();
+    let streamed = '';
+    for await (const chunk of dispatchContextRequest(session, request, (input) => prepared.stream(input), { route })) {
+      assembler.push(chunk);
+      if (chunk.type === 'text-delta') streamed += chunk.text;
+    }
+    assert.equal(assembler.finish.kind, finish);
+    assert.ok(assembler.replayState);
+    assert.equal(streamed, finish === 'tool-calls' ? '先查资料' : '已找到');
+    return assembler.message({ provider, model, replayState: assembler.replayState });
+  };
+  const user = (text) => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] });
+  const first = user('请查资料');
+  const note = await run([first], 'tool-calls');
+  const tool = note.content.find((part) => part.type === 'tool-call');
+  assert.equal(tool.name, call.name);
+  assert.deepEqual(JSON.parse(tool.arguments), JSON.parse(call.arguments));
+  const result = createToolResultMessage({ callId: tool.id, isError: false, content: [{ type: 'text', text: '资料' }] });
+  const answer = await run([first, note, result], 'stop');
+  await run([first, note, result, answer, user('再讲')], 'stop');
+  // Neutral history lacks native replay metadata. Do not invent a phase from identical visible text.
+  await run([first, createAssistantMessage({ source: { provider, model }, content: note.content }), result], 'stop');
+
+  // Compare ordered wire content, not independent lists of phases and tool pairs.
+  // Native message IDs may be regenerated; only the linked call IDs are part of this contract.
+  const semantic = (item) => {
+    if (item.type === 'function_call') return [item.type, item.name, JSON.parse(item.arguments)];
+    if (item.type === 'function_call_output') return [item.type, item.output];
+    return [item.type ?? 'message', item.role, item.phase, item.content.map((part) => [part.type, part.text])];
+  };
+  const prompt = ['message', 'user', undefined, [['input_text', '请查资料']]];
+  const withTool = (phase) => [prompt, ['message', 'assistant', phase, [['output_text', '先查资料']]],
+    ['function_call', 'read', { p: 'x' }], ['function_call_output', '资料']];
+  const expected = [[prompt], withTool('commentary'),
+    [...withTool('commentary'), ['message', 'assistant', 'final_answer', [['output_text', '已找到']]],
+      ['message', 'user', undefined, [['input_text', '再讲']]]],
+    withTool(undefined)];
+  assert.equal(bodies.length, expected.length);
+  for (const [index, { url, body }] of bodies.entries()) {
+    assert.equal(url, baseURL + '/responses');
+    assert.equal(body.model, model);
+    assert.equal(body.stream, true);
+    assert.equal(body.reasoning.effort, 'high');
+    assert.ok(body.tools.some((item) => item.type === 'function' && item.name === call.name));
+    assert.deepEqual(body.input.map(semantic), expected[index], 'ordered Responses input #' + (index + 1));
+    if (index === 0) continue;
+    const [, , invoke, reply] = body.input;
+    assert.ok(invoke.call_id);
+    assert.equal(invoke.call_id, reply.call_id);
+    if (index < 3) assert.equal(invoke.call_id, call.call_id);
+  }
 });

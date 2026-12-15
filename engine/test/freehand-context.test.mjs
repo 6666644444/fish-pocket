@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { findPackageJSON } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -680,12 +681,34 @@ test('stale revisions cannot cross DSH compaction and alternate models get the u
 });
 
 test('pinned real agent loop loads the dispatch seam and unknown bytes are untouched', async () => {
-  const url = import.meta.resolve('@deepseek-ai/dsh-agent-loop');
-  const original = { format: 'module', source: readFileSync(new URL(url)) };
-  const patched = patchInstalledModule(url, original);
-  assert.match(patched.source, /dispatchContextRequest\(this\.session, request/);
-  const unknown = { ...original, source: Buffer.concat([original.source, Buffer.from('\n// newer build')]) };
-  assert.equal(patchInstalledModule(url, unknown), unknown);
+  const { packages } = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url)));
+  const checkPin = (name, parent = import.meta.url) => {
+    const manifest = findPackageJSON(name, parent);
+    const installed = JSON.parse(readFileSync(manifest));
+    assert.equal(installed.name, name);
+    assert.equal(installed.version, packages[`node_modules/${name}`].version, `${name} differs from the engine lock`);
+    return manifest;
+  };
+  // The adapter's patch digest cannot detect a different transitive wire serializer.
+  const adapter = '@deepseek-ai/dsh-llm-pi-ai';
+  const serializer = checkPin('@earendil-works/pi-ai', import.meta.resolve(adapter));
+  checkPin('openai', serializer);
+  const patchedSource = (name) => {
+    checkPin(name);
+    const url = import.meta.resolve(name);
+    const original = { format: 'module', source: readFileSync(new URL(url)) };
+    const patched = patchInstalledModule(url, original);
+    assert.notEqual(patched, original, `required compatibility patch skipped: ${name}`);
+    const unknown = { ...original, source: Buffer.concat([original.source, Buffer.from('\n// newer build')]) };
+    assert.equal(patchInstalledModule(url, unknown), unknown);
+    return patched.source;
+  };
+  assert.match(patchedSource('@deepseek-ai/dsh-agent-loop'), /dispatchContextRequest\(this\.session, request/);
+  assert.match(patchedSource('@deepseek-ai/dsh-llm'), /carryFreehandRoute\(/);
+  const bound = patchedSource(adapter);
+  assert.match(bound, /bindFreehandRoute\(/);
+  const revision = bound.match(/["']pi-ai:([^"']+)["']/)?.[1];
+  assert.equal(revision, packages[`node_modules/${adapter}`].version, 'stale adapter route revision');
   installModuleRedirects();
   await import('@deepseek-ai/dsh-agent-loop');
   const { hasContextDispatch } = await import('../runtime/freehand-context.mjs');
