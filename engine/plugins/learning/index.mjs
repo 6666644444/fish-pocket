@@ -35,6 +35,7 @@ import { appleEmbedder, appleQueryVectors, embedPending } from './embed.mjs';
 import { quizTool } from './quiz-tool.mjs';
 import { gradePhotoQuiz, photoQuizModels } from './quiz-photo.mjs';
 import { isBotContext, roomUserText } from '../../runtime/bot-compatibility.mjs';
+import { admitLearningNote, projectLearningMemory } from '../../runtime/learning-memory.mjs';
 import { learnerCanSwitch, learningModeTool, switchOwner } from './mode-tool.mjs';
 import { botPdfTool } from '../ios-documents/index.mjs';
 import { skillProposalRoute } from './skill-proposal-tool.mjs';
@@ -59,22 +60,36 @@ function summary(store) {
 
 const ROOM_LEARNER_LABELS = ['new message in the group', 'new message from the user', 'the user mentioned you'];
 
-function roomLearnerForResearch(room, messages) {
-  return typeof room?.name === 'string' && messages.some(({ role, source, content }) => {
-    if (role !== 'user' || source?.kind !== 'bot' || source.form !== 'relay' || source.role !== 'room'
-        || source.roomId !== room.id || source.userOriginated !== true || isBotContext(source)
-        || source.askedBy || source.resumed || source.deferred || source.retried || source.resumedUpstream
-        || source.abandoned || source.work || source.batchKey || source.resultRef || source.taskId) return false;
-    const text = content?.[0]?.text;
-    if (typeof text !== 'string') return false;
-    // A compact ds-bot delivery can start the current transcript immediately
-    // after this single-line header. Strip only an exact trusted-room user label.
-    for (const label of ROOM_LEARNER_LABELS) {
-      const header = `[Group chat "${room.name}" · ${label}]\n`;
-      if (text.startsWith(header)) return Boolean(roomUserText(source, text.slice(header.length)));
-    }
-    return false;
-  });
+function currentRoomLearnerText(room, { role, source, content }) {
+  if (typeof room?.name !== 'string' || role !== 'user' || source?.kind !== 'bot' || source.form !== 'relay'
+      || source.role !== 'room' || source.roomId !== room.id || source.userOriginated !== true || isBotContext(source)
+      || source.askedBy || source.resumed || source.deferred || source.retried || source.resumedUpstream
+      || source.abandoned || source.work || source.batchKey || source.resultRef || source.taskId) return '';
+  const text = content?.[0]?.text;
+  if (typeof text !== 'string') return '';
+  // A compact ds-bot delivery can start the current transcript immediately
+  // after this single-line header. Strip only an exact trusted-room user label.
+  for (const label of ROOM_LEARNER_LABELS) {
+    const header = `[Group chat "${room.name}" · ${label}]\n`;
+    if (text.startsWith(header)) return roomUserText(source, text.slice(header.length));
+  }
+  return '';
+}
+
+function roomLearnerTurn(room, messages) {
+  return messages.some((message) => currentRoomLearnerText(room, message));
+}
+
+function admittedMemoryQuery(team, owner, claimed) {
+  if (owner?.kind === 'room') {
+    const room = team.room(owner.id);
+    if (!room?.admin || room.admin !== owner.botId) return null;
+    return claimed.map((message) => currentRoomLearnerText(room, message)).filter(Boolean).join('\n') || null;
+  }
+  if (!['session', 'bot'].includes(owner?.kind)) return null;
+  const direct = claimed.filter((m) =>
+    m?.role === 'user' && m.source?.kind === 'user' && !m.source.handoff && !isBotContext(m.source));
+  return direct.length ? userTextOf(direct) : null; // a directly admitted image can have no plain text
 }
 
 export const ROUTE = '/api/learning';
@@ -410,7 +425,7 @@ export function pausedResearchNote(store, sessionId, { running, told, keyOf = (i
  * @param {LearningStore} store
  * @param {string} sessionId
  * @param {readonly object[]} messages - the step's new messages.
- * @param {{ skillDir?: string, team?: import('./dsbot.mjs').TeamIndex }} [options]
+ * @param {{ skillDir?: string, team?: import('./dsbot.mjs').TeamIndex, memoryQuery?: string | null }} [options]
  */
 export function turnNote(store, sessionId, messages, options = {}) {
   const owner = learningOwner(options.team, sessionId);
@@ -424,8 +439,8 @@ export function turnNote(store, sessionId, messages, options = {}) {
   }
   const announce = session.announced !== session.mode;
   const instructions = announce ? modeInstructions(session.mode, options.skillDir) : undefined;
-  const memories = store.getSettings().injectMemories
-    ? pickMemories(store.recentMemories(), userTextOf(messages))
+  const memories = options.memoryQuery !== null && store.getSettings().injectMemories
+    ? pickMemories(store.recentMemories(), options.memoryQuery ?? userTextOf(messages))
     : [];
   const message = noteMessage(noteSections({ mode: session.mode, announce, instructions, memories }));
   if (announce) store.markAnnounced({ sessionId, mode: session.mode });
@@ -437,7 +452,7 @@ export function turnNote(store, sessionId, messages, options = {}) {
  * Session and role (a Bot's fresh part, a member new to the group, a new admin get it again);
  * an ended mode is told once to each Session that had it. A group without an admin is paused.
  */
-function ownerNote(store, owner, sessionId, messages, { skillDir, team }) {
+function ownerNote(store, owner, sessionId, messages, { skillDir, team, memoryQuery }) {
   const record = store.ownerRecord(owner);
   if (!record) return undefined;
   const seen = store.ownerSession({ ...owner, sessionId });
@@ -461,7 +476,8 @@ function ownerNote(store, owner, sessionId, messages, { skillDir, team }) {
     sections = memberSections({ mode: record.mode, announce, roomName: room.name, teacher: team.bot(room.admin)?.name ?? room.admin });
   } else {
     const instructions = announce ? modeInstructions(record.mode, skillDir) : undefined;
-    const memories = store.getSettings().injectMemories ? pickMemories(store.recentMemories(), learnerTextOf(messages)) : [];
+    const memories = memoryQuery !== null && store.getSettings().injectMemories
+      ? pickMemories(store.recentMemories(), memoryQuery ?? learnerTextOf(messages)) : [];
     sections = noteSections({ mode: record.mode, announce, instructions, memories });
     if (announce) {
       sections = role === 'teacher'
@@ -673,6 +689,21 @@ export default class Learning {
     const learnerTurns = new WeakMap();
     const sameModeOwner = (a, b) => a?.kind === b?.kind && a?.id === b?.id && a?.botId === b?.botId;
     const modeOwner = (agent) => companion.isHeartbeatEngineSession(agent) ? undefined : switchOwner(team, agent);
+    // Capture the SQLite witness before selecting memory. A commit on another
+    // connection during selection must not be mistaken for the initial version.
+    const memoryGrant = (library, sessionId, owner, query) => {
+      if (query === null) return undefined;
+      const current = library.memoryGrant();
+      return () => {
+        if (replacingLibrary || store !== library || !current()) return false;
+        try {
+          const now = learningOwner(team, sessionId);
+          const mode = owner.kind === 'session' ? library.getSessionMode({ sessionId }) : library.getOwnerMode(owner);
+          return sameModeOwner(owner, now) && Boolean(mode)
+            && (owner.kind !== 'room' || team.room(owner.id)?.admin === owner.botId);
+        } catch { return false; }
+      };
+    };
     const proposals = skillProposalRoute({ team, companion, skills,
       taskEnd: config.taskEndSkillProposals ?? (() => {
         try {
@@ -682,6 +713,14 @@ export default class Learning {
         }
       }),
       warn: (kind) => ctx.logger?.warn?.(`learning: could not stage completed task skill (${kind})`),
+    });
+    // On an unsupported LLM build the pinned pre-dispatch patch may not run.
+    // Ordinary clean history still works; stop only a request whose hidden
+    // memory remains unfiltered. Keep the local conversation intact.
+    ctx.on('llm/stream', (options, next) => {
+      if (projectLearningMemory(options) === options) return next();
+      const action = options.purpose === 'compaction' ? 'compact this conversation' : 'send this request';
+      throw new Error('Firefly cannot safely ' + action + ' on this engine version. Update the Firefly engine or start a new conversation.');
     });
     if (typeof ctx.tools?.resolve === 'function') installChatPluginPolicies(ctx, open, team, companion, proposals);
     ctx.on('session/event', (session, event) => {
@@ -716,17 +755,22 @@ export default class Learning {
           throw new LearningError('conflict', 'mode switching needs a current message from the learner in this chat');
         }
         const store = open();
+        const memoryQuery = learner.memoryAllowed ? '' : null;
+        const grant = memoryGrant(store, agent.session.id, owner, memoryQuery);
         const outcome = store.transaction(() => {
           const previous = store.getOwnerMode(owner)?.mode ?? null;
           if (previous === mode) return { changed: false };
           store.setOwnerMode({ ...owner, mode });
-          const note = turnNote(store, agent.session.id, [], { skillDir: config.skillDir, team })
+          const note = turnNote(store, agent.session.id, [], { skillDir: config.skillDir, team, memoryQuery })
             ?? (mode === null ? noteMessage(leftSections(previous)) : undefined);
           return { changed: true, note };
         });
         // This lands after the tool result in the current turn. The next model step
         // also reassembles the tool list and chat plugin prompts from the saved mode.
-        if (outcome.note) exec.deferContext(outcome.note);
+        if (outcome.note) {
+          exec.deferContext(outcome.note);
+          admitLearningNote(learner.signal, outcome.note, grant);
+        }
         return { mode, changed: outcome.changed };
       });
       ctx.effect(() => ctx.tools.register(modeTool, { when: ({ agent }) => Boolean(modeOwner(agent)) }), 'learning: mode tool');
@@ -769,7 +813,7 @@ export default class Learning {
         }
         const owner = modeOwner(agent);
         if (admittedClaims.length && learnerCanSwitch(owner, admittedClaims)) {
-          learnerTurns.set(agent.session, { owner, agent, turn, signal });
+          learnerTurns.set(agent.session, { owner, agent, turn, signal, memoryAllowed: admittedMemoryQuery(team, owner, admittedClaims) !== null });
         }
       }
       const session = agent?.session;
@@ -786,7 +830,7 @@ export default class Learning {
           const directLearner = ['session', 'bot'].includes(owner.kind) && admittedClaims.some((m) =>
             m?.role === 'user' && m.source?.kind === 'user' && !isBotContext(m.source));
           const roomLearner = owner.kind === 'room' && modeOwner(agent)?.kind === 'room'
-            && roomLearnerForResearch(team.room(owner.id), admittedClaims);
+            && roomLearnerTurn(team.room(owner.id), admittedClaims);
           if (directLearner || roomLearner) research.noticeOnly = false;
           else if (admittedClaims.some((m) => m?.role === 'user' && m.source?.kind === 'tool-jobs')) research.noticeOnly = true;
         }
@@ -797,10 +841,16 @@ export default class Learning {
         // Only the learner's own turns (dsbot.mjs learningTurn): not a reminder, a Bot's errand,
         // a kickoff or a profile update.
         const owner = learningOwner(team, sessionId);
-        const note = learningTurn(owner.kind, decision.messages)
-          ? turnNote(open(), sessionId, decision.messages, { skillDir: config.skillDir, team })
-          : undefined;
-        if (note) notes.push(note);
+        if (learningTurn(owner.kind, decision.messages)) {
+          const library = open();
+          const memoryQuery = admittedMemoryQuery(team, owner, admittedClaims);
+          const grant = memoryGrant(library, sessionId, owner, memoryQuery);
+          const note = turnNote(library, sessionId, decision.messages, { skillDir: config.skillDir, team, memoryQuery });
+          if (note) {
+            admitLearningNote(signal, note, grant);
+            notes.push(note);
+          }
+        }
       } catch (error) {
         ctx.logger?.warn?.(`learning: no note for this turn: ${error?.message ?? error}`);
       }

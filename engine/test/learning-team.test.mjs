@@ -318,11 +318,18 @@ test('a group in learning mode: the admin teaches, the others assist, the group\
   await p.post('memories.create', { content: '函数单调性总出错' });
   const set = (await p.post('owners.set', { kind: 'room', id: 'room-g3', mode: 'socratic' })).body.result;
   assert.deepEqual([set.name, set.teacher, set.paused], ['高三', { id: 'bot-hei', name: '嘿' }, false]);
-  const round = [relay('room', '[Group chat "高三" · your turn]\nUser: 函数单调性怎么判断')];
+  const round = [relay('room', '[Group chat "高三" · new message in the group]\n'
+    + 'This round so far (oldest first):\nUser: 函数单调性怎么判断',
+  { roomId: 'room-g3', userOriginated: true })];
   const teacher = await p.notes('s-g3-hei', round);
   assert.deepEqual(names(teacher), ['learning-mode', 'learning-memory', 'learning-teacher']);
   assert.match(text(teacher), /测试/, 'the teacher is told who the other members are');
   assert.match(text(teacher), /函数单调性总出错/, 'memories come from the user\'s line inside the relay');
+  for (const blocked of [relay('report', '旧消息回报'), { ...round[0],
+    source: { ...round[0].source, resumedUpstream: true } }]) {
+    assert.deepEqual(names(await p.notes('s-g3-hei', [blocked])), ['learning-mode'],
+      'continue teaching without recalling private memory to an automatic relay');
+  }
   const member = await p.notes('s-g3-test', round);
   assert.deepEqual(names(member), ['learning-member']);
   assert.match(text(member), /嘿/);

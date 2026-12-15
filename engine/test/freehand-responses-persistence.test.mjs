@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import test from 'node:test';
 import { Context } from '@deepseek-ai/cordis';
 import { installModuleRedirects } from '../runtime/module-redirects.mjs';
@@ -14,24 +17,28 @@ const { default: SessionService } = await import('@deepseek-ai/dsh-session');
 const { default: SessionProjection } = await import('@deepseek-ai/dsh-session-projection');
 const persistence = await import('@deepseek-ai/dsh-session-persistence-jsonl');
 const { default: SystemPrompt } = await import('@deepseek-ai/dsh-system-prompt');
+const { default: TokenMeter } = await import('@deepseek-ai/dsh-token-meter');
+const { default: Compaction } = await import('@deepseek-ai/dsh-compaction-basic');
 const { default: ToolsService, defineTool } = await import('@deepseek-ai/dsh-tools');
 const nativeExecutor = await import('@deepseek-ai/dsh-tool-executor-native');
-const { LlmRuntime, createUserMessage, expandAssistantStream, BlockAssembler } = await import('@deepseek-ai/dsh-llm');
+const { LlmRuntime, createUserMessage, expandAssistantStream, BlockAssembler, isAgentLoopRequest } = await import('@deepseek-ai/dsh-llm');
 const pi = await import('@deepseek-ai/dsh-llm-pi-ai');
 
+const sessionId = 'responses-persistence';
 const provider = 'persisted-responses', baseURL = 'http://127.0.0.1:1/v1';
 const original = { provider, model: 'fixture-a', reasoningEffort: 'high' };
 const alternate = { ...original, model: 'fixture-b' };
 const text = (text) => ({ type: 'text', text });
 
-function response(issued, model) {
+function response(issued, model, { compact, switchTo } = {}) {
   const index = issued.length + 1;
   const id = 'resp_' + index;
   const output = [{ id: 'msg_' + index, type: 'message', role: 'assistant', status: 'completed',
     phase: index === 1 ? 'commentary' : 'final_answer',
-    content: [{ type: 'output_text', text: ['查书', '找到', '解释', '补充', '继续'][index - 1], annotations: [] }] }];
+    content: [{ type: 'output_text', text: compact ? '待续事项：请继续查书' : ['查书', '找到', '解释', '补充', '继续'][index - 1] ?? '继续', annotations: [] }] }];
   if (index === 1) output.push({ type: 'function_call', id: 'fc_lookup', call_id: 'call_lookup',
-    name: 'lookup', arguments: '{}', status: 'completed' });
+    name: switchTo ? 'learning_mode' : 'lookup',
+    arguments: switchTo ? JSON.stringify({ mode: switchTo }) : '{}', status: 'completed' });
   issued.push({ model, id, itemIds: output.map((item) => item.id) });
   const events = [{ type: 'response.created', response: { id, model, status: 'in_progress', output: [] } }];
   for (const [output_index, item] of output.entries()) {
@@ -50,22 +57,45 @@ function response(issued, model) {
     JSON.stringify({ ...event, sequence_number }) + '\n\n').join(''), { headers: { 'content-type': 'text/event-stream' } });
 }
 
-test('Responses retains native history and tool pairing across disk resume and explicit model changes', { timeout: 12000 }, async (t) => {
+async function persistedFixture(t, { learning = false, compaction = false, switchTo, onLookup } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'firefly-responses-'));
   t.after(() => rm(root, { recursive: true, force: true }));
+  if (learning) {
+    const home = process.env.DSH_HOME;
+    process.env.DSH_HOME = root;
+    t.after(() => { if (home === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = home; });
+  }
+  if (switchTo) {
+    const { teamFile } = await import('../runtime/bot-compatibility.mjs');
+    await mkdir(join(root, 'bot'));
+    await writeFile(teamFile(root), JSON.stringify({ version: 9, bots: {
+      fixture: { id: 'fixture', name: 'Fixture', sessionId },
+    }, rooms: {} }));
+  }
   const oldEnv = process.env.FIREFLY_TEST_LOOPBACK_TOKEN;
   process.env.FIREFLY_TEST_LOOPBACK_TOKEN = 'fixture-token';
   t.after(() => { if (oldEnv === undefined) delete process.env.FIREFLY_TEST_LOOPBACK_TOKEN; else process.env.FIREFLY_TEST_LOOPBACK_TOKEN = oldEnv; });
   // Only the provider transport and lookup payload are fixtures. DSH drives the loop and executes the tool.
-  const requests = [], issued = [];
+  const requests = [], issued = [], kinds = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     const body = JSON.parse(init?.body ?? await url.text());
     requests.push({ url: String(url.url ?? url), body });
-    return response(issued, body.model);
+    return response(issued, body.model, {
+      compact: JSON.stringify(body.input).includes('You are now acting as a compaction engine'), switchTo,
+    });
   });
 
+  const routes = new Map();
+  async function post(method, params) {
+    const path = '/api/learning/' + method;
+    const response = await routes.get(path).fetch(new Request('http://localhost' + path, {
+      method: 'POST', body: JSON.stringify(params ?? {}),
+    }));
+    assert.equal(response.status, 200, method);
+    return (await response.json()).result;
+  }
   let calls = 0;
-  async function withSession(resume, run) {
+  async function withSession(resume, run, id = sessionId) {
     const ctx = new Context();
     const mounted = [];
     const mount = async (plugin, config) => {
@@ -79,25 +109,52 @@ test('Responses retains native history and tool pairing across disk resume and e
         nativeExecutor, LlmRuntime]) await mount(plugin);
       await mount(pi, { providers: { [provider]: { api: 'openai-responses', baseURL, apiKeyEnv: 'FIREFLY_TEST_LOOPBACK_TOKEN',
         models: [original, alternate].map(({ model: id }) => ({ id, reasoningEfforts: { high: 'high' } })) } } });
+      if (learning) {
+        // Only the local HTTP route registry is a stand-in; exercise the real
+        // handlers, SQLite store, pre-step admission and app dispatch boundary.
+        ctx.provide('connection');
+        ctx.set('connection', { fetch: { register(route) {
+          routes.set(route.path, route);
+          return () => routes.delete(route.path);
+        } } });
+        const { default: Freehand } = await import('../plugins/freehand-context/index.mjs');
+        const { default: Learning } = await import('../plugins/learning/index.mjs');
+        await mount(Freehand, { nativeObservation: true });
+        await mount(Learning, { file: join(root, 'learning', 'learning.db'), embedder: null });
+      }
+      if (compaction) {
+        await mount(TokenMeter);
+        await mount(Compaction, { auto: false });
+      }
       await mount(AgentLoop, { agents: [] });
+      ctx.on('llm/stream', (options, next) => {
+        kinds.push([options.purpose ?? 'conversation', isAgentLoopRequest(options)]);
+        return next();
+      });
       ctx.get('tools').register(defineTool({ name: 'lookup', description: 'Table lookup', parameters: {},
         output: { schema: { type: 'string' }, render: (_args, value) => [text(value)] },
-        async execute() { calls++; return '查得的资料'; },
+        async execute() { calls++; await onLookup?.(post); return '查得的资料'; },
       }));
-      const loop = ctx.get('agentLoop'), id = 'responses-persistence';
+      const loop = ctx.get('agentLoop');
       const agent = resume ? (await loop.resume(ctx, { resumeSessionId: id, agentOptions: original })).agent
         : await loop.create(id, original, { cwd: root });
-      await run(agent);
+      await run(agent, compaction ? ctx.get('compaction') : undefined);
     } finally { for (const fiber of mounted.reverse()) await fiber.dispose(); }
   }
-  const follow = async (agent, input) => {
-    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [text(input)] }));
+  const follow = async (agent, input, source = { kind: 'user' }) => {
+    agent.followup(createUserMessage({ source, content: [text(input)] }));
     await agent.whenIdle();
     const last = agent.session.snapshotEvents().at(-1);
     assert.equal(last.type, 'turn/end');
     assert.equal(last.data.reason.kind, 'completed');
   };
 
+  return { withSession, follow, requests, issued, kinds, post, get calls() { return calls; } };
+}
+
+test('Responses retains native history and tool pairing across disk resume and explicit model changes', { timeout: 12000 }, async (t) => {
+  const fixture = await persistedFixture(t);
+  const { withSession, follow, requests, issued } = fixture;
   await withSession(false, (agent) => follow(agent, '请查书'));
   await withSession(true, async (agent) => {
     const restored = agent.session.snapshotEvents().filter(({ type }) => type === 'assistant/message');
@@ -123,7 +180,7 @@ test('Responses retains native history and tool pairing across disk resume and e
     await follow(agent, '请继续');
   });
 
-  assert.equal(calls, 1, 'replaying a tool result must not execute the tool again');
+  assert.equal(fixture.calls, 1, 'replaying a tool result must not execute the tool again');
   assert.deepEqual(requests.map(({ body }) => body.model),
     [original.model, original.model, original.model, alternate.model, original.model]);
   for (const [index, { url, body }] of requests.entries()) {
@@ -159,3 +216,301 @@ test('Responses retains native history and tool pairing across disk resume and e
     }
   }
 });
+
+test('learning memory follows the current setting and revision, not persisted hidden notes', { timeout: 12000 }, async (t) => {
+  const fixture = await persistedFixture(t, { learning: true });
+  const { withSession, follow, post, requests, kinds } = fixture;
+  const old = '学习偏好-X7341', updated = '学习偏好-Y2914';
+  let id;
+  await withSession(false, async (agent) => {
+    await post('data.import', { data: {
+      format: 'dsh-learning-export', version: 2, collections: [], includesMemoryEvidence: true,
+      memories: [{ content: old, category: 'preference', source: 'user', tier: 'L2', confidence: 1,
+        evidence: ['private-evidence-891'], createdAt: 42, updatedAt: 42 }],
+    } });
+    [{ id }] = await post('memories.list');
+    await post('sessions.setMode', { sessionId: agent.session.id, mode: 'qa' });
+    await follow(agent, '请查书');
+    await post('settings.update', { injectMemories: false });
+  });
+  await withSession(true, async (agent) => {
+    assert.equal((await post('settings.get')).injectMemories, false);
+    const memory = await post('memories.get', { id });
+    assert.equal(memory.content, old);
+    assert.equal(memory.source, 'user');
+    assert.deepEqual(memory.evidence, ['private-evidence-891']);
+    await follow(agent, '请解释');
+    await post('memories.update', { id, content: updated });
+    await post('settings.update', { injectMemories: true });
+  });
+  await withSession(true, async (agent) => {
+    await follow(agent, '请补充');
+    await post('memories.delete', { id });
+  });
+  await withSession(true, async (agent) => {
+    await follow(agent, '请继续，原句是 ' + old);
+    // Request projection must not erase or replace the local event log.
+    const notes = agent.session.deriveMessages().filter((m) => m.source?.kind === 'learning-context');
+    assert.ok(notes[0].content[0].text.includes(old));
+    assert.ok(notes[2].content[0].text.includes(updated));
+  });
+  assert.equal(fixture.calls, 1);
+  for (const { body } of requests) {
+    const wire = JSON.stringify(body.input);
+    assert.match(wire, /learning-qa/);
+    assert.match(wire, /请查书/);
+    assert.doesNotMatch(JSON.stringify(body), /private-evidence-891/);
+  }
+  assert.deepEqual(requests.map(({ body }) => [old, updated].map((s) => JSON.stringify(body).split(s).length - 1)),
+    [[1, 0], [1, 0], [0, 0], [0, 1], [1, 0]], 'only current memory or explicit user text may be sent');
+  assert.ok(JSON.stringify(requests.at(-1).body.input).includes('请继续，原句是 ' + old));
+  assert.deepEqual(kinds, requests.map(() => ['conversation', true]), 'preserve the upstream AgentLoop identity');
+});
+
+for (const [change, next] of [
+  ['off-on', '学习偏好-Q1385'], ['update', '学习偏好-F7721'], ['delete', null], ['clear', null], ['leave', null],
+]) {
+  test('learning memory during a tool round: ' + change, { timeout: 12000 }, async (t) => {
+    const before = '学习偏好-Q1385';
+    let id, sessionId;
+    const { withSession, follow, post, requests } = await persistedFixture(t, {
+      learning: true,
+      async onLookup(call) {
+        if (change === 'off-on') {
+          await call('settings.update', { injectMemories: false });
+          await call('settings.update', { injectMemories: true }); // no new learner turn yet
+        } else if (change === 'leave') {
+          assert.equal(await call('sessions.setMode', { sessionId, mode: null }), null);
+        } else await call('memories.' + change, { id, content: next });
+      },
+    });
+    await withSession(false, async (agent) => {
+      ({ id } = await post('memories.create', { content: before }));
+      sessionId = agent.session.id;
+      await post('sessions.setMode', { sessionId, mode: 'qa' });
+      await follow(agent, '请查书');
+      await follow(agent, '请解释');
+    });
+    const wire = requests.map(({ body }) => JSON.stringify(body.input));
+    assert.deepEqual(wire.map((input) => input.match(/学习偏好-[A-Z][0-9]+/g) ?? []), [[before], [], next ? [next] : []]);
+    assert.match(wire[1], /查得的资料/);
+    assert.match(wire[1], /learning-qa/);
+  });
+}
+
+test('revocation is scoped to successful writes and exact learning snapshots', async (t) => {
+  const { LearningStore } = await import('../plugins/learning/store.mjs');
+  const { noteMessage } = await import('../plugins/learning/modes.mjs');
+  const { admitLearningNote, projectLearningMemory } = await import('../runtime/learning-memory.mjs');
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const { id } = store.createMemory({ content: 'synthetic' });
+  const signal = new AbortController().signal;
+  const note = noteMessage([{ name: 'learning-mode', text: 'mode' }, { name: 'learning-memory', text: 'synthetic' }]);
+  const user = createUserMessage({ source: { kind: 'user' }, content: note.content });
+  const ambiguous = { ...note, content: [text('someone wrote synthetic')] };
+  const request = { signal, messages: [user, note, ambiguous] };
+  admitLearningNote(signal, note, store.memoryGrant());
+  assert.equal(projectLearningMemory({ ...request, purpose: 'compaction' }).messages[1].content[0].text, 'mode');
+  assert.throws(() => store.deleteMemory({ id: id + 1 }), { kind: 'not-found' });
+  assert.throws(() => store.transaction(() => {
+    store.updateMemory({ id, content: 'not committed' });
+    throw new Error('rolling back');
+  }), /rolling back/);
+  store.updateSettings({ researchWeb: false });
+  assert.equal(projectLearningMemory(request), request);
+  store.close();
+  const { messages } = projectLearningMemory(request);
+  assert.equal(messages[0], user);
+  assert.equal(messages[2], ambiguous);
+  assert.deepEqual(messages[1].source.sections, [{ name: 'learning-mode', text: 'mode' }]);
+  assert.deepEqual(messages[1].content, [text('mode')]);
+  assert.equal(note.source.sections.length, 2);
+});
+
+test('background completion still reaches the normal learning chat without injecting memories', { timeout: 12000 }, async (t) => {
+  const { withSession, post, follow, requests } = await persistedFixture(t, { learning: true });
+  const hidden = '合成记忆-notice-6532';
+  await withSession(false, async (agent) => {
+    await post('memories.create', { content: hidden });
+    await post('sessions.setMode', { sessionId: agent.session.id, mode: 'qa' });
+    await follow(agent, '任务完成测试', { kind: 'tool-jobs', form: 'notice', summary: 'Synthetic result ready' });
+    await follow(agent, '我接着学习');
+    assert.equal(agent.session.deriveMessages().filter(({ source }) => source?.kind === 'learning-context'
+      && source.sections.some(({ name }) => name === 'learning-memory')).length, 1);
+  });
+  assert.match(JSON.stringify(requests[0].body.input), /任务完成测试/);
+  assert.match(JSON.stringify(requests[0].body.input), /learning-qa/);
+  assert.deepEqual(requests.map(({ body }) => JSON.stringify(body.input).includes(hidden)), [false, false, true]);
+});
+
+if (globalThis.fireflyFixtureMismatch === 'dsh-llm') test('an unmatched LLM package refuses unsafe summaries but normal chat still works', { timeout: 12000 }, async (t) => {
+  const { withSession, post, follow, requests } = await persistedFixture(t, { learning: true, compaction: true });
+  const hidden = '合成记忆-compiled-1755';
+  await withSession(false, async (agent) => {
+    await post('memories.create', { content: hidden });
+    await post('sessions.setMode', { sessionId: agent.session.id, mode: 'qa' });
+    await follow(agent, '现在学习');
+    await post('settings.update', { injectMemories: false });
+  });
+  await withSession(true, async (agent, compaction) => {
+    const seq = agent.session.surface.replaceGeneration;
+    await assert.rejects(async () => compaction.compactNow(agent, new AbortController().signal),
+      (error) => /Firefly cannot safely compact this conversation/.test(error.cause?.message));
+    assert.equal(requests.length, 2, 'the refused summary did not call a provider');
+    assert.equal(agent.session.surface.replaceGeneration, seq, 'the refusal left history unmodified');
+    await follow(agent, '我要继续这门课');
+    assert.ok(!JSON.stringify(requests[2].body).includes(hidden));
+  });
+  await withSession(false, async (agent, compaction) => {
+    await follow(agent, '普通原句'.repeat(250));
+    const result = await compaction.compactNow(agent, new AbortController().signal);
+    assert.ok(result?.shadowedSeqs.length);
+  }, 'unmatched-llm-clean');
+  assert.equal(requests.length, 5);
+  assert.match(JSON.stringify(requests[4].body), /普通原句/);
+});
+
+if (globalThis.fireflyFixtureMismatch === 'both') test('two unmatched packages refuse only contaminated requests', { timeout: 12000 }, async (t) => {
+  const { withSession, post, follow, requests } = await persistedFixture(t, { learning: true });
+  const hidden = '合成记忆-dual-3975';
+  await withSession(false, async (agent) => {
+    await post('memories.create', { content: hidden });
+    await post('sessions.setMode', { sessionId: agent.session.id, mode: 'qa' });
+    await follow(agent, '请查书');
+    await post('settings.update', { injectMemories: false });
+  });
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(({ body }) => JSON.stringify(body).includes(hidden)));
+  await withSession(true, async (agent) => {
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [text('这个请求需要兼容性提示')] }));
+    await agent.whenIdle();
+    const last = agent.session.snapshotEvents().at(-1);
+    assert.equal(last.type, 'turn/end');
+    assert.equal(last.data.reason.kind, 'error');
+    assert.match(last.data.reason.error.message, /Update the Firefly engine or start a new conversation/);
+    assert.ok(agent.session.deriveMessages().some((m) => m.source?.kind === 'learning-context' &&
+      m.content[0]?.text.includes(hidden)), 'the local history still exists');
+    assert.equal(requests.length, 2, 'refusal happens before adapter side effects');
+  });
+  await withSession(false, (agent) => follow(agent, '无隐藏资料的新聊天 ' + hidden), 'dual-clean');
+  assert.match(JSON.stringify(requests[2].body.input), /无隐藏资料的新聊天/);
+});
+
+test('manual compaction omits saved hidden memory while preserving explicit user text and the mode', { timeout: 12000 }, async (t) => {
+  const { withSession, post, follow, requests } = await persistedFixture(t, { learning: true, compaction: true });
+  const hidden = '合成记忆-compact-5132', direct = '明确说过-direct-1605';
+  let memoryId;
+  await withSession(false, async (agent) => {
+    ({ id: memoryId } = await post('memories.create', { content: hidden }));
+    await post('sessions.setMode', { sessionId: agent.session.id, mode: 'qa' });
+    await follow(agent, direct);
+    await follow(agent, '请继续查书');
+    await post('settings.update', { injectMemories: false });
+  });
+  await withSession(true, async (agent, compaction) => {
+    assert.equal((await post('settings.get')).injectMemories, false);
+    await assert.rejects(async () => compaction.compactNow(agent, AbortSignal.abort()), { name: 'AbortError' });
+    assert.equal(requests.length, 3, 'cancellation does not call the model');
+    const result = await compaction.compactNow(agent, new AbortController().signal);
+    assert.ok(result?.shadowedSeqs.length > 0);
+    // Original events are still available locally even after DSH wraps the summary.
+    const stored = agent.session.snapshotEvents().filter(({ type, data }) => type === 'user/message'
+      && data.source?.kind === 'learning-context' && data.content?.[0]?.text.includes(hidden));
+    assert.equal(stored.length, 2);
+    await post('memories.delete', { id: memoryId });
+  });
+  await withSession(true, async (agent) => {
+    assert.match(JSON.stringify(agent.session.deriveMessages()), /待续事项/);
+    await follow(agent, '恢复以后继续');
+  });
+  assert.equal(requests.length, 5);
+  const wire = requests.map(({ body }) => JSON.stringify(body.input));
+  assert.ok(wire[0].includes(hidden));
+  assert.match(wire[3], /You are now acting as a compaction engine/);
+  assert.ok(wire[3].includes(direct), 'the visible user history is still summarized');
+  assert.match(wire[3], /learning-qa/);
+  assert.ok(!wire[3].includes(hidden));
+  assert.match(wire[4], /待续事项/);
+  assert.ok(!wire[4].includes(hidden));
+});
+
+test('a concurrent memory deletion after SQLite selection cannot authorize that snapshot', { timeout: 12000 }, async (t) => {
+  const { LearningStore } = await import('../plugins/learning/store.mjs');
+  const { withSession, post, follow, requests } = await persistedFixture(t, { learning: true });
+  const hidden = '合成记忆-selection-4321';
+  const original = LearningStore.prototype.recentMemories;
+  let writes = 0;
+  t.mock.method(LearningStore.prototype, 'recentMemories', function (...args) {
+    const result = original.apply(this, args);
+    if (result.length && writes++ === 0) {
+      const writer = new LearningStore(this.file);
+      try { writer.deleteMemory({ id: result[0].id }); }
+      finally { writer.close(); }
+    }
+    return result;
+  });
+  await withSession(false, async (agent) => {
+    await post('memories.create', { content: hidden });
+    await post('sessions.setMode', { sessionId: agent.session.id, mode: 'qa' });
+    await follow(agent, '我想继续学习');
+    assert.deepEqual(await post('memories.list'), []);
+  });
+  assert.equal(writes, 1);
+  assert.equal(requests.length, 2); // lesson and tool follow-up both still run
+  for (const { body } of requests) {
+    const wire = JSON.stringify(body.input);
+    assert.match(wire, /learning-qa/);
+    assert.ok(!wire.includes(hidden));
+  }
+});
+
+for (const [switchTo, admitted] of [['normal', [true, false, false]], ['quiz', [true, true, true]], ['qa', [true, true, true]]]) {
+  test('an admitted Bot learner can switch its actual mode to ' + switchTo, { timeout: 12000 }, async (t) => {
+    const { withSession, post, follow, requests } = await persistedFixture(t, { learning: true, switchTo });
+    const hidden = '合成记忆-mode-3865';
+    const bot = { kind: 'bot', id: 'fixture' };
+    await withSession(false, async (agent) => {
+      await post('memories.create', { content: hidden });
+      await post('owners.set', { ...bot, mode: 'qa' });
+      await follow(agent, '请切换学习方式');
+      assert.equal((await post('owners.get', bot)).mode, switchTo === 'normal' ? null : switchTo);
+      await follow(agent, '下一题');
+    });
+    assert.deepEqual(requests.map(({ body }) => JSON.stringify(body.input).includes(hidden)), admitted);
+  });
+}
+
+for (const [packageName, pattern] of [
+  ['dsh-agent-loop', 'learning memory follows|manual compaction omits'],
+  ['dsh-llm', 'learning memory follows|an unmatched LLM package'],
+  ['both', 'two unmatched packages'],
+]) {
+  test('pinned package byte mismatch has a safe fallback: ' + packageName, { timeout: 17000 }, async () => {
+    // Register before the app's hash guard, modifying only the child loader's
+    // in-memory bytes by a harmless comment. Neither installed package changes.
+    const packages = packageName === 'both' ? ['dsh-agent-loop', 'dsh-llm'] : [packageName];
+    const preload = [
+      "import { registerHooks } from 'node:module';",
+      "import assert from 'node:assert/strict';",
+      'globalThis.fireflyFixtureMismatch = ' + JSON.stringify(packageName) + ';',
+      'let loaded = 0;',
+      'registerHooks({ load(url, context, next) {',
+      '  const result = next(url, context);',
+      "  if (!" + JSON.stringify(packages) + ".some(name => url.endsWith('/@deepseek-ai/' + name + '/lib/index.js'))) return result;",
+      '  loaded++;',
+      "  return { ...result, source: Buffer.from(result.source).toString() + '\\n// fixture byte mismatch\\n' };",
+      '} });',
+      "process.on('exit', () => assert.equal(loaded, " + packages.length + ", 'expected every configured unknown build'));",
+    ].join('\n');
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      '--import', 'data:text/javascript,' + encodeURIComponent(preload), '--test', '--test-name-pattern=' + pattern,
+      fileURLToPath(import.meta.url),
+    ], { timeout: 15000, env });
+    const count = packageName === 'both' ? 1 : 2;
+    assert.match(stdout, new RegExp('ℹ tests ' + count));
+    assert.match(stdout, new RegExp('ℹ pass ' + count));
+  });
+}

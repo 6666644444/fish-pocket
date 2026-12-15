@@ -523,9 +523,15 @@ function patchPreparedRoute(source) {
 }
 
 function patchCarryPreparedRoute(source) {
+  const memory = JSON.stringify(new URL('./learning-memory.mjs', import.meta.url).href);
+  source = replace(source, 'streamWithRegistration(options, prepared) {', [
+    'streamWithRegistration(options, prepared) {',
+    '\t\t\tconst projected = projectLearningMemory(options);',
+    '\t\t\tif (projected !== options) options = isAgentLoopRequest(options) ? markAgentLoopRequest(projected) : projected;',
+  ].join('\n'));
   const opening = 'let dispatched = false;\n\t\t\treturn Object.freeze({';
   const closing = 'dispatch: (options) => adapterCall.stream(options)\n\t\t\t\t\t});\n\t\t\t\t}\n\t\t\t});';
-  return `import { carryFreehandRoute } from ${freehandRoute};\n` + replace(replace(source, opening,
+  return `import { projectLearningMemory } from ${memory};\nimport { carryFreehandRoute } from ${freehandRoute};\n` + replace(replace(source, opening,
     'let dispatched = false;\n\t\t\treturn carryFreehandRoute(Object.freeze({'), closing, closing.slice(0, -2) + '), adapterCall);');
 }
 

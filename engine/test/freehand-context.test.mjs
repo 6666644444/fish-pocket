@@ -704,7 +704,10 @@ test('pinned real agent loop loads the dispatch seam and unknown bytes are untou
     return patched.source;
   };
   assert.match(patchedSource('@deepseek-ai/dsh-agent-loop'), /dispatchContextRequest\(this\.session, request/);
-  assert.match(patchedSource('@deepseek-ai/dsh-llm'), /carryFreehandRoute\(/);
+  const llm = patchedSource('@deepseek-ai/dsh-llm');
+  assert.match(llm, /carryFreehandRoute\(/);
+  assert.match(llm, /const projected = projectLearningMemory\(options\)/);
+  assert.match(llm, /isAgentLoopRequest\(options\) \? markAgentLoopRequest\(projected\)/);
   const bound = patchedSource(adapter);
   assert.match(bound, /bindFreehandRoute\(/);
   const revision = bound.match(/["']pi-ai:([^"']+)["']/)?.[1];

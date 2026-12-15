@@ -28,7 +28,7 @@ function fakeContext(config) {
     connection: { fetch: { register: (route) => { routes.set(route.path, route); return () => routes.delete(route.path); } } },
   };
   new Learning(ctx, config);
-  return { routes, preStep: handlers.get('agent/pre-step'), dispose: () => disposers.reverse().forEach((d) => d()) };
+  return { routes, preStep: handlers.get('agent/pre-step'), beforeStream: handlers.get('llm/stream'), dispose: () => disposers.reverse().forEach((d) => d()) };
 }
 
 async function post(routes, method, body) {
@@ -42,7 +42,7 @@ const userMessage = (text) => ({ role: 'user', source: { kind: 'user' }, content
 
 /** One pre-step pass for `sessionId`. */
 const step = (preStep, sessionId, { number = 1, messages = [userMessage('hello')], kind = 'proceed', aborted = false } = {}) =>
-  preStep({ agent: { session: { id: sessionId } }, step: number, signal: { aborted } }, async () => ({ kind, messages }));
+  preStep({ agent: { session: { id: sessionId } }, step: number, messages, signal: { aborted } }, async () => ({ kind, messages }));
 
 // The bundled mode skills
 
@@ -375,4 +375,18 @@ test('modes.list names each mode and its skill', async () => {
     { id: 'mastery', skill: 'learning-mastery' },
   ]);
   plugin.dispose();
+});
+
+test('an unpatched LLM boundary refuses only unsafe structured learning-memory input', () => {
+  const plugin = fakeContext({ file: library() });
+  try {
+    const sections = [{ name: 'learning-mode', text: '教学' }, { name: 'learning-memory', text: '合成记忆' }];
+    const message = { role: 'user', source: { kind: SOURCE, form: 'snapshot', sections },
+      content: [{ type: 'text', text: '教学\n\n合成记忆' }] };
+    const next = () => 'continued';
+    assert.throws(() => plugin.beforeStream({ purpose: 'compaction', messages: [message] }, next), /cannot safely compact/);
+    assert.throws(() => plugin.beforeStream({ messages: [message] }, next), /cannot safely send this request/);
+    assert.equal(plugin.beforeStream({ purpose: 'compaction', messages: [userMessage('合成记忆')] }, next), 'continued');
+    assert.equal(plugin.beforeStream({ messages: [userMessage('合成记忆')] }, next), 'continued');
+  } finally { plugin.dispose(); }
 });

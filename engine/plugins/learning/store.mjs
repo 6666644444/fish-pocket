@@ -772,6 +772,7 @@ export class LearningStore {
 
   #runTransaction(work, begin) {
     if (this.db.isTransaction) return work();
+    const previousRevision = this.#memoryRevision;
     this.db.exec(begin);
     try {
       const result = work();
@@ -779,6 +780,7 @@ export class LearningStore {
       return result;
     } catch (error) {
       this.db.exec('ROLLBACK');
+      this.#memoryRevision = previousRevision;
       throw error;
     }
   }
@@ -988,6 +990,23 @@ export class LearningStore {
 
   // Memories (the learner's long-term memory; not ds-bot's MEMORY.md)
 
+  // A granted snapshot expires on successful memory changes or opt-out, even
+  // if the setting is switched back on before the next request. A replacement
+  // closes this connection. An external commit conservatively ends the grant.
+  #memoryRevision = 0;
+  memoryGrant() {
+    const revision = this.#memoryRevision;
+    try {
+      const version = this.db.prepare('PRAGMA data_version');
+      const initial = version.get().data_version;
+      if (this.getSettings().injectMemories) return () => {
+        if (!this.db.isOpen || revision !== this.#memoryRevision) return false;
+        try { return version.get().data_version === initial; } catch { return false; }
+      };
+    } catch { /* A failed check must not suppress the mode or fail the turn. */ }
+    return () => false;
+  }
+
   listMemories({ limit = 200, offset = 0 } = {}) {
     const page = Math.min(Math.max(1, Number(limit) || 200), LIMITS.page);
     return this.db.prepare('SELECT * FROM memories ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?')
@@ -1014,6 +1033,7 @@ export class LearningStore {
     const { lastInsertRowid } = this.db.prepare(
       'INSERT INTO memories(content, source, tier, category, confidence, evidence_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(value, source, tierVal, catVal, confVal, JSON.stringify(evList), now, now);
+    this.#memoryRevision++;
     return this.getMemory({ id: Number(lastInsertRowid) });
   }
 
@@ -1116,18 +1136,21 @@ export class LearningStore {
     const { changes } = this.db.prepare('UPDATE memories SET content = ?, updated_at = ? WHERE id = ?')
       .run(value, this.now(), id(memoryId));
     if (!changes) throw new LearningError('not-found', `no memory ${memoryId}`);
+    this.#memoryRevision++;
     return this.getMemory({ id: memoryId });
   }
 
   deleteMemory({ id: memoryId }) {
     const { changes } = this.db.prepare('DELETE FROM memories WHERE id = ?').run(id(memoryId));
     if (!changes) throw new LearningError('not-found', `no memory ${memoryId}`);
+    this.#memoryRevision++;
     return { deleted: true };
   }
 
   /** Every learning memory, and nothing else: notes, notebooks and Bot memory stay. */
   clearMemories() {
     const { changes } = this.db.prepare('DELETE FROM memories').run();
+    if (changes) this.#memoryRevision++;
     return { deleted: Number(changes) };
   }
 
@@ -1170,7 +1193,10 @@ export class LearningStore {
       if (typeof value !== 'boolean') throw new LearningError('invalid', `${name} must be true or false`);
     }
     const put = this.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)');
-    for (const [name, value] of changes) put.run(SETTING_KEYS[name], value ? 'on' : 'off');
+    for (const [name, value] of changes) {
+      put.run(SETTING_KEYS[name], value ? 'on' : 'off');
+      if (name === 'injectMemories' && !value) this.#memoryRevision++;
+    }
     return this.getSettings();
   }
 

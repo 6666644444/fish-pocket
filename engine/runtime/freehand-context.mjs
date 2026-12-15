@@ -3,6 +3,7 @@ import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { estimateRequestCost, observedPromptTokens } from './freehand-rates.mjs';
+import { projectLearningMemory } from './learning-memory.mjs';
 import { forgetWorkspaceChanges } from './freehand-workspace.mjs';
 
 const RECORD = 'plugin:firefly/freehand-context';
@@ -624,7 +625,9 @@ async function* streamContextRequest(session, request, stream, position, meter) 
   }
 }
 
-export function dispatchContextRequest(session, request, stream, position) {
+export function dispatchContextRequest(session, request, send, position) {
+  // Check on actual dispatch, including the delayed generator and meter-off paths.
+  const stream = (input) => send(projectLearningMemory(input));
   const meter = metersBySession.get(session);
   if (!matchesContextPosition(meter, position)) return stream(request);
   if (meter?.mode === 'meter') {
