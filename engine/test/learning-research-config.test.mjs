@@ -634,6 +634,7 @@ test('research search: selected routes restrict both the query and credential re
     ['bocha', 'already-aborted', []],
     ['tavily', 'redirect', ['tavily']],
     ['app-web', 'success', ['global']],
+    ['auto', 'redirect', ['bocha', 'tavily']],
     ['auto', '503', ['bocha', 'tavily']],
     ['auto', 'empty', ['exa', 'tavily'], 'synthetic query'],
   ]) {
@@ -650,7 +651,7 @@ test('research search: selected routes restrict both the query and credential re
         credentials.map.set(searchKeyRef(provider), 'fixture-' + provider);
       }
       await updateResearchConfig({ db }, credentials, { searchMode: mode });
-      const reads = [], requests = [];
+      const reads = [], requests = [], redirects = [];
       const resolve = credentials.resolve;
       credentials.resolve = (ref) => { reads.push(ref); return resolve(ref); };
       const controller = new AbortController();
@@ -665,10 +666,10 @@ test('research search: selected routes restrict both the query and credential re
         fetchImpl: async (url, init) => {
           const dest = new URL(url);
           const provider = hosts[dest.hostname];
+          redirects.push(init.redirect);
           requests.push([provider, init.body ? JSON.parse(init.body).query : dest.searchParams.get('q')]);
           if (outcome === 'abort') { controller.abort(); init.signal.throwIfAborted(); }
-          if (outcome === 'redirect') {
-            assert.equal(init.redirect, 'manual');
+          if (outcome === 'redirect' && requests.length === 1) {
             return new Response(null, { status: 307, headers: { location: 'https://other.invalid/' } });
           }
           if (requests.length === 1 && outcome.startsWith('503')) return jsonResponse({ error: 'busy' }, 503);
@@ -679,11 +680,13 @@ test('research search: selected routes restrict both the query and credential re
       if (outcome === 'already-aborted') controller.abort();
       const result = await runtime.search(query).catch((error) => ({ error }));
       assert.deepEqual(requests, expected.map((provider) => [provider, query]));
+      // Auto catches provider errors, so assert outside the transport stub.
+      assert.deepEqual(redirects, expected.filter(p => p !== 'global').map(() => 'manual'));
       const allowed = mode === 'app-web' ? [] : mode === 'auto' ? providers : [mode];
       assert.deepEqual(reads.sort(), allowed.map(searchKeyRef).sort());
       if (outcome.includes('abort')) assert.equal(result.error?.name, 'AbortError');
       else if (outcome === 'missing') assert.match(result.error?.message, /bocha/i);
-      else if (outcome === 'redirect') assert.match(result.error?.message, /cross-origin/i);
+      else if (mode !== 'auto' && outcome === 'redirect') assert.match(result.error?.message, /cross-origin/i);
       else if (mode !== 'auto' && outcome.startsWith('503')) assert.match(result.error?.message, /503/);
       else if (mode !== 'auto' && outcome === 'empty') assert.deepEqual(result.results, []);
       else assert.deepEqual(result.results.map((row) => row.url), [hit.url]);

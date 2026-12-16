@@ -1007,7 +1007,8 @@ async function searchDedicatedApi(provider, apiKey, query, maxResults, signal, f
   } else {
     throw new Error(`Unsupported search provider: ${provider}`);
   }
-  const response = await fetchImpl(url, { ...init, signal: buildAbortSignal(signal, 25_000) });
+  // Both auto and explicit searches carry credentials in headers or the POST body.
+  const response = await fetchProfile(fetchImpl, url, { ...init, signal: buildAbortSignal(signal, 25_000) });
   const text = await response.text();
   if (!response.ok) throw new Error(`${provider} search failed (${errorMessageOf(text, response.status)})`);
   const body = JSON.parse(text);
@@ -1281,9 +1282,7 @@ export async function resolveResearchRuntime({ store, credentials, get, agent, j
   const search = async (query) => {
     if (selected) {
       signal?.throwIfAborted();
-      // Keep the query and key on the selected origin, including across HTTP redirects.
-      const rows = await searchDedicatedApi(selected, configuredSearchKeys[selected], query, 5, signal,
-        (url, init) => fetchProfile(fetchImpl, url, init));
+      const rows = await searchDedicatedApi(selected, configuredSearchKeys[selected], query, 5, signal, fetchImpl);
       return { results: rows };
     }
     if (cfg.searchMode === 'app-web') {
