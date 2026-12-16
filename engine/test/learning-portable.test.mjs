@@ -211,11 +211,12 @@ test('portable memory fields survive a real data.json round trip, not just a com
 
 test('portable memory evidence requires explicit true on each export, not a string, a number or an old request', async (t) => {
   const home = fakeHome();
-  const { post, tools } = plugin(home);
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const { post, tools, student, dispose } = plugin(home);
+  t.after(() => { dispose(); fs.rmSync(home, { recursive: true, force: true }); });
   const privateText = 'synthetic private dialogue — not an id';
   const tool = tools.get('learning_memory');
-  await tool.execute({ action: 'write', content: '学习线索', category: '观察', confidence: 0.01, evidence: [privateText] });
+  await post('sessions.setMode', { sessionId: 'student', mode: 'qa' });
+  await tool.execute({ action: 'write', content: '学习线索', category: '观察', confidence: 0.01, evidence: [privateText] }, await student());
   const backup = (await post('backup.create')).body.result;
   const local = '2026-11-27-01-00-00';
   const paths = new Map();
@@ -421,8 +422,10 @@ function listFiles(root, skip) {
 function plugin(home, config = {}) {
   const routes = new Map();
   const tools = new Map();
+  const handlers = new Map(), disposers = [];
   const ctx = {
-    effect: (run) => run(), on: () => {},
+    effect: run => { const dispose = run(); if (dispose) disposers.push(dispose); },
+    on: (name, fn) => handlers.set(name, fn),
     connection: { fetch: { register: (route) => { routes.set(route.path, route); return () => {}; } } },
     tools: { register: (tool) => { tools.set(tool.name, tool); return () => {}; } },
   };
@@ -431,7 +434,13 @@ function plugin(home, config = {}) {
     const response = await routes.get(`${ROUTE}/${method}`).fetch(new Request(`http://x${ROUTE}/${method}`, { method: 'POST', body: JSON.stringify(body ?? {}) }));
     return { status: response.status, body: await response.json() };
   };
-  return { instance, post, tools };
+  const student = async () => {
+    const agent = { session: { id: 'student', header: {} } }, signal = new AbortController().signal;
+    const messages = [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'study' }] }];
+    await handlers.get('agent/pre-step')({ agent, signal, messages, step: 1, turn: 1 }, async () => ({ kind: 'proceed', messages }));
+    return { agent, signal };
+  };
+  return { instance, post, tools, student, dispose: () => disposers.reverse().forEach(fn => fn()) };
 }
 
 function fakeHome() {
@@ -523,7 +532,7 @@ test('in-flight semantic searches return a conflict after the library they read 
   const home = fakeHome();
   const pending = [];
   const model = 'apple-nl-sentence/en/r1';
-  const { post, tools } = plugin(home, { embedder: {
+  const { post, tools, student } = plugin(home, { embedder: {
     detect: async () => null,
     embed: () => new Promise(resolve => pending.push(resolve)),
   } });
@@ -536,7 +545,8 @@ test('in-flight semantic searches return a conflict after the library they read 
   await post('settings.update', { appleEmbedding: true });
   const searches = ['kb.search', 'kb.smartSearch'].map(method => post(method, { query: 'retired library' }));
   const kb = tools.get('learning_kb');
-  const toolSearch = kb.execute({ action: 'search', query: 'retired library' }).then(
+  const exec = await student();
+  const toolSearch = kb.execute({ action: 'search', query: 'retired library' }, exec).then(
     result => ({ result }), error => ({ error }),
   );
   try {
@@ -550,7 +560,7 @@ test('in-flight semantic searches return a conflict after the library they read 
   }
   assert.equal((await toolSearch).error?.kind, 'conflict');
   assert.equal((await post('kb.search', { query: 'original archive' })).body.result.results[0].documentTitle, 'Original');
-  assert.equal((await kb.execute({ action: 'search', query: 'original archive' })).results[0].documentTitle, 'Original');
+  assert.equal((await kb.execute({ action: 'search', query: 'original archive' }, exec)).results[0].documentTitle, 'Original');
 });
 
 test('names: the phone\'s local time when the app sends it, UTC otherwise; a bad one is ignored', () => {
@@ -696,8 +706,8 @@ test('collections without documents still make a learning library nonempty', () 
 
 test('SQLite restore recovers study data without reviving explicitly disabled permissions', async (t) => {
   const home = fakeHome();
-  const { post } = plugin(home);
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const { post, dispose } = plugin(home);
+  t.after(() => { dispose(); fs.rmSync(home, { recursive: true, force: true }); });
   assert.equal((await post('settings.update', {
     injectMemories: true, researchWeb: true, taskEndSkillProposals: true,
   })).status, 200);

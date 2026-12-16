@@ -74,7 +74,7 @@ function plugin(dir, options = {}) {
   const quizTool = quizEntry.tool;
   const modeTool = tools.find((t) => t.tool.name === 'learning_mode');
   const proposal = tools.find((t) => t.tool.name === 'propose_learning_skill');
-  return { instance, post, notes, quizWhen, quizTool, modeTool, proposal, step, event: handlers.get('session/event'), dispose: () => disposers.reverse().forEach((dispose) => dispose()) };
+  return { instance, tools, post, notes, quizWhen, quizTool, modeTool, proposal, step, event: handlers.get('session/event'), dispose: () => disposers.reverse().forEach((dispose) => dispose()) };
 }
 
 const user = (text) => ({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] });
@@ -612,6 +612,64 @@ test('a newly created ds-bot Bot without a stored sessionId field still owns its
   assert.match(text(notes), /learning-socratic/);
   assert.equal((await p.post('owners.get', { kind: 'bot', id: 'bot-fresh' })).body.result.mode, 'socratic');
   assert.equal(p.quizWhen({ agent }), true);
+});
+
+test('library tools require current learner admission even when a previous tool set still exists', async t => {
+  const dir = home();
+  const p = plugin(dir);
+  t.after(() => { p.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const make = id => ({ session: { id, header: {} } });
+  const step = (agent, messages, turn, signal = new AbortController().signal) =>
+    p.step(agent.session.id, messages, agent, 1, { position: { turn, signal } });
+  const run = (agent, name, args) => p.tools.find(e => e.tool.name === name).tool.execute(args, { agent });
+  await p.post('memories.create', { content: 'FF-QA', evidence: ['private'] });
+  await p.post('sessions.setMode', { sessionId: 'plain', mode: 'quiz' });
+  const { id } = (await p.post('mastery.create', { title: 'FF-QA', nodes: [{ title: 'A' }, { title: 'B', prerequisites: [1] }] })).body.result;
+  const read = a => run(a, 'learning_memory', { action: 'read' });
+  const deny = async a => {
+    for (const [name, args] of [
+      ['learning_memory', { action: 'read' }],
+      ['learning_mastery', { action: 'update_node', pathId: id, ordinal: 1, status: 'mastered', masteryScore: 1, evidence: 'fake' }],
+      ['learning_kb', { action: 'collections' }],
+      ['learning_notebook', { action: 'list_notebooks' }],
+      ['learning_visualize', { action: 'list' }],
+    ]) await assert.rejects(run(a, name, args), { kind: 'conflict' }, name);
+  };
+  const plain = make('plain');
+  await step(plain, [reminder()], 1);
+  await deny(plain);
+  const ordinary = make('other');
+  await step(ordinary, [user('hello')], 1);
+  await assert.rejects(read(ordinary), { kind: 'conflict' });
+  const controller = new AbortController();
+  await step(plain, [user('study')], 2, controller.signal);
+  assert.equal((await read(plain)).memories[0].content, 'FF-QA');
+  await p.post('settings.update', { injectMemories: false });
+  await assert.rejects(read(plain), { kind: 'conflict' });
+  await p.post('settings.update', { injectMemories: true });
+  await deny({ session: plain.session });
+  const pending = run(plain, 'learning_kb', { action: 'collections' });
+  controller.abort();
+  await assert.rejects(pending, { kind: 'conflict' });
+  await deny(plain);
+  const bot = make('s-hei-2');
+  await p.post('owners.set', { kind: 'bot', id: 'bot-hei', mode: 'qa' });
+  await step(bot, [user('study')], 3);
+  assert.equal((await read(bot)).memories.length, 1);
+  await p.post('owners.set', { kind: 'bot', id: 'bot-hei', mode: null });
+  await assert.rejects(read(bot), { kind: 'conflict' });
+  p.event(bot.session, { type: 'turn/end', data: { turn: 3 } });
+  await deny(bot);
+  const teacher = make('s-g3-hei'), member = make('s-g3-test');
+  const lesson = relay('room', '[Group chat "高三" · new message in the group]\nThis round so far, starting with the new message (oldest first):\nUser: 进度\n\nReply to the group.',
+    { roomId: 'room-g3', userOriginated: true });
+  await step(member, [lesson], 4);
+  await deny(member);
+  await step(teacher, [lesson], 4);
+  assert.equal((await run(teacher, 'learning_mastery', { action: 'get_path', pathId: id })).path.id, id);
+  writeTeam(dir, team({ admin: 'bot-test' }));
+  await deny(teacher);
+  assert.deepEqual((await p.post('mastery.get', { id })).body.result.nodes.map(n => n.status), ['available', 'locked']);
 });
 
 test('actual quiz ingress distinguishes current Bot and room learners from relays and old context', async t => {

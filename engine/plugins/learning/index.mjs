@@ -781,20 +781,41 @@ export default class Learning {
         if (typeof sessionId !== 'string' || !sessionId || agent?.session?.header?.origin === 'subagent') return false;
         try { return quizAllowed(open(), team, sessionId); } catch { return false; }
       };
+      const mainSession = ({ agent }) => agent?.session?.header?.origin !== 'subagent' && !companion.isHeartbeatEngineSession(agent);
+      // DSH resolves the tool set before pre-step admits the learner's message.
+      // Check the live claim at execution, including after asynchronous KB reads.
+      const learnerClaim = ({ agent, signal } = {}) => {
+        const current = researchTurns.get(agent?.session);
+        const owner = current?.learnerOwner;
+        if (!owner || current.agent !== agent || current.signal?.aborted || signal?.aborted || !mainSession({ agent })) return;
+        if (!sameModeOwner(owner, learningOwner(team, agent.session.id))) return;
+        if (owner.kind === 'room' && team.room(owner.id)?.admin !== owner.botId) return;
+        return owner;
+      };
+      const registerLibraryTool = (tool, when = mainSession) => {
+        const guarded = { ...tool, async execute(args, exec) {
+          const claim = learnerClaim(exec);
+          if (!claim || !when(exec)) throw new LearningError('conflict', 'learning tools require current learner input and permission');
+          // Other tools commit synchronously. Never report a committed write as cancelled.
+          if (tool.name !== 'learning_kb') return tool.execute(args, exec);
+          const result = await tool.execute(args, exec);
+          if (learnerClaim(exec) !== claim) throw new LearningError('conflict', 'learning turn changed');
+          return result;
+        } };
+        ctx.effect(() => ctx.tools.register(guarded, { when }), 'learning: ' + tool.name);
+      };
       ctx.effect(() => ctx.tools.register(quizTool(open, {
         allowed: inLearning,
         keyOf: id => ownerKey(team, id),
         turnOf: agent => researchTurns.get(agent.session)?.turn,
-        canWrite: ({ agent }) => {
-          const current = researchTurns.get(agent.session);
-          return Boolean(current?.quizOwner && current.agent === agent && !current.signal?.aborted
-            && sameModeOwner(current.quizOwner, learningOwner(team, agent.session.id)));
-        },
+        canWrite: exec => Boolean(learnerClaim(exec)),
       }), { when: inLearning }), 'learning: quiz tool');
-      const mainSession = ({ agent }) => agent?.session?.header?.origin !== 'subagent' && !companion.isHeartbeatEngineSession(agent);
-      ctx.effect(() => ctx.tools.register(kbTool(open, { embedder, requireCurrentLibrary }), { when: mainSession }), 'learning: kb tool');
-      ctx.effect(() => ctx.tools.register(notebookTool(open), { when: mainSession }), 'learning: notebook tool');
-      ctx.effect(() => ctx.tools.register(memoryTool(open), { when: mainSession }), 'learning: memory tool');
+      registerLibraryTool(kbTool(open, { embedder, requireCurrentLibrary }));
+      registerLibraryTool(notebookTool(open));
+      registerLibraryTool(memoryTool(open), exec => {
+        try { return mainSession(exec) && inLearning(exec) && open().getSettings().injectMemories; }
+        catch { return false; }
+      });
       const backgroundTurn = (agent) => {
         const current = researchTurns.get(agent?.session);
         return Boolean(current && current.agent === agent && (current.noticeOnly || current.signal?.aborted));
@@ -806,8 +827,8 @@ export default class Learning {
           return AbortSignal.any([runner.paperQueries.signal, stop.signal]);
         },
       }), { when: mainSession }), 'learning: paper search tool');
-      ctx.effect(() => ctx.tools.register(masteryTool(open), { when: mainSession }), 'learning: mastery tool');
-      ctx.effect(() => ctx.tools.register(visualizeTool(open), { when: mainSession }), 'learning: visualize tool');
+      registerLibraryTool(masteryTool(open));
+      registerLibraryTool(visualizeTool(open));
       // M5: deep research, offered in every main session (not to subagents). A turn opened by a
       // background job's notice alone may not start or resume research (research-tool.mjs).
       ctx.effect(() => ctx.tools.register(researchTool(open, runner, { backgroundTurn }), { when: mainSession }), 'learning: research tool');
@@ -842,12 +863,12 @@ export default class Learning {
           research = { agent, turn, signal, noticeOnly: false };
           researchTurns.set(session, research);
         }
-        // Quiz changes are user-directed, not implied by leaving a learning mode on.
+        // Library access is user-directed, not implied by leaving a learning mode on.
         // In-flight continuation may reuse the last admitted learner input only until
         // another input (including a notice, schedule, or dropped claim) takes over.
         if (!admitted || messages?.length) {
           const owner = learningOwner(team, sessionId);
-          research.quizOwner = admittedMemoryQuery(team, owner, admittedClaims) !== null ? owner : undefined;
+          research.learnerOwner = admittedMemoryQuery(team, owner, admittedClaims) !== null ? owner : undefined;
         }
         if (admittedClaims.length) {
           const owner = learningOwner(team, sessionId);
