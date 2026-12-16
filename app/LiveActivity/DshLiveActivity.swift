@@ -83,11 +83,7 @@ struct DshLiveActivity: Widget {
                 CompactLeading(state: state)
             } compactTrailing: {
                 Group {
-                    if state.phase == .done {
-                        Text("已完成")
-                            .font(.caption2.weight(.semibold))
-                            .frame(maxWidth: 56)
-                    } else if state.phase == .approval || state.phase == .question {
+                    if state.phase == .approval || state.phase == .question {
                         Text(state.phase == .approval ? "待允许" : "待回答")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(Tint.of(state.phase))
@@ -101,13 +97,7 @@ struct DshLiveActivity: Widget {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             } minimal: {
-                if state.phase == .done {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Tint.running)
-                        .accessibilityLabel("已完成")
-                } else {
-                    Dot(phase: state.phase)
-                }
+                Dot(phase: state.phase)
             }
             .widgetURL(state.url)
             .keylineTint(Tint.of(state.phase))
@@ -285,7 +275,7 @@ private struct CompactLeading: View {
 /// The brand mark: the Dynamic Island has no room for the full name.
 private struct Mark: View {
     var body: some View {
-        Image(systemName: "fish.fill").font(.system(size: 14, weight: .bold)).accessibilityLabel("Firefly")
+        Image(systemName: "fish.fill").font(.system(size: 14, weight: .bold)).accessibilityLabel("Fish Pocket")
     }
 }
 
@@ -306,7 +296,7 @@ private enum Tint {
         switch phase {
         case .running: running
         case .approval, .question: waiting
-        case .done, .ended: .secondary
+        case .done: .secondary
         }
     }
 }
@@ -318,7 +308,6 @@ private enum Label {
         case .approval: String(localized: "等你允许")
         case .question: String(localized: "等你回答")
         case .done: String(localized: "已完成")
-        case .ended: String(localized: "已结束")
         }
         return state.others > 0 ? base + String(localized: " · 另有 \(state.others) 个") : base
     }

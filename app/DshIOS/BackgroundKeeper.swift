@@ -1,3 +1,4 @@
+import ActivityKit
 import AVFoundation
 import BackgroundTasks
 import SwiftUI
@@ -266,9 +267,16 @@ final class BackgroundKeeper {
 
     // MARK: Grace period
 
-    func releaseIdleGrace() {
-        guard inBackground, !enabled, running.isEmpty,
-              !LiveActivityController.shared.needsBackgroundGrace else { return }
+    // Keep the existing grace through the stock island's idle handoff. Only the
+    // agent activity is relevant, not a call or a card retained after it ended.
+    nonisolated static func needsActivityGrace(_ states: [ActivityState]) -> Bool {
+        states.contains { $0 == .active || $0 == .stale }
+    }
+
+    private func releaseIdleGrace() {
+        guard inBackground, !enabled, running.isEmpty, grace != .invalid,
+              !Self.needsActivityGrace(Activity<DshActivityAttributes>.activities.map(\.activityState)) else { return }
+        // The existing background refresh rechecks this after the island ends.
         endGrace()
     }
 

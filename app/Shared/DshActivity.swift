@@ -7,8 +7,7 @@ import Foundation
 /// it (`LiveActivityController`), the extension draws it.
 struct DshActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
-        /// Done is a confirmed success. Remote dashboards may only confirm an end.
-        enum Phase: String, Codable { case running, approval, question, done, ended }
+        enum Phase: String, Codable { case running, approval, question, done }
 
         var phase: Phase
         /// The session in focus: the one waiting on the user, else the latest running one.
