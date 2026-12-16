@@ -462,6 +462,47 @@ test('terse math answers keep signs, decimal points and operators when graded by
   assert.equal(grade(blank, '−2').verdict, 'correct');
 });
 
+test('numeric answers with units preserve the value, sign and case in the mistake book', t => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  for (const kind of ['blank', 'short']) {
+    for (const [answer, wrong, equivalent] of [
+      ['-1.2 °C', '12 °C', '−１．２０℃'],
+      ['-3米', '3米', '-03.00 米'],
+      ['1.20 kg', '120 kg', '1.2kg'],
+      ['2 mA', '2 MA', '2.00 mA'],
+      ['-2.50 m/s²', '2.5 m/s²', '-2.5 m/s^2'],
+    ]) {
+      const [{ id }] = store.saveQuestions({ questions: [{ kind, prompt: '填写测量值', answer }] });
+      const { writeTarget } = store.practiceQuestion({ id });
+      const result = store.answerQuestion({ id, answer: wrong, writeTarget });
+      assert.equal(result.verdict, 'incorrect', answer + ' vs ' + wrong);
+      assert.equal(store.getQuestion({ id }).inMistakes, true);
+      assert.equal(store.answerQuestion({ id, answer: equivalent, writeTarget: result.writeTarget }).verdict, 'correct');
+    }
+  }
+  const blank = normalizeQuestion({ kind: 'blank', prompt: 'p', answer: '-2 kg|负二千克' });
+  assert.equal(grade(blank, '2 kg').verdict, 'incorrect');
+  assert.equal(grade(blank, '负二千克').verdict, 'correct');
+});
+
+test('multi-select rejects extra invalid choices without consuming the practice target', t => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const input = { kind: 'multi', prompt: '选奇数', options: ['1', '2', '3'], answer: ['C', 'A'] };
+  const [q] = store.saveQuestions({ questions: [input] });
+  const { id, writeTarget } = store.practiceQuestion({ id: q.id });
+  for (const answer of ['A,C,D', 'ACZ', 'A,C,Z', 'A,C,?', 'AC,1']) {
+    assert.throws(() => store.answerQuestion({ id, answer, writeTarget }), { kind: 'invalid' });
+    assert.throws(() => normalizeQuestion({ ...input, answer }), { kind: 'invalid' });
+  }
+  assert.equal(store.listAttempts({ questionId: id }).length, 0);
+  for (const answer of ['CA', '选择AC', '选项 A、C', '答案：Ａ、Ｃ', '我选 A 和 C', '(a) + [c]', 'A and C']) {
+    assert.equal(grade(q, answer).verdict, 'correct', answer);
+  }
+  assert.equal(store.answerQuestion({ id, answer: 'A,C', writeTarget }).verdict, 'correct');
+});
+
 test('SM-2 ratings schedule reviews but do not grant extra right answers toward graduation', (t) => {
   let now = T0;
   const store = new LearningStore(':memory:', { now: () => now });

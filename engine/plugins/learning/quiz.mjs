@@ -151,13 +151,12 @@ export function normalizeQuestion(input) {
 
 /** Parse one or more option letters (e.g. "AC", "A, C", ["A","C"]) into sorted unique letters. */
 export function multiChoiceLetters(value, count) {
-  const raw = (Array.isArray(value) ? value.join(' ') : String(value ?? '')).trim().toUpperCase();
-  if (!raw) return [];
-  const compact = raw.replace(/^(?:选|选择|答案[:：\s]*)/u, '').replace(/[\s,，、.;；/|+()（）[\]【】]/g, '');
-  const found = /^[A-F]+$/.test(compact)
-    ? [...compact]
-    : (raw.match(/(?<![A-Z])[A-F](?![A-Z])/g) ?? []);
-  return [...new Set(found)].filter((ch) => ch.charCodeAt(0) - 65 < count).sort();
+  const raw = (Array.isArray(value) ? value.join(' ') : String(value ?? '')).normalize('NFKC').trim().toUpperCase();
+  const compact = raw.replace(/^(?:选项|我?选择?|(?:正确)?答案)(?:\s*[为是])?[\s:]*/u, '')
+    .replace(/\bAND\b|[\s,、。.;/|+()【】[\]和及与]/gu, '');
+  // Reject the entire selection instead of silently dropping unknown or out-of-range options.
+  if (!/^[A-F]+$/.test(compact) || [...compact].some(ch => ch.charCodeAt(0) - 65 >= count)) return [];
+  return [...new Set(compact)].sort();
 }
 
 /** Normalize boolean truth values ("true"/"T"/"对"/"正确" vs "false"/"F"/"错"/"错误"). */
@@ -194,14 +193,16 @@ function mathKey(input) {
   const value = input.trim().replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+/gu, power => '^' + power)
     .normalize('NFKC').replace(/−/g, '-').replace(/[÷⁄]/g, '/').replace(/×/g, '*')
     .replace(/[。]$/u, '');
-  if (!/\d/u.test(value) || /[A-Za-z]{2}|\d\s+\d/u.test(value) || !/^[\dA-Za-zπ+\-*/^%=().,\s]+$/u.test(value)) return;
-  const key = value.replace(/\s+/gu, '');
-  const decimal = key.match(/^([+-]?)(\d*)(?:\.(\d*))?$/u);
-  if (!decimal) return key;
+  // Keep compact quantities out of prose matching. Units are case-sensitive (mA vs MA).
+  const decimal = value.match(/^([+-]?)(\d*)(?:\.(\d*))?\s*([\p{L}°%]+(?:\^[+-]?\d+)?(?:\s*[*·/]\s*[\p{L}°%]+(?:\^[+-]?\d+)?)*)?$/u);
+  if (!decimal || !(decimal[2] || decimal[3])) {
+    if (!/\d/u.test(value) || /[A-Za-z]{2}|\d\s+\d/u.test(value) || !/^[\dA-Za-zπ+\-*/^%=().,\s]+$/u.test(value)) return;
+    return value.replace(/\s+/gu, '');
+  }
   const integer = decimal[2].replace(/^0+/u, '') || '0';
   const fraction = (decimal[3] ?? '').replace(/0+$/u, '');
   const minus = decimal[1] === '-' && (integer !== '0' || fraction) ? '-' : '';
-  return minus + integer + (fraction ? '.' + fraction : '');
+  return minus + integer + (fraction ? '.' + fraction : '') + (decimal[4] ?? '').replace(/\s+/gu, '');
 }
 
 /** Key terms: Latin words and numbers (no stop words); for CJK, every pair of neighbours. */
