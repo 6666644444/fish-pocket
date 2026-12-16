@@ -38,14 +38,19 @@ function rejectCall() {
 // Compare only final representations; never keep the raw payload in a record.
 function verifyArguments(call, item) {
   let text = item.type === 'function_call' ? item.arguments : item.input;
-  if (typeof text !== 'string') return;
+  if (text === undefined) return;
+  if (typeof text !== 'string') rejectCall();
   if (item.type === 'function_call') {
     try {
       text = JSON.stringify(JSON.parse(text), (_key, value) => {
         if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
         return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
       });
-    } catch { /* Compare malformed bytes verbatim; the SDK validates the call. */ }
+    } catch {
+      // The SDK echoes malformed arguments in its error. Defer a redacted
+      // rejection to the terminal so a real token-limit stop can still resume.
+      call.invalidJson = true;
+    }
   }
   const digest = createHash('sha256').update(text).digest('hex');
   if (call.digest && call.digest !== digest) rejectCall();
@@ -55,6 +60,8 @@ function verifyArguments(call, item) {
 export function createResponsesContract() {
   const slots = new Map(), calls = new Map(), items = new Map(), phases = new Map();
   let usage;
+  let terminated = false;
+  let unfinishedTool = false;
 
   // item.id is optional on some added frames. Bind it as soon as a delta,
   // done frame or terminal item supplies it, and never let it change owners.
@@ -78,23 +85,30 @@ export function createResponsesContract() {
 
   function verifyCall(call, item) {
     if (call.type !== item?.type || call.name !== item.name || call.call_id !== item.call_id) rejectCall();
+    // Defer until the response terminal so a real length stop remains resumable.
     bindItem(call.index, item.id);
     verifyArguments(call, item);
+    if (call.invalidJson || (item.status != null && item.status !== 'completed')) unfinishedTool = true;
   }
 
   function observe(event) {
     const { type, item, output_index: index } = event;
     if (typeof type !== 'string') return;
     if (type === 'response.output_item.added' || type === 'response.output_item.done') {
+      if (terminated && isCall(item)) rejectCall();
       rememberMessage(item);
       const done = type === 'response.output_item.done';
       let call = slots.get(index);
-      if (call) {
+      if (call?.call_id) {
         if (!done || call.done) rejectCall();
       } else {
+        // A sparse stream can supply final arguments before the first item.
+        if (call && (call.type !== item?.type || (call.name != null && call.name !== item.name))) rejectCall();
         if (!isCall(item)) return;
         if (count(index) === null || !validId(item.call_id) || !validId(item.name) || calls.has(item.call_id)) rejectCall();
-        call = { index, type: item.type, name: item.name, call_id: item.call_id };
+        call ??= { index, type: item.type };
+        call.name = item.name;
+        call.call_id = item.call_id;
         slots.set(index, call);
         calls.set(call.call_id, call);
       }
@@ -103,11 +117,28 @@ export function createResponsesContract() {
         call.done = true;
       } else bindItem(index, item.id);
     } else if (type.startsWith('response.function_call_arguments.') || type.startsWith('response.custom_tool_call_input.')) {
-      const call = slots.get(index);
-      if (call?.done) rejectCall();
+      const kind = type.startsWith('response.function_call_arguments.') ? 'function_call' : 'custom_tool_call';
+      if (terminated || count(index) === null) rejectCall();
+      let call = slots.get(index);
+      if (!call) {
+        call = { index, type: kind };
+        slots.set(index, call);
+      }
+      if (call.done || call.type !== kind) rejectCall();
       bindItem(index, event.item_id);
+      // Only compare complete representations. Partial deltas can be revised.
+      if (type.endsWith('.done')) {
+        if (event.name != null) {
+          if (call.name != null && call.name !== event.name) rejectCall();
+          call.name = event.name;
+        }
+        verifyArguments(call, { type: kind, arguments: event.arguments, input: event.input });
+      }
     } else if (type === 'response.completed' || type === 'response.incomplete') {
+      if (terminated && calls.size) rejectCall();
+      terminated = true;
       usage = counters(event.response?.usage);
+      if (type === 'response.completed' && unfinishedTool) rejectCall();
       const output = event.response?.output;
       if (!Array.isArray(output)) return;
       const final = new Set();
@@ -119,7 +150,7 @@ export function createResponsesContract() {
         verifyCall(call, terminal);
         final.add(terminal.call_id);
       }
-      if (type === 'response.completed' && final.size !== calls.size) rejectCall();
+      if (type === 'response.completed' && (unfinishedTool || final.size !== calls.size)) rejectCall();
     }
   }
 

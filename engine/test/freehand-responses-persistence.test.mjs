@@ -177,7 +177,46 @@ for (const [name, editEvents, editOutput] of [
   ['terminal arguments disagree', (events, output) => {
     events.at(-1).response.output = [output[0], { ...output[1], arguments: '{"which":"B"}' }];
   }],
+  ['argument completion disagrees with the item', events => {
+    events.splice(-2, 0, { type: 'response.function_call_arguments.done', output_index: 1,
+      item_id: 'fc_lookup', arguments: '{"which":"B"}' });
+  }],
+  ['argument completion conflicts without an added frame', events => {
+    events.splice(-4, 2, { type: 'response.function_call_arguments.done', output_index: 1,
+      item_id: 'fc_lookup', arguments: '{"which":"B"}' });
+  }],
+  ['argument completion names another tool', events => {
+    events.splice(-2, 0, { type: 'response.function_call_arguments.done', output_index: 1,
+      item_id: 'fc_lookup', arguments: '{}', name: 'other' });
+  }],
+  ['custom input in a function slot', events => {
+    events.splice(-2, 0, { type: 'response.custom_tool_call_input.done', output_index: 1,
+      item_id: 'fc_lookup', input: '{}' });
+  }],
+  ['conflict in the second call of a batch', events => {
+    events.splice(-2, 0, { type: 'response.function_call_arguments.done', output_index: 2,
+      item_id: 'fc_other', arguments: '{"which":"B"}' });
+  }, output => output.push({ ...output[1], id: 'fc_other', call_id: 'call_other' })],
+  ['extra tool arriving after response completion', (events, output) => {
+    events.push({ type: 'response.output_item.done', output_index: 2,
+      item: { ...output[1], id: 'fc_other', call_id: 'call_other' } });
+  }],
   ['duplicate done', events => events.splice(-1, 0, events.at(-2))],
+  ['malformed final arguments', events => {
+    events.splice(-2, 0, { type: 'response.function_call_arguments.done', output_index: 1,
+      item_id: 'fc_lookup', arguments: { which: 'B' } });
+  }],
+  ['incomplete tool item', null, output => { output[1].status = 'incomplete'; }],
+  ['truncated JSON on a completed call', null, output => { output[1].arguments = '{"which":"FF-QA-private"'; }],
+  ['truncated JSON in a batch', null, output => output.push({
+    ...output[1], id: 'fc_other', call_id: 'call_other', arguments: '{"which":"FF-QA-private"',
+  })],
+  ['incomplete tool only in final output', (events, output) => {
+    events.at(-1).response.output = [output[0], { ...output[1], status: 'incomplete' }];
+  }],
+  ['incomplete tool only in item done', events => {
+    events.at(-2).item = { ...events.at(-2).item, status: 'incomplete' };
+  }],
   ['repeated call id', null, output => output.push({ ...output[1], id: 'fc_other' })],
   ['repeated item id', null, output => output.push({ ...output[1], call_id: 'call_other' })],
   ['missing call id', null, output => { delete output[1].call_id; }],
@@ -196,6 +235,7 @@ for (const [name, editEvents, editOutput] of [
       const last = agent.session.snapshotEvents().at(-1);
       assert.equal(last.type, 'turn/end');
       assert.equal(last.data.reason.kind, 'error');
+      assert.doesNotMatch(last.data.reason.error.message, /FF-QA-private/);
       assert.match(last.data.reason.error.message, /OpenAI Responses.*工具.*未执行/);
       assert.equal(fixture.requests[0].url, baseURL + '/responses');
     });
@@ -204,6 +244,22 @@ for (const [name, editEvents, editOutput] of [
     assert.ok(!fixture.requests.at(-1).body.input.some(item => item.type === 'function_call'));
   });
 }
+
+test('Responses token exhaustion retains the length stop and executes no partial tool', async t => {
+  const fixture = await persistedFixture(t, { editOutput: output => { output[1].arguments = '{"which":'; }, editEvents: events => {
+    events.at(-2).item.status = 'incomplete';
+    events.at(-1).type = 'response.incomplete';
+    events.at(-1).response.status = 'incomplete';
+    events.at(-1).response.incomplete_details = { reason: 'max_output_tokens' };
+  } });
+  await fixture.withSession(false, async agent => {
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [text('查书')] }));
+    await agent.whenIdle();
+    assert.equal(fixture.calls, 0);
+    assert.equal(fixture.requests.length, 1);
+    assert.equal(agent.session.snapshotEvents().at(-1).data.reason.kind, 'max-tokens');
+  });
+});
 
 test('two distinct Responses calls to the same tool run once each, including done-only items', async t => {
   const fixture = await persistedFixture(t, {
@@ -224,11 +280,22 @@ test('two distinct Responses calls to the same tool run once each, including don
   }
 });
 
+test('Responses accepts matching final arguments without an added frame', async t => {
+  const fixture = await persistedFixture(t, { editEvents: events => {
+    events.splice(-4, 2, { type: 'response.function_call_arguments.done', output_index: 1,
+      item_id: 'fc_lookup', arguments: '{}' });
+  } });
+  await fixture.withSession(false, agent => fixture.follow(agent, '查书'));
+  assert.equal(fixture.calls, 1);
+});
+
 test('Responses accepts a late item id and equivalent terminal arguments', { timeout: 12000 }, async t => {
   const fixture = await persistedFixture(t, {
     editOutput: output => { output[1].arguments = '{"a":1,"b":{"c":3,"d":4}}'; },
     editEvents: (events, output) => {
       delete events.at(-4).item.id;
+      events.splice(-2, 0, { type: 'response.function_call_arguments.done', output_index: 1,
+        item_id: 'fc_lookup', arguments: '{"b":{"d":4, "c":3},"a":1}' });
       events.at(-1).response.output = [output[0], {
         ...output[1], arguments: '{ "b": { "d":4, "c":3 }, "a":1 }',
       }];
