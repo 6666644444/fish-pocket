@@ -381,10 +381,33 @@ export function backupLibrary(store, dir, now = Date.now(), { local, tag } = {})
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
   const base = `learning-${stamp(now, local)}${tag ? `-${tag}` : ''}`;
   let file = path.join(folder, `${base}.db`);
-  for (let n = 2; fs.existsSync(file); n += 1) file = path.join(folder, `${base}-${n}.db`);
-  store.db.prepare('VACUUM INTO ?').run(file);
-  const stat = fs.statSync(file);
-  return { path: file, name: path.basename(file), bytes: stat.size, createdAt: Math.round(stat.mtimeMs), kind: tag === BEFORE_RESTORE ? BEFORE_RESTORE : 'manual' };
+  // Keep incomplete snapshots out of backup.list, even if VACUUM or sync fails.
+  const stage = fs.mkdtempSync(path.join(folder, '.backup-'));
+  const copy = path.join(stage, 'learning.db');
+  try {
+    store.db.prepare('VACUUM INTO ?').run(copy);
+    const check = new DatabaseSync(copy, { readOnly: true });
+    try {
+      if (check.prepare('PRAGMA application_id').get().application_id !== APPLICATION_ID
+          || check.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok'
+          || check.prepare('PRAGMA foreign_key_check').get()) {
+        throw new LearningError('unavailable', 'could not verify the learning library backup');
+      }
+    } finally { check.close(); }
+    syncRetained(copy);
+    const stat = fs.statSync(copy);
+    // Publish a complete file without clobbering a concurrent same-second backup.
+    for (let n = 2; ; n++) {
+      try { fs.linkSync(copy, file); break; }
+      catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        file = path.join(folder, base + '-' + n + '.db');
+      }
+    }
+    syncRetained(folder, true);
+    syncRetained(dir, true);
+    return { path: file, name: path.basename(file), bytes: stat.size, createdAt: Math.round(stat.mtimeMs), kind: tag === BEFORE_RESTORE ? BEFORE_RESTORE : 'manual' };
+  } finally { fs.rmSync(stage, { recursive: true, force: true }); }
 }
 
 /**
@@ -439,7 +462,9 @@ export function inspectBackup(file) {
 // Do not silently ignore unsupported directory sync. A readable copy alone
 // is not enough to authorize replacing the source.
 function syncRetained(file, directory = false) {
-  const fd = fs.openSync(file, directory ? 'r' : 'r+');
+  // Windows FlushFileBuffers needs write access even on a directory.
+  // POSIX directories must be opened read-only. Both paths must really sync.
+  const fd = fs.openSync(file, directory && process.platform !== 'win32' ? 'r' : 'r+');
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 
@@ -468,6 +493,9 @@ export function retainBlockedLibrary(file, previous) {
     }
     syncDirectory();
     db = new DatabaseSync(file);
+    // Open an existing WAL normally before switching to exclusive locking.
+    // Otherwise SQLite bypasses the shared-memory index and can leave it behind.
+    db.prepare('PRAGMA user_version').get();
     // EXCLUSIVE locking mode retains the file lock across the end of the transaction;
     // VACUUM INTO cannot execute inside a transaction. Refuse a competing writer.
     if (db.prepare('PRAGMA locking_mode = EXCLUSIVE').get().locking_mode !== 'exclusive') {
@@ -500,12 +528,46 @@ export function retainBlockedLibrary(file, previous) {
     return null;
   } catch (error) {
     if (error instanceof LearningError) throw error;
-    if ([5, 6].includes(error.errcode & 255)) throw new LearningError('conflict', 'the learning library is busy');
+    if (error.code === 'EBUSY' || [5, 6].includes(error.errcode & 255)) {
+      throw new LearningError('conflict', 'the learning library is busy');
+    }
     throw new LearningError('unavailable', 'could not preserve the original learning library; restore stopped');
   } finally {
     db?.close();
     // Discard only this attempt's incomplete staging files, never a retained source.
     if (dir && !locked) fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Called only after validating the candidate, under the plugin's replacement guard.
+// Hold an exclusive SQLite lock across the snapshot. The caller must close this
+// connection on both success and failure to release that lock and reset its mode.
+export function snapshotBeforeRestore(store, dir, keepDisabled, local) {
+  const db = store.db;
+  try {
+    db.exec('PRAGMA synchronous = FULL');
+    if (db.prepare('PRAGMA locking_mode = EXCLUSIVE').get().locking_mode !== 'exclusive') {
+      throw new LearningError('conflict', 'cannot lock the learning library');
+    }
+    // Read under the lock while still in WAL mode. Switching modes first can
+    // reuse cached pages from before another connection's last commit.
+    db.exec('BEGIN EXCLUSIVE');
+    if (Object.keys(explicitOptOuts(db)).some(key => keepDisabled[key] !== false)) {
+      throw new LearningError('conflict', 'the learning library settings changed; check them again');
+    }
+    db.exec('COMMIT');
+    // SQLite must retire its own WAL. A separate reader, even one with an
+    // older snapshot, must prevent this change of journal mode.
+    if (db.prepare('PRAGMA journal_mode = DELETE').get().journal_mode !== 'delete') {
+      throw new LearningError('conflict', 'could not safely close the learning library');
+    }
+    return backupLibrary(store, dir, Date.now(), { local, tag: BEFORE_RESTORE });
+  } catch (error) {
+    if (error instanceof LearningError) throw error;
+    if (error.code === 'EBUSY' || [5, 6].includes(error.errcode & 255)) {
+      throw new LearningError('conflict', 'the learning library is busy');
+    }
+    throw new LearningError('unavailable', 'could not preserve the current learning library; restore stopped');
   }
 }
 
@@ -560,10 +622,17 @@ export function restoreLibrary(libraryFile, backupFile, snapshot, storeOptions, 
       canonical?.close();
       candidate?.close();
     }
+    // Commit the migrated file itself before disturbing the live library.
+    try { syncRetained(copy); }
+    catch { throw new LearningError('unavailable', 'could not sync the replacement learning library'); }
     const safety = snapshot();
-    // The caller has closed the last connection, checkpointing its WAL.
-    for (const suffix of ['-wal', '-shm']) fs.rmSync(`${libraryFile}${suffix}`, { force: true });
-    fs.renameSync(copy, libraryFile);
+    // Only SQLite may retire a journal. It can hold the only committed copy of
+    // user data, including when a different connection is still using this file.
+    if (['-wal', '-shm', '-journal'].some(suffix => fs.existsSync(libraryFile + suffix))) {
+      throw new LearningError('conflict', 'the learning library is still in use');
+    }
+    try { fs.renameSync(copy, libraryFile); }
+    catch { throw new LearningError('unavailable', 'could not replace the learning library; restore stopped'); }
     return { restored: path.basename(backupFile), schemaVersion: info.schemaVersion, previous: safety?.name ?? null };
   } finally {
     fs.rmSync(staging, { recursive: true, force: true });

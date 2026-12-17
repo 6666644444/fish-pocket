@@ -455,6 +455,148 @@ function fakeHome() {
   return home;
 }
 
+for (const lock of ['BEGIN IMMEDIATE', 'BEGIN; SELECT count(*) FROM notebooks']) {
+  test('restore refuses another live SQLite transaction and keeps committed rows: ' + lock, async t => {
+    const home = fakeHome(), file = path.join(home, 'learning', 'learning.db');
+    const { post, dispose } = plugin(home);
+    t.after(() => { dispose(); fs.rmSync(home, { recursive: true, force: true }); });
+    const selected = (await post('backup.create')).body.result;
+    const other = new DatabaseSync(file);
+    try {
+      other.exec(lock);
+      if (lock.startsWith('BEGIN;')) {
+        assert.equal((await post('notebooks.create', { title: 'newer than reader' })).status, 200);
+      } else {
+        other.exec("INSERT INTO notebooks VALUES (1,'writer',1,1)");
+      }
+      const result = await post('backup.restore', { name: selected.name });
+      assert.equal(result.status, 409, JSON.stringify(result.body));
+      assert.equal((await post('backup.list')).body.result.length, 1);
+      other.exec('COMMIT');
+    } finally { other.close(); }
+    const before = (await post('notebooks.list')).body.result;
+    assert.equal(before[0].title, lock.startsWith('BEGIN;') ? 'newer than reader' : 'writer');
+    const retry = await post('backup.restore', { name: selected.name });
+    assert.equal(retry.status, 200, JSON.stringify(retry.body));
+    assert.equal((await post('notebooks.list')).body.result.length, 0);
+    assert.equal((await post('backup.restore', { name: retry.body.result.previous })).status, 200);
+    const after = (await post('notebooks.list')).body.result;
+    const data = ({ editIdentity, editRevision, ...record }) => record;
+    assert.deepEqual(after.map(data), before.map(data));
+    // Editors from the previous library must not be able to overwrite this one.
+    assert.notEqual(after[0].editIdentity, before[0].editIdentity);
+    assert.notEqual(after[0].editRevision, before[0].editRevision);
+  });
+}
+
+test('failed replacement preserves the latest WAL data, the opt-out and a verified safety copy', async t => {
+  const home = fakeHome(), file = path.join(home, 'learning', 'learning.db');
+  const { post, dispose } = plugin(home);
+  t.after(() => { dispose(); fs.rmSync(home, { recursive: true, force: true }); });
+  const backup = (await post('backup.create')).body.result;
+  await post('notebooks.create', { title: 'keep me' });
+  await post('settings.update', { researchWeb: false });
+  const rename = fs.renameSync;
+  const fail = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === file) throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    return rename(from, to);
+  });
+  try { assert.equal((await post('backup.restore', { name: backup.name })).status, 503); }
+  finally { fail.mock.restore(); }
+  assert.equal((await post('notebooks.list')).body.result[0].title, 'keep me');
+  assert.equal((await post('settings.get')).body.result.researchWeb, false);
+  const previous = (await post('backup.list')).body.result.find(b => b.kind === BEFORE_RESTORE);
+  assert.ok(previous?.name);
+  assert.equal((await post('backup.restore', { name: backup.name })).status, 200);
+  assert.equal((await post('settings.get')).body.result.researchWeb, false);
+  assert.equal((await post('backup.restore', { name: previous.name })).status, 200);
+  assert.equal((await post('notebooks.list')).body.result[0].title, 'keep me');
+});
+
+test('a failed safety snapshot never publishes a partial backup or replaces the live library', async t => {
+  const home = fakeHome(), dir = path.join(home, 'learning');
+  const { post, dispose } = plugin(home);
+  t.after(() => { dispose(); fs.rmSync(home, { recursive: true, force: true }); });
+  const selected = (await post('backup.create')).body.result;
+  await post('notebooks.create', { title: 'survives' });
+  const sync = fs.fsyncSync;
+  let writes = 0;
+  const fail = t.mock.method(fs, 'fsyncSync', fd => {
+    if (++writes === 2) throw Object.assign(new Error('synthetic sync failure'), { code: 'EIO' });
+    sync(fd);
+  });
+  try {
+    assert.equal((await post('backup.restore', { name: selected.name })).status, 503);
+    assert.equal(writes, 2);
+  } finally { fail.mock.restore(); }
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'backups')), [selected.name]);
+  assert.equal((await post('notebooks.list')).body.result[0].title, 'survives');
+});
+
+test('restore will not unlink a journal that appears just before replacement', t => {
+  const dir = temp('learning-late-journal-'), file = path.join(dir, 'learning.db');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new LearningStore(file);
+  const backup = backupLibrary(store, dir);
+  store.createNotebook({ title: 'original' });
+  store.close();
+  const before = fs.readFileSync(file);
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    const sidecar = file + suffix;
+    assert.throws(() => restoreLibrary(file, backup.path, () => {
+      fs.writeFileSync(sidecar, 'in use', { flag: 'wx' });
+    }), { kind: 'conflict' });
+    assert.equal(fs.readFileSync(sidecar, 'utf8'), 'in use');
+    assert.deepEqual(fs.readFileSync(file), before);
+    fs.unlinkSync(sidecar);
+  }
+});
+
+test('concurrent backup publication cannot replace an existing snapshot with the same name', t => {
+  const dir = temp('learning-backup-race-'), file = path.join(dir, 'learning.db');
+  const store = new LearningStore(file);
+  t.after(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  store.createNotebook({ title: 'new data' });
+  const target = path.join(dir, 'backups', 'learning-2026-01-02-03-04-05.db');
+  const sync = fs.fsyncSync;
+  let raced = false;
+  t.mock.method(fs, 'fsyncSync', fd => {
+    sync(fd);
+    if (!raced) {
+      raced = true;
+      fs.writeFileSync(target, 'existing backup', { flag: 'wx' });
+    }
+  });
+  const backup = backupLibrary(store, dir, Date.UTC(2026, 0, 2, 3, 4, 5));
+  assert.equal(raced, true);
+  assert.ok(fs.readFileSync(target).equals(Buffer.from('existing backup')));
+  assert.equal(backup.name, 'learning-2026-01-02-03-04-05-2.db');
+  assert.equal(inspectBackup(backup.path).schemaVersion, SCHEMA_VERSION);
+});
+
+test('a new local opt-out during staging stops the restore until the caller can retry', async t => {
+  const home = fakeHome(), file = path.join(home, 'learning', 'learning.db');
+  const { post, dispose } = plugin(home);
+  t.after(() => { dispose(); fs.rmSync(home, { recursive: true, force: true }); });
+  assert.equal((await post('settings.update', { researchWeb: true })).status, 200);
+  const selected = (await post('backup.create')).body.result;
+  const copy = fs.copyFileSync;
+  const change = t.mock.method(fs, 'copyFileSync', (...args) => {
+    copy(...args);
+    const other = new DatabaseSync(file);
+    try {
+      assert.equal(other.prepare("UPDATE meta SET value='off' WHERE key='research_web'").run().changes, 1);
+      assert.equal(other.prepare("SELECT value FROM meta WHERE key='research_web'").get().value, 'off');
+    }
+    finally { other.close(); }
+  });
+  try { assert.equal((await post('backup.restore', { name: selected.name })).status, 409); }
+  finally { change.mock.restore(); }
+  assert.equal((await post('settings.get')).body.result.researchWeb, false);
+  assert.equal((await post('backup.restore', { name: selected.name })).status, 200);
+  assert.equal((await post('settings.get')).body.result.researchWeb, false);
+});
+
 test('one-click delete: the learning library is empty after, nothing else in $DSH_HOME changed', async () => {
   const home = fakeHome();
   const { post } = plugin(home);
@@ -782,7 +924,8 @@ test('old portable files with ungrouped study documents still import', () => {
 
 test('only an explicit, validated restore can replace orphaned data; preserve WAL-only rows and opt-outs', async (t) => {
   const home = fakeHome();
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  let dispose;
+  t.after(() => { dispose?.(); fs.rmSync(home, { recursive: true, force: true }); });
   const dir = path.join(home, 'learning');
   const file = path.join(dir, 'learning.db');
   const source = path.join(home, 'fixture.db');
@@ -805,7 +948,9 @@ test('only an explicit, validated restore can replace orphaned data; preserve WA
   } finally { writer.close(); }
   const main = fs.readFileSync(file), wal = fs.readFileSync(file + '-wal');
   const quarantines = () => fs.readdirSync(dir).filter(name => name.startsWith('.learning-recovery-'));
-  const { post } = plugin(home);
+  const instance = plugin(home);
+  const { post } = instance;
+  dispose = instance.dispose;
   assert.equal((await post('notebooks.create', { title: '不能复用 ID' })).status, 409);
   assert.equal((await post('backup.create')).status, 409);
   assert.equal((await post('backup.list')).body.result[0].name, good.name);
@@ -886,8 +1031,8 @@ test('every retained file and both directories must sync before switching journa
     if (this === locked && sql === 'PRAGMA journal_mode = DELETE') switched = true;
     return prepare.call(this, sql, ...args);
   });
-  // Raw database + directory + parent, then SQLite snapshot + directory + parent.
-  for (failAt = 1; failAt <= 6; failAt++) {
+  // Staged candidate, then raw database + directory + parent, then snapshot + directory + parent.
+  for (failAt = 1; failAt <= 7; failAt++) {
     calls = 0;
     switched = false;
     assert.equal((await post('backup.restore', { name: selected.name })).status, 503);
@@ -899,7 +1044,8 @@ test('every retained file and both directories must sync before switching journa
 
 test('a failure introduced inside v12 keeps the valid source and accepts an explicitly chosen newer backup', async (t) => {
   const home = fakeHome();
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  let dispose;
+  t.after(() => { dispose?.(); fs.rmSync(home, { recursive: true, force: true }); });
   const dir = path.join(home, 'learning'), file = path.join(dir, 'learning.db');
   const selected = new LearningStore(path.join(home, 'good.db'));
   selected.createNotebook({ title: '恢复到此处' });
@@ -915,7 +1061,9 @@ test('a failure introduced inside v12 keeps the valid source and accepts an expl
   db.close();
   const original = fs.readFileSync(file);
   const rebuild = MIGRATIONS[11];
-  const { post } = plugin(home);
+  const instance = plugin(home);
+  const { post } = instance;
+  dispose = instance.dispose;
   try {
     MIGRATIONS[11] = (db, options) => {
       rebuild(db, options);

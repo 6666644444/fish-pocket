@@ -70,6 +70,36 @@ await check('the knowledge base (M3): chunks, trigram search, float32 vectors', 
   store.close();
 });
 
+await check('restore refuses a busy WAL and keeps a usable safety backup after retry', async () => {
+  const { backupLibrary, restoreLibrary, snapshotBeforeRestore } = await import('./plugins/learning/portable.mjs');
+  const dir = fs.mkdtempSync(H + '/.dsh/learning-restore-'), file = dir + '/learning.db';
+  let store = new LearningStore(file);
+  const selected = backupLibrary(store, dir);
+  const restore = () => restoreLibrary(file, selected.path, () => {
+    try { return snapshotBeforeRestore(store, dir, { researchWeb: false }); }
+    finally { store.close(); }
+  }, {}, { keepDisabled: { researchWeb: false } });
+  const reader = new DatabaseSync(file);
+  try {
+    reader.exec('BEGIN; SELECT count(*) FROM notebooks');
+    store.createNotebook({ title: '保留新笔记' });
+    store.updateSettings({ researchWeb: false });
+    assert.throws(restore, { kind: 'conflict' });
+  } finally { reader.close(); }
+  store = new LearningStore(file);
+  assert.equal(store.listNotebooks()[0].title, '保留新笔记');
+  const safety = restore().previous;
+  assert.ok(safety);
+  const saved = new DatabaseSync(dir + '/backups/' + safety, { readOnly: true });
+  try { assert.equal(saved.prepare('SELECT title FROM notebooks').get().title, '保留新笔记'); }
+  finally { saved.close(); }
+  const restored = new LearningStore(file);
+  try {
+    assert.equal(restored.listNotebooks().length, 0);
+    assert.equal(restored.getSettings().researchWeb, false);
+  } finally { restored.close(); }
+});
+
 await check('a blocked library is retained and synced before explicit restore, including directory sync', async () => {
   const { backupLibrary, restoreLibrary, retainBlockedLibrary } = await import('./plugins/learning/portable.mjs');
   const dir = fs.mkdtempSync(`${H}/.dsh/learning-recovery-`);

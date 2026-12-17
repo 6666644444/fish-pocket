@@ -267,7 +267,7 @@ final class AppModel {
         }
     }
 
-    func connect() async {
+    func connect(isCurrent: () -> Bool = { true }) async {
         do {
             try await client.authenticate()
             _ = try? await client.call("workspace/initializeDefault")
@@ -278,6 +278,8 @@ final class AppModel {
             while !connected, ContinuousClock.now < ready { try? await Task.sleep(for: .milliseconds(20)) }
             await refreshSessions()
             await reloadTheme()
+            // A newer engine may have connected while this generation was awaiting I/O.
+            guard isCurrent() else { return }
             followWorkspaces()
             followControl()
             followScheduleCatalog()

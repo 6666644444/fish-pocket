@@ -273,8 +273,9 @@ final class BackgroundKeeper {
         states.contains { $0 == .active || $0 == .stale }
     }
 
-    private func releaseIdleGrace() {
+    func releaseIdleGrace() {
         guard inBackground, !enabled, running.isEmpty, grace != .invalid,
+              !LiveActivityController.shared.hasPendingEnd,
               !Self.needsActivityGrace(Activity<DshActivityAttributes>.activities.map(\.activityState)) else { return }
         // The existing background refresh rechecks this after the island ends.
         endGrace()

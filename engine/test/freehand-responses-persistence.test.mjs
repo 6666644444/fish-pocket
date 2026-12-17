@@ -155,6 +155,42 @@ async function persistedFixture(t, { learning = false, compaction = false, switc
 }
 
 for (const [name, editEvents, editOutput] of [
+  ['call id contains the adapter separator', null, output => { output[1].call_id = 'call_lookup|foreign'; }],
+  ['item id contains the adapter separator', null, output => { output[1].id = 'fc_lookup|foreign'; }],
+  ['conflicting terminal error', events => { events.at(-1).response.error = { message: 'FF-QA-private' }; }],
+  ['incomplete details on a completed tool', events => {
+    events.at(-1).response.incomplete_details = { reason: 'max_output_tokens' };
+  }],
+  ['terminal changes tool position', events => { events.at(-1).response.output.reverse(); }],
+  ['incomplete without status', events => {
+    events.at(-1).type = 'response.incomplete';
+    delete events.at(-1).response.status;
+  }],
+  ['non-finite JSON number', null, output => { output[1].arguments = '{"value":1e999}'; }],
+  ['missing terminal output', events => { delete events.at(-1).response.output; }],
+  ['non-array terminal output', events => { events.at(-1).response.output = {}; }],
+  ['terminal from another response', events => { events.at(-1).response.id = 'resp_mixed'; }],
+  ['delta from another response', events => { events.at(-3).response_id = 'resp_mixed'; }],
+  ['conflicting terminal status', events => { events.at(-1).response.status = 'in_progress'; }],
+  ['incomplete event with completed status', events => { events.at(-1).type = 'response.incomplete'; }],
+  ['orphan argument slot', events => {
+    events.splice(-1, 0, { type: 'response.function_call_arguments.delta', output_index: 9, item_id: 'fc_extra', delta: '{}' });
+  }],
+  ['message claims tool slot', events => {
+    events.splice(-4, 0, { type: 'response.output_item.added', output_index: 1, item: { type: 'message', id: 'msg_other' } });
+  }],
+  ['missing item arguments allow a different delta', events => {
+    events.at(-3).delta = '{"which":"FF-QA-private"}';
+    events.at(-2).item = { ...events.at(-2).item };
+    delete events.at(-2).item.arguments;
+  }],
+  ['missing terminal arguments', (events, output) => {
+    events.at(-1).response.output = [output[0], { ...output[1], arguments: undefined }];
+  }],
+  ['array arguments', null, output => { output[1].arguments = '[]'; }],
+  ['null arguments', null, output => { output[1].arguments = 'null'; }],
+  ['text after terminal', events => { events.push({ ...events[3] }); }],
+  ['duplicate terminal', events => { events.push(events.at(-1)); }],
   ['byte-identical replay', events => {
     const done = events.at(-2);
     done.sequence_number = events.length - 2;
@@ -244,6 +280,37 @@ for (const [name, editEvents, editOutput] of [
     assert.ok(!fixture.requests.at(-1).body.input.some(item => item.type === 'function_call'));
   });
 }
+
+test('text-only Responses streams reject repeated or late frames without recording their payload', async () => {
+  const { createResponsesContract } = await import('../runtime/responses-contract.mjs');
+  const end = { type: 'response.completed', response: { id: 'r1', status: 'completed', output: [] } };
+  for (const late of [end, { type: 'response.output_text.delta', delta: 'FF-QA-private' },
+    { type: 'response.output_item.done', output_index: 0, item: { id: 'm', type: 'message' } }]) {
+    const { observe } = createResponsesContract();
+    observe(end);
+    assert.throws(() => observe(late), error => {
+      assert.match(error.message, /OpenAI Responses/);
+      assert.doesNotMatch(error.message, /FF-QA-private/);
+      return true;
+    });
+  }
+});
+
+test('consistent custom input and Unicode argument objects survive a sparse stream', async () => {
+  const { createResponsesContract } = await import('../runtime/responses-contract.mjs');
+  const { observe } = createResponsesContract();
+  const output = [
+    { type: 'custom_tool_call', id: 'ctc_1', call_id: 'c1', name: 'custom', input: 'a + b\n中文🧮' },
+    { type: 'function_call', id: 'fc_2', call_id: 'c2', name: 'lookup', arguments: '{"式":"∑","nested":[{"b":2,"a":1}]}' },
+  ];
+  observe({ type: 'response.created', response: { id: 'resp_1' } });
+  observe({ type: 'response.custom_tool_call_input.done', output_index: 0, item_id: 'ctc_1', input: output[0].input });
+  observe({ type: 'response.output_item.done', output_index: 1, item: output[1], response_id: 'resp_1' });
+  observe({ type: 'response.output_item.done', output_index: 0, item: output[0] });
+  observe({ type: 'response.completed', response: { id: 'resp_1', status: 'completed', output: [
+    output[0], { ...output[1], arguments: '{ "nested": [ { "a": 1, "b": 2 } ], "式": "∑" }' },
+  ] } });
+});
 
 test('Responses token exhaustion retains the length stop and executes no partial tool', async t => {
   const fixture = await persistedFixture(t, { editOutput: output => { output[1].arguments = '{"which":'; }, editEvents: events => {

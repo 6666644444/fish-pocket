@@ -38,11 +38,16 @@ function rejectCall() {
 // Compare only final representations; never keep the raw payload in a record.
 function verifyArguments(call, item) {
   let text = item.type === 'function_call' ? item.arguments : item.input;
-  if (text === undefined) return;
+  // A done item without arguments makes pi-ai use the deltas, which can
+  // disagree with the terminal. Never authorize such a call on completion.
+  if (text === undefined) { call.missingArguments = true; return; }
   if (typeof text !== 'string') rejectCall();
   if (item.type === 'function_call') {
     try {
-      text = JSON.stringify(JSON.parse(text), (_key, value) => {
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) call.invalidJson = true;
+      text = JSON.stringify(parsed, (_key, value) => {
+        if (typeof value === 'number' && !Number.isFinite(value)) call.invalidJson = true;
         if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
         return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
       });
@@ -59,7 +64,8 @@ function verifyArguments(call, item) {
 
 export function createResponsesContract() {
   const slots = new Map(), calls = new Map(), items = new Map(), phases = new Map();
-  let usage;
+  const nonToolSlots = new Set();
+  let usage, responseId;
   let terminated = false;
   let unfinishedTool = false;
 
@@ -71,7 +77,8 @@ export function createResponsesContract() {
     items.set(id, index);
     const call = slots.get(index);
     if (!call) return;
-    if (call.id && call.id !== id) rejectCall();
+    // pi-ai joins call_id and item.id with a vertical bar for replay.
+    if (id.includes('|') || (call.id && call.id !== id)) rejectCall();
     call.id = id;
   }
 
@@ -88,14 +95,23 @@ export function createResponsesContract() {
     // Defer until the response terminal so a real length stop remains resumable.
     bindItem(call.index, item.id);
     verifyArguments(call, item);
-    if (call.invalidJson || (item.status != null && item.status !== 'completed')) unfinishedTool = true;
+    if (call.missingArguments || call.invalidJson || (item.status != null && item.status !== 'completed')) unfinishedTool = true;
   }
 
   function observe(event) {
     const { type, item, output_index: index } = event;
     if (typeof type !== 'string') return;
+    if (terminated && type.startsWith('response.')) rejectCall();
+    for (const id of [event.response_id, event.response?.id]) {
+      if (id == null) continue;
+      if (!validId(id) || (responseId != null && id !== responseId)) rejectCall();
+      responseId = id;
+    }
     if (type === 'response.output_item.added' || type === 'response.output_item.done') {
-      if (terminated && isCall(item)) rejectCall();
+      if (!isCall(item)) {
+        if (slots.has(index)) rejectCall();
+        if (count(index) !== null) nonToolSlots.add(index);
+      } else if (nonToolSlots.has(index)) rejectCall();
       rememberMessage(item);
       const done = type === 'response.output_item.done';
       let call = slots.get(index);
@@ -105,7 +121,8 @@ export function createResponsesContract() {
         // A sparse stream can supply final arguments before the first item.
         if (call && (call.type !== item?.type || (call.name != null && call.name !== item.name))) rejectCall();
         if (!isCall(item)) return;
-        if (count(index) === null || !validId(item.call_id) || !validId(item.name) || calls.has(item.call_id)) rejectCall();
+        if (count(index) === null || !validId(item.call_id) || item.call_id.includes('|') ||
+            !validId(item.name) || calls.has(item.call_id)) rejectCall();
         call ??= { index, type: item.type };
         call.name = item.name;
         call.call_id = item.call_id;
@@ -118,7 +135,7 @@ export function createResponsesContract() {
       } else bindItem(index, item.id);
     } else if (type.startsWith('response.function_call_arguments.') || type.startsWith('response.custom_tool_call_input.')) {
       const kind = type.startsWith('response.function_call_arguments.') ? 'function_call' : 'custom_tool_call';
-      if (terminated || count(index) === null) rejectCall();
+      if (nonToolSlots.has(index) || count(index) === null) rejectCall();
       let call = slots.get(index);
       if (!call) {
         call = { index, type: kind };
@@ -135,18 +152,23 @@ export function createResponsesContract() {
         verifyArguments(call, { type: kind, arguments: event.arguments, input: event.input });
       }
     } else if (type === 'response.completed' || type === 'response.incomplete') {
-      if (terminated && calls.size) rejectCall();
+      // The adapter maps the response status (not the event name) to a
+      // stop reason. A mismatched incomplete event can otherwise run tools.
+      if (type === 'response.incomplete' ? event.response?.status !== 'incomplete'
+        : event.response?.status != null && event.response.status !== 'completed') rejectCall();
       terminated = true;
       usage = counters(event.response?.usage);
-      if (type === 'response.completed' && unfinishedTool) rejectCall();
       const output = event.response?.output;
+      if (type === 'response.completed' && (unfinishedTool || slots.size !== calls.size ||
+          (calls.size && (!Array.isArray(output) || event.response.error != null ||
+            event.response.incomplete_details != null)))) rejectCall();
       if (!Array.isArray(output)) return;
       const final = new Set();
-      for (const terminal of output) {
+      for (const [position, terminal] of output.entries()) {
         rememberMessage(terminal);
         if (!isCall(terminal) || type !== 'response.completed') continue;
         const call = calls.get(terminal.call_id);
-        if (!call?.done || final.has(terminal.call_id)) rejectCall();
+        if (!call?.done || call.index !== position || final.has(terminal.call_id)) rejectCall();
         verifyCall(call, terminal);
         final.add(terminal.call_id);
       }

@@ -98,7 +98,7 @@ final class EngineConnection {
         generation = current
         let model = AppModel(launchURL: url)
         connecting = model
-        await model.connect()
+        await model.connect { self.generation == current }
         guard current == generation else {
             model.heartbeatBindings.invalidate()
             model.fishBindings.invalidate()

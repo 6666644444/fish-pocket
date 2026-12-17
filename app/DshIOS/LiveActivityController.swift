@@ -16,6 +16,8 @@ import SwiftUI
 final class LiveActivityController {
     typealias State = DshActivityAttributes.ContentState
 
+    typealias FocusedTurn = (session: String, turn: Int?, generation: UInt64)
+
     /// Work that runs longer than this gets an activity even if the app stays on screen.
     private static let startDelay = Duration.seconds(10)
 
@@ -24,11 +26,21 @@ final class LiveActivityController {
     private weak var app: AppModel?
     private var activity: Activity<DshActivityAttributes>?
     private var last: State?
+    // The latest requested state can still be waiting behind an ActivityKit write.
+    private var submitted: State?
+    private var updateTail: Task<Void, Never>?
+    private var focusedTurn: FocusedTurn?
+    // If a queued item takes over during idle, the old running projection
+    // can lag behind the session list. Wait for a strictly newer start.
+    private var queuedAfterTurn: Int?
+    private var focusedRemote: RemoteFocus?
+    // Sign-out/re-adoption replaces the client; don't retain it or any account credentials.
+    private weak var focusedClient: RemoteClient?
+    private var activitiesEnding = 0
+    var hasPendingEnd: Bool { activitiesEnding > 0 }
     private var cleaned = false
     /// The session list briefly reads idle between a prompt and its turn; end only after a quiet spell.
     private var pendingFinish: Task<Void, Never>?
-    /// What the activity should show now; nil when all is idle.
-    private var wanted: State?
     private var pendingStart: Task<Void, Never>?
     /// When the work behind `pendingStart` began, so the timer counts from there.
     private var runStartedAt: Date?
@@ -44,9 +56,12 @@ final class LiveActivityController {
     /// ActivityKit budgets updates: a turn of dozens of tool calls must not send one per call.
     private static let stepInterval: TimeInterval = 1.5
 
-    private init() {}
+    init() {}
 
     func attach(_ app: AppModel) {
+        guard self.app !== app else { return }
+        hold(nil)
+        retire()
         self.app = app
         DshActivityBridge.handler = { [weak app] eventId, agentId, allow in
             guard let app else { return }
@@ -54,14 +69,14 @@ final class LiveActivityController {
                 _ = await app.remote.answer(session: remote, request: eventId, allow: allow)
                 return
             }
-            guard let approval = app.approvals[agentId]?.first(where: { $0.id == eventId }) else { return }
+            guard app.connected, let approval = app.approvals[agentId]?.first(where: { $0.id == eventId }) else { return }
             await app.answerApproval(approval, session: agentId, allow: allow)
         }
         if !cleaned {
             // Left over from a previous launch: nothing updates them any more.
             cleaned = true
             for stale in Activity<DshActivityAttributes>.activities {
-                Task { await stale.end(nil, dismissalPolicy: .immediate) }
+                finishActivity { await stale.end(nil, dismissalPolicy: .immediate) }
             }
         }
         observe()
@@ -69,12 +84,15 @@ final class LiveActivityController {
 
     func scenePhaseChanged(to phase: ScenePhase) {
         onScreen = phase == .active
-        if onScreen {
-            dismissFinished()
-            apply(wanted)
-        } else if wanted != nil, activity?.activityState != .active {
-            start()
+        if onScreen { dismissFinished() }
+        if let app {
+            // The scheduled observation may still be waiting when the scene leaves the screen.
+            apply(currentState(in: app, held: held))
         }
+    }
+
+    private func currentState(in app: AppModel, held: SessionModel?) -> State? {
+        CallCenter.shared.active ? nil : Self.state(of: app, held: held)
     }
 
     /// Re-derive on every change of what the state reads (sessions, approvals, projections, and
@@ -86,12 +104,22 @@ final class LiveActivityController {
         hold(Self.runningSessions(in: app).first?.id)
         let held = held
         // A voice call has its own activity (`CallActivity`): the agent's waits until it ends.
-        let next = withObservationTracking { CallCenter.shared.active ? nil : Self.state(of: app, held: held) } onChange: { [weak self] in
+        let next = withObservationTracking {
+            let state = currentState(in: app, held: held)
+            // Session status and the durable end arrive independently. Keep observing
+            // the last local turn while idle, including a queued reply taking over.
+            if let id = state?.sessionId ?? last?.sessionId, RemoteStore.sessionId(of: id) == nil {
+                _ = app.control(id, "fireflyTurnOutcome")
+                if state == nil { _ = app.control(id, "inbox") }
+            }
+            return state
+        } onChange: { [weak self, weak app] in
             // Not at once: what it reads changes with every piece of a reply as it streams, and
             // the activity is not drawn that often. A few times a second is as fresh as it shows.
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(300))
-                self?.observe()
+                guard let self, let app, self.app === app else { return }
+                self.observe()
             }
         }
         apply(next)
@@ -114,10 +142,9 @@ final class LiveActivityController {
         }
     }
 
-    private func apply(_ next: State?) {
-        wanted = next
+    private func apply(_ next: State?, startNow: Bool = false) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            NSLog("[live-activity] disabled in Settings")
+            retire()
             return
         }
         guard var next else {
@@ -126,21 +153,34 @@ final class LiveActivityController {
             pendingStart?.cancel()
             pendingStart = nil
             runStartedAt = nil
-            guard activity != nil, pendingFinish == nil else { return }
+            guard activity != nil else {
+                resetFocus()
+                return
+            }
+            if let tracked = focusedTurn, let turn = tracked.turn,
+               app?.control(tracked.session, "inbox")?["next-turn"].array.contains(where: {
+                   $0["source"]["kind"].string != "user-question-reply"
+               }) == true {
+                queuedAfterTurn = turn
+            }
+            guard pendingFinish == nil else { return }
             let idleAt = Date.now
             pendingFinish = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(6))
-                guard !Task.isCancelled else { return }
-                self?.pendingFinish = nil
-                self?.finish(at: idleAt)
+                guard !Task.isCancelled, let self else { return }
+                // The timer and its queued end are both cancellable until submission.
+                self.pendingFinish = self.enqueueUpdate { [weak self] in
+                    await self?.finish(at: idleAt)
+                }
             }
             return
         }
+        track(next)
         pendingFinish?.cancel()
         pendingFinish = nil
-        if let activity, activity.activityState == .active {
+        if let activity, Self.canUpdate(activity.activityState) {
             next.startedAt = last?.startedAt ?? next.startedAt
-            guard next != last else { return }
+            guard next != last || next != submitted else { return }
             // A new step of the same session waits its turn; anything else goes at once.
             if var moved = last {
                 moved.step = next.step
@@ -153,81 +193,268 @@ final class LiveActivityController {
                         try? await Task.sleep(for: .seconds(wait))
                         guard !Task.isCancelled, let self else { return }
                         self.pendingStep = nil
-                        self.apply(self.wanted)
+                        if let app = self.app { self.apply(self.currentState(in: app, held: self.held)) }
                     }
                     return
                 }
             }
             pendingStep?.cancel()
             pendingStep = nil
-            // A new approval, the phone's own or one a computer sends without buttons to answer it here.
-            let alert = next.phase == .approval && (last?.phase != .approval || last?.approval != next.approval || last?.sessionId != next.sessionId)
-                ? AlertConfiguration(title: "等你允许", body: "\(next.title)：\(next.detail ?? "")", sound: .default)
-                : nil
             last = next
             lastSent = .now
-            Task { await activity.update(ActivityContent(state: next, staleDate: nil), alertConfiguration: alert) }
-        } else if onScreen {
+            enqueueUpdate { [weak self, next] in
+                guard let self, self.activity?.id == activity.id, Self.canUpdate(activity.activityState),
+                      self.last == next, self.submitted != next, let app = self.app,
+                      var current = self.currentState(in: app, held: self.held) else { return }
+                current.startedAt = next.startedAt
+                guard current == next else { return }
+                let previous = self.submitted
+                let alert = next.phase == .approval &&
+                    (previous?.phase != .approval || previous?.approval != next.approval || previous?.sessionId != next.sessionId)
+                    ? AlertConfiguration(title: "等你允许", body: "\(next.title)：\(next.detail ?? "")", sound: .default)
+                    : nil
+                self.submitted = next
+                await activity.update(ActivityContent(state: next, staleDate: nil), alertConfiguration: alert)
+            }
+        } else if onScreen && !startNow {
             guard pendingStart == nil else { return }
             runStartedAt = .now
             pendingStart = Task { [weak self] in
                 try? await Task.sleep(for: Self.startDelay)
-                guard !Task.isCancelled else { return }
-                self?.start()
+                guard !Task.isCancelled, let self, let app = self.app else { return }
+                self.pendingStart = nil
+                self.apply(self.currentState(in: app, held: self.held), startNow: true)
             }
         } else {
-            start()
+            start(next)
         }
     }
 
-    private func start() {
+    private func start(_ current: State) {
         pendingStart?.cancel()
         pendingStart = nil
-        guard var state = wanted else { return }
+        dismissFinished()
+        var state = current
         state.startedAt = runStartedAt ?? state.startedAt
         do {
             activity = try Activity.request(attributes: DshActivityAttributes(), content: ActivityContent(state: state, staleDate: nil))
             last = state
+            submitted = state
             lastSent = .now
         } catch {
             // Off screen a new activity cannot start; the next change on screen tries again.
             NSLog("[live-activity] not started: %@", String(describing: error))
             activity = nil
             last = nil
+            submitted = nil
         }
     }
 
-    /// Seen on screen there is nothing to report; otherwise 已完成 for a few minutes
-    /// on the lock screen, while the island lets go at once.
-    private func finish(at endedAt: Date) {
-        guard let activity, var state = last else { return }
-        self.activity = nil
-        last = nil
+    private func resetFocus() {
+        focusedTurn = nil
+        queuedAfterTurn = nil
+        focusedClient = nil
+        focusedRemote = nil
+    }
+
+    private func track(_ next: State) {
+        guard let app else { return }
+        if let id = RemoteStore.sessionId(of: next.sessionId) {
+            resetFocus()
+            if let session = app.remote.sessions[id], app.remote.device(session.deviceId)?.online == true {
+                focusedClient = app.remote.client
+                focusedRemote = RemoteFocus(session)
+            }
+            return
+        }
+        focusedClient = nil
+        focusedRemote = nil
+        if focusedTurn?.session != next.sessionId { queuedAfterTurn = nil }
+        focusedTurn = Self.focus(next.sessionId, previous: focusedTurn,
+            outcome: TurnOutcome(app.control(next.sessionId, "fireflyTurnOutcome")),
+            generation: BackgroundKeeper.shared.turnEvidenceGeneration,
+            resuming: pendingFinish != nil, afterQueuedTurn: queuedAfterTurn)
+        if focusedTurn?.turn != nil { queuedAfterTurn = nil }
+    }
+
+    private func completion(of state: State, at endedAt: Date) -> State? {
+        guard let app, !CallCenter.shared.active else { return nil }
+        let id = state.sessionId
+        if let remote = RemoteStore.sessionId(of: id) {
+            // The remote dashboard reports an end sequence, not a local turn result.
+            guard let client = focusedClient, client === app.remote.client,
+                  let session = app.remote.sessions[remote],
+                  app.remote.device(session.deviceId)?.online == true else { return nil }
+            return Self.remoteEnd(of: state, tracked: focusedRemote, current: session, at: endedAt)
+        }
+        guard app.connected, app.sessions[id]?.running == false else { return nil }
+        let keeper = BackgroundKeeper.shared
+        let outcome = TurnOutcome(app.control(id, "fireflyTurnOutcome"))
+        let pending = queuedAfterTurn != nil || app.control(id, "inbox")?["next-turn"].array.isEmpty == false ||
+            app.sessions.values.contains { $0.running && $0.isSubagent && app.rootSession(of: $0.id) == id }
+        let handled = outcome.map { keeper.showedSystemCompletion(session: id, turn: $0.turn) } ?? false
+        return Self.localCompletion(of: state, tracked: focusedTurn, outcome: outcome,
+            generation: keeper.turnEvidenceGeneration, systemHandled: handled, hasPendingWork: pending, at: endedAt)
+    }
+
+    /// A queued turn can resume in the same session before its start reaches
+    /// the control stream. Its predecessor's completed projection is not proof.
+    nonisolated static func focus(
+        _ session: String, previous: FocusedTurn?, outcome: TurnOutcome?, generation: UInt64, resuming: Bool,
+        afterQueuedTurn: Int? = nil
+    ) -> FocusedTurn {
+        let same = previous?.session == session ? previous : nil
+        if let afterQueuedTurn, same != nil, (outcome?.turn ?? 0) <= afterQueuedTurn {
+            return (session, nil, generation)
+        }
+        if let outcome, outcome.phase == .running {
+            if let same, same.turn == outcome.turn { return same }
+            return (session, outcome.turn, generation)
+        }
+        if !resuming, let same { return same }
+        return (session, nil, generation)
+    }
+
+    nonisolated static func localCompletion(
+        of state: State, tracked: FocusedTurn?, outcome: TurnOutcome?,
+        generation: UInt64, systemHandled: Bool, hasPendingWork: Bool, at endedAt: Date
+    ) -> State? {
+        guard let tracked, let turn = tracked.turn, tracked.session == state.sessionId, tracked.generation == generation,
+              outcome?.turn == turn, outcome?.phase == .completed, !systemHandled, !hasPendingWork,
+              state.phase != .done else { return nil }
+        return terminal(state, at: endedAt)
+    }
+
+    struct RemoteFocus {
+        let session: String
+        let device: String
+        let agent: String
+        let endSequence: Int
+
+        init?(_ value: RemoteSession) {
+            guard value.needsAttention, let seq = value.reportedTurnEndSeq, seq >= 0 else { return nil }
+            session = value.id
+            device = value.deviceId
+            agent = value.agentId
+            endSequence = seq
+        }
+    }
+
+    nonisolated static func remoteEnd(
+        of state: State, tracked: RemoteFocus?, current: RemoteSession, at endedAt: Date
+    ) -> State? {
+        guard let tracked, state.sessionId == RemoteStore.selection(tracked.session),
+              current.id == tracked.session, current.deviceId == tracked.device, current.agentId == tracked.agent,
+              current.followed, current.deviceOnline, current.status == .idle,
+              let seq = current.reportedTurnEndSeq, seq > tracked.endSequence else { return nil }
+        return terminal(state, at: endedAt)
+    }
+
+    private nonisolated static func terminal(_ original: State, at endedAt: Date) -> State {
+        var state = original
         state.phase = .done
         state.detail = nil
         state.step = nil
         state.stepSymbol = nil
         state.approval = nil
         state.others = 0
-        state.endedAt = endedAt
-        let policy: ActivityUIDismissalPolicy = onScreen ? .immediate : .after(.now.addingTimeInterval(5 * 60))
-        if !onScreen { finished = activity }
-        Task { await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: policy) }
+        state.endedAt = state.endedAt ?? endedAt
+        return state
+    }
+
+    nonisolated static func canUpdate(_ state: ActivityState) -> Bool {
+        state == .active || state == .stale
+    }
+
+    // Already at the head of the write queue. Re-read the model after waiting,
+    // including the gap before the throttled observation callback runs.
+    private func finish(at endedAt: Date) async {
+        if let app, let next = currentState(in: app, held: held) {
+            apply(next)
+            return
+        }
+        pendingFinish = nil
+        guard let activity, let state = last else { return }
+        let done = completion(of: state, at: endedAt)
+        self.activity = nil
+        last = nil
+        submitted = nil
+        resetFocus()
+        let retain = !onScreen && done != nil && Self.canUpdate(activity.activityState)
+        if retain { finished = activity }
+        let policy: ActivityUIDismissalPolicy = retain ? .after(.now.addingTimeInterval(5 * 60)) : .immediate
+        activitiesEnding += 1
+        await activity.end(done.map { ActivityContent(state: $0, staleDate: nil) }, dismissalPolicy: policy)
+        didEnd()
+    }
+
+    private func retire() {
+        pendingStart?.cancel()
+        pendingStart = nil
+        pendingFinish?.cancel()
+        pendingFinish = nil
+        pendingStep?.cancel()
+        pendingStep = nil
+        runStartedAt = nil
+        resetFocus()
+        last = nil
+        submitted = nil
+        if let activity {
+            self.activity = nil
+            finishActivity { await activity.end(nil, dismissalPolicy: .immediate) }
+        }
+        dismissFinished()
+    }
+
+    // Main-actor isolation alone does not order ActivityKit calls across suspension.
+    @discardableResult
+    func enqueueUpdate(_ write: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let prior = updateTail
+        let task = Task {
+            await prior?.value
+            guard !Task.isCancelled else { return }
+            await write()
+        }
+        updateTail = task
+        return task
+    }
+
+    func drainUpdates() async {
+        while let tail = updateTail, !Task.isCancelled {
+            await tail.value
+            if tail == updateTail { updateTail = nil }
+        }
+    }
+
+    @discardableResult
+    func finishActivity(_ submitEnd: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        activitiesEnding += 1
+        return enqueueUpdate {
+            await submitEnd()
+            self.didEnd()
+        }
+    }
+
+    private func didEnd() {
+        activitiesEnding -= 1
+        BackgroundKeeper.shared.releaseIdleGrace()
     }
 
     private func dismissFinished() {
         guard let finished else { return }
         self.finished = nil
-        Task { await finished.end(nil, dismissalPolicy: .immediate) }
+        finishActivity { await finished.end(nil, dismissalPolicy: .immediate) }
     }
 
     /// The focus: the oldest approval, then an open question, then the latest running session;
     /// at each step the phone's own before a computer's.
     private static func state(of app: AppModel, held: SessionModel?) -> State? {
         let running = runningSessions(in: app)
-        let approvals = app.approvals.filter { !$0.value.isEmpty }
+        // The last session projection may outlive its local event stream.
+        // Remote attention is independent and can still be current.
+        let approvals = app.connected ? app.approvals.filter { !$0.value.isEmpty } : [:]
         let questions = app.sessions.keys.filter { id in
-            app.control(id, "userQuestions")?["active"].array.isEmpty == false
+            app.connected && app.control(id, "userQuestions")?["active"].array.isEmpty == false
         }.sorted()
         let away = app.remote.attention
         // A request not read yet is taken for an approval: that is what a session waits with, nearly always.
@@ -263,7 +490,8 @@ final class LiveActivityController {
     }
 
     private static func runningSessions(in app: AppModel) -> [SessionSummary] {
-        app.sessions.values.filter { $0.running && !$0.isSubagent }.sorted { $0.updatedAt > $1.updatedAt }
+        guard app.connected else { return [] }
+        return app.sessions.values.filter { $0.running && !$0.isSubagent }.sorted { $0.updatedAt > $1.updatedAt }
     }
 
     /// The step the session is on, in the words of the line at the foot of its turn in the chat

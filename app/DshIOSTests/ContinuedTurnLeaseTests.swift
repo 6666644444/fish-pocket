@@ -113,6 +113,233 @@ final class ContinuedTurnLeaseTests: XCTestCase {
         XCTAssertNil(lease.success)
     }
 
+    func testStaleActivityIsUpdatedInsteadOfStartingADuplicate() {
+        XCTAssertTrue(LiveActivityController.canUpdate(.active))
+        XCTAssertTrue(LiveActivityController.canUpdate(.stale))
+        XCTAssertFalse(LiveActivityController.canUpdate(.ended))
+        XCTAssertFalse(LiveActivityController.canUpdate(.dismissed))
+    }
+
+    func testLiveCompletionClearsPrivateDetailsOnlyAfterMatchingEnd() throws {
+        let start = Date(timeIntervalSince1970: 100)
+        let idle = start.addingTimeInterval(42)
+        let state = LiveActivityController.State(
+            phase: .approval, sessionId: "first", title: "Chat", others: 2,
+            detail: "previous approval", step: "previous step", stepSymbol: "doc.text",
+            approval: .init(eventId: "request", agentId: "first"), startedAt: start
+        )
+        let tracked: LiveActivityController.FocusedTurn = ("first", 7, 3)
+        func next(_ current: LiveActivityController.State, _ phase: String,
+                  at time: Date) -> LiveActivityController.State? {
+            LiveActivityController.localCompletion(of: current, tracked: tracked,
+                outcome: outcome(7, phase), generation: 3, systemHandled: false,
+                hasPendingWork: false, at: time)
+        }
+
+        // The list may go idle before the projection delivers turn/end.
+        XCTAssertNil(next(state, "running", at: idle))
+        let done = try XCTUnwrap(next(state, "completed", at: idle))
+        XCTAssertEqual(done.phase, .done)
+        XCTAssertEqual(done.sessionId, "first")
+        XCTAssertEqual(done.title, "Chat")
+        XCTAssertEqual(done.startedAt, start)
+        XCTAssertEqual(done.endedAt, idle)
+        XCTAssertEqual(done.others, 0)
+        XCTAssertNil(done.detail)
+        XCTAssertNil(done.step)
+        XCTAssertNil(done.stepSymbol)
+        XCTAssertNil(done.approval)
+        let later = idle.addingTimeInterval(6)
+        XCTAssertNil(next(done, "completed", at: later))
+        XCTAssertNil(next(done, "failed", at: later))
+    }
+
+    func testLiveCompletionRequiresTheSameTurnAndStreamWithoutASecondOwner() {
+        let state = LiveActivityController.State(
+            phase: .running, sessionId: "local", title: "Chat", others: 0, startedAt: .now
+        )
+        func result(_ outcome: TurnOutcome?, tracked: LiveActivityController.FocusedTurn? = ("local", 9, 1),
+                    generation: UInt64 = 1, system: Bool = false, pending: Bool = false) -> LiveActivityController.State? {
+            LiveActivityController.localCompletion(of: state, tracked: tracked, outcome: outcome,
+                generation: generation, systemHandled: system, hasPendingWork: pending, at: .now)
+        }
+        let completed = outcome(9, "completed")
+        XCTAssertEqual(result(completed)?.phase, .done)
+        XCTAssertNil(result(nil))
+        for phase in ["running", "failed", "cancelled", "interrupted"] {
+            XCTAssertNil(result(outcome(9, phase)))
+        }
+        XCTAssertNil(result(completed, tracked: nil))
+        XCTAssertNil(result(completed, tracked: ("other", 9, 1)))
+        XCTAssertNil(result(outcome(8, "completed")))
+        XCTAssertNil(result(outcome(10, "completed")))
+        XCTAssertNil(result(completed, generation: 2))
+        XCTAssertNil(result(completed, system: true))
+        XCTAssertNil(result(completed, pending: true))
+    }
+
+    func testQueuedHandoffCannotReuseThePrecedingCompletionBeforeItsOwnStart() {
+        let first: LiveActivityController.FocusedTurn = ("chat", 1, 5)
+        let oldEnd = outcome(1, "completed")
+        func focus(_ previous: LiveActivityController.FocusedTurn, _ current: TurnOutcome?,
+                   resuming: Bool = false, generation: UInt64 = 5) -> LiveActivityController.FocusedTurn {
+            LiveActivityController.focus("chat", previous: previous, outcome: current,
+                                         generation: generation, resuming: resuming)
+        }
+        XCTAssertEqual(focus(first, oldEnd).turn, 1) // End can also arrive before idle.
+        let second = focus(first, oldEnd, resuming: true)
+        XCTAssertNil(second.turn)
+        XCTAssertNil(focus(second, oldEnd).turn)
+        XCTAssertNil(focus(second, outcome(2, "completed")).turn)
+        XCTAssertEqual(focus(second, outcome(2, "running")).turn, 2)
+        XCTAssertEqual(focus(first, outcome(1, "running"), resuming: true, generation: 6).generation, 5)
+        let state = LiveActivityController.State(
+            phase: .running, sessionId: "chat", title: "Chat", others: 0, startedAt: .now
+        )
+        XCTAssertNil(LiveActivityController.localCompletion(of: state, tracked: second,
+            outcome: oldEnd, generation: 5, systemHandled: false,
+            hasPendingWork: false, at: .now))
+    }
+
+    func testQueueTakeoverRejectsALaggingRunningProjectionButNormalPauseKeepsIt() {
+        let old: LiveActivityController.FocusedTurn = ("chat", 8, 1)
+        let running = outcome(8, "running")
+        XCTAssertEqual(LiveActivityController.focus("chat", previous: old, outcome: running,
+            generation: 1, resuming: true).turn, 8)
+        let waiting = LiveActivityController.focus("chat", previous: old, outcome: running,
+            generation: 1, resuming: true, afterQueuedTurn: 8)
+        XCTAssertNil(waiting.turn)
+        for stale in [running, outcome(8, "completed"), outcome(9, "completed")] {
+            XCTAssertNil(LiveActivityController.focus("chat", previous: waiting, outcome: stale,
+                generation: 1, resuming: false, afterQueuedTurn: 8).turn)
+        }
+        XCTAssertEqual(LiveActivityController.focus("chat", previous: waiting, outcome: outcome(9, "running"),
+            generation: 1, resuming: false, afterQueuedTurn: 8).turn, 9)
+    }
+
+    func testRemoteIdleHandoffNeedsANewEndSequenceAndTheSameOwner() throws {
+        func remote(_ status: String, _ end: JSON) throws -> RemoteSession {
+            try XCTUnwrap(RemoteSession([
+                "id": "chat", "connectorId": "desktop", "runtimeId": "agent",
+                "connectorStatus": "online", "takeover": true,
+                "latestTurnEndSeq": end, "status": .string(status)
+            ]))
+        }
+        let tracked = try XCTUnwrap(LiveActivityController.RemoteFocus(try remote("running", 4)))
+        let state = LiveActivityController.State(
+            phase: .approval, sessionId: RemoteStore.selection("chat"), title: "Remote", others: 1,
+            detail: "old request", approval: .init(eventId: "request", agentId: "chat"), startedAt: .now
+        )
+        func result(_ current: RemoteSession) -> LiveActivityController.State? {
+            LiveActivityController.remoteEnd(of: state, tracked: tracked, current: current, at: .now)
+        }
+        let idle = try remote("idle", 5)
+        let ended = try XCTUnwrap(result(idle))
+        XCTAssertEqual(ended.phase, .done)
+        XCTAssertNil(ended.detail)
+        XCTAssertNil(ended.approval)
+        XCTAssertEqual(ended.others, 0)
+        XCTAssertNotNil(ended.endedAt)
+        for status in ["stopping", "blocked", "disconnected", "error", "unknown", "running", "waiting_approval"] {
+            XCTAssertNil(result(try remote(status, 5)))
+        }
+        for seq: JSON in [4, 3, .null, .number(5.5)] { XCTAssertNil(result(try remote("idle", seq))) }
+        XCTAssertNil(LiveActivityController.RemoteFocus(try remote("running", .null)))
+        XCTAssertNil(LiveActivityController.RemoteFocus(try remote("idle", 0)))
+        var other = state
+        other.sessionId = RemoteStore.selection("other")
+        XCTAssertNil(LiveActivityController.remoteEnd(of: other, tracked: tracked, current: idle, at: .now))
+        XCTAssertNil(LiveActivityController.remoteEnd(of: state, tracked: nil, current: idle, at: .now))
+        var changed = idle
+        changed.archived = true
+        XCTAssertNil(result(changed))
+        changed = idle
+        changed.takeover = false
+        XCTAssertNil(result(changed))
+        changed = idle
+        changed.deviceOnline = false
+        XCTAssertNil(result(changed))
+        changed = idle
+        changed.deviceId = "other"
+        XCTAssertNil(result(changed))
+        changed = idle
+        changed.agentId = "other"
+        XCTAssertNil(result(changed))
+    }
+
+    @MainActor
+    func testActivityUpdatesCannotOvertakeEachOtherOrRaceEnd() async {
+        let controller = LiveActivityController()
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        var order = [String]()
+        controller.enqueueUpdate {
+            order.append("approval-start")
+            signal.finish()
+            for await _ in gate { break }
+            order.append("approval-end")
+        }
+        controller.enqueueUpdate {
+            order.append("completion")
+            // A new session may take over while the idle handoff is draining.
+            controller.enqueueUpdate { order.append("new-turn") }
+        }
+        let drain = Task { @MainActor in
+            await controller.drainUpdates()
+            order.append("end")
+        }
+        for await _ in started { break }
+        XCTAssertEqual(order, ["approval-start"])
+        release.finish()
+        await drain.value
+        XCTAssertEqual(order, ["approval-start", "approval-end", "completion", "new-turn", "end"])
+    }
+
+    @MainActor
+    func testLiveActivityKeepsBackgroundGraceUntilEveryEndReturns() async {
+        let controller = LiveActivityController()
+        let (firstRelease, firstContinuation) = AsyncStream<Void>.makeStream()
+        let (secondRelease, secondContinuation) = AsyncStream<Void>.makeStream()
+        XCTAssertFalse(controller.hasPendingEnd)
+
+        let first = controller.finishActivity {
+            for await _ in firstRelease { break }
+        }
+        let second = controller.finishActivity {
+            for await _ in secondRelease { break }
+        }
+        XCTAssertTrue(controller.hasPendingEnd)
+
+        firstContinuation.finish()
+        await first.value
+        XCTAssertTrue(controller.hasPendingEnd)
+
+        secondContinuation.finish()
+        await second.value
+        XCTAssertFalse(controller.hasPendingEnd)
+    }
+
+    @MainActor
+    func testCancelledIdleEndCannotFinishResumedWorkAndDismissalWaitsForEnd() async {
+        let controller = LiveActivityController()
+        var writes = [String]()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        controller.enqueueUpdate {
+            for await _ in gate { break }
+            writes.append("approval")
+        }
+        let idle = controller.enqueueUpdate { writes.append("stale-end") }
+        idle.cancel()
+        controller.enqueueUpdate { writes.append("new-turn") }
+        let end = controller.finishActivity { writes.append("end") }
+        controller.finishActivity { writes.append("dismiss") }
+        release.finish()
+        await end.value
+        await controller.drainUpdates()
+        XCTAssertEqual(writes, ["approval", "new-turn", "end", "dismiss"])
+        XCTAssertFalse(controller.hasPendingEnd)
+    }
+
     func testOlderCompletionCannotFinishAnUnidentifiedRunningTurn() {
         var lease = ContinuedTurnLease(running: ["bot"], outcomes: ["bot": outcome(4, "completed")!])
         lease.observe(session: "bot", outcome: outcome(4, "completed"), isRunning: false)

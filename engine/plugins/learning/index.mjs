@@ -42,7 +42,7 @@ import { skillProposalRoute } from './skill-proposal-tool.mjs';
 import { ResearchRunner, researchTool } from './research-tool.mjs';
 import { describeResearchConfig, listProfileModels, testCustomProfile, updateResearchConfig } from './research-config.mjs';
 import {
-  BEFORE_RESTORE, backupLibrary, deleteBackup, deleteLearningData, exportLibrary, importExport, importLibrary, listBackups, restoreLibrary, retainBlockedLibrary,
+  backupLibrary, deleteBackup, deleteLearningData, exportLibrary, importExport, importLibrary, listBackups, restoreLibrary, retainBlockedLibrary, snapshotBeforeRestore,
 } from './portable.mjs';
 import path from 'node:path';
 
@@ -648,9 +648,8 @@ export default class Learning {
             .filter(([key, value]) => value === false && current.hasExplicitSetting(key)));
           return restoreLibrary(libraryPath(), found.path, () => {
             if (blocked) return retainBlockedLibrary(libraryPath(), blocked);
-            const safety = backupLibrary(current, learningDir(), Date.now(), { local: p?.local, tag: BEFORE_RESTORE });
-            closeLibrary();
-            return safety;
+            try { return snapshotBeforeRestore(current, learningDir(), keepDisabled, p?.local); }
+            finally { closeLibrary(); }
           }, config.storeOptions, { keepDisabled });
         });
         open();
