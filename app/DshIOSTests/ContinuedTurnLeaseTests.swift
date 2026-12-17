@@ -268,6 +268,77 @@ final class ContinuedTurnLeaseTests: XCTestCase {
     }
 
     @MainActor
+    func testRemoteApprovalReadExpiresOnRevocationOrWaitingSessionReplacement() throws {
+        let session = try XCTUnwrap(RemoteSession([
+            "id": "chat", "connectorId": "desktop", "runtimeId": "agent", "updatedSeq": 8,
+            "connectorStatus": "online", "takeover": true, "status": "waiting_approval"
+        ]))
+        let device = try XCTUnwrap(RemoteDevice(["id": "desktop", "status": "online"]))
+        let read = RemoteRequestRead(session)
+        XCTAssertTrue(read.matches(session, device: device))
+        XCTAssertFalse(read.matches(nil, device: device))
+        XCTAssertFalse(read.matches(session, device: nil))
+        var offline = device
+        offline.online = false
+        XCTAssertFalse(read.matches(session, device: offline))
+        let other = try XCTUnwrap(RemoteDevice(["id": "other", "status": "online"]))
+        XCTAssertFalse(read.matches(session, device: other))
+
+        let changes: [(inout RemoteSession) -> Void] = [
+            { $0.updatedSeq += 1 }, { $0.takeover = false }, { $0.archived = true },
+            { $0.deviceOnline = false }, { $0.status = .idle },
+            { $0.deviceId = "other" }, { $0.agentId = "other" }
+        ]
+        for change in changes {
+            var next = session
+            change(&next)
+            XCTAssertFalse(read.matches(next, device: device))
+        }
+    }
+
+    @MainActor
+    func testRemoteApprovalsIgnoreForeignNoticesAndSerializeLockScreenAnswers() throws {
+        let session = try XCTUnwrap(RemoteSession([
+            "id": "chat", "connectorId": "desktop", "runtimeId": "agent", "updatedSeq": 8,
+            "connectorStatus": "online", "takeover": true, "status": "waiting_approval"
+        ]))
+        let device = try XCTUnwrap(RemoteDevice(["id": "desktop", "status": "online"]))
+        let read = RemoteRequestRead(session)
+        func approval(_ id: String) throws -> RemoteNotice {
+            try XCTUnwrap(RemoteNotice([
+                "noticeId": "ask", "sessionId": .string(id), "type": "interaction",
+                "status": "open", "interactionType": "approval",
+                "actions": [["actionId": "approve", "style": "primary"], ["actionId": "reject"]]
+            ]))
+        }
+        let foreign = try approval("other"), ours = try approval("chat")
+        XCTAssertNil(read.preferred([foreign]))
+        XCTAssertEqual(read.preferred([foreign, ours]), ours)
+        var pending = Set<RemoteRequestRead.AnswerKey>()
+        @MainActor func submit(_ notice: RemoteNotice, _ current: RemoteSession, event: String = "ask",
+                               allow: Bool = true, owner: RemoteRequestRead? = nil) -> String? {
+            (owner ?? read).beginAnswer(notice, event: event, allow: allow, session: current,
+                                        device: device, pending: &pending)?.action
+        }
+        var revoked = session
+        revoked.takeover = false
+        XCTAssertNil(submit(ours, revoked))
+        XCTAssertNil(submit(foreign, session))
+        XCTAssertNil(submit(ours, session, event: "another"))
+        XCTAssertTrue(pending.isEmpty)
+        XCTAssertEqual(submit(ours, session), "approve")
+        XCTAssertNil(submit(ours, session, allow: false))
+        var newer = session
+        newer.updatedSeq += 1
+        let replacement = RemoteRequestRead(newer)
+        XCTAssertNil(submit(ours, newer, allow: false, owner: replacement))
+        XCTAssertEqual(pending.count, 1)
+        pending.removeAll()
+        XCTAssertEqual(submit(ours, newer, allow: false, owner: replacement), "reject")
+        XCTAssertNil(submit(ours, newer, owner: replacement))
+    }
+
+    @MainActor
     func testDelayedWindowsCannotReplaceANewerEngineOrRetireItTwice() throws {
         let connection = EngineConnection()
         let url = try XCTUnwrap(URL(string: "http://127.0.0.1:1"))

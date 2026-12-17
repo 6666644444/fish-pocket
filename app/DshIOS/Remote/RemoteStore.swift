@@ -20,6 +20,51 @@ struct RemoteLoginCode: Hashable {
     }
 }
 
+/// One read of the lock-screen request. The same session ID can outlive a
+/// takeover or be reused by another device. Retire the read in either case.
+@MainActor
+final class RemoteRequestRead {
+    private let sessionId: String
+    let deviceId: String
+    private let agentId: String
+    private let sequence: Int
+
+    init(_ session: RemoteSession) {
+        sessionId = session.id
+        deviceId = session.deviceId
+        agentId = session.agentId
+        sequence = session.updatedSeq
+    }
+
+    func matches(_ session: RemoteSession?, device: RemoteDevice?) -> Bool {
+        guard let session, session.waiting, session.needsAttention,
+              device?.id == deviceId, device?.online == true else { return false }
+        return session.id == sessionId && session.deviceId == deviceId &&
+            session.agentId == agentId && session.updatedSeq == sequence
+    }
+
+    func preferred(_ notices: [RemoteNotice]) -> RemoteNotice? {
+        let open = notices.filter { $0.sessionId == sessionId && $0.answerable }
+        return open.first(where: \.isApproval) ?? open.first
+    }
+
+    // A dashboard refresh can replace this read while the same notice is
+    // still being answered. Deduplicate across reads, scoped to this client.
+    struct AnswerKey: Hashable {
+        let session: String
+        let event: String
+    }
+
+    func beginAnswer(_ notice: RemoteNotice, event: String, allow: Bool, session: RemoteSession?,
+                     device: RemoteDevice?, pending: inout Set<AnswerKey>) -> (key: AnswerKey, action: String)? {
+        guard matches(session, device: device), notice.sessionId == sessionId,
+              notice.id == event, let answers = notice.quickAnswers else { return nil }
+        let key = AnswerKey(session: sessionId, event: event)
+        guard pending.insert(key).inserted else { return nil }
+        return (key, allow ? answers.allow : answers.refuse)
+    }
+}
+
 /// Remote control: the computers of an Agents Anywhere account and the agent sessions on them.
 /// The phone is one more client of that account's server (the cloud one or the user's own); it
 /// keeps the account's list here and follows it over one WebSocket while the app is in front,
@@ -85,8 +130,9 @@ final class RemoteStore {
     @ObservationIgnored private let kept = SessionKeeper<RemoteSessionModel>()
     @ObservationIgnored private var inFront = true
     /// The state of the session each request was read at; a later one is read again.
-    @ObservationIgnored private var requestSeq: [String: Int] = [:]
+    @ObservationIgnored private var requestOwners: [String: RemoteRequestRead] = [:]
     @ObservationIgnored private var requestReads: Set<String> = []
+    @ObservationIgnored private var pendingAnswers = Set<RemoteRequestRead.AnswerKey>()
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     var signedIn: Bool { account != nil }
@@ -141,6 +187,7 @@ final class RemoteStore {
         if active != self.active { self.active = active }
         let archived = listed.filter(\.archived).sorted(by: Self.precedes)
         if archived != archivedSessions { archivedSessions = archived }
+        readRequests()
     }
 
     static func precedes(_ lhs: RemoteSession, _ rhs: RemoteSession) -> Bool {
@@ -251,8 +298,9 @@ final class RemoteStore {
         sessions = [:]
         departed = []
         requests = [:]
-        requestSeq = [:]
+        requestOwners = [:]
         requestReads = []
+        pendingAnswers.removeAll()
         reindex()
         loaded = false
         connected = false
@@ -367,7 +415,6 @@ final class RemoteStore {
         for model in kept.all {
             if let session = next[model.id] { model.apply(meta: session) }
         }
-        readRequests()
         settleFollowing()
     }
 
@@ -376,22 +423,40 @@ final class RemoteStore {
     /// Keep `requests` to the followed sessions that wait, reading what each asks once per
     /// state of its session (the list only says that it waits).
     private func readRequests() {
-        let waiting = active.filter { $0.followed && $0.waiting }
-        let ids = Set(waiting.map(\.id))
-        if requests.keys.contains(where: { !ids.contains($0) }) { requests = requests.filter { ids.contains($0.key) } }
-        requestSeq = requestSeq.filter { ids.contains($0.key) }
+        requestOwners = requestOwners.filter { id, read in
+            read.matches(sessions[id], device: device(read.deviceId))
+        }
+        if requests.keys.contains(where: { requestOwners[$0] == nil }) {
+            requests = requests.filter { requestOwners[$0.key] != nil }
+        }
         guard let client else { return }
-        for session in waiting where requestSeq[session.id] != session.updatedSeq && !requestReads.contains(session.id) {
-            let id = session.id, seq = session.updatedSeq
+        for session in active where session.waiting && session.needsAttention {
+            let id = session.id
+            guard requestOwners[id] == nil, !requestReads.contains(id) else { continue }
+            let read = RemoteRequestRead(session)
+            guard read.matches(session, device: device(read.deviceId)) else { continue }
+            requestOwners[id] = read
             requestReads.insert(id)
             Task { [weak self] in
-                let value = try? await client.get("/sessions/\(RemoteClient.encode(id))/runtime/notices")
+                let value: JSON?
+                if self?.requestOwners[id] === read {
+                    value = try? await client.get("/sessions/\(RemoteClient.encode(id))/runtime/notices")
+                } else {
+                    value = nil
+                }
                 guard let self, self.client === client else { return }
                 self.requestReads.remove(id)
-                guard let value, self.sessions[id]?.waiting == true else { return }
-                self.requestSeq[id] = seq
-                let open = value["notices"].array.compactMap(RemoteNotice.init).filter(\.answerable)
-                let request = open.first(where: \.isApproval) ?? open.first
+                // An intervening dashboard update invalidated this read. Coalesce
+                // those updates into one fresh request, even if no more pushes arrive.
+                guard self.requestOwners[id] === read else {
+                    self.readRequests()
+                    return
+                }
+                guard let value, read.matches(self.sessions[id], device: self.device(read.deviceId)) else {
+                    self.requestOwners[id] = nil
+                    return
+                }
+                let request = read.preferred(value["notices"].array.compactMap(RemoteNotice.init))
                 if request != self.requests[id] { self.requests[id] = request }
             }
         }
@@ -400,14 +465,20 @@ final class RemoteStore {
     /// Allow or refuse what a followed session waits with, from outside its conversation
     /// (the lock screen). False when it cannot be answered from here.
     func answer(session id: String, request requestId: String, allow: Bool) async -> Bool {
-        guard let client, let request = requests[id], request.id == requestId, let answers = request.quickAnswers else { return false }
+        guard let client, let read = requestOwners[id], let request = requests[id],
+              let submission = read.beginAnswer(request, event: requestId, allow: allow, session: sessions[id],
+                                                device: device(read.deviceId), pending: &pendingAnswers) else { return false }
+        defer {
+            if self.client === client { pendingAnswers.remove(submission.key) }
+        }
         do {
             _ = try await client.post("/sessions/\(RemoteClient.encode(id))/runtime/notices/\(RemoteClient.encode(requestId))/respond",
-                                      ["actionId": .string(allow ? answers.allow : answers.refuse)])
+                                      ["actionId": .string(submission.action)])
         } catch {
             return false
         }
-        if requests[id]?.id == requestId { requests[id] = nil }
+        guard self.client === client else { return false }
+        if requestOwners[id] === read, requests[id] == request { requests[id] = nil }
         await refresh()
         return true
     }
@@ -437,7 +508,6 @@ final class RemoteStore {
         guard next != sessions[session.id] else { return }
         sessions[session.id] = next
         reindex()
-        readRequests()
     }
 
     /// The agents of a device, read from it (the live list only carries them once it has pushed).
