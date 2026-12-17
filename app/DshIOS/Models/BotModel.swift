@@ -731,14 +731,21 @@ final class BotModel {
 
     // MARK: Following
 
+    func stopFollowing() {
+        followTask?.cancel()
+        refreshTask?.cancel()
+    }
+
     /// Read the team and follow the feed for as long as the connection lives.
     func start() {
         guard followTask == nil else { return }
-        followTask = Task { [weak self] in
+        followTask = Task { [weak self, weak app] in
             while !Task.isCancelled {
-                guard let self else { return }
-                await self.app.plugins.refresh(revision: self.app.revision("plugin-manager/changed"))
+                guard let self, let app else { return }
+                await app.plugins.refresh(revision: app.revision("plugin-manager/changed"))
+                guard !Task.isCancelled else { return }
                 await self.refreshState()
+                guard !Task.isCancelled else { return }
                 self.noteSilence()
                 if self.reachable {
                     do { try await self.followFeed() } catch {}
@@ -755,6 +762,7 @@ final class BotModel {
         refreshTask = Task {
             try? await Task.sleep(for: .milliseconds(120))
             refreshTask = nil
+            guard !Task.isCancelled else { return }
             await refreshState()
         }
     }
@@ -767,6 +775,8 @@ final class BotModel {
     }
 
     func refreshState() async {
+        let app = self.app
+        guard !app.isRetired else { return }
         let requestedRevision = revision
         var payload: [String: JSON] = ["locale": .string(AppLanguage.isChinese ? "zh-CN" : AppLanguage.primary)]
         if let revision { payload["since"] = .number(revision) }
@@ -777,7 +787,7 @@ final class BotModel {
             let value = try await call("state", .object(payload))
             // A reply fading into the chat on screen is not stalled by what its turn's end changed here.
             await app.arrivalLanded()
-            guard !Self.outdatedState(value, requested: requestedRevision, current: revision) else { return }
+            guard !app.isRetired, !Self.outdatedState(value, requested: requestedRevision, current: revision) else { return }
             // Each write tells every view that reads it, so only a change is written.
             if !reachable { reachable = true }
             if value["unchanged"].bool != true, team != value {
@@ -835,6 +845,7 @@ final class BotModel {
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { return }
         var event = ""
         for try await line in bytes.lines {
+            guard !Task.isCancelled else { return }
             if line.hasPrefix("event:") {
                 event = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
             } else if line.hasPrefix("data:") {

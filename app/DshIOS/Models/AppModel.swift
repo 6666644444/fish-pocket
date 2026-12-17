@@ -267,26 +267,55 @@ final class AppModel {
         }
     }
 
-    func connect(isCurrent: () -> Bool = { true }) async {
+    // The previous window can still hold this model while its replacement
+    // connects. Cancellation alone cannot revoke a frame already on the actor.
+    @ObservationIgnored private(set) var isRetired = false
+    var backgroundKeeper: BackgroundKeeper? { isRetired ? nil : .shared }
+
+    func retire() {
+        guard !isRetired else { return }
+        isRetired = true
+        heartbeatBindings.invalidate()
+        fishBindings.invalidate()
+        for task in [eventsTask, controlTask, workspaceTask, scheduleTask, jobsTask,
+                     refreshTask, listSyncTask, listRead] { task?.cancel() }
+        if eventsTask != nil { BackgroundKeeper.shared.invalidateTurnOutcomes() }
+        if controlTask != nil {
+            LiveActivityController.shared.detach(self)
+            account.stopFollowing()
+            botTeam.stopFollowing()
+            localSessions.clear()
+        }
+    }
+
+    func connect() async {
+        guard !isRetired else { return }
         do {
             try await client.authenticate()
+            guard !isRetired else { return }
             _ = try? await client.call("workspace/initializeDefault")
+            guard !isRetired else { return }
             // The list is read whole once the engine's events reach here and kept by them after, as
             // the web keeps it: read before, what changed until the stream opened would be missed.
             followRemoteEvents()
             let ready = ContinuousClock.now + .seconds(3)
-            while !connected, ContinuousClock.now < ready { try? await Task.sleep(for: .milliseconds(20)) }
+            while !connected, !isRetired, !Task.isCancelled, ContinuousClock.now < ready {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            guard !isRetired else { return }
             await refreshSessions()
+            guard !isRetired else { return }
             await reloadTheme()
-            // A newer engine may have connected while this generation was awaiting I/O.
-            guard isCurrent() else { return }
+            guard !isRetired else { return }
             followWorkspaces()
             followControl()
             followScheduleCatalog()
             followJobs()
             account.follow()
             Task {
+                guard !isRetired else { return }
                 await fishPocket.start()
+                guard !isRetired else { return }
                 await FishPocketImageGen.sync(in: settings)
             }
             botTeam.start()
@@ -296,7 +325,7 @@ final class AppModel {
             ConnectorsSync.shared.attach(self)
             // Off screen the list keeps following the engine's events; the keeper only needs to
             // hear what is running now and then.
-            BackgroundKeeper.shared.attach { [weak self] in self?.reportRunning() }
+            backgroundKeeper?.attach { [weak self] in self?.reportRunning() }
             LiveActivityController.shared.attach(self)
             WidgetSnapshotWriter.shared.attach(self)
             ShareTargetsWriter.shared.attach(self)
@@ -392,7 +421,7 @@ final class AppModel {
     private func setControl(_ id: String, _ key: String, _ value: JSON?, live: Bool = false) {
         if let held = controlValues[id]?[key] { held.value = value } else { controlValues[id, default: [:]][key] = Tracked(value) }
         if key == "fireflyTurnOutcome" {
-            BackgroundKeeper.shared.updateTurnOutcome(session: id, outcome: TurnOutcome(value), live: live)
+            backgroundKeeper?.updateTurnOutcome(session: id, outcome: TurnOutcome(value), live: live)
         }
     }
 
@@ -442,7 +471,7 @@ final class AppModel {
     func isArchived(_ id: String) -> Bool { archived.contains(id) }
 
     func reloadTheme() async {
-        guard let value = try? await client.call("settings/describe") else { return }
+        guard let value = try? await client.call("settings/describe"), !isRetired else { return }
         let theme = value["namespaces"].array.first { $0["ns"].string == "ui-theme" }
         UserDefaults.standard.set(theme?["value"]["preference"].string ?? "system", forKey: ThemePreference.key)
     }
@@ -454,6 +483,7 @@ final class AppModel {
     /// keeps it (`dsh-api-session-controller`'s session manager): reading it again after every turn
     /// read every session's file each time, on the engine's one thread, and held up whatever came next.
     func refreshSessions() async {
+        guard !isRetired else { return }
         if let listRead {
             listRereadPending = true
             await listRead.value
@@ -463,7 +493,7 @@ final class AppModel {
             repeat {
                 listRereadPending = false
                 await readSessionList()
-            } while listRereadPending
+            } while listRereadPending && !isRetired
         }
         listRead = task
         await task.value
@@ -475,6 +505,7 @@ final class AppModel {
         defer { changesDuringRead = nil }
         do {
             let value = try await client.call("session/list", ["_request": [:]])
+            guard !isRetired else { return }
             var next: [String: SessionSummary] = [:]
             for item in value["items"].array {
                 var summary = SessionSummary(item)
@@ -496,6 +527,7 @@ final class AppModel {
         } catch {
             showToast(error.localizedDescription, tone: .warning)
         }
+        guard !isRetired else { return }
         listSyncTask?.cancel()
         syncListed()
         await loadMissingTitles()
@@ -739,6 +771,7 @@ final class AppModel {
     /// A chat app connected, switched off or removed (Bot settings → 聊天软件) changes what keeps
     /// the app alive; the Bot team's state is followed for it.
     private func followKeepAliveSources() {
+        guard !isRetired else { return }
         let sources = withObservationTracking {
             (chatAppIds: chatAppLinks.map(\.id), heartbeat: hasHeartbeatDelivery)
         } onChange: { [weak self] in
@@ -751,6 +784,7 @@ final class AppModel {
 
     /// The work the 活动 tab lists changed: the background keeper hears it (BackgroundWork.swift).
     private func reportRunning() {
+        guard let backgroundKeeper else { return }
         let running = sessions.values.filter(\.running)
         // 我的应用: an app the agent changed is published once its turn is over.
         let busy = !running.isEmpty
@@ -758,7 +792,7 @@ final class AppModel {
             MiniAppPublisher.agentBusy = busy
             if !busy { MiniAppStore.shared.refresh() }
         }
-        BackgroundKeeper.shared.update(running: runningWork.map(\.title), sessions: Set(running.map(\.id)), keepAlive: keepsAppAlive)
+        backgroundKeeper.update(running: runningWork.map(\.title), sessions: Set(running.map(\.id)), keepAlive: keepsAppAlive)
     }
 
     /// Rows without cached projections carry no title; read them once (no agent is resumed).
@@ -799,6 +833,7 @@ final class AppModel {
             while !Task.isCancelled {
                 do {
                     for try await frame in mux.open("workspace/follow", [:]) {
+                        guard !Task.isCancelled, !isRetired else { return }
                         apply(frame)
                     }
                 } catch {
@@ -851,12 +886,13 @@ final class AppModel {
     /// Per-session projections for every visible session: a baseline, then the keys each event changed.
     private func followControl() {
         controlTask?.cancel()
-        BackgroundKeeper.shared.invalidateTurnOutcomes()
+        backgroundKeeper?.invalidateTurnOutcomes()
         controlTask = Task {
             while !Task.isCancelled {
                 do {
                     for try await frame in mux.open("session/control", [:]) {
                         await arrivalLanded()
+                        guard !Task.isCancelled, !isRetired else { return }
                         switch frame["type"].string {
                         case "baseline":
                             let projections = frame["value"]["projections"].object.mapValues { $0["values"].object }
@@ -884,8 +920,8 @@ final class AppModel {
                 } catch {
                     if Task.isCancelled { return }
                 }
-                guard !Task.isCancelled else { return }
-                BackgroundKeeper.shared.invalidateTurnOutcomes()
+                guard !Task.isCancelled, !isRetired else { return }
+                backgroundKeeper?.invalidateTurnOutcomes()
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -904,15 +940,17 @@ final class AppModel {
                     for try await frame in mux.open("$events", [:]) {
                         if frame["type"].string == "ready" { attempt = 0 }
                         await arrivalLanded()
+                        guard !Task.isCancelled, !isRetired else { return }
                         await handleRemoteEvent(frame)
                     }
                 } catch {
                     if Task.isCancelled { return }
                 }
+                guard !Task.isCancelled, !isRetired else { return }
                 eventsClientId = nil
                 if connected { LaunchTrace.log("engine connection lost") }
                 connected = false
-                BackgroundKeeper.shared.markContinuedOutcomeUncertain()
+                backgroundKeeper?.markContinuedOutcomeUncertain()
                 approvals = [:]
                 questionRequests = [:]
                 runningStatus = [:]
@@ -935,6 +973,7 @@ final class AppModel {
             // Read before any page asks: a conversation opened now names its model in its first frame.
             Task { await ModelCatalog.shared.load(app: self) }
             if reconnect { await refreshSessions() }
+            guard !Task.isCancelled, !isRetired else { return }
             await cordis.refresh(app: self)
         case "waterfall":
             guard let eventId = frame["eventId"].string else { return }

@@ -1,4 +1,4 @@
-// Per-stream checks for the pinned pi-ai Responses adapter. Do not store raw
+// Per-stream checks for the pinned pi-ai Responses adapter. Never log raw
 // events, arguments or message text, alter requests, or synthesize tool calls.
 import { createHash } from 'node:crypto';
 
@@ -90,10 +90,17 @@ export function createResponsesContract() {
     }
   }
 
+  function bindNamespace(call, value) {
+    if (value === undefined) return;
+    if (!validId(value) || (call.namespace !== undefined && call.namespace !== value)) rejectCall();
+    call.namespace = value;
+  }
+
   function verifyCall(call, item) {
     if (call.type !== item?.type || call.name !== item.name || call.call_id !== item.call_id) rejectCall();
     // Defer until the response terminal so a real length stop remains resumable.
     bindItem(call.index, item.id);
+    bindNamespace(call, item.namespace);
     verifyArguments(call, item);
     if (call.missingArguments || call.invalidJson || (item.status != null && item.status !== 'completed')) unfinishedTool = true;
   }
@@ -132,7 +139,10 @@ export function createResponsesContract() {
       if (done) {
         verifyCall(call, item);
         call.done = true;
-      } else bindItem(index, item.id);
+      } else {
+        bindItem(index, item.id);
+        bindNamespace(call, item.namespace);
+      }
     } else if (type.startsWith('response.function_call_arguments.') || type.startsWith('response.custom_tool_call_input.')) {
       const kind = type.startsWith('response.function_call_arguments.') ? 'function_call' : 'custom_tool_call';
       if (nonToolSlots.has(index) || count(index) === null) rejectCall();
@@ -141,7 +151,7 @@ export function createResponsesContract() {
         call = { index, type: kind };
         slots.set(index, call);
       }
-      if (call.done || call.type !== kind) rejectCall();
+      if (call.done || call.argumentsDone || call.type !== kind) rejectCall();
       bindItem(index, event.item_id);
       // Only compare complete representations. Partial deltas can be revised.
       if (type.endsWith('.done')) {
@@ -150,6 +160,7 @@ export function createResponsesContract() {
           call.name = event.name;
         }
         verifyArguments(call, { type: kind, arguments: event.arguments, input: event.input });
+        call.argumentsDone = true;
       }
     } else if (type === 'response.completed' || type === 'response.incomplete') {
       // The adapter maps the response status (not the event name) to a
@@ -176,7 +187,16 @@ export function createResponsesContract() {
     }
   }
 
-  function phaseOf(block) {
+  // SDK content indices reflect the order in which blocks start, not the
+  // provider's output_index. Join the two by the verified call_id only.
+  const contentCalls = new Map();
+  const pendingEnds = [];
+
+  function replayBlock(block, index) {
+    if (block.type === 'tool-call') {
+      const namespace = contentCalls.get(index)?.namespace;
+      return namespace === undefined || namespace === block.namespace ? block : { ...block, namespace };
+    }
     if (block.type !== 'text' || !block.textSignature?.startsWith('{')) return block;
     let signature;
     try { signature = JSON.parse(block.textSignature); } catch { return block; }
@@ -186,11 +206,43 @@ export function createResponsesContract() {
     return { ...block, textSignature: JSON.stringify({ ...signature, phase: phases.get(signature.id) }) };
   }
 
-  function project(chunk) {
+  function toolIdentity(call) {
+    return call.id ? call.call_id + '|' + call.id : call.call_id;
+  }
+
+  function toolEnd(chunk, call) {
+    const id = toolIdentity(call);
+    return chunk.block.id === id ? chunk : { ...chunk, block: { ...chunk.block, id } };
+  }
+
+  function* project(chunk) {
+    const end = chunk.type === 'block-end' && chunk.block.type === 'tool-call';
+    if (end || chunk.type === 'tool-call-delta') {
+      // pi-ai freezes "call_id|undefined" if the first item omits its id.
+      const block = end ? chunk.block : chunk;
+      const call = calls.get(block.id.split('|', 1)[0]);
+      if (!call || (block.name !== undefined && block.name !== call.name)) rejectCall();
+      if (end) {
+        contentCalls.set(chunk.index, call);
+        // Only an unidentified end must wait for the terminal. Don't delay
+        // text, reasoning, argument deltas or ordinary completed tool calls.
+        if (!call.id && !terminated) pendingEnds.push(chunk);
+        else yield toolEnd(chunk, call);
+      } else {
+        const id = toolIdentity(call);
+        yield chunk.id === id ? chunk : { ...chunk, id };
+      }
+      return;
+    }
+    if (chunk.type === 'usage' || chunk.type === 'finish') {
+      for (const pending of pendingEnds) yield toolEnd(pending, contentCalls.get(pending.index));
+      pendingEnds.length = 0;
+    }
     if (chunk.type === 'usage') observedUsage.set(chunk.usage, usage ?? counters());
-    if (chunk.type !== 'finish' || !phases.size || !chunk.replayState?.blocks) return chunk;
-    const replay = chunk.replayState;
-    return { ...chunk, replayState: { ...replay, blocks: replay.blocks.map(phaseOf) } };
+    if (chunk.type === 'finish' && (phases.size || contentCalls.size) && chunk.replayState?.blocks) {
+      const replay = chunk.replayState;
+      yield { ...chunk, replayState: { ...replay, blocks: replay.blocks.map(replayBlock) } };
+    } else yield chunk;
   }
 
   return { observe, project };

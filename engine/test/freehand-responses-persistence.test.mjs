@@ -221,6 +221,26 @@ for (const [name, editEvents, editOutput] of [
     events.splice(-4, 2, { type: 'response.function_call_arguments.done', output_index: 1,
       item_id: 'fc_lookup', arguments: '{"which":"B"}' });
   }],
+  ['argument delta after completed arguments', events => {
+    events.splice(-2, 0,
+      { type: 'response.function_call_arguments.done', output_index: 1, item_id: 'fc_lookup', arguments: '{}' },
+      { type: 'response.function_call_arguments.delta', output_index: 1, item_id: 'fc_lookup', delta: 'FF-QA-private' });
+  }],
+  ['repeated argument completion', events => {
+    const done = { type: 'response.function_call_arguments.done', output_index: 1, item_id: 'fc_lookup', arguments: '{}' };
+    events.splice(-2, 0, done, done);
+  }],
+  ['changed tool namespace at item completion', events => {
+    events.at(-4).item.namespace = 'books';
+    events.at(-2).item = { ...events.at(-2).item, namespace: 'other' };
+  }],
+  ['changed tool namespace at response completion', (events, output) => {
+    events.at(-4).item.namespace = 'books';
+    events.at(-1).response.output = [output[0], { ...output[1], namespace: 'FF-QA-private' }];
+  }],
+  ['invalid namespace on the terminal tool', (events, output) => {
+    events.at(-1).response.output = [output[0], { ...output[1], namespace: { name: 'FF-QA-private' } }];
+  }],
   ['argument completion names another tool', events => {
     events.splice(-2, 0, { type: 'response.function_call_arguments.done', output_index: 1,
       item_id: 'fc_lookup', arguments: '{}', name: 'other' });
@@ -294,6 +314,43 @@ test('text-only Responses streams reject repeated or late frames without recordi
       return true;
     });
   }
+});
+
+test('custom tool input cannot be appended or closed twice after input.done', async () => {
+  const { createResponsesContract } = await import('../runtime/responses-contract.mjs');
+  const done = { type: 'response.custom_tool_call_input.done', output_index: 0, item_id: 'ctc_1', input: 'x' };
+  for (const event of [done, { ...done, type: 'response.custom_tool_call_input.delta', delta: 'y' }]) {
+    const { observe } = createResponsesContract();
+    observe(done);
+    assert.throws(() => observe(event), /OpenAI Responses.*未执行/);
+  }
+});
+
+test('only unresolved tool ends wait for a terminal identity, even when the consumer runs first', async () => {
+  const { createResponsesContract } = await import('../runtime/responses-contract.mjs');
+  const { observe, project } = createResponsesContract();
+  const a = { type: 'custom_tool_call', call_id: 'a', name: 'custom', input: '中文' };
+  const b = { type: 'function_call', call_id: 'b', id: 'fc_b', name: 'lookup', arguments: '{}' };
+  const end = (index, id, name) => ({ type: 'block-end', index, block: { type: 'tool-call', id, name, arguments: '{}' } });
+  observe({ type: 'response.output_item.done', output_index: 0, item: a });
+  const pending = end(0, 'a|undefined', a.name);
+  assert.deepEqual([...project(pending)], []);
+  const textChunk = { type: 'text-delta', index: 2, text: '继续' };
+  assert.deepEqual([...project(textChunk)], [textChunk]);
+  observe({ type: 'response.output_item.done', output_index: 1, item: b });
+  const known = end(1, 'b|fc_b', b.name);
+  assert.deepEqual([...project(known)], [known]);
+  observe({ type: 'response.completed', response: { status: 'completed', output: [
+    { ...a, id: 'ctc_a', namespace: 'tools' }, b,
+  ] } });
+  const usage = { type: 'usage', usage: {} };
+  assert.deepEqual([...project(usage)], [end(0, 'a|ctc_a', a.name), usage]);
+  const finish = { type: 'finish', replayState: { blocks: [{ type: 'tool-call' }, { type: 'tool-call' }] } };
+  const projected = [...project(finish)];
+  assert.equal(projected.length, 1);
+  assert.deepEqual(projected[0].replayState.blocks, [{ type: 'tool-call', namespace: 'tools' }, { type: 'tool-call' }]);
+  assert.equal(pending.block.id, 'a|undefined');
+  assert.equal(finish.replayState.blocks[0].namespace, undefined);
 });
 
 test('consistent custom input and Unicode argument objects survive a sparse stream', async () => {
@@ -371,7 +428,62 @@ test('Responses accepts a late item id and equivalent terminal arguments', { tim
   await fixture.withSession(false, agent => fixture.follow(agent, '查书'));
   await fixture.withSession(true, agent => fixture.follow(agent, '继续'));
   assert.equal(fixture.calls, 1);
-  assert.equal(fixture.requests.at(-1).body.input.find(i => i.type === 'function_call_output').call_id, 'call_lookup');
+  for (const { body } of fixture.requests.slice(1)) {
+    assert.equal(body.input.find(i => i.type === 'function_call').id, 'fc_lookup');
+    assert.equal(body.input.find(i => i.type === 'function_call_output').call_id, 'call_lookup');
+  }
+});
+
+for (const itemId of ['fc_lookup', undefined]) {
+  test('Responses persists a clean tool identity when an item id is ' + (itemId ? 'terminal-only' : 'absent'), async t => {
+    const fixture = await persistedFixture(t, { editEvents: (events, output) => {
+      delete events.at(-4).item.id;
+      delete events.at(-3).item_id;
+      events.at(-2).item = { ...output[1], id: undefined };
+      events.at(-1).response.output = [output[0], { ...output[1], id: itemId, namespace: 'books' }];
+    } });
+    await fixture.withSession(false, agent => fixture.follow(agent, '查书'));
+    await fixture.withSession(true, async agent => {
+      const { data } = agent.session.snapshotEvents().find(e => e.type === 'assistant/message');
+      const assembler = new BlockAssembler();
+      for (const { chunk } of expandAssistantStream(data.stream)) {
+        if (chunk.type === 'tool-call-delta') assert.doesNotMatch(chunk.id, /\|(undefined|null)$/);
+        assembler.push(chunk);
+      }
+      assert.deepEqual(assembler.blocks(), data.message.content);
+      assert.deepEqual(assembler.replayState, data.message.source.replayState);
+      assert.equal(data.message.content.find(i => i.type === 'tool-call').id, itemId ? 'call_lookup|fc_lookup' : 'call_lookup');
+      await fixture.follow(agent, '继续');
+    });
+    assert.equal(fixture.calls, 1);
+    for (const { body } of fixture.requests.slice(1)) {
+      const call = body.input.find(i => i.type === 'function_call');
+      assert.deepEqual([call.call_id, call.id, call.namespace], ['call_lookup', itemId, 'books']);
+      assert.equal(body.input.find(i => i.type === 'function_call_output').call_id, 'call_lookup');
+    }
+  });
+}
+
+test('Responses replays terminal identities by call id when tools start in reverse order', async t => {
+  const fixture = await persistedFixture(t, {
+    editOutput: output => output.push({ ...output[1], id: 'fc_other', call_id: 'call_other' }),
+    editEvents: (events, output) => {
+      const offset = events.findIndex(e => e.output_index === 1);
+      const [openA, deltaA, doneA, openB, deltaB, doneB] = events.splice(offset, 6);
+      delete openA.item.id;
+      delete deltaA.item_id;
+      doneA.item = { ...doneA.item, id: undefined };
+      events.splice(offset, 0, openB, openA, deltaA, deltaB, doneA, doneB);
+      events.at(-1).response.output = [output[0], { ...output[1], namespace: 'books' }, { ...output[2], namespace: 'papers' }];
+    },
+  });
+  await fixture.withSession(false, agent => fixture.follow(agent, '查两次'));
+  await fixture.withSession(true, agent => fixture.follow(agent, '继续'));
+  assert.equal(fixture.calls, 2);
+  for (const { body } of fixture.requests.slice(1)) {
+    const calls = body.input.filter(i => i.type === 'function_call').map(i => [i.call_id, i.id, i.namespace]);
+    assert.deepEqual(calls.sort(), [['call_lookup', 'fc_lookup', 'books'], ['call_other', 'fc_other', 'papers']]);
+  }
 });
 
 test('two distinct Responses calls may interleave and finish in reverse order', { timeout: 12000 }, async t => {
@@ -422,7 +534,10 @@ test('Responses phase survives sparse native events by message id only', async t
 });
 
 test('Responses retains native history and tool pairing across disk resume and explicit model changes', { timeout: 12000 }, async (t) => {
-  const fixture = await persistedFixture(t);
+  const fixture = await persistedFixture(t, { editEvents: (events, output) => {
+    delete events.at(-4).item.id;
+    events.at(-1).response.output = [output[0], { ...output[1], namespace: 'books' }];
+  } });
   const { withSession, follow, requests, issued } = fixture;
   await withSession(false, (agent) => follow(agent, '请查书'));
   await withSession(true, async (agent) => {
@@ -477,7 +592,9 @@ test('Responses retains native history and tool pairing across disk resume and e
     assert.deepEqual(JSON.parse(call.arguments), {});
     assert.ok(call.call_id);
     assert.equal(call.call_id, result.call_id);
+    assert.equal(call.namespace, body.model === original.model ? 'books' : undefined);
     if (body.model === original.model) {
+      assert.equal(call.id, 'fc_lookup');
       assert.equal(call.call_id, 'call_lookup');
       assert.equal(note.phase, 'commentary');
       assert.equal(answer.phase, 'final_answer');

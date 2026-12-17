@@ -268,6 +268,57 @@ final class ContinuedTurnLeaseTests: XCTestCase {
     }
 
     @MainActor
+    func testDelayedWindowsCannotReplaceANewerEngineOrRetireItTwice() throws {
+        let connection = EngineConnection()
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:1"))
+        let first = try XCTUnwrap(connection.beginConnection(to: url, generation: 1))
+        XCTAssertTrue(connection.publish(first))
+        XCTAssertNil(connection.beginConnection(to: url, generation: 1))
+        XCTAssertFalse(first.isRetired)
+
+        let waiting = try XCTUnwrap(connection.beginConnection(to: url, generation: 2))
+        XCTAssertTrue(first.isRetired)
+        XCTAssertNil(first.backgroundKeeper)
+        let latest = try XCTUnwrap(connection.beginConnection(to: url, generation: 3))
+        XCTAssertTrue(waiting.isRetired)
+        XCTAssertFalse(connection.publish(waiting))
+        XCTAssertNil(connection.beginConnection(to: url, generation: 2))
+        XCTAssertTrue(connection.publish(latest))
+        XCTAssertFalse(connection.publish(first))
+        XCTAssertNil(connection.beginConnection(to: url, generation: 1))
+        XCTAssertTrue(connection.app === latest)
+        XCTAssertFalse(latest.isRetired)
+        XCTAssertTrue(latest.backgroundKeeper === BackgroundKeeper.shared)
+    }
+
+    @MainActor
+    func testRetiredEngineCannotClearNewTurnEvidenceAfterSuspension() async throws {
+        let connection = EngineConnection()
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:1"))
+        let old = try XCTUnwrap(connection.beginConnection(to: url, generation: 7))
+        XCTAssertTrue(connection.publish(old))
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let late = Task { @MainActor in
+            signal.finish()
+            for await _ in gate { break }
+            old.backgroundKeeper?.invalidateTurnOutcomes()
+            old.backgroundKeeper?.markContinuedOutcomeUncertain()
+            old.retire()
+        }
+        for await _ in started { break }
+        let next = try XCTUnwrap(connection.beginConnection(to: url, generation: 8))
+        XCTAssertTrue(connection.publish(next))
+        let keeper = try XCTUnwrap(next.backgroundKeeper)
+        let generation = keeper.turnEvidenceGeneration
+        release.finish()
+        await late.value
+        XCTAssertEqual(keeper.turnEvidenceGeneration, generation)
+        XCTAssertTrue(connection.app === next)
+        XCTAssertNil(old.backgroundKeeper)
+    }
+
+    @MainActor
     func testActivityUpdatesCannotOvertakeEachOtherOrRaceEnd() async {
         let controller = LiveActivityController()
         let (started, signal) = AsyncStream<Void>.makeStream()

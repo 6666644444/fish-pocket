@@ -89,27 +89,34 @@ final class EngineConnection {
     @ObservationIgnored private var generation: Int?
     @ObservationIgnored private weak var connecting: AppModel?
 
-    func connect(to url: URL, generation current: Int) async {
-        guard current != generation else { return }
-        app?.heartbeatBindings.invalidate()
-        connecting?.heartbeatBindings.invalidate()
-        app?.fishBindings.invalidate()
-        connecting?.fishBindings.invalidate()
+    // NodeEngine increments this number for the lifetime of the process.
+    // A delayed window task must never move the shared connection backwards.
+    func beginConnection(to url: URL, generation current: Int) -> AppModel? {
+        if let generation, current <= generation { return nil }
         generation = current
+        app?.retire()
+        connecting?.retire()
         let model = AppModel(launchURL: url)
         connecting = model
-        await model.connect { self.generation == current }
-        guard current == generation else {
-            model.heartbeatBindings.invalidate()
-            model.fishBindings.invalidate()
-            return
-        }
+        return model
+    }
+
+    func publish(_ model: AppModel) -> Bool {
+        guard connecting === model, !model.isRetired else { return false }
         connecting = nil
         app = model
+        return true
+    }
+
+    func connect(to url: URL, generation current: Int) async {
+        guard let model = beginConnection(to: url, generation: current) else { return }
+        await model.connect()
+        guard publish(model) else { return }
         if model.heartbeatBindings.pending && model.heartbeatBindings.rules.isEmpty {
             model.heartbeatBindings.synchronize(model.botTeam.bots, engine: model.client)
         }
         CompanionLifecycleSync.shared.engineConnected { state in
+            guard !model.isRetired else { return }
             if state == "foreground" && model.heartbeatBindings.pending {
                 model.heartbeatBindings.synchronize(model.botTeam.bots, engine: model.client, retry: true)
             }

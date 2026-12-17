@@ -58,13 +58,21 @@ final class LiveActivityController {
 
     init() {}
 
+    func detach(_ app: AppModel) {
+        guard self.app === app else { return }
+        hold(nil)
+        retire()
+        self.app = nil
+        DshActivityBridge.handler = nil
+    }
+
     func attach(_ app: AppModel) {
-        guard self.app !== app else { return }
+        guard !app.isRetired, self.app !== app else { return }
         hold(nil)
         retire()
         self.app = app
         DshActivityBridge.handler = { [weak app] eventId, agentId, allow in
-            guard let app else { return }
+            guard let app, !app.isRetired else { return }
             if let remote = RemoteStore.sessionId(of: agentId) {
                 _ = await app.remote.answer(session: remote, request: eventId, allow: allow)
                 return

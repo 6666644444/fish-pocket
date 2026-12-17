@@ -121,12 +121,19 @@ final class AccountModel {
 
     // MARK: Following
 
+    func stopFollowing() {
+        watchTask?.cancel()
+        pollTask?.cancel()
+        detailsGeneration += 1
+    }
+
     func follow() {
         watchTask?.cancel()
         watchTask = Task {
             while !Task.isCancelled {
                 do {
                     for try await frame in mux.open("account/watch", [:]) {
+                        guard !Task.isCancelled else { return }
                         streamFailed = false
                         // 0.2.2-rc.3 sends `{type, state}` (type: snapshot | credentials-changed).
                         let state = frame["state"]
