@@ -78,7 +78,7 @@ struct MarkdownReadingStyle: Equatable {
     /// push the second line or an indented answer off a narrow phone.
     private var scale: CGFloat { min(1.55, max(0.85, body.pointSize / 17)) }
     func space(_ points: CGFloat) -> CGFloat { (points * scale * 2).rounded() / 2 }
-    var lineSpacing: CGFloat { space(5) }
+    var lineSpacing: CGFloat { min(5 * 1.55, space(5)) }
     var headingLineSpacing: CGFloat { space(2) }
     var quoteInset: CGFloat { space(15) }
     var codeLineSpacing: CGFloat { space(3) }

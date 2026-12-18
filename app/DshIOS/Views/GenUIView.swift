@@ -9,8 +9,29 @@ struct GenUIView: View {
     let node: JSON
 
     static func parse(_ code: String) -> JSON? {
-        guard let json = try? JSONDecoder().decode(JSON.self, from: Data(code.utf8)), json["componentName"].string != nil else { return nil }
-        return json
+        guard code.utf8.count <= 128 * 1024, IntelligentLayout.boundedJSON(code, maximumDepth: 32),
+              let json = try? JSONDecoder().decode(JSON.self, from: Data(code.utf8)),
+              json["componentName"].string != nil else { return nil }
+        // TinyGrid eagerly lays out the Cartesian product, even for empty cells.
+        // Bound the aggregate across a legacy page, before constructing any views.
+        var nodes = 256
+        var cells = 4096
+        func admits(_ node: JSON) -> Bool {
+            nodes -= 1
+            guard nodes >= 0 else { return false }
+            let props = node["props"]
+            switch node["componentName"].string {
+            case "TinyGrid", "TinyTable", "Table":
+                let columns = props["columns"].array.count
+                let rows = props["data"].array.count
+                guard columns <= 32, rows <= 512 else { return false }
+                cells -= (rows + 1) * max(1, columns)
+                guard cells >= 0 else { return false }
+            default: break
+            }
+            return node["children"].array.allSatisfy(admits)
+        }
+        return admits(json) ? json : nil
     }
 
     static func gridCellText(_ value: JSON) -> String {
@@ -23,15 +44,18 @@ struct GenUIView: View {
         return ""
     }
 
-    /// Legacy schemaJson charts are decoded without the stricter inline-card validator.
-    /// Keep malformed axis bounds from constructing an invalid ClosedRange and trapping
-    /// while Swift Charts lays out the reply.
+    // Leave ample headroom for Charts' tick generation and domain subtraction.
+    // Show extreme magnitudes as data instead of clipping or changing their values.
+    static func plottable(_ number: Double) -> Bool {
+        number.isFinite && (number == 0 || (1e-100...1e100).contains(abs(number)))
+    }
+
     static func chartYDomain(lower: Double?, upper: Double?, values: [Double]) -> ClosedRange<Double> {
-        let finite = values.filter { $0.isFinite }
-        let minimum = finite.min() ?? 0
-        let maximum = finite.max() ?? max(1, minimum + 1)
-        var low = lower.flatMap { $0.isFinite ? $0 : nil } ?? minimum
-        var high = upper.flatMap { $0.isFinite ? $0 : nil } ?? maximum
+        let finite = values.filter { plottable($0) }
+        let minimum = min(0, finite.min() ?? 0)
+        let maximum = max(0, finite.max() ?? 1)
+        var low = lower.flatMap { plottable($0) ? $0 : nil } ?? minimum
+        var high = upper.flatMap { plottable($0) ? $0 : nil } ?? maximum
         if low > high { swap(&low, &high) }
         if low == high {
             let padding = max(abs(low) * 0.05, 1)
@@ -79,9 +103,10 @@ private struct GenUINode: View {
         case "TinyDivider", "hr":
             Divider()
         case "img", "Image", "TinyImage":
-            if let src = props["src"].string, let url = URL(string: src) {
-                AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }
-                    .frame(maxHeight: 240)
+            if let src = props["src"].string, let url = MarkdownBlock.imageLink(src) {
+                ExternalReplyImage(url: url, alt: props["alt"].string ?? "")
+            } else if let alt = props["alt"].string {
+                Text(verbatim: alt)
             }
         case "TinyButton", "button", "TinyInput", "TinyForm", "TinySelect":
             Label("可交互内容 · 在网页版中操作", systemImage: "hand.tap").font(.caption).foregroundStyle(.secondary)
@@ -107,7 +132,28 @@ private struct GenUINode: View {
 
     private func fontSize(_ style: String?) -> CGFloat? {
         guard let style, let range = style.range(of: #"font-size:\s*(\d+)px"#, options: .regularExpression) else { return nil }
-        return Double(style[range].filter(\.isNumber)).map { CGFloat($0) + 1 }
+        return Double(style[range].filter(\.isNumber)).map { min(64, max(11, CGFloat($0) + 1)) }
+    }
+}
+
+/// Reuse the conversation's web-link handler. Local attachments continue to
+/// use ReplyImage, with their existing device and workspace scope.
+struct ExternalReplyImage: View {
+    let url: URL
+    let alt: String
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Button { openURL(url) } label: {
+            Label {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: alt.isEmpty ? String(localized: "查看外部图片") : alt)
+                    Text(verbatim: url.host ?? "").font(.caption).foregroundStyle(Palette.secondary)
+                }
+            } icon: { Image(systemName: "photo") }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Palette.link)
     }
 }
 
@@ -146,7 +192,7 @@ private struct ChartView: View {
     let options: JSON
 
     private struct Point: Identifiable {
-        let id = UUID()
+        let id: String
         let category: String
         let series: String
         let value: Double
@@ -154,36 +200,49 @@ private struct ChartView: View {
 
     var body: some View {
         let rows = options["data"].array
-        let categoryKey = options["xAxis"]["data"].string ?? rows.first?.object.first { $0.value.string != nil }?.key ?? ""
-        let points: [Point] = rows.flatMap { row in
-            row.object.compactMap { key, value -> Point? in
+        let categoryKey = options["xAxis"]["data"].string ?? rows.first?.object.filter { $0.value.string != nil }.keys.sorted().first ?? ""
+        let points: [Point] = rows.enumerated().flatMap { index, row in
+            row.object.sorted { $0.key < $1.key }.compactMap { key, value -> Point? in
                 guard key != categoryKey, let number = value.double else { return nil }
-                return Point(category: row[categoryKey].string ?? row[categoryKey].double.map { "\($0)" } ?? "", series: key, value: number)
+                return Point(id: "\(index):\(key)", category: row[categoryKey].string ?? row[categoryKey].double.map { "\($0)" } ?? "", series: key, value: number)
             }
         }
         let lower = options["yAxis"]["min"].double
         let upper = options["yAxis"]["max"].double
         let domain = GenUIView.chartYDomain(lower: lower, upper: upper, values: points.map { $0.value })
+        let isPie = kind.contains("Pie") || kind.contains("Ring")
+        let invalid = points.isEmpty || points.count > 512 || points.contains { !GenUIView.plottable($0.value) }
+            || (isPie && (points.contains { $0.value < 0 } || !points.contains { $0.value > 0 }))
         VStack(alignment: .leading, spacing: 6) {
             if let title = options["title"]["text"].string { Text(title).font(.subheadline.bold()) }
-            Chart(points) { point in
-                if kind.contains("Pie") || kind.contains("Ring") {
-                    SectorMark(angle: .value(point.series, point.value), innerRadius: .ratio(kind.contains("Ring") ? 0.5 : 0))
-                        .foregroundStyle(by: .value("类别", point.category))
-                } else if kind.contains("Line") || kind.contains("Area") {
-                    LineMark(x: .value("类别", point.category), y: .value(point.series, point.value))
-                        .foregroundStyle(by: .value("系列", point.series))
-                        .symbol(by: .value("系列", point.series))
+            if invalid {
+                Label("暂时无法计算图形", systemImage: "info.circle").font(.footnote)
+                let keys = Set(rows.flatMap { $0.object.keys }).sorted()
+                if keys.count <= 24, rows.count <= 512, keys.count * rows.count <= 1024 {
+                    GridTable(columns: keys.map { ["field": .string($0)] }, rows: rows)
                 } else {
-                    // Bars start at the axis minimum (often not 0, e.g. years).
-                    BarMark(x: .value("类别", point.category), yStart: .value("起点", lower ?? 0), yEnd: .value(point.series, point.value))
-                        .foregroundStyle(by: .value("系列", point.series))
-                        .position(by: .value("系列", point.series))
+                    Text("内容超过安全显示限制。").font(.footnote)
                 }
+            } else {
+                Chart(points) { point in
+                    if isPie {
+                        SectorMark(angle: .value(point.series, point.value), innerRadius: .ratio(kind.contains("Ring") ? 0.5 : 0))
+                            .foregroundStyle(by: .value("类别", point.category))
+                    } else if kind.contains("Line") || kind.contains("Area") {
+                        LineMark(x: .value("类别", point.category), y: .value(point.series, point.value))
+                            .foregroundStyle(by: .value("系列", point.series))
+                            .symbol(by: .value("系列", point.series))
+                    } else {
+                        // Bars start at the axis minimum (often not 0, e.g. years).
+                        BarMark(x: .value("类别", point.category), yStart: .value("起点", lower == nil ? 0 : domain.lowerBound), yEnd: .value(point.series, point.value))
+                            .foregroundStyle(by: .value("系列", point.series))
+                            .position(by: .value("系列", point.series))
+                    }
+                }
+                .chartYScale(domain: domain)
+                .chartPlotStyle { $0.clipped() }
+                .frame(height: 220)
             }
-            .chartYScale(domain: domain)
-            .chartPlotStyle { $0.clipped() }
-            .frame(height: 220)
         }
     }
 }

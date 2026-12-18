@@ -59,9 +59,24 @@ required.update({
         "testInvalidCardsKeepFallbackAndHideRejectedInput",
         "testPlotReactsToBoundInputAndRestores",
     ),
+    "IntelligentLayoutInteractionTests": (
+        "testDisclosureAndTabRestoreIsolatedByMessageAndConversation",
+        "testPendingAndRejectedLayoutsNeverBecomeActiveByCacheReuse",
+        "testLiveTextCacheRechecksSourceStyleAndPreservesFormulaSelection",
+        "testLegacyResourceBoundsAndNegativeChartBaselines",
+        "testTimelineNeverFollowsDuringScrollOrHistoryRestoration",
+    ),
     "MarkdownStreamParserTests": (
+        "testLiveCrossIndexCardsStayPendingUntilDurableIdentityIsKnown",
+        "testExternalImageLinksAreExplicitAndCodeStaysLiteral",
         "testPartialFenceRemainsInertAndCompletesAfterClosingLine",
         "testResetDropsOldSnapshotAndOversizedInputIsBounded",
+        "testEveryStreamPrefixMatchesFinalParserAndRewrites",
+        "testLongStreamOnlyParsesNewLinesAndMutableTail",
+        "testWideFencesKeepExamplesLiteralAcrossDisplayParts",
+        "testUnclosedLegacySchemaAndMalformedFencesStayInert",
+        "testTableDelimiterEscapesAndStreamingRowWidths",
+        "testFenceWidthsAndOrdinalsSurviveProjectionAndCopy",
     ),
 })
 try:

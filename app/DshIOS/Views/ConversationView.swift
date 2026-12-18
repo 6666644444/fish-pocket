@@ -213,8 +213,12 @@ struct ConversationView: View {
     }
 
     /// On the next pass, once the new rows have their heights.
-    private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
+    private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = true, explicit: Bool = false) {
+        // A queued layout callback may outlive the user's decision to read earlier text.
+        // Check both now and when the next pass actually executes.
+        guard explicit || (scrollState.atBottom && scrollBox.canFollow) else { return }
         Task { @MainActor in
+            guard explicit || (scrollState.atBottom && scrollBox.canFollow) else { return }
             if animated {
                 withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
             } else {
@@ -237,7 +241,9 @@ struct ConversationView: View {
                         .modifier(LinkOpening())
                     TimelineFoot(sessionId: sessionId, roomId: roomId, showsJobs: hasTools, jobs: jobs, browserShown: browserBeside, chips: !blank && (hasTools || roomId != nil)).id(Self.bottomId)
                 }
-                .background(TimelineScrollAttachment(box: scrollBox))
+                .background(TimelineScrollAttachment(box: scrollBox, state: scrollState, follow: {
+                    scrollToBottom(proxy, animated: false)
+                }))
             }
             // Until the first read answers; a conversation known to be blank shows its own start.
             // The fade is the overlay's alone: animating the timeline's arrival would carry it past
@@ -269,7 +275,7 @@ struct ConversationView: View {
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { timelineTop = $0 }
             .onGeometryChange(for: CGSize.self) { $0.size } action: { timelineSize = $0 }
             .modifier(TimelineAnchor())
-            .modifier(TimelineBottomFollow(scrollState: scrollState) { scrollToBottom(proxy, animated: $0) })
+            .modifier(TimelineBottomFollow(scrollState: scrollState, box: scrollBox) { scrollToBottom(proxy, animated: $0) })
             // Any drag on the timeline hides the keyboard (`.interactively` only does when the finger reaches it),
             // even when the timeline is too short to scroll; so does a tap outside the composer.
             .scrollDismissesKeyboard(.immediately)
@@ -317,8 +323,9 @@ struct ConversationView: View {
                         #if DEBUG && targetEnvironment(simulator)
                         scrollBox.historyMeter?.didTapBottom()
                         #endif
+                        scrollBox.cancelRestoration()
                         scrollState.atBottom = true
-                        scrollToBottom(proxy)
+                        scrollToBottom(proxy, explicit: true)
                     }
                 )
             }
@@ -999,6 +1006,7 @@ struct BottomFollow: ViewModifier {
 /// invalidates `ConversationView` or its timeline during scrolling.
 private struct TimelineBottomFollow: ViewModifier {
     let scrollState: TimelineScrollState
+    let box: TimelineScroll.Box
     let follow: (_ animated: Bool) -> Void
 
     func body(content: Content) -> some View {
@@ -1012,7 +1020,12 @@ private struct TimelineBottomFollow: ViewModifier {
                     nearBottom: distance <= Self.threshold
                 )
             } action: { old, new in
-                if new.contentHeight > old.contentHeight, old.nearBottom {
+                guard !box.restoring else { return }
+                if !box.canFollow {
+                    scrollState.atBottom = new.nearBottom
+                    return
+                }
+                if scrollState.atBottom, new.contentHeight > old.contentHeight, old.nearBottom {
                     follow(false)
                 } else if scrollState.atBottom, new.contentHeight == old.contentHeight,
                           (new.viewportHeight < old.viewportHeight || new.bottomInset > old.bottomInset), !new.nearBottom {
@@ -1046,6 +1059,18 @@ struct TimelineScroll: Equatable {
         private var observation: NSKeyValueObservation?
         private var adjustment: UUID?
         var restoring: Bool { adjustment != nil }
+
+        @MainActor
+        var canFollow: Bool {
+            guard !restoring else { return false }
+            guard let scrollView else { return true }
+            return !scrollView.isTracking && !scrollView.isDragging && !scrollView.isDecelerating
+        }
+
+        @MainActor
+        func cancelRestoration() {
+            if let adjustment { clearAdjustment(adjustment) }
+        }
         @MainActor weak var sentinel: HistorySentinel?
 
         // A new edge distinguishes leaving and re-entering the same page even
@@ -1237,26 +1262,73 @@ private struct TimelineRowAnchor: UIViewRepresentable {
 
 struct TimelineScrollAttachment: UIViewRepresentable {
     let box: TimelineScroll.Box
+    var state: TimelineScrollState? = nil
+    var follow: (() -> Void)? = nil
 
     func makeUIView(context: Context) -> Probe {
         let view = Probe()
         view.box = box
+        view.state = state
+        view.follow = follow
         view.isUserInteractionEnabled = false
         return view
     }
 
-    func updateUIView(_ view: Probe, context: Context) {}
+    func updateUIView(_ view: Probe, context: Context) {
+        view.state = state
+        view.follow = follow
+    }
 
     final class Probe: UIView {
         weak var box: TimelineScroll.Box?
+        weak var state: TimelineScrollState?
+        var follow: (() -> Void)?
+        private var observations: [NSKeyValueObservation] = []
+        private var lastHeight: CGFloat = 0
+        private var scheduled = false
+
+        // iOS 17 has no onScrollGeometryChange. Coalesce UIKit notifications
+        // and only publish threshold crossings after the current layout pass.
+        private func watchLegacyViewport(_ scroll: UIScrollView) {
+            guard state != nil else { return }
+            lastHeight = scroll.contentSize.height
+            observations = [
+                scroll.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in self?.scheduleCheck() },
+                scroll.observe(\.contentSize, options: [.new]) { [weak self] _, _ in self?.scheduleCheck() },
+                scroll.observe(\.bounds, options: [.new]) { [weak self] _, _ in self?.scheduleCheck() }
+            ]
+        }
+
+        private func scheduleCheck() {
+            guard !scheduled else { return }
+            scheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.scheduled = false
+                guard self.window != nil, let box = self.box, let state = self.state,
+                      let scroll = box.scrollView else { return }
+                let height = scroll.contentSize.height
+                let grew = height > self.lastHeight
+                self.lastHeight = height
+                guard !box.restoring else { return }
+                if grew && state.atBottom && box.canFollow {
+                    self.follow?()
+                } else {
+                    let nearBottom = height + scroll.adjustedContentInset.bottom - scroll.bounds.maxY <= 25
+                    if state.atBottom != nearBottom { state.atBottom = nearBottom }
+                }
+            }
+        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            observations.removeAll()
             guard window != nil else { return }
             var parent = superview
             while let current = parent {
                 if let scrollView = current as? UIScrollView {
                     box?.scrollView = scrollView
+                    if #unavailable(iOS 18.0) { watchLegacyViewport(scrollView) }
                     return
                 }
                 parent = current.superview

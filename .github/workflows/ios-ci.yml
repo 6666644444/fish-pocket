@@ -68,6 +68,15 @@ jobs:
           node --test scripts/test/upstream-plan.test.mjs
           python3 scripts/test/test_ipa_acceptance.py
           node scripts/strings-coverage.mjs
+      - name: Verify portable layout contracts
+        if: inputs.candidate_sha == ''
+        run: |
+          set -euo pipefail
+          python3 scripts/test/test_layout_visual_gate.py
+          python3 scripts/test/test_layout_export.py
+          bash scripts/test/test-simulator-ci.sh
+          bash scripts/test/intelligent-layout-portable.sh
+          bash scripts/test/review-layout-outputs.sh --self-test
       - name: Verify workbook editing and POSIX publication
         shell: bash
         run: |
@@ -105,15 +114,17 @@ jobs:
     # 见 OPEN_QUESTIONS.md 第 1 条。默认改用上游 ios-build.yml 的 xcode-27；
     # 设置仓库变量 IOS_CI_RUNNER=macos-26 即可切回。不用 -xlarge。
     runs-on: ${{ vars.IOS_CI_RUNNER || 'xcode-27' }}
-    # Cold hosted builds can finish every gate just before minute 60 but still
-    # need time for artifact/cache uploads and post-job cleanup (CI #339).
-    timeout-minutes: 75
+    # Reserve room for the independent reference build and evidence uploads.
+    # Each simulator phase also has a shorter deadline.
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.candidate_branch || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Preserve the workflow simulator helper
+        run: cp scripts/test/simulator-ci.sh "$RUNNER_TEMP/simulator-ci.sh"
       - uses: actions/download-artifact@v4
         if: inputs.candidate_sha != ''
         with:
@@ -228,39 +239,30 @@ jobs:
       # Prefer regular iPhone models on the oldest available runtime. The preview
       # runner exposed iOS 27.2 during discovery, then lost it before tests started
       # (run 47661933259); the same runner still listed iOS 27.0 phones.
+      - name: Resolve simulator packages
+        working-directory: app
+        timeout-minutes: 8
+        run: |
+          source "$RUNNER_TEMP/simulator-ci.sh"
+          simulator_command 360 build/xctest-packages.log xcodebuild -resolvePackageDependencies \
+            -project DshIOS.xcodeproj -scheme DshIOS -derivedDataPath build/DerivedData
+          tail -n 12 build/xctest-packages.log
+
       - name: Pick and boot simulator
+        timeout-minutes: 12
         id: sim
         working-directory: app
         env:
           CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          dests="$(xcodebuild -project DshIOS.xcodeproj -scheme DshIOS -showdestinations 2>/dev/null \
+          source "$RUNNER_TEMP/simulator-ci.sh"
+          dests="$(simulator_destinations \
             | grep -F 'platform:iOS Simulator' | grep -F 'arch:arm64' | grep -F 'name:iPhone' | grep -vE 'name:iPhone (Duo|Fold)')"
           echo "$dests"
           candidates="$(echo "$dests" | awk -F'OS:' 'NF>1 {
             split($2,a,","); split(a[1], v, ".");
             printf "%04d%04d%04d\t%d\t%s\n", v[1], v[2], v[3], ($0 !~ /name:iPhone [0-9]+( Pro)? *\}/), $0
           }' | sort | cut -f3-)"
-          # CoreSimulator can leave bootstatus waiting forever when a hosted
-          # runtime is present in showdestinations but its service did not mount.
-          # Bound each disposable candidate so the next installed runtime gets
-          # a chance instead of consuming the whole job timeout.
-          bootstatus_with_timeout() {
-            local udid="$1" limit=90 pid
-            xcrun simctl bootstatus "$udid" -b >"$RUNNER_TEMP/bootstatus-$udid.log" 2>&1 &
-            pid=$!
-            for ((second=0; second<limit; second++)); do
-              if ! kill -0 "$pid" 2>/dev/null; then
-                wait "$pid"
-                return $?
-              fi
-              sleep 1
-            done
-            echo "bootstatus timed out for $udid" >&2
-            kill "$pid" 2>/dev/null || true
-            wait "$pid" 2>/dev/null || true
-            return 124
-          }
           while IFS= read -r line; do
             udid="$(echo "$line" | sed -nE 's/.*id:([0-9A-F-]{36}).*/\1/p')"
             [ -n "$udid" ] || continue
@@ -276,7 +278,7 @@ jobs:
             fi
             xcrun simctl boot "$udid" || true
             if bootstatus_with_timeout "$udid" && \
-               xcodebuild -project DshIOS.xcodeproj -scheme DshIOS -showdestinations 2>/dev/null | grep -F "id:$udid" >/dev/null; then
+               simulator_destinations | grep -F "id:$udid" >/dev/null; then
               echo "picked: $line"
               echo "udid=$udid" >> "$GITHUB_OUTPUT"
               echo "$candidates" > build/simulator-candidates.txt
@@ -289,8 +291,8 @@ jobs:
       # vendored 的 xcframework 只有 arm64，所以固定 ARCHS=arm64。不签名。
       # Use the exact simulator whose boot was verified above. Parallel XCTest
       # workers may clone it and encounter the preview runtime mount failure at install time.
-      - name: Build and test (iOS simulator)
-        id: xctest
+      - name: Build for simulator testing
+        timeout-minutes: 26
         working-directory: app
         env:
           FIRST_DEVICE: ${{ steps.sim.outputs.udid }}
@@ -304,14 +306,32 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Add :application-identifier string FIREFLYCI.$(PRODUCT_BUNDLE_IDENTIFIER)' "$entitlements" || exit 1
           /usr/libexec/PlistBuddy -c 'Add :keychain-access-groups array' "$entitlements" || exit 1
           /usr/libexec/PlistBuddy -c 'Add :keychain-access-groups:0 string FIREFLYCI.$(PRODUCT_BUNDLE_IDENTIFIER)' "$entitlements" || exit 1
+          source "$RUNNER_TEMP/simulator-ci.sh"
+          simulator_command 1440 build/xctest-build.log xcodebuild -project DshIOS.xcodeproj -scheme DshIOS \
+            -destination "platform=iOS Simulator,id=$FIRST_DEVICE" \
+            -derivedDataPath build/DerivedData -skipPackagePluginValidation \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+            build-for-testing
+          tail -n 6 build/xctest-build.log
+
+      - name: Build and test (iOS simulator)
+        id: xctest
+        timeout-minutes: 30
+        working-directory: app
+        env:
+          FIRST_DEVICE: ${{ steps.sim.outputs.udid }}
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -o pipefail
+          source "$RUNNER_TEMP/simulator-ci.sh"
           run_tests() {
-            xcodebuild -project DshIOS.xcodeproj -scheme DshIOS \
+            simulator_command 900 "build/xctest-$2.log" xcodebuild -project DshIOS.xcodeproj -scheme DshIOS \
               -destination "platform=iOS Simulator,id=$1" \
               -derivedDataPath build/DerivedData -skipPackagePluginValidation \
               -resultBundlePath build/TestResults.xcresult \
               -parallel-testing-enabled NO \
               ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
-              test -quiet 2>&1 | tee "build/xctest-$2.log"
+              test-without-building
           }
           if run_tests "$FIRST_DEVICE" first; then
             echo "udid=$FIRST_DEVICE" >> "$GITHUB_OUTPUT"
@@ -336,7 +356,7 @@ jobs:
                 exit 1
               fi
               xcrun simctl boot "$FIRST_DEVICE" || true
-              xcrun simctl bootstatus "$FIRST_DEVICE" -b
+              bootstatus_with_timeout "$FIRST_DEVICE" || exit 1
               run_tests "$FIRST_DEVICE" webkit-retry || exit 1
               echo "udid=$FIRST_DEVICE" >> "$GITHUB_OUTPUT"
               exit 0
@@ -373,9 +393,19 @@ jobs:
           done < build/simulator-candidates.txt
           exit 1
 
-      # -quiet 会把测试结果也藏起来：从结果包里读出用例数并打印。一个用例都没跑也算失败，
+      # 从结果包里读出用例数并打印。一个用例都没跑也算失败，
       # 免得测试目标没接上时 CI 依然显示绿色。
+      - name: Upload simulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SimulatorDiagnostics-attempt-${{ github.run_attempt }}
+          path: app/build/xctest-*.log
+          retention-days: 5
+          if-no-files-found: warn
+
       - name: Test summary
+        timeout-minutes: 3
         if: always()
         working-directory: app
         run: |
@@ -396,6 +426,9 @@ jobs:
             grep -rah 'NLEMBED' build/attachments 2>/dev/null || echo "NLEMBED: no evaluation lines found"
           fi
           [ "$total" -gt 0 ] || { echo "no unit tests ran" >&2; exit 1; }
+          echo "$summary" | jq -e '
+            .result == "Passed" and .failedTests == 0 and .skippedTests == 0
+            and .passedTests == .totalTestCount'
 
       - name: Verify Firefly native XCTest cases
         if: ((github.ref == 'refs/heads/feat/firefly-v3' || github.ref == 'refs/heads/feat/firefly-intelligent-layout') || startsWith(github.ref, 'refs/heads/sync/') || inputs.candidate_sha != '') || github.ref == 'refs/heads/fix/firefly-stability-p2' || github.ref == 'refs/heads/fix/firefly-visual-p3'
@@ -417,6 +450,20 @@ jobs:
           set -o pipefail
           xcrun xcresulttool get test-results tests --path app/build/TestResults.xcresult --compact \
             | python3 scripts/test/check-intelligent-layout-xctest.py
+
+      - name: Export intelligent layout screenshots
+        if: inputs.candidate_sha == '' && startsWith(github.ref, 'refs/heads/sync/candidate-')
+        timeout-minutes: 4
+        run: python3 scripts/test/export-layout-evidence.py candidate app/build/TestResults.xcresult app/build/layout-evidence/candidate
+
+      - name: Preserve candidate screenshots
+        if: inputs.candidate_sha == '' && startsWith(github.ref, 'refs/heads/sync/candidate-')
+        uses: actions/upload-artifact@v4
+        with:
+          name: LayoutCandidate-attempt-${{ github.run_attempt }}
+          path: app/build/layout-evidence/candidate
+          retention-days: 5
+          if-no-files-found: error
 
       # The learning plugin's SQLite on the real NodeMobile in the simulator booted above:
       # node:sqlite, the trigram tokenizer and the store under /home/dsh (DECISIONS.md D1, D4).
@@ -521,6 +568,25 @@ jobs:
                 [.. | objects | select(.nodeType? == "Test Case") | [.name,.result]]
                 | sort_by(.[0]) == ($expected | sort | map([., "Passed"]))'
 
+      - name: Compare with pinned layout baseline
+        if: >-
+          success() && runner.environment == 'github-hosted' && inputs.candidate_sha == '' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          startsWith(github.ref, 'refs/heads/sync/candidate-')
+        timeout-minutes: 20
+        env:
+          SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
+        run: bash scripts/test/run-layout-baseline.sh
+
+      - name: Preserve layout comparison
+        if: inputs.candidate_sha == '' && startsWith(github.ref, 'refs/heads/sync/candidate-')
+        uses: actions/upload-artifact@v4
+        with:
+          name: LayoutComparison-attempt-${{ github.run_attempt }}
+          path: app/build/layout-evidence
+          retention-days: 5
+          if-no-files-found: error
+
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
@@ -530,6 +596,8 @@ jobs:
             app/build/TestResults.xcresult
             app/build/WebKitColdStart.xcresult
             app/build/VisualNative.xcresult
+            app/build/LayoutBaseline.xcresult
+            app/build/layout-evidence/**
             app/build/Firefly-native-tests.json
             app/build/Firefly-native-evidence.json
             app/build/RuntimeUnavailable.xcresult

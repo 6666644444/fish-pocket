@@ -39,41 +39,39 @@ enum MarkdownBlock: Equatable {
             let run = trimmed.prefix { $0 == marker }
             guard run.count >= width else { return nil }
             if run.endIndex == trimmed.endIndex { return run.count }
-            return isLayout ? 0 : nil
+            return isLayout || language == "schemaJson" ? 0 : nil
         }
+    }
+
+    /// The final parser also reports the original line span. Only the display
+    /// projection can move cuts. The provider message remains byte-for-byte intact.
+    struct FenceSpan {
+        let first: Int
+        let last: Int
+        let language: String
+        let body: String
+        let closingWidth: Int?
+        var closed: Bool { (closingWidth ?? 0) > 0 }
+        var isLayout: Bool { language == IntelligentLayout.language }
     }
 
     /// Replace presentation-only JSON in readable copies while preserving the surrounding
     /// Markdown. Never use this path for raw Markdown export or session history.
     static func replacingIntelligentLayouts(in source: String, transform: (String) -> String = { $0 }) -> String {
         guard source.contains(IntelligentLayout.language) else { return source }
+        let lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         var output: [String] = []
-        var fence: String?
-        var layout = false
-        var body: [String] = []
-        for line in source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if let current = fence {
-                if trimmed.hasPrefix(current) {
-                    if layout {
-                        if let summary = IntelligentLayout.cachedDecode(body.joined(separator: "\n"))?.fallback {
-                            output.append(transform(summary))
-                        }
-                        body.removeAll(keepingCapacity: true)
-                    } else { output.append(line) }
-                    fence = nil
-                    layout = false
-                } else if layout { body.append(line) }
-                else { output.append(line) }
-            } else if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                fence = String(trimmed.prefix(3))
-                layout = trimmed.dropFirst(3).trimmingCharacters(in: .whitespaces) == IntelligentLayout.language
-                if !layout { output.append(line) }
-            } else { output.append(line) }
+        var cursor = 0
+        _ = parseLines(lines) { span in
+            guard span.isLayout else { return }
+            output.append(contentsOf: lines[cursor..<span.first])
+            if let summary = IntelligentLayout.cachedDecode(span.body)?.fallback {
+                output.append(transform(summary))
+            }
+            cursor = span.last + 1
         }
-        if layout, let summary = IntelligentLayout.cachedDecode(body.joined(separator: "\n"))?.fallback {
-            output.append(transform(summary))
-        }
+        guard cursor != 0 else { return source }
+        output.append(contentsOf: lines[cursor...])
         return output.joined(separator: "\n")
     }
 
@@ -85,6 +83,55 @@ enum MarkdownBlock: Equatable {
 
     /// `![alt](path)` naming a file, as the engine's prompt tells the model to show one.
     case image(alt: String, destination: String)
+
+    /// text-delta lacks the provider item/phase signature carried by the durable
+    /// message. Never manufacture a working card across delta indices. Redact only
+    /// a fence that spans adjacent text parts until replay metadata can verify it.
+    /// Keep any text after its close in the original part, without changing storage.
+    static func liveDisplayText(_ fragments: [String]) -> [String] {
+        guard fragments.count > 1, fragments.count <= 1024,
+              fragments.reduce(0, { $0 + $1.utf8.count }) <= 64 * 1024 else { return fragments }
+        let source = fragments.joined()
+        guard source.contains(IntelligentLayout.language) else { return fragments }
+        let bytes = Array(source.utf8)
+        var lines = [0]
+        for (i, b) in bytes.enumerated() where b == 10 { lines.append(i + 1) }
+        var cuts = [0]
+        for part in fragments { cuts.append(cuts.last! + part.utf8.count) }
+        var edits: [Range<Int>] = []
+        _ = parseLines(source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")) { span in
+            guard span.isLayout else { return }
+            let start = lines[span.first]
+            let end = span.last + 1 < lines.count ? lines[span.last + 1] : bytes.count
+            // A newline in the next part is not itself a split payload.
+            var contentEnd = end
+            if contentEnd > start, bytes[contentEnd - 1] == 10 { contentEnd -= 1 }
+            if contentEnd > start, bytes[contentEnd - 1] == 13 { contentEnd -= 1 }
+            guard let cut = cuts.firstIndex(where: { $0 > start }), cuts[cut] < contentEnd else { return }
+            // The first part ends inside the fence. The renderer sees just an
+            // unfinished opener there. A prefix, if present, retains its own identity.
+            edits.append(start..<end)
+        }
+        guard !edits.isEmpty else { return fragments }
+        var next = 0
+        return fragments.indices.map { i in
+            let start = cuts[i], end = cuts[i + 1]
+            var cursor = start
+            var visible = ""
+            while next < edits.count, edits[next].lowerBound < end {
+                let range = edits[next]
+                if range.lowerBound >= start {
+                    visible += String(decoding: bytes[cursor..<range.lowerBound], as: UTF8.self)
+                    visible += "~~~firefly-view\n"
+                }
+                cursor = min(end, range.upperBound)
+                guard range.upperBound <= end else { break }
+                next += 1
+            }
+            visible += String(decoding: bytes[cursor..<end], as: UTF8.self)
+            return visible
+        }
+    }
 
     /// DSH keeps a text part per stream index, but one fenced card can span several.
     /// Only the display projection changes: the original indices remain the IDs of
@@ -121,7 +168,7 @@ enum MarkdownBlock: Equatable {
             guard end > start + 1 else { continue }
             let run = parts[start..<end].compactMap { $0["text"].string }
             let source = run.joined()
-            guard source.contains(IntelligentLayout.language) else { continue }
+            guard source.contains(IntelligentLayout.language) || source.contains("schemaJson") else { continue }
 
             // Use the Markdown parser's own fence rules, including outer fences.
             // Keep byte offsets in the original, unnormalized text (also for CRLF).
@@ -130,17 +177,50 @@ enum MarkdownBlock: Equatable {
             for (i, byte) in bytes.enumerated() where byte == 10 { starts.append(i + 1) }
             func delimiter(_ line: Int) -> Int? {
                 guard starts.indices.contains(line) else { return nil }
-                return bytes[starts[line]...].firstIndex { $0 == UInt8(ascii: "`") || $0 == UInt8(ascii: "~") }
+                let end = line + 1 < starts.count ? starts[line + 1] : bytes.count
+                return bytes[starts[line]..<end].firstIndex { $0 == UInt8(ascii: "`") || $0 == UInt8(ascii: "~") }
             }
             var original = [0]
             for text in run { original.append((original.last ?? 0) + text.utf8.count) }
             var cuts = original
-            let combined = parse(source) { first, last in
-                guard let open = delimiter(first), let close = delimiter(last), open < close else { return }
-                // Slide only interior cuts to the closing delimiter. A second card or
-                // trailing prose in the same part keeps its original block identity.
-                let after = close + 3
-                guard let end = original.first(where: { $0 >= after }) else { return }
+            var spans: [FenceSpan] = []
+            let combined = parseLines(source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")) {
+                spans.append($0)
+            }
+            // A complete example in its own text part would otherwise be parsed
+            // again outside its enclosing code fence. Locate only such live starts,
+            // without merging unrelated text or already-inert fragments.
+            var standalone: [Int] = []
+            if spans.contains(where: { !$0.isLayout && ($0.body.contains(IntelligentLayout.language) || $0.body.contains("schemaJson")) }) {
+                for (i, text) in run.enumerated() where text.contains(IntelligentLayout.language) || text.contains("schemaJson") {
+                    let fragment = Array(text.utf8)
+                    var offsets = [0]
+                    for (j, byte) in fragment.enumerated() where byte == 10 { offsets.append(j + 1) }
+                    _ = parseLines(text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")) { span in
+                        guard span.closed, span.isLayout || span.language == "schemaJson",
+                              let marker = fragment[offsets[span.first]...].firstIndex(where: { $0 == 96 || $0 == 126 }) else { return }
+                        standalone.append(original[i] + marker)
+                    }
+                }
+            }
+            var ordinal = 0
+            for span in spans {
+                defer { if span.isLayout { ordinal += 1 } }
+                guard let open = delimiter(span.first) else { continue }
+                let after: Int
+                if span.closed, let close = delimiter(span.last), let width = span.closingWidth {
+                    after = close + width
+                } else {
+                    after = span.last + 1 < starts.count ? starts[span.last + 1] : bytes.count
+                }
+                if span.isLayout {
+                    guard span.closed, ordinal < IntelligentLayout.cardLimit else { continue }
+                } else {
+                    guard standalone.contains(where: { open < $0 && $0 < after }) else { continue }
+                }
+                // Slide only interior cuts to the actual closing delimiter. A second
+                // card or trailing prose keeps its original block identity.
+                guard let end = original.first(where: { $0 >= after }) else { continue }
                 let onlySpacing = bytes[after..<end].allSatisfy { $0 == 32 || $0 == 9 || $0 == 13 || $0 == 10 }
                 for i in original.indices where open < original[i] && original[i] < after {
                     cuts[i] = onlySpacing ? end : after
@@ -177,105 +257,167 @@ enum MarkdownBlock: Equatable {
     }
 
     static func parse(_ source: String) -> [MarkdownBlock] {
-        parse(source, onLayout: nil)
+        parseLines(source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n"))
     }
 
-    private static func parse(_ source: String, onLayout: ((Int, Int) -> Void)?) -> [MarkdownBlock] {
-        var blocks: [MarkdownBlock] = []
-        var lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")[...]
-        var paragraph: [String] = []
-        var layoutCount = 0
+    private static func parseLines(_ input: [String], onFence: (FenceSpan) -> Void = { _ in }) -> [MarkdownBlock] {
+        var parser = Parser()
+        var lines = input[...]
+        parser.consume(&lines, final: true, onFence: onFence)
+        return parser.blocks
+    }
 
-        func flush() {
-            if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: "\n"))) }
-            paragraph = []
+    /// Shared by history and streaming. A live parser consumes only terminated
+    /// lines. Its copy resolves the speculative last line, table header and any
+    /// display-math lookahead without committing those decisions to the next frame.
+    struct Parser {
+        private(set) var blocks: [MarkdownBlock] = []
+        private var paragraph: String?
+        private var quote: String?
+        private var items: [Item] = []
+        private var ordered = false
+        private var rows: [[String]] = []
+        private var fence: Fence?
+        private var firstLine = 0
+        private var code: String?
+        private var ordinal = 0
+
+        private mutating func flush() {
+            if let paragraph { blocks.append(.paragraph(paragraph)); self.paragraph = nil }
+            if let quote { blocks.append(.quote(quote)); self.quote = nil }
+            if !items.isEmpty {
+                blocks.append(.list(items, ordered: ordered))
+                items = []
+            }
+            if !rows.isEmpty { blocks.append(.table(rows)); rows = [] }
         }
 
-        while let line = lines.first {
-            lines = lines.dropFirst()
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                flush()
-                let fence = String(trimmed.prefix(3))
-                let language = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                var code: [String] = []
-                let firstLine = lines.startIndex - 1
-                let isLayout = language == IntelligentLayout.language
-                var closed = false
-                while let next = lines.first {
-                    lines = lines.dropFirst()
-                    let candidate = next.trimmingCharacters(in: .whitespaces)
-                    if candidate.hasPrefix(fence) {
-                        // Treat a malformed close as a boundary, never as an interactive card.
-                        closed = !isLayout || candidate == fence
-                        break
-                    }
-                    code.append(next)
-                }
-                let body = code.joined(separator: "\n")
-                if isLayout {
-                    if closed, layoutCount < IntelligentLayout.cardLimit { onLayout?(firstLine, lines.startIndex - 1) }
-                    blocks.append(.intelligentLayout(body, closed: closed, endsAtEOF: lines.isEmpty, ordinal: layoutCount))
-                    layoutCount += 1
-                } else {
-                    blocks.append(.code(language.isEmpty ? nil : language, body))
-                }
-            } else if trimmed.isEmpty {
-                flush()
-            } else if let latex = MathSyntax.displayBlock(trimmed, &lines) {
-                flush()
-                blocks.append(.math(latex))
-            } else if let hashes = trimmed.firstIndex(where: { $0 != "#" }), trimmed.hasPrefix("#"), trimmed[hashes] == " ", trimmed.distance(from: trimmed.startIndex, to: hashes) <= 6 {
-                flush()
-                blocks.append(.heading(trimmed.distance(from: trimmed.startIndex, to: hashes), String(trimmed[hashes...]).trimmingCharacters(in: .whitespaces)))
-            } else if ["---", "***", "___"].contains(trimmed) {
-                flush()
-                blocks.append(.rule)
-            } else if trimmed.hasPrefix(">") {
-                flush()
-                var quote = [String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)]
-                while let next = lines.first, next.trimmingCharacters(in: .whitespaces).hasPrefix(">") {
-                    lines = lines.dropFirst()
-                    quote.append(String(next.trimmingCharacters(in: .whitespaces).dropFirst()).trimmingCharacters(in: .whitespaces))
-                }
-                blocks.append(.quote(quote.joined(separator: "\n")))
-            } else if trimmed.hasPrefix("|"), let next = lines.first, next.contains("---") && next.contains("|") {
-                flush()
-                lines = lines.dropFirst()
-                var rows = [cells(trimmed)]
-                while let row = lines.first, row.trimmingCharacters(in: .whitespaces).hasPrefix("|") {
-                    lines = lines.dropFirst()
-                    rows.append(cells(row))
-                }
-                blocks.append(.table(rows))
-            } else if let item = listItem(line) {
-                flush()
-                var items = [item.item]
-                let ordered = item.ordered
-                while let next = lines.first, let more = listItem(next) {
-                    lines = lines.dropFirst()
-                    items.append(more.item)
-                }
-                blocks.append(.list(items, ordered: ordered))
-            } else if line.contains("!["), let pieces = splitImages(line) {
-                for piece in pieces {
-                    if case .paragraph(let text) = piece { paragraph.append(text) } else { flush(); blocks.append(piece) }
-                }
+        private static func append(_ line: String, to text: inout String?) {
+            if text == nil { text = line }
+            else { text?.append("\n"); text?.append(line) }
+        }
+
+        private mutating func finishFence(_ current: Fence, width: Int?, last: Int, atEOF: Bool,
+                                          onFence: (FenceSpan) -> Void) {
+            let span = FenceSpan(first: firstLine, last: last, language: current.language,
+                                 body: code ?? "", closingWidth: width)
+            onFence(span)
+            if current.isLayout {
+                blocks.append(.intelligentLayout(span.body, closed: span.closed, endsAtEOF: atEOF, ordinal: ordinal))
+                ordinal += 1
             } else {
-                paragraph.append(line)
+                // GenUIView takes the language as permission to decode. An unfinished
+                // or malformed legacy block is ordinary code even if its JSON parses.
+                let inert = current.language.isEmpty || (current.language == "schemaJson" && !span.closed)
+                blocks.append(.code(inert ? nil : current.language, span.body))
+            }
+            fence = nil
+            code = nil
+        }
+
+        mutating func consume(_ lines: inout ArraySlice<String>, final: Bool,
+                              onFence: (FenceSpan) -> Void = { _ in }) {
+            while let line = lines.first {
+                let index = lines.startIndex
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if let fence {
+                    lines = lines.dropFirst()
+                    if let width = fence.closingWidth(trimmed) {
+                        finishFence(fence, width: width, last: index, atEOF: final && lines.isEmpty, onFence: onFence)
+                    } else {
+                        Self.append(line, to: &code)
+                    }
+                    continue
+                }
+                if let header = rows.first, let row = MarkdownBlock.tableRow(trimmed, columns: header.count) {
+                    rows.append(row)
+                    lines = lines.dropFirst()
+                    continue
+                }
+                if !items.isEmpty, let item = MarkdownBlock.listItem(line) {
+                    items.append(item.item)
+                    lines = lines.dropFirst()
+                    continue
+                }
+                if quote != nil, trimmed.hasPrefix(">") {
+                    Self.append(String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces), to: &quote)
+                    lines = lines.dropFirst()
+                    continue
+                }
+                if !rows.isEmpty || !items.isEmpty || quote != nil { flush() }
+
+                var following = lines.dropFirst()
+                if let open = Fence(trimmed) {
+                    flush()
+                    fence = open
+                    firstLine = index
+                } else if trimmed.isEmpty {
+                    flush()
+                } else if let latex = MathSyntax.displayBlock(trimmed, &following) {
+                    flush()
+                    blocks.append(.math(latex))
+                } else if !final && mayContinueMath(trimmed, following) {
+                    return
+                } else if trimmed.hasPrefix("#"), let end = trimmed.firstIndex(where: { $0 != "#" }),
+                          trimmed[end] == " ", trimmed.distance(from: trimmed.startIndex, to: end) <= 6 {
+                    flush()
+                    blocks.append(.heading(trimmed.distance(from: trimmed.startIndex, to: end),
+                                           String(trimmed[end...]).trimmingCharacters(in: .whitespaces)))
+                } else if ["---", "***", "___"].contains(trimmed) {
+                    flush()
+                    blocks.append(.rule)
+                } else if trimmed.hasPrefix(">") {
+                    flush()
+                    quote = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
+                } else if let item = MarkdownBlock.listItem(line) {
+                    flush()
+                    ordered = item.ordered
+                    items = [item.item]
+                } else if !final && following.isEmpty && trimmed.contains("|") {
+                    // A separator on the next line can turn this paragraph into a table.
+                    return
+                } else if trimmed.contains("|"), let next = following.first,
+                          let header = MarkdownBlock.tableHeader(trimmed, separator: next) {
+                    flush()
+                    following = following.dropFirst()
+                    rows = [header]
+                } else if line.contains("!["), let pieces = MarkdownBlock.splitImages(line) {
+                    for piece in pieces {
+                        if case .paragraph(let text) = piece { Self.append(text, to: &paragraph) }
+                        else { flush(); blocks.append(piece) }
+                    }
+                } else {
+                    Self.append(line, to: &paragraph)
+                }
+                lines = following
+            }
+            if final {
+                if let fence {
+                    finishFence(fence, width: nil, last: lines.endIndex - 1, atEOF: true, onFence: onFence)
+                }
+                flush()
             }
         }
-        flush()
-        return blocks
+
+        private func mayContinueMath(_ first: String, _ following: ArraySlice<String>) -> Bool {
+            guard let close = first.hasPrefix("$$") ? "$$" : first.hasPrefix("\\[") ? "\\]" : nil,
+                  !String(first.dropFirst(2)).contains(close) else { return false }
+            return !following.contains { $0.contains(close) || $0.trimmingCharacters(in: .whitespaces).isEmpty }
+        }
     }
 
     /// `![alt](path)`, `![alt](<path with spaces>)`, either with an optional "title".
     private static let imagePattern = try! NSRegularExpression(pattern: #"!\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^()\s]+))(?:\s+"[^"\n]*")?\s*\)"#)
 
-    /// A paragraph line cut at the file images in it: `.paragraph` for the text around
-    /// them, `.image` for each. Nil when it has none. An image at a web address is left
-    /// as text, so nothing is fetched just because a reply names a URL; so is one inside
-    /// a code span, where the syntax is being quoted rather than used.
+    /// Opening a reply must never issue a request to an address supplied by a model.
+    static func imageLink(_ raw: String) -> URL? {
+        guard let url = URL(string: raw), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.host?.isEmpty == false, url.user == nil, url.password == nil else { return nil }
+        return url
+    }
+
+    /// Images at web addresses become explicit links, never eager loads.
+    /// Code examples and non-web schemes do not trigger external navigation.
     private static func splitImages(_ line: String) -> [MarkdownBlock]? {
         let source = line as NSString
         var pieces: [MarkdownBlock] = []
@@ -284,7 +426,7 @@ enum MarkdownBlock: Equatable {
             let bracketed = match.range(at: 2)
             let destination = source.substring(with: bracketed.location != NSNotFound ? bracketed : match.range(at: 3))
             let scheme = destination.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*:"#, options: .regularExpression).map { destination[$0].lowercased() }
-            guard scheme == nil || scheme == "file:",
+            guard scheme == nil || scheme == "file:" || imageLink(destination) != nil,
                   source.substring(to: match.range.location).filter({ $0 == "`" }).count.isMultiple(of: 2) else { continue }
             let before = source.substring(with: NSRange(location: cursor, length: match.range.location - cursor)).trimmingCharacters(in: .whitespaces)
             if !before.isEmpty { pieces.append(.paragraph(before)) }
@@ -297,11 +439,67 @@ enum MarkdownBlock: Equatable {
         return pieces
     }
 
+    private static func tableHeader(_ line: String, separator: String) -> [String]? {
+        guard separator.contains("|"), separator.contains("---") else { return nil }
+        let header = cells(line)
+        let rule = cells(separator.trimmingCharacters(in: .whitespaces))
+        guard !header.isEmpty, header.count == rule.count,
+              header.count > 1 || line.hasPrefix("|"),
+              rule.allSatisfy({ value in
+                  var marks = value[...]
+                  if marks.first == ":" { marks = marks.dropFirst() }
+                  if marks.last == ":" { marks = marks.dropLast() }
+                  return marks.count >= 3 && marks.allSatisfy { $0 == "-" }
+              }) else { return nil }
+        return header
+    }
+
+    private static func tableRow(_ line: String, columns: Int) -> [String]? {
+        guard line.contains("|"), !line.hasPrefix(">"), !line.hasPrefix("#"),
+              Fence(line) == nil, listItem(line) == nil else { return nil }
+        var row = cells(line)
+        guard line.hasPrefix("|") || row.count > 1 else { return nil }
+        // An incomplete row must not move earlier cells into another column. Avoid
+        // multiplying the memory cost of a pathological, very wide header by every row.
+        if row.count < columns && columns <= 64 {
+            row += Array(repeating: "", count: columns - row.count)
+        } else if row.count > columns {
+            let last = row[(columns - 1)...].joined(separator: " | ")
+            row.replaceSubrange((columns - 1)..., with: [last])
+        }
+        return row
+    }
+
+    /// Pipes in a code span and escaped pipes are data, not column boundaries.
     private static func cells(_ row: String) -> [String] {
-        var parts = row.trimmingCharacters(in: .whitespaces).split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
-        if parts.first == "" { parts.removeFirst() }
-        if parts.last == "" { parts.removeLast() }
-        return parts
+        var result: [String] = []
+        var cell = ""
+        var ticks = 0
+        var remaining = row[...]
+        if remaining.first == "|" { remaining = remaining.dropFirst() }
+        while let char = remaining.first {
+            remaining = remaining.dropFirst()
+            if char == "\\", let next = remaining.first, next == "|" || next == "\\" || next == "`" {
+                if next != "|" { cell.append(char) }
+                cell.append(next)
+                remaining = remaining.dropFirst()
+            } else if char == "`" {
+                let extra = remaining.prefix { $0 == "`" }
+                let width = 1 + extra.count
+                if ticks == 0 { ticks = width }
+                else if ticks == width { ticks = 0 }
+                cell.append(char)
+                cell.append(contentsOf: extra)
+                remaining = remaining[extra.endIndex...]
+            } else if char == "|" && ticks == 0 {
+                result.append(cell.trimmingCharacters(in: .whitespaces))
+                cell = ""
+            } else {
+                cell.append(char)
+            }
+        }
+        if !cell.isEmpty { result.append(cell.trimmingCharacters(in: .whitespaces)) }
+        return result
     }
 
     private static func listItem(_ line: String) -> (item: Item, ordered: Bool)? {

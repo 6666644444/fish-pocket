@@ -5,19 +5,19 @@ import sys
 
 
 REQUIRED_NATIVE_STEPS = (
-    "Build and test (iOS simulator)",
+    "Build for simulator testing", "Build and test (iOS simulator)",
     "Test summary",
     "Verify Firefly native XCTest cases",
-    "Verify Intelligent Layout XCTest cases",
+    "Verify Intelligent Layout XCTest cases", "Export intelligent layout screenshots", "Preserve candidate screenshots",
     "Learning SQLite on NodeMobile",
     "Python packages on NodeMobile",
     "Capture Office previews in Firefly",
     "Native engine and moved-container smoke test",
     "Engine and UI route smoke test",
-    "Verify native study layout and history interactions",
+    "Verify native study layout and history interactions", "Compare with pinned layout baseline", "Preserve layout comparison", "Upload results",
 )
 REQUIRED_ENGINE_STEPS = (
-    "Upstream planner and translations",
+    "Upstream planner and translations", "Verify portable layout contracts",
     "Verify workbook editing and POSIX publication",
     "Install",
     "Check dependency advisories",

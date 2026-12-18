@@ -379,10 +379,26 @@ final class SessionModel {
     }
 
     private func publishLive() {
-        live = livePartials.keys.sorted().compactMap { index in
+        let indices = livePartials.keys.sorted()
+        var projection: [Int: String] = [:]
+        var start = 0
+        while start < indices.count {
+            var end = start + 1
+            defer { start = end }
+            guard livePartials[indices[start]]?.kind == "text" else { continue }
+            while end < indices.count, indices[end - 1] < Int.max, indices[end] == indices[end - 1] + 1,
+                  livePartials[indices[end]]?.kind == "text" { end += 1 }
+            guard end > start + 1 else { continue }
+            let run = indices[start..<end]
+            let display = MarkdownBlock.liveDisplayText(run.map { livePartials[$0]!.text })
+            for (index, text) in zip(run, display) { projection[index] = text }
+        }
+        live = indices.compactMap { index in
             let partial = livePartials[index]!
             switch partial.kind {
-            case "text": return .text(id: "live-\(index)", text: partial.text)
+            case "text":
+                let text = projection[index] ?? partial.text
+                return text.isEmpty ? nil : .text(id: "live-\(index)", text: text)
             case "reasoning":
                 let id = AssistantBlock.reasoningId(turn: liveStep.turn, step: liveStep.step, index: index)
                 return .reasoning(id: id ?? "live-\(index)", text: partial.text)

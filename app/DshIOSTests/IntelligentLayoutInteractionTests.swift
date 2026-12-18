@@ -1,0 +1,132 @@
+import SwiftUI
+import XCTest
+@testable import DshIOS
+
+final class IntelligentLayoutInteractionTests: XCTestCase {
+    private let card = #"""
+    {"version":1,"fallback":"切换解法并调节数量","root":{"type":"stack","children":[
+      {"type":"details","id":"opened","title":"过程","children":[{"type":"text","text":"说明"}]},
+      {"type":"tabs","id":"mode","options":[
+        {"label":"数量","value":"input","children":[{"type":"slider","id":"n","label":"数量","min":1,"max":12,"value":2,"step":1}]},
+        {"label":"结果","value":"output","children":[{"type":"metric","label":"合计","value":{"=":"n*5"}}]}
+      ]}
+    ]}}
+    """#
+
+    @MainActor
+    func testDisclosureAndTabRestoreIsolatedByMessageAndConversation() throws {
+        let root = try XCTUnwrap(IntelligentLayout.decode(card)?.root)
+        let suite = "layout-navigation-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        @MainActor func open(_ key: String?) -> IntelligentLayoutState {
+            IntelligentLayoutState(root: root, stateKey: key, defaults: defaults)
+        }
+        let first = open("a:1:0")
+        let initial: [String: JSON] = ["opened": false, "mode": "input", "n": 2]
+        let edited: [String: JSON] = ["opened": true, "mode": "output", "n": 7]
+        XCTAssertEqual(first.inputs, initial)
+        first.edit(edited)
+        first.flush()
+        let restored = open("a:1:0")
+        XCTAssertEqual(restored.inputs, edited)
+        XCTAssertEqual(ViewFormula.Scope(inputs: restored.inputs, lets: .null).value(of: "n*5"), .number(35))
+        XCTAssertEqual(open("a:2:0").inputs, initial)
+        XCTAssertEqual(open("b:1:0").inputs, initial)
+        XCTAssertEqual(open(nil).inputs, initial)
+        let saved = try XCTUnwrap(defaults.data(forKey: IntelligentLayoutState.storageKey))
+        let text = String(decoding: saved, as: UTF8.self)
+        for privateText in ["opened", "output", "mode", "a:1:0", "过程"] {
+            XCTAssertFalse(text.contains(privateText))
+        }
+        restored.edit(["opened": false, "mode": "invalid", "n": 7])
+        XCTAssertEqual(restored.inputs, edited)
+        restored.reset()
+        XCTAssertEqual(open("a:1:0").inputs, initial)
+    }
+
+    func testPendingAndRejectedLayoutsNeverBecomeActiveByCacheReuse() {
+        func show(_ input: String, closed: Bool = true, live: Bool = false, slot: Int = 0) -> IntelligentLayout.Presentation {
+            IntelligentLayout.presentation(input, closed: closed, endsAtEOF: true, ordinal: slot, streaming: live)
+        }
+        guard case .ready = show(card) else { return XCTFail("Expected a valid component") }
+        XCTAssertEqual(show(card, live: true), .pending)
+        XCTAssertEqual(show(card, closed: false), .fallback(summary: "切换解法并调节数量", reason: .incomplete))
+        XCTAssertEqual(show(card, slot: 4), .fallback(summary: "切换解法并调节数量", reason: .cardLimit))
+        XCTAssertEqual(show(card.replacingOccurrences(of: "n*5", with: "missing*5")),
+                       .fallback(summary: "切换解法并调节数量", reason: .formula))
+        XCTAssertEqual(show("{"), .fallback(summary: nil, reason: .malformed))
+        XCTAssertEqual(show(String(repeating: "中", count: 4097)), .fallback(summary: nil, reason: .budget))
+        guard case .ready = show(card) else { return XCTFail("A rejection poisoned another card") }
+    }
+
+    @MainActor
+    func testLiveTextCacheRechecksSourceStyleAndPreservesFormulaSelection() throws {
+        let live = SelectableMarkdownBuilder.LivePrefix()
+        let bucket = UUID().uuidString
+        @MainActor func build(_ text: String, _ size: DynamicTypeSize, streaming: Bool) -> SelectableMarkdownBuilder.BuiltResult {
+            SelectableMarkdownBuilder.buildCached(cacheKey: bucket, source: streaming ? "" : text,
+                blocks: MarkdownBlock.parse(text), dark: false, linksFiles: false,
+                fileMentions: [:], scope: nil, style: .init(dynamicTypeSize: size), livePrefix: streaming ? live : nil)
+        }
+        let source = "# 结论\n\n> 核对单位\n\n变化很小。"
+        _ = build(String(source.dropLast()), .large, streaming: true)
+        let current = build(source, .large, streaming: true)
+        let finished = build(source, .large, streaming: false)
+        XCTAssertEqual(current.attributed.string, finished.attributed.string)
+        XCTAssertEqual(current.quoteRanges, finished.quoteRanges)
+        let larger = build(source, .accessibility2, streaming: false)
+        let old = try XCTUnwrap(finished.attributed.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+        let new = try XCTUnwrap(larger.attributed.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+        XCTAssertGreaterThan(new.pointSize, old.pointSize)
+        let changed = build(source.replacingOccurrences(of: "结论", with: "说明"), .large, streaming: true)
+        XCTAssertTrue(changed.attributed.string.hasPrefix("说明"))
+        let value = NSMutableAttributedString(string: "前\u{FFFC}\u{200B}\u{FFFC}后")
+        value.addAttribute(SelectableMarkdownBuilder.formulaAttribute, value: "x^2", range: NSRange(location: 1, length: 3))
+        XCTAssertEqual(SelectableMarkdownBuilder.readableSelection(in: value, range: NSRange(location: 0, length: value.length)), "前x^2后")
+    }
+
+    @MainActor
+    func testLegacyResourceBoundsAndNegativeChartBaselines() throws {
+        XCTAssertEqual(GenUIView.chartYDomain(lower: nil, upper: nil, values: [3, 7]), 0...7)
+        XCTAssertEqual(GenUIView.chartYDomain(lower: nil, upper: nil, values: [-7, -3]), -7...0)
+        XCTAssertEqual(GenUIView.chartYDomain(lower: nil, upper: nil, values: [-7, 3]), -7...3)
+        let huge = GenUIView.chartYDomain(lower: -.greatestFiniteMagnitude, upper: .greatestFiniteMagnitude, values: [])
+        XCTAssertTrue((huge.upperBound - huge.lowerBound).isFinite)
+        let objects = Array(repeating: "{}", count: 1_000).joined(separator: ",")
+        let grid = #"{"componentName":"TinyGrid","props":{"columns":[\#(objects)],"data":[\#(objects)]}}"#
+        XCTAssertNil(GenUIView.parse(grid))
+        XCTAssertNotNil(GenUIView.parse(#"{"componentName":"TinyGrid","props":{"columns":[{"field":"v"}],"data":[{"v":1}]}}"#))
+        let many = Array(repeating: #"{"componentName":"Text"}"#, count: 257).joined(separator: ",")
+        XCTAssertNil(GenUIView.parse(#"{"componentName":"Page","children":[\#(many)]}"#))
+    }
+
+    @MainActor
+    func testTimelineNeverFollowsDuringScrollOrHistoryRestoration() {
+        final class Scroll: UIScrollView {
+            var tracking = false
+            var dragging = false
+            var coasting = false
+            override var isTracking: Bool { tracking }
+            override var isDragging: Bool { dragging }
+            override var isDecelerating: Bool { coasting }
+        }
+        let box = TimelineScroll.Box()
+        let scroll = Scroll()
+        box.scrollView = scroll
+        XCTAssertTrue(box.canFollow)
+        scroll.tracking = true
+        XCTAssertFalse(box.canFollow)
+        scroll.tracking = false
+        scroll.dragging = true
+        XCTAssertFalse(box.canFollow)
+        scroll.dragging = false
+        scroll.coasting = true
+        XCTAssertFalse(box.canFollow)
+        scroll.coasting = false
+        box.preservePosition()
+        XCTAssertFalse(box.canFollow)
+        box.cancelRestoration()
+        XCTAssertTrue(box.canFollow)
+    }
+}

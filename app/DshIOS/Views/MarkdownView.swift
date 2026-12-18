@@ -304,7 +304,11 @@ struct MarkdownView: View {
         case .math(let latex):
             MathBlockView(latex: latex)
         case .image(let alt, let destination):
-            ReplyImage(alt: alt, destination: destination)
+            if let url = MarkdownBlock.imageLink(destination) {
+                ExternalReplyImage(url: url, alt: alt)
+            } else {
+                ReplyImage(alt: alt, destination: destination)
+            }
         }
     }
 

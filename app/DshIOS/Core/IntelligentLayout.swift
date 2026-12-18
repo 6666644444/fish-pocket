@@ -98,7 +98,7 @@ struct IntelligentLayout {
         return clean
     }
 
-    private static func boundedJSON(_ source: String) -> Bool {
+    static func boundedJSON(_ source: String, maximumDepth: Int = 18) -> Bool {
         var depth = 0
         var quoted = false
         var escaped = false
@@ -114,7 +114,7 @@ struct IntelligentLayout {
                 case 125, 93: depth -= 1
                 default: break
                 }
-                if !(0...18).contains(depth) { return false }
+                if depth < 0 || depth > maximumDepth { return false }
             }
         }
         return depth == 0 && !quoted

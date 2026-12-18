@@ -34,15 +34,15 @@ class IPAAcceptanceTests(unittest.TestCase):
         self.jobs = {"jobs": [dict(name=name, run_id=123, run_attempt=2, head_sha=self.commit, status="completed", conclusion="success")
                               for name in ("engine-tests", "build-and-test")]}
         self.jobs["jobs"][0]["steps"] = [dict(name=name, status="completed", conclusion="success") for name in (
-            "Upstream planner and translations", "Verify workbook editing and POSIX publication", "Install", "Check dependency advisories",
+            "Upstream planner and translations", "Verify portable layout contracts", "Verify workbook editing and POSIX publication", "Install", "Check dependency advisories",
             "Verify pinned offline chat plugins", "Full engine regression suite",
         )]
         self.jobs["jobs"][1]["steps"] = [dict(name=name, status="completed", conclusion="success") for name in (
-            "Build and test (iOS simulator)", "Test summary", "Verify Firefly native XCTest cases",
-            "Verify Intelligent Layout XCTest cases", "Learning SQLite on NodeMobile",
+            "Build for simulator testing", "Build and test (iOS simulator)", "Test summary", "Verify Firefly native XCTest cases",
+            "Verify Intelligent Layout XCTest cases", "Export intelligent layout screenshots", "Preserve candidate screenshots", "Learning SQLite on NodeMobile",
             "Python packages on NodeMobile", "Capture Office previews in Firefly",
             "Native engine and moved-container smoke test", "Engine and UI route smoke test",
-            "Verify native study layout and history interactions",
+            "Verify native study layout and history interactions", "Compare with pinned layout baseline", "Preserve layout comparison", "Upload results",
         )]
 
     def check(self, run=None, jobs=None):
@@ -111,7 +111,8 @@ class IPAAcceptanceTests(unittest.TestCase):
                 self.check(jobs={"jobs": jobs})
 
     def test_successful_native_job_requires_smoke_layout_and_actual_ui_steps(self):
-        for name in ("Engine and UI route smoke test", "Verify Intelligent Layout XCTest cases",
+        for name in ("Build for simulator testing", "Export intelligent layout screenshots", "Preserve candidate screenshots", "Compare with pinned layout baseline", "Preserve layout comparison", "Upload results",
+                     "Engine and UI route smoke test", "Verify Intelligent Layout XCTest cases",
                      "Verify native study layout and history interactions"):
             for mode in ("absent", "skipped", "duplicate", "failure", "in_progress"):
                 jobs = copy.deepcopy(self.jobs)
@@ -136,7 +137,7 @@ class IPAAcceptanceTests(unittest.TestCase):
             self.check(jobs=jobs)
 
     def test_successful_engine_job_without_required_checks_cannot_authorize_packaging(self):
-        for name in ("Verify workbook editing and POSIX publication", "Check dependency advisories", "Verify pinned offline chat plugins", "Full engine regression suite"):
+        for name in ("Verify portable layout contracts", "Verify workbook editing and POSIX publication", "Check dependency advisories", "Verify pinned offline chat plugins", "Full engine regression suite"):
             for mode in ("absent", "skipped", "duplicate"):
                 jobs = copy.deepcopy(self.jobs)
                 steps = jobs["jobs"][0]["steps"]

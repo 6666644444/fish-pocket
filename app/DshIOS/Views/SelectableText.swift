@@ -493,7 +493,7 @@ enum SelectableMarkdownBuilder {
     /// A paragraph decoration kept out of the copied string and painted by TextKit's
     /// enclosing view. Keeping it as an attribute preserves a single selection range.
     private static let quoteAttribute = NSAttributedString.Key("dsh.markdown.quote")
-    private static let formulaAttribute = NSAttributedString.Key("firefly.markdown.formula")
+    static let formulaAttribute = NSAttributedString.Key("firefly.markdown.formula")
 
     static func readableSelection(in text: NSAttributedString?, range: NSRange) -> String {
         guard let text else { return "" }

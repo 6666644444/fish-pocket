@@ -1,28 +1,52 @@
 import Foundation
 
-/// Stable block parsing for a live assistant reply.
-///
-/// The parser keeps the last complete result and only replaces it after a new
-/// snapshot has arrived. A partial fence remains an inert Markdown block until
-/// the closing line is present, so the view does not briefly render controls
-/// while the model is still writing JSON.
+/// A snapshot may replace any part of an in-flight response. Commit only complete
+/// input lines, retaining open lists, tables, code blocks and paragraphs in Parser.
+/// A speculative copy resolves the editable tail using the same rules as history.
 final class MarkdownStreamParser {
-    private static let byteLimit = 256 * 1024
     private var source = ""
     private var result: [MarkdownBlock] = []
+    private var parser = MarkdownBlock.Parser()
+    private var committedBytes = 0
+
+    /// UTF-8 bytes submitted for Markdown parsing, including reconsidered tails.
+    /// This does not count byte-prefix verification, value copies or UI layout.
+    private(set) var parsedByteCount = 0
 
     func blocks(for text: String) -> [MarkdownBlock] {
-        guard text.utf8.count <= Self.byteLimit else {
-            return [.paragraph(String(decoding: text.utf8.prefix(Self.byteLimit), as: UTF8.self))]
+        // String equality is canonically equivalent. Offsets require exact UTF-8
+        // equality, even when a provider normalizes a previously streamed accent.
+        if text.utf8.count == source.utf8.count && text.utf8.elementsEqual(source.utf8) { return result }
+        if committedBytes > 0 && !text.utf8.prefix(committedBytes).elementsEqual(source.utf8.prefix(committedBytes)) {
+            parser = MarkdownBlock.Parser()
+            committedBytes = 0
         }
-        if text == source { return result }
         source = text
-        result = MarkdownBlock.parse(text)
+        result = []
+        let tail = String(decoding: text.utf8.dropFirst(committedBytes), as: UTF8.self)
+        parsedByteCount += tail.utf8.count
+        let raw = tail.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
+        // Keep the trailing empty line. A fence closed before it is no longer at EOF.
+        let input = raw.map { String($0) }
+        var complete = input.dropLast()
+        parser.consume(&complete, final: false)
+        let next = complete.startIndex
+        if next > 0 {
+            committedBytes += tail.utf8.distance(from: tail.utf8.startIndex, to: raw[next].startIndex)
+        }
+
+        var preview = parser
+        var pending = input[next...]
+        preview.consume(&pending, final: true)
+        result = preview.blocks
         return result
     }
 
     func reset() {
         source = ""
-        result.removeAll(keepingCapacity: true)
+        result = []
+        parser = MarkdownBlock.Parser()
+        committedBytes = 0
+        parsedByteCount = 0
     }
 }
