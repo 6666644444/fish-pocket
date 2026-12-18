@@ -282,7 +282,31 @@ enum MarkdownBlock: Equatable {
     }
 
     static func parse(_ source: String) -> [MarkdownBlock] {
-        parseLines(source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n"))
+        let normalized = source.replacingOccurrences(of: "\r\n", with: "\n")
+        var blocks = parseLines(normalized.components(separatedBy: "\n"))
+        // A table whose header exceeds the native column budget is deliberately
+        // shown as literal text. Preserve its terminal line ending so the
+        // fallback remains a lossless copy of the source.
+        if normalized.hasSuffix("\n"), blocks.count == 1,
+           case .paragraph(let text) = blocks[0], text + "\n" == normalized,
+           isWideTableFallback(normalized) {
+            blocks[0] = .paragraph(normalized)
+        }
+        return blocks
+    }
+
+    private static func isWideTableFallback(_ source: String) -> Bool {
+        let lines = source.components(separatedBy: "\n")
+        guard lines.count == 4, lines[3].isEmpty else { return false }
+        let header = cells(lines[0])
+        let rule = cells(lines[1].trimmingCharacters(in: .whitespaces))
+        guard header.count > TablePage.maxColumns, header.count == rule.count else { return false }
+        return rule.allSatisfy { value in
+            var marks = value[...]
+            if marks.first == ":" { marks = marks.dropFirst() }
+            if marks.last == ":" { marks = marks.dropLast() }
+            return marks.count >= 3 && marks.allSatisfy { $0 == "-" }
+        }
     }
 
     private static func parseLines(_ input: [String], onFence: (FenceSpan) -> Void = { _ in }) -> [MarkdownBlock] {
