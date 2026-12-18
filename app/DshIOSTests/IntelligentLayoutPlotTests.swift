@@ -80,6 +80,22 @@ final class IntelligentLayoutPlotTests: XCTestCase {
         XCTAssertTrue(plot.hasGaps)
     }
 
+    func testGraphReadoutUsesActualSampleAndKeepsSmallChangesVisible() throws {
+        let source = card(#"{"type":"plot","min":-2,"max":4,"series":[{"name":"f","y":{"=":"(x-2)*(x-2)-3"}}]}"#)
+        let scope = ViewFormula.Scope(inputs: [:], lets: .null, inlineMath: true)
+        let plot = IntelligentLayoutPlotData(node: try XCTUnwrap(IntelligentLayout.decode(source)?.root), scope: scope)
+        let point = try XCTUnwrap(plot.readings(at: 2).first)
+        XCTAssertEqual(point.x, 1.975, accuracy: 1e-10)
+        XCTAssertEqual(point.y, -2.999375, accuracy: 1e-10)
+        for sign in ["", "-"] {
+            let offset = card(#"{"type":"plot","min":0,"max":1,"series":[{"name":"f","y":{"=":"\#(sign)10000+x"}}]}"#)
+            let graph = IntelligentLayoutPlotData(node: try XCTUnwrap(IntelligentLayout.decode(offset)?.root), scope: scope)
+            XCTAssertEqual(graph.samples.count, IntelligentLayout.plotSamples)
+            XCTAssertTrue(graph.samples.allSatisfy { graph.yDomain.contains($0.y) })
+            XCTAssertLessThan(graph.yDomain.upperBound - graph.yDomain.lowerBound, 1.5)
+        }
+    }
+
     func testTimelineDisclosureAndTabsAreBoundedAndReadOnly() throws {
         let root = #"""
         {"type":"stack","children":[

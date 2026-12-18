@@ -124,7 +124,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Preserve the workflow simulator helper
-        run: cp scripts/test/simulator-ci.sh "$RUNNER_TEMP/simulator-ci.sh"
+        # A reusable run can be checked out on an older stable branch that
+        # predates the helper. Read the copy belonging to the calling workflow.
+        run: git show "$GITHUB_SHA:scripts/test/simulator-ci.sh" > "$RUNNER_TEMP/simulator-ci.sh"
       - uses: actions/download-artifact@v4
         if: inputs.candidate_sha != ''
         with:

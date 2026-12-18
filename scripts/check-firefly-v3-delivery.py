@@ -130,7 +130,11 @@ def check(checklist, commit, receipt=None, run=None, jobs=None, ipa=None,
     else:
         try:
             verify_native = runpy.run_path(str(HERE / "check-v3-native-tests.py"))["verify_evidence"]
-            verify_native(read(native_evidence), commit, acceptance_id, acceptance_attempt)
+            evidence = read(native_evidence)
+            verify_native(evidence, commit, acceptance_id, acceptance_attempt)
+            # Both gates must pass on the very same SHA/run/attempt-bound XCTest tree.
+            verify_layout = runpy.run_path(str(HERE / "test" / "check-intelligent-layout-xctest.py"))["verify"]
+            verify_layout(evidence["results"])
         except (AttributeError, KeyError, OSError, TypeError, ValueError) as error:
             errors.append(f"Native XCTest evidence: {error}")
 

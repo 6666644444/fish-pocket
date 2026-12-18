@@ -45,7 +45,7 @@ class LayoutVisualGateTests(unittest.TestCase):
         self.assertIn("IntelligentLayoutVisualTests", [suite["name"] for suite in suites])
         tree = {"testNodes": [dict(nodeType="Test Plan", children=suites)]}
         with patch.object(sys, "stdin", io.StringIO(json.dumps(tree))), contextlib.redirect_stdout(io.StringIO()):
-            gate = runpy.run_path(str(GATE))
+            gate = runpy.run_path(str(GATE), run_name="__main__")
         for suite in suites:
             cases = suite["children"]
             for index, case in enumerate(cases):

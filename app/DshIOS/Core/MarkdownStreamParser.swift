@@ -25,11 +25,11 @@ final class MarkdownStreamParser {
         result = []
         let tail = String(decoding: text.utf8.dropFirst(committedBytes), as: UTF8.self)
         parsedByteCount += tail.utf8.count
-        let raw = tail.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
+        let raw = MarkdownBlock.splitLines(tail)
         // Keep the trailing empty line. A fence closed before it is no longer at EOF.
         let input = raw.map { String($0) }
         var complete = input.dropLast()
-        parser.consume(&complete, final: false)
+        parser.consume(&complete, original: raw, final: false)
         let next = complete.startIndex
         if next > 0 {
             committedBytes += tail.utf8.distance(from: tail.utf8.startIndex, to: raw[next].startIndex)
@@ -37,7 +37,7 @@ final class MarkdownStreamParser {
 
         var preview = parser
         var pending = input[next...]
-        preview.consume(&pending, final: true)
+        preview.consume(&pending, original: raw, final: true)
         result = preview.blocks
         return result
     }

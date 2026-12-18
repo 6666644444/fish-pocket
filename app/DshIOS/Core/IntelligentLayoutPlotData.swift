@@ -52,8 +52,10 @@ struct IntelligentLayoutPlotData {
         isolated = Set(segments.compactMap { $0.value == 1 ? $0.key : nil })
         let ys = points.map(\.y)
         if let minimum = ys.min(), let maximum = ys.max() {
-            let spread = max(maximum - minimum, max(abs(minimum), abs(maximum)) * 0.05, 1e-9)
-            let padding = spread * 0.08
+            // Pad by the visible variation. A large vertical offset should not
+            // flatten a trend. A constant function still needs a nonempty domain.
+            let spread = maximum > minimum ? maximum - minimum : max(abs(minimum) * 0.05, 1e-9)
+            let padding = max(spread * 0.08, max(minimum.ulp, maximum.ulp) * 2)
             yDomain = (minimum - padding)...(maximum + padding)
         } else {
             yDomain = -1...1

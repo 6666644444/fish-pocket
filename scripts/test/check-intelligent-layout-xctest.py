@@ -43,12 +43,14 @@ required.update({
         "testHeadingHierarchyFollowsDynamicTypeWithoutFlatteningBody",
         "testSelectableBuilderMarksHeadingAndQuoteSemantics",
         "testSelectionSanitizesListTabAndMathAttachmentPlaceholders",
+        "testKeyboardCopyRestoresAdjacentFormulasAndKeepsSelection",
     ),
     "IntelligentLayoutPlotTests": (
         "testFunctionPlotAndMortgageFormulaValidateInOneCard",
         "testPlotCannotStealAnInputNamedXOrUseUnknownNames",
         "testPlotBudgetAndFormulaFunctionsStayBounded",
         "testUndefinedSamplesBreakLinesAndKeepBothSeriesAtSelection",
+        "testGraphReadoutUsesActualSampleAndKeepsSmallChangesVisible",
         "testTimelineDisclosureAndTabsAreBoundedAndReadOnly",
     ),
     "IntelligentLayoutVisualTests": (
@@ -63,8 +65,13 @@ required.update({
         "testDisclosureAndTabRestoreIsolatedByMessageAndConversation",
         "testPendingAndRejectedLayoutsNeverBecomeActiveByCacheReuse",
         "testLiveTextCacheRechecksSourceStyleAndPreservesFormulaSelection",
-        "testLegacyResourceBoundsAndNegativeChartBaselines",
         "testTimelineNeverFollowsDuringScrollOrHistoryRestoration",
+    ),
+    "IntelligentLayoutRenderingTests": (
+        "testBottomFollowHandlesKeyboardWithoutPullingReadersBack",
+        "testLegacyResourceBoundsAndNegativeChartBaselines",
+        "testLegacyChartFallbackPreservesSourceAndPageBudget",
+        "testLegacyLineAndAreaDomainsPreserveSmallChanges",
     ),
     "MarkdownStreamParserTests": (
         "testLiveCrossIndexCardsStayPendingUntilDurableIdentityIsKnown",
@@ -77,11 +84,13 @@ required.update({
         "testUnclosedLegacySchemaAndMalformedFencesStayInert",
         "testTableDelimiterEscapesAndStreamingRowWidths",
         "testSparseTableHasBoundedStorageAndReachablePages",
+        "testWideTableKeepsLiteralRowsAndLineEndingsAcrossStreamingAndHistory",
         "testFenceWidthsAndOrdinalsSurviveProjectionAndCopy",
     ),
 })
-try:
-    verify(json.load(sys.stdin))
-except (AttributeError, KeyError, TypeError, ValueError) as error:
-    sys.exit(f"Intelligent Layout XCTest acceptance rejected: {error}")
-print(f"Verified {sum(map(len, required.values()))} required Intelligent Layout XCTest cases.")
+if __name__ == "__main__":
+    try:
+        verify(json.load(sys.stdin))
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        sys.exit(f"Intelligent Layout XCTest acceptance rejected: {error}")
+    print(f"Verified {sum(map(len, required.values()))} required Intelligent Layout XCTest cases.")

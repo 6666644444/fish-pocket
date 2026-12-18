@@ -328,6 +328,22 @@ struct InlineSelectableTextView: UIViewRepresentable {
             return result
         }
 
+        var writeSelection: @MainActor (String) -> Void = copyToPasteboard
+
+        override func copy(_ sender: Any?) {
+            // Hardware shortcuts bypass the edit-menu delegate. Keep UIKit's
+            // rich copy for ordinary selections and decode formula runs only.
+            let range = selectedRange
+            guard isSelectable, range.length > 0, range.location != NSNotFound,
+                  NSMaxRange(range) <= textStorage.length else { return }
+            var hasFormula = false
+            textStorage.enumerateAttribute(SelectableMarkdownBuilder.formulaAttribute, in: range) { value, _, stop in
+                if value is String { hasFormula = true; stop.pointee = true }
+            }
+            guard hasFormula else { return super.copy(sender) }
+            writeSelection(SelectableMarkdownBuilder.readableSelection(in: textStorage, range: range))
+        }
+
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
             // Keep copy/select/selectAll enabled so UIKit surfaces native selection & selectAll,
             // while disallowing editing/lookup/translate/speak selectors even from shortcuts.

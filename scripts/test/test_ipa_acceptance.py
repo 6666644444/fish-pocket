@@ -18,12 +18,15 @@ verify = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-ipa-acc
 ipa_verifier = runpy.run_path(str(Path(__file__).resolve().parents[1] / "verify-freehand-ipa.py"))
 delivery = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-firefly-v3-delivery.py"))
 native_tests = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-v3-native-tests.py"))
+layout_tests = runpy.run_path(str(Path(__file__).with_name("check-intelligent-layout-xctest.py")))
 
 
-def passing_native_results():
+def passing_native_results(required=None):
+    if required is None:
+        required = {**native_tests["REQUIRED"], **layout_tests["required"]}
     return {"testNodes": [dict(nodeType="Test Suite", name=suite, children=[
         dict(nodeType="Test Case", name=f"{name}()", result="Passed") for name in names
-    ]) for suite, names in native_tests["REQUIRED"].items()]}
+    ]) for suite, names in required.items()]}
 
 
 class IPAAcceptanceTests(unittest.TestCase):
@@ -389,6 +392,30 @@ class IPAArchiveTests(unittest.TestCase):
                 self.assertFalse(rejected["ready"])
                 self.assertTrue(any(name in error for error in rejected["missingOrInvalidEvidence"]))
         self.assertFalse(result(native_evidence=None)["ready"])
+        # Passing CI step names cannot fill holes in the exact attempt's archived test tree.
+        for only, missing in ((native_tests["REQUIRED"], "IntelligentLayoutTests/"),
+                              (layout_tests["required"], "LearningSkillCandidateTests/")):
+            with self.subTest(missing=missing):
+                partial = dict(valid_native, results=passing_native_results(only))
+                native_evidence.write_text(json.dumps(partial), encoding="utf-8")
+                rejected = result()
+                self.assertFalse(rejected["ready"])
+                self.assertTrue(any(missing in error for error in rejected["missingOrInvalidEvidence"]))
+        for outcome in ("missing", "duplicate", "Failed", "Skipped"):
+            with self.subTest(layout_outcome=outcome):
+                altered = copy.deepcopy(valid_native)
+                cases = next(s["children"] for s in altered["results"]["testNodes"]
+                             if s["name"] == "IntelligentLayoutVisualTests")
+                case = cases.pop()
+                if outcome == "duplicate":
+                    cases.extend([case, case])
+                elif outcome != "missing":
+                    cases.append(dict(case, result=outcome))
+                native_evidence.write_text(json.dumps(altered), encoding="utf-8")
+                rejected = result()
+                self.assertFalse(rejected["ready"])
+                self.assertTrue(any(case["name"].removesuffix("()") in error
+                                    for error in rejected["missingOrInvalidEvidence"]))
         for changes in ({"commit": "b" * 40}, {"runId": "124"}, {"runAttempt": 1}, {"runAttempt": "2"},
                         {"results": {"testNodes": []}}):
             with self.subTest(native_evidence=changes):

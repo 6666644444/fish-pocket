@@ -207,11 +207,45 @@ final class MarkdownStreamParserTests: XCTestCase {
         XCTAssertNil(MarkdownBlock.TablePage(rows: [Array(repeating: "wide", count: 65)], requested: 0))
         let wideHeader = "|" + String(repeating: "H|", count: 65) + "\n|"
             + String(repeating: "---|", count: 65) + "\n| value |\n"
-        XCTAssertEqual(MarkdownBlock.parse(wideHeader), [.paragraph(wideHeader)])
+        XCTAssertEqual(MarkdownBlock.parse(wideHeader), [.code("markdown", wideHeader)])
+        XCTAssertEqual(stream.blocks(for: wideHeader), [.code("markdown", wideHeader)])
         let short = try XCTUnwrap(MarkdownBlock.TablePage(rows: [["a", "b"], ["1"]], requested: last.index))
         XCTAssertEqual(short.rowIndices, [0, 1])
         XCTAssertEqual(short.count, 1)
         XCTAssertEqual(stream.blocks(for: header + "| 甲"), MarkdownBlock.parse(header + "| 甲"))
+    }
+
+    func testWideTableKeepsLiteralRowsAndLineEndingsAcrossStreamingAndHistory() {
+        for newline in ["\n", "\r\n"] {
+            let head = "  |" + String(repeating: "H|", count: 65) + "  "
+            let rule = "|" + String(repeating: ":---:|", count: 65)
+            let lines = [head, rule, "| ![原样](pic.png) | A\\|B |", "  | 尾行 | 9 |  "]
+            let table = lines.joined(separator: newline)
+            let before = "导语" + newline
+            let after = "之后" + newline + "~~~firefly-view" + newline + payload + newline + "~~~"
+            let stream = MarkdownStreamParser()
+            for raw in [table, table + newline, head + newline + rule, head + newline + rule + newline] {
+                let expected: [MarkdownBlock] = [.code("markdown", raw)]
+                XCTAssertEqual(MarkdownBlock.parse(raw), expected)
+                XCTAssertEqual(stream.blocks(for: raw), expected)
+            }
+            var source = ""
+            for chunk in [before, head, newline, rule, newline, lines[2], newline, lines[3], newline,
+                          "之后", newline, "~~~firefly-view", newline, payload, newline, "~~~"] {
+                source += chunk
+                XCTAssertEqual(stream.blocks(for: source), MarkdownBlock.parse(source))
+            }
+            let expected: [MarkdownBlock] = [.paragraph("导语"), .code("markdown", table + newline),
+                                              .paragraph("之后"), .intelligentLayout(payload, closed: true, endsAtEOF: true, ordinal: 0)]
+            XCTAssertEqual(source, before + table + newline + after)
+            XCTAssertEqual(stream.blocks(for: source), expected)
+            XCTAssertEqual(MarkdownBlock.parse(source), expected)
+            let changed = source.replacingOccurrences(of: "尾行", with: "改写")
+            XCTAssertEqual(stream.blocks(for: changed), MarkdownBlock.parse(changed))
+            let literal = head + newline + rule + newline + String(repeating: "|" + newline, count: 1024)
+            XCTAssertEqual(stream.blocks(for: literal + "~~~firefly-view\n" + payload + "\n~~~"),
+                           [.code("markdown", literal), .intelligentLayout(payload, closed: true, endsAtEOF: true, ordinal: 0)])
+        }
     }
 
     func testTableDelimiterEscapesAndStreamingRowWidths() {

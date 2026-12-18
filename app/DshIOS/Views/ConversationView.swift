@@ -1011,9 +1011,9 @@ private struct TimelineBottomFollow: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            content.onScrollGeometryChange(for: Metrics.self) { geometry in
+            content.onScrollGeometryChange(for: TimelineViewport.self) { geometry in
                 let distance = geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY
-                return Metrics(
+                return TimelineViewport(
                     contentHeight: Int(geometry.contentSize.height.rounded()),
                     viewportHeight: Int(geometry.containerSize.height.rounded()),
                     bottomInset: Int(geometry.contentInsets.bottom.rounded()),
@@ -1021,17 +1021,11 @@ private struct TimelineBottomFollow: ViewModifier {
                 )
             } action: { old, new in
                 guard !box.restoring else { return }
-                if !box.canFollow {
-                    scrollState.atBottom = new.nearBottom
-                    return
-                }
-                if scrollState.atBottom, new.contentHeight > old.contentHeight, old.nearBottom {
-                    follow(false)
-                } else if scrollState.atBottom, new.contentHeight == old.contentHeight,
-                          (new.viewportHeight < old.viewportHeight || new.bottomInset > old.bottomInset), !new.nearBottom {
-                    follow(true)
-                } else if scrollState.atBottom != new.nearBottom {
-                    scrollState.atBottom = new.nearBottom
+                switch new.action(from: old, atBottom: scrollState.atBottom, canFollow: box.canFollow) {
+                case .followContent: follow(false)
+                case .followViewport: follow(true)
+                case .trackPosition:
+                    if scrollState.atBottom != new.nearBottom { scrollState.atBottom = new.nearBottom }
                 }
             }
         } else {
@@ -1040,13 +1034,6 @@ private struct TimelineBottomFollow: ViewModifier {
     }
 
     private static let threshold: CGFloat = 25
-
-    private struct Metrics: Equatable {
-        var contentHeight: Int
-        var viewportHeight: Int
-        var bottomInset: Int
-        var nearBottom: Bool
-    }
 }
 
 /// Lets a row keep the reader's place after the rows above it change.
@@ -1284,17 +1271,27 @@ struct TimelineScrollAttachment: UIViewRepresentable {
         weak var state: TimelineScrollState?
         var follow: (() -> Void)?
         private var observations: [NSKeyValueObservation] = []
-        private var lastHeight: CGFloat = 0
+        private var lastViewport: TimelineViewport?
         private var scheduled = false
+
+        private func viewport(_ scroll: UIScrollView) -> TimelineViewport {
+            let height = scroll.contentSize.height
+            let inset = scroll.adjustedContentInset.bottom
+            return TimelineViewport(contentHeight: Int(height.rounded()),
+                                    viewportHeight: Int(scroll.bounds.height.rounded()),
+                                    bottomInset: Int(inset.rounded()),
+                                    nearBottom: height + inset - scroll.bounds.maxY <= 25)
+        }
 
         // iOS 17 has no onScrollGeometryChange. Coalesce UIKit notifications
         // and only publish threshold crossings after the current layout pass.
         private func watchLegacyViewport(_ scroll: UIScrollView) {
             guard state != nil else { return }
-            lastHeight = scroll.contentSize.height
+            lastViewport = viewport(scroll)
             observations = [
                 scroll.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in self?.scheduleCheck() },
                 scroll.observe(\.contentSize, options: [.new]) { [weak self] _, _ in self?.scheduleCheck() },
+                scroll.observe(\.contentInset, options: [.new]) { [weak self] _, _ in self?.scheduleCheck() },
                 scroll.observe(\.bounds, options: [.new]) { [weak self] _, _ in self?.scheduleCheck() }
             ]
         }
@@ -1307,15 +1304,14 @@ struct TimelineScrollAttachment: UIViewRepresentable {
                 self.scheduled = false
                 guard self.window != nil, let box = self.box, let state = self.state,
                       let scroll = box.scrollView else { return }
-                let height = scroll.contentSize.height
-                let grew = height > self.lastHeight
-                self.lastHeight = height
+                let current = self.viewport(scroll)
+                let previous = self.lastViewport ?? current
+                self.lastViewport = current
                 guard !box.restoring else { return }
-                if grew && state.atBottom && box.canFollow {
-                    self.follow?()
-                } else {
-                    let nearBottom = height + scroll.adjustedContentInset.bottom - scroll.bounds.maxY <= 25
-                    if state.atBottom != nearBottom { state.atBottom = nearBottom }
+                switch current.action(from: previous, atBottom: state.atBottom, canFollow: box.canFollow) {
+                case .followContent, .followViewport: self.follow?()
+                case .trackPosition:
+                    if state.atBottom != current.nearBottom { state.atBottom = current.nearBottom }
                 }
             }
         }

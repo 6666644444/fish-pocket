@@ -82,6 +82,7 @@ struct IntelligentLayoutPlot: View {
             return selectedX == nil ? String(localized: "轻点图线查看数值") : String(localized: "此处没有可用数值")
         }
         let values = samples.map { "\($0.series) \(ViewFormula.Value.number($0.y).shown)" }
-        return (["\(xLabel) \(ViewFormula.Value.number(first.x).shown)"] + values).joined(separator: "  ·  ")
+        let location = String(localized: "最近采样点") + "  \(xLabel) \(ViewFormula.Value.number(first.x).shown)"
+        return ([location] + values).joined(separator: "  ·  ")
     }
 }

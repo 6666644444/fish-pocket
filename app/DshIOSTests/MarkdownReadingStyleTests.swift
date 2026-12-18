@@ -3,6 +3,28 @@ import XCTest
 @testable import DshIOS
 
 final class MarkdownReadingStyleTests: XCTestCase {
+    @MainActor
+    func testKeyboardCopyRestoresAdjacentFormulasAndKeepsSelection() {
+        let source = #"前\(x\)\(x\)后"#
+        let rendered = SelectableMarkdownBuilder.build(
+            blocks: [.paragraph(source)], dark: false, linksFiles: false, fileMentions: [:], isRemote: false
+        )
+        let view = InlineSelectableTextView.SizingTextView(usingTextLayoutManager: true)
+        view.isEditable = false
+        view.isSelectable = true
+        view.attributedText = rendered
+        var copied: [String] = []
+        view.writeSelection = { copied.append($0) }
+        let range = NSRange(location: 1, length: 2)
+        view.selectedRange = range
+        view.copy(nil)
+        XCTAssertEqual(copied, [#"\(x\)\(x\)"#])
+        XCTAssertEqual(view.selectedRange, range)
+        view.selectedRange = NSRange(location: 0, length: rendered.length)
+        view.copy(nil)
+        XCTAssertEqual(copied.last, source)
+    }
+
     func testMarkersKeepExplicitNumbersAndIndentedWrappedTextAligned() {
         let style = MarkdownReadingStyle(dynamicTypeSize: .large)
         let items = [

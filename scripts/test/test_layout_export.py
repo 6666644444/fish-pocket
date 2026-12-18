@@ -8,6 +8,7 @@ import struct
 import tempfile
 import textwrap
 import unittest
+from unittest.mock import patch
 import zlib
 
 
@@ -87,9 +88,10 @@ class LayoutExportTests(unittest.TestCase):
                                                   suggestedHumanReadableName=f"{label}_0_5FCA-A8E2.{ext}"))
             self.manifest.append(group)
 
-    def export(self, mode="candidate"):
+    def export(self, mode="candidate", **options):
         (self.input / "manifest.json").write_text(json.dumps(self.manifest), encoding="utf-8")
-        EXPORT["export"](mode, self.input, self.out, self.tree, {"candidateCommit": "a" * 40})
+        provenance = dict(candidateCommit="a" * 40, runId="123", runAttempt="1", fixtureSHA256="b" * 64)
+        EXPORT["export"](mode, self.input, self.out, self.tree, provenance, **options)
 
     def test_candidate_exports_only_named_pngs_and_validated_json(self):
         self.prepare("candidate")
@@ -109,6 +111,75 @@ class LayoutExportTests(unittest.TestCase):
         self.assertEqual(len(list(self.out.glob("firefly-metrics-*.json"))), 3)
         self.assertEqual(json.loads((self.out / "manifest.json").read_bytes())["sourceCommit"], EXPORT["BASELINE"])
         self.assertIn(EXPORT["BASELINE"], SCRIPT.with_name("run-layout-baseline.sh").read_text())
+
+    def test_comparison_requires_complete_candidate_and_all_links_resolve(self):
+        self.prepare("baseline")
+        self.out = self.root / "baseline"
+        with self.assertRaises(ValueError):
+            self.export("baseline", require_candidate=True)
+        self.assertFalse(self.out.exists())
+        self.assertIn("--require-candidate", SCRIPT.with_name("run-layout-baseline.sh").read_text())
+        self.out = self.root / "candidate"
+        self.prepare("candidate")
+        self.export()
+        self.out = self.root / "baseline"
+        self.prepare("baseline")
+        self.export("baseline", require_candidate=True)
+        page = (self.out / "index.html").read_text(encoding="utf-8")
+        images = re.findall(r'<img [^>]*src="([^"]+)"', page)
+        self.assertEqual(len(images), 24)
+        self.assertEqual(sum(name.startswith("../candidate/") for name in images), 12)
+        self.assertTrue(all((self.out / name).is_file() for name in images))
+
+    def test_comparison_rejects_missing_corrupt_or_unlisted_candidate_evidence(self):
+        self.out = candidate = self.root / "candidate"
+        self.prepare("candidate")
+        self.export()
+        self.prepare("baseline")
+        self.out = self.root / "baseline"
+        manifest = candidate / "manifest.json"
+        original = json.loads(manifest.read_bytes())
+        photo = candidate / "firefly-layout-a-markdown-320-light-large.png"
+        metrics = candidate / "firefly-metrics-a-stream.json"
+        extra = candidate / "unexpected.png"
+        for path in (manifest, photo, metrics, candidate / "firefly-layout-c-motion-edited-390-light-large.png"):
+            data = path.read_bytes()
+            for content in (None, b"{}" if path == manifest else data + b" "):
+                with self.subTest(name=path.name, missing=content is None):
+                    if content is None:
+                        path.unlink()
+                    else:
+                        path.write_bytes(content)
+                    with self.assertRaises(ValueError):
+                        self.export("baseline")
+                    self.assertFalse(self.out.exists())
+                    path.write_bytes(data)
+        extra.write_bytes(photo.read_bytes())
+        with self.assertRaises(ValueError):
+            self.export("baseline")
+        extra.unlink()
+        # Windows runners may not have permission to create symbolic links.
+        for linked in (candidate, manifest, photo, metrics):
+            with self.subTest(linked=linked.name), patch.object(Path, "is_symlink", lambda path: path == linked):
+                with self.assertRaises(ValueError):
+                    self.export("baseline")
+                self.assertFalse(self.out.exists())
+        for field in ("sourceCommit", "candidateCommit", "runId", "runAttempt", "fixtureSHA256", "mode",
+                      "images", "metrics", "files", "missing-file", "extra-file", "wrong-hash"):
+            with self.subTest(field=field):
+                changed = copy.deepcopy(original)
+                if field == "missing-file":
+                    del changed["files"][photo.name]
+                elif field == "extra-file":
+                    changed["files"][extra.name] = changed["files"][photo.name]
+                elif field == "wrong-hash":
+                    changed["files"][photo.name]["sha256"] = "f" * 64
+                else:
+                    changed[field] = None
+                manifest.write_text(json.dumps(changed))
+                with self.assertRaises(ValueError):
+                    self.export("baseline")
+                self.assertFalse(self.out.exists())
 
     def test_reject_missing_extra_duplicate_reassigned_failed_or_unsafe_attachments(self):
         self.prepare("candidate")

@@ -282,37 +282,19 @@ enum MarkdownBlock: Equatable {
     }
 
     static func parse(_ source: String) -> [MarkdownBlock] {
-        let normalized = source.replacingOccurrences(of: "\r\n", with: "\n")
-        var blocks = parseLines(normalized.components(separatedBy: "\n"))
-        // A table whose header exceeds the native column budget is deliberately
-        // shown as literal text. Preserve its terminal line ending so the
-        // fallback remains a lossless copy of the source.
-        if normalized.hasSuffix("\n"), blocks.count == 1,
-           case .paragraph(let text) = blocks[0], text + "\n" == normalized,
-           isWideTableFallback(normalized) {
-            blocks[0] = .paragraph(normalized)
-        }
-        return blocks
+        let raw = splitLines(source)
+        return parseLines(raw.map { String($0) }, original: raw)
     }
 
-    private static func isWideTableFallback(_ source: String) -> Bool {
-        let lines = source.components(separatedBy: "\n")
-        guard lines.count == 4, lines[3].isEmpty else { return false }
-        let header = cells(lines[0])
-        let rule = cells(lines[1].trimmingCharacters(in: .whitespaces))
-        guard header.count > TablePage.maxColumns, header.count == rule.count else { return false }
-        return rule.allSatisfy { value in
-            var marks = value[...]
-            if marks.first == ":" { marks = marks.dropFirst() }
-            if marks.last == ":" { marks = marks.dropLast() }
-            return marks.count >= 3 && marks.allSatisfy { $0 == "-" }
-        }
+    static func splitLines(_ source: String) -> [Substring] {
+        source.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
     }
 
-    private static func parseLines(_ input: [String], onFence: (FenceSpan) -> Void = { _ in }) -> [MarkdownBlock] {
+    private static func parseLines(_ input: [String], original: [Substring] = [],
+                                   onFence: (FenceSpan) -> Void = { _ in }) -> [MarkdownBlock] {
         var parser = Parser()
         var lines = input[...]
-        parser.consume(&lines, final: true, onFence: onFence)
+        parser.consume(&lines, original: original, final: true, onFence: onFence)
         return parser.blocks
     }
 
@@ -326,6 +308,7 @@ enum MarkdownBlock: Equatable {
         private var items: [Item] = []
         private var ordered = false
         private var rows: [[String]] = []
+        private var literalTable: String?
         // Keep short streamed rows rectangular. Across the entire message never
         // synthesize more than a page of empty strings for sparse/malformed rows.
         private var paddingRemaining = TablePage.cellLimit
@@ -342,6 +325,7 @@ enum MarkdownBlock: Equatable {
                 items = []
             }
             if !rows.isEmpty { blocks.append(.table(rows)); rows = [] }
+            if let literalTable { blocks.append(.code("markdown", literalTable)); self.literalTable = nil }
         }
 
         private static func append(_ line: String, to text: inout String?) {
@@ -367,8 +351,16 @@ enum MarkdownBlock: Equatable {
             code = nil
         }
 
-        mutating func consume(_ lines: inout ArraySlice<String>, final: Bool,
+        mutating func consume(_ lines: inout ArraySlice<String>, original: [Substring], final: Bool,
                               onFence: (FenceSpan) -> Void = { _ in }) {
+            // ArraySlice retains its original indices in both streaming passes. Only
+            // literal tables need the exact terminator, including a final CRLF.
+            func literalLine(_ line: String, _ index: Int) -> String {
+                guard original.indices.contains(index) else { return line + "\n" }
+                let raw = original[index]
+                guard raw.endIndex < raw.base.endIndex else { return line }
+                return line + String(raw.base[raw.endIndex])
+            }
             while let line = lines.first {
                 let index = lines.startIndex
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -380,6 +372,15 @@ enum MarkdownBlock: Equatable {
                         Self.append(line, to: &code)
                     }
                     continue
+                }
+                if literalTable != nil {
+                    if MarkdownBlock.isRowCandidate(trimmed),
+                       trimmed.hasPrefix("|") || MarkdownBlock.scanCells(trimmed) > 1 {
+                        literalTable?.append(literalLine(line, index))
+                        lines = lines.dropFirst()
+                        continue
+                    }
+                    flush()
                 }
                 if let header = rows.first,
                    let row = MarkdownBlock.tableRow(trimmed, columns: header.count, paddingRemaining: &paddingRemaining) {
@@ -433,7 +434,13 @@ enum MarkdownBlock: Equatable {
                           let header = MarkdownBlock.tableHeader(trimmed, separator: next) {
                     flush()
                     following = following.dropFirst()
-                    rows = [header]
+                    switch header {
+                    case .grid(let labels): rows = [labels]
+                    case .literal:
+                        // Keep row text inert, including link and image syntax. Avoid
+                        // allocating a rectangular grid or reformatting cell values.
+                        literalTable = literalLine(line, index) + literalLine(next, index + 1)
+                    }
                 } else if line.contains("!["), let pieces = MarkdownBlock.splitImages(line) {
                     for piece in pieces {
                         if case .paragraph(let text) = piece { Self.append(text, to: &paragraph) }
@@ -492,42 +499,56 @@ enum MarkdownBlock: Equatable {
         return pieces
     }
 
-    private static func tableHeader(_ line: String, separator: String) -> [String]? {
+    private enum TableHeader {
+        case grid([String])
+        case literal
+    }
+
+    private static func tableHeader(_ line: String, separator: String) -> TableHeader? {
         guard separator.contains("|"), separator.contains("---") else { return nil }
-        let header = cells(line)
-        let rule = cells(separator.trimmingCharacters(in: .whitespaces))
-        guard !header.isEmpty, header.count <= TablePage.maxColumns, header.count == rule.count,
-              header.count > 1 || line.hasPrefix("|"),
-              rule.allSatisfy({ value in
-                  var marks = value[...]
-                  if marks.first == ":" { marks = marks.dropFirst() }
-                  if marks.last == ":" { marks = marks.dropLast() }
-                  return marks.count >= 3 && marks.allSatisfy { $0 == "-" }
-              }) else { return nil }
-        return header
+        var labels: [String] = []
+        let width = scanCells(line) { value in
+            if labels.count < TablePage.maxColumns { labels.append(value) }
+        }
+        guard width > 0, width > 1 || line.hasPrefix("|") else { return nil }
+        var valid = true
+        let count = scanCells(separator.trimmingCharacters(in: .whitespaces)) { value in
+            var marks = value[...]
+            if marks.first == ":" { marks = marks.dropFirst() }
+            if marks.last == ":" { marks = marks.dropLast() }
+            if marks.count < 3 || !marks.allSatisfy({ $0 == "-" }) { valid = false }
+        }
+        guard valid, count == width else { return nil }
+        return width > TablePage.maxColumns ? .literal : .grid(labels)
+    }
+
+    private static func isRowCandidate(_ line: String) -> Bool {
+        line.contains("|") && !line.hasPrefix(">") && !line.hasPrefix("#") &&
+            Fence(line) == nil && listItem(line) == nil
     }
 
     private static func tableRow(_ line: String, columns: Int, paddingRemaining: inout Int) -> [String]? {
-        guard line.contains("|"), !line.hasPrefix(">"), !line.hasPrefix("#"),
-              Fence(line) == nil, listItem(line) == nil else { return nil }
-        var row = cells(line)
-        guard line.hasPrefix("|") || row.count > 1 else { return nil }
+        guard isRowCandidate(line) else { return nil }
+        var row: [String] = []
+        let count = scanCells(line) { value in
+            if row.count < columns { row.append(value) }
+            else { row[columns - 1].append(" | " + value) }
+        }
+        guard line.hasPrefix("|") || count > 1 else { return nil }
         // An incomplete row must not move earlier cells into another column. Avoid
         // multiplying the memory cost of a pathological, very wide header by every row.
-        if row.count < columns && columns <= 64 && columns - row.count <= paddingRemaining {
+        if row.count < columns && columns - row.count <= paddingRemaining {
             let fill = columns - row.count
             paddingRemaining -= fill
             row += Array(repeating: "", count: fill)
-        } else if row.count > columns {
-            let last = row[(columns - 1)...].joined(separator: " | ")
-            row.replaceSubrange((columns - 1)..., with: [last])
         }
         return row
     }
 
     /// Pipes in a code span and escaped pipes are data, not column boundaries.
-    private static func cells(_ row: String) -> [String] {
-        var result: [String] = []
+    @discardableResult
+    private static func scanCells(_ row: String, visit: (String) -> Void = { _ in }) -> Int {
+        var count = 0
         var cell = ""
         var ticks = 0
         var remaining = row[...]
@@ -547,14 +568,18 @@ enum MarkdownBlock: Equatable {
                 cell.append(contentsOf: extra)
                 remaining = remaining[extra.endIndex...]
             } else if char == "|" && ticks == 0 {
-                result.append(cell.trimmingCharacters(in: .whitespaces))
+                visit(cell.trimmingCharacters(in: .whitespaces))
+                count += 1
                 cell = ""
             } else {
                 cell.append(char)
             }
         }
-        if !cell.isEmpty { result.append(cell.trimmingCharacters(in: .whitespaces)) }
-        return result
+        if !cell.isEmpty {
+            visit(cell.trimmingCharacters(in: .whitespaces))
+            count += 1
+        }
+        return count
     }
 
     private static func listItem(_ line: String) -> (item: Item, ordered: Bool)? {

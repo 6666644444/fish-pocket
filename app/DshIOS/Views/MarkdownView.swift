@@ -271,7 +271,7 @@ struct MarkdownView: View {
                 CodeBlockView(language: IntelligentLayout.language, code: code)
             }
         case .code(let language, let code):
-            if language == "schemaJson", let node = GenUIView.parse(code) {
+            if language == "schemaJson", let node = LegacyLayout.parse(code) {
                 GenUIView(node: node)
             } else {
                 CodeBlockView(language: language, code: code)
@@ -720,9 +720,9 @@ struct CodeBlockView: View {
             .padding(.leading, 14)
             .padding(.trailing, 2)
             .padding(.vertical, picture ? 10 : 0)
-            let lines = code.components(separatedBy: "\n")
+            let lines = MarkdownBlock.splitLines(code)
             // Long lines wrap, as in the web app, rather than scrolling sideways.
-            Text(expanded || lines.count <= cap ? code : lines.prefix(cap).joined(separator: "\n"))
+            Text(expanded || lines.count <= cap ? code : String(code[..<lines[cap - 1].endIndex]))
                 // A size down in a picture.
                 .font(.system(picture ? .footnote : .subheadline, design: .monospaced))
                 .lineSpacing(MarkdownReadingStyle(dynamicTypeSize: dynamicTypeSize).codeLineSpacing)

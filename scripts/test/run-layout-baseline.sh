@@ -58,4 +58,4 @@ fi
         test
     tail -n 8 "$out/xctest-layout-baseline.log"
 )
-python3 scripts/test/export-layout-evidence.py baseline "$result" "$review/baseline"
+python3 scripts/test/export-layout-evidence.py baseline "$result" "$review/baseline" --require-candidate

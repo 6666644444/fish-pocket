@@ -179,9 +179,38 @@ def review_page(mode, commit, files, compare):
     return "\n".join(body)
 
 
-def export(mode, folder, destination, tree, provenance):
+def verify_candidate(folder, provenance):
+    """Recheck the actual files that will be published alongside the baseline."""
+    required = expected("candidate")
+    names = {label + (".png" if label.startswith("firefly-layout-") else ".json") for label in required}
+    if (folder.is_symlink() or not folder.is_dir()
+            or {p.name for p in folder.iterdir()} != names | {"manifest.json", "index.html"}):
+        raise ValueError("comparison requires the complete candidate export and no extra files")
+    for path in folder.iterdir():
+        if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 32 * 1024 * 1024:
+            raise ValueError(f"invalid candidate evidence file {path.name}")
+    candidate = json.loads((folder / "manifest.json").read_bytes())
+    metadata = dict(provenance, mode="candidate", sourceCommit=provenance["candidateCommit"],
+                    images=len(required) - len(METRICS), metrics=len(METRICS))
+    if not isinstance(candidate, dict) or any(k not in candidate or candidate[k] != v for k, v in metadata.items()):
+        raise ValueError("candidate matrix, commit, run, attempt or test fixture mismatch")
+    files = candidate.get("files")
+    if not isinstance(files, dict) or set(files) != names:
+        raise ValueError("incomplete or unexpected candidate manifest entries")
+    for name, record in files.items():
+        if not isinstance(record, dict) or record.get("sha256") != sha256((folder / name).read_bytes()).hexdigest():
+            raise ValueError(f"candidate SHA-256 mismatch for {name}")
+
+
+def export(mode, folder, destination, tree, provenance, *, require_candidate=False):
     if destination.exists() or destination.is_symlink():
         raise FileExistsError(f"refusing to replace {destination}")
+    if require_candidate and mode != "baseline":
+        raise ValueError("--require-candidate is only valid for a baseline comparison")
+    sibling = destination.parent / "candidate"
+    compare = mode == "baseline" and (require_candidate or sibling.exists() or sibling.is_symlink())
+    if compare:
+        verify_candidate(sibling, provenance)
     required = expected(mode)
     verify_results(tree, mode, set(required.values()))
     records = read_attachments(folder, required)
@@ -205,12 +234,6 @@ def export(mode, folder, destination, tree, provenance):
                                suggestedHumanReadableName=human, exportedFileName=path.name)
         manifest = dict(provenance, mode=mode, sourceCommit=commit, images=len(sizes), metrics=len(METRICS), files=files)
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        sibling = destination.parent / "candidate" / "manifest.json"
-        compare = mode == "baseline" and sibling.is_file()
-        if compare:
-            candidate = json.loads(sibling.read_bytes())
-            if candidate["mode"] != "candidate" or any(candidate.get(k) != v for k, v in provenance.items()):
-                raise ValueError("baseline and candidate must use the same commit, run, attempt and test fixture")
         page = review_page(mode, commit, sorted(files, key=lambda name: not name.endswith(".json")), compare)
         (stage / "index.html").write_text(page, encoding="utf-8")
         stage.rename(destination)
@@ -222,6 +245,8 @@ def main():
     parser.add_argument("mode", choices=("candidate", "baseline"))
     parser.add_argument("xcresult", type=Path)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--require-candidate", action="store_true",
+                        help="require a matching, complete sibling candidate export for the comparison")
     args = parser.parse_args()
     result = str(args.xcresult.resolve(strict=True))
     command = ["xcrun", "xcresulttool"]
@@ -232,7 +257,8 @@ def main():
                       runId=os.getenv("GITHUB_RUN_ID"), runAttempt=os.getenv("GITHUB_RUN_ATTEMPT"))
     with tempfile.TemporaryDirectory() as folder:
         subprocess.run(command + ["export", "attachments", "--path", result, "--output-path", folder], check=True)
-        report = export(args.mode, Path(folder), args.destination, tree, provenance)
+        report = export(args.mode, Path(folder), args.destination, tree, provenance,
+                        require_candidate=args.require_candidate)
     print(f"{args.mode} {report['sourceCommit']}: {report['images']} PNGs and {report['metrics']} metrics files verified.")
 
 

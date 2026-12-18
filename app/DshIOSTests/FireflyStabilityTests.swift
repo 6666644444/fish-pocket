@@ -27,25 +27,25 @@ final class FireflyStabilityTests: XCTestCase {
 
     @MainActor
     func testLegacyGenUIGridFormatsFiniteNumbersWithoutTrapping() throws {
-        let fixture = try XCTUnwrap(GenUIView.parse(#"{"componentName":"TinyGrid","props":{"data":[{"value":1e20}]}}"#))
+        let fixture = try XCTUnwrap(LegacyLayout.parse(#"{"componentName":"TinyGrid","props":{"data":[{"value":1e20}]}}"#))
         let recovered = try XCTUnwrap(fixture["props"]["data"].array.first)
-        XCTAssertEqual(GenUIView.gridCellText(recovered["value"]), String(1e20))
-        XCTAssertEqual(GenUIView.gridCellText(.number(-1e20)), String(-1e20))
-        XCTAssertEqual(GenUIView.gridCellText(.number(42)), "42")
-        XCTAssertEqual(GenUIView.gridCellText(.number(2.5)), "2.5")
-        XCTAssertEqual(GenUIView.gridCellText(.string("已有文字")), "已有文字")
+        XCTAssertEqual(LegacyLayout.gridCellText(recovered["value"]), String(1e20))
+        XCTAssertEqual(LegacyLayout.gridCellText(.number(-1e20)), String(-1e20))
+        XCTAssertEqual(LegacyLayout.gridCellText(.number(42)), "42")
+        XCTAssertEqual(LegacyLayout.gridCellText(.number(2.5)), "2.5")
+        XCTAssertEqual(LegacyLayout.gridCellText(.string("已有文字")), "已有文字")
     }
 
     @MainActor
     func testLegacyChartBoundsRecoverFromReversedAndFlatAxes() {
-        let reversed = GenUIView.chartYDomain(lower: 10, upper: 1, values: [2, 4])
+        let reversed = LegacyLayout.chartYDomain(lower: 10, upper: 1, values: [2, 4])
         XCTAssertLessThan(reversed.lowerBound, reversed.upperBound)
         XCTAssertEqual(reversed.lowerBound, 1)
         XCTAssertEqual(reversed.upperBound, 10)
-        let flat = GenUIView.chartYDomain(lower: 5, upper: 5, values: [5])
+        let flat = LegacyLayout.chartYDomain(lower: 5, upper: 5, values: [5])
         XCTAssertLessThan(flat.lowerBound, 5)
         XCTAssertGreaterThan(flat.upperBound, 5)
-        let missing = GenUIView.chartYDomain(lower: nil, upper: nil, values: [.infinity, -.infinity])
+        let missing = LegacyLayout.chartYDomain(lower: nil, upper: nil, values: [.infinity, -.infinity])
         XCTAssertEqual(missing, 0...1)
     }
 

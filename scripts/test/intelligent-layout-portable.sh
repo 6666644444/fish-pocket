@@ -6,11 +6,12 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/Sources/DshIOS" "$work/Tests/Contract"
-for name in JSON MarkdownBlock MarkdownStreamParser MathSyntax ViewFormula IntelligentLayout IntelligentLayoutPlotData; do
+for name in JSON MarkdownBlock MarkdownStreamParser MathSyntax ViewFormula IntelligentLayout IntelligentLayoutPlotData LegacyLayout TimelineViewport; do
     cp "$repo/app/DshIOS/Core/$name.swift" "$work/Sources/DshIOS/"
 done
 cp "$repo/app/DshIOSTests/IntelligentLayoutTests.swift" "$work/Tests/Contract/"
 cp "$repo/app/DshIOSTests/IntelligentLayoutPlotTests.swift" "$work/Tests/Contract/"
+cp "$repo/app/DshIOSTests/IntelligentLayoutRenderingTests.swift" "$work/Tests/Contract/"
 cp "$repo/app/DshIOSTests/MarkdownStreamParserTests.swift" "$work/Tests/Contract/"
 # Decode the actual prompt object and shared fixtures, never Swift re-creations.
 export FIREFLY_EXAMPLES="$work/examples.json"

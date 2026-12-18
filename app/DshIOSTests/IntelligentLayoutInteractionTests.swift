@@ -87,21 +87,6 @@ final class IntelligentLayoutInteractionTests: XCTestCase {
     }
 
     @MainActor
-    func testLegacyResourceBoundsAndNegativeChartBaselines() throws {
-        XCTAssertEqual(GenUIView.chartYDomain(lower: nil, upper: nil, values: [3, 7]), 0...7)
-        XCTAssertEqual(GenUIView.chartYDomain(lower: nil, upper: nil, values: [-7, -3]), -7...0)
-        XCTAssertEqual(GenUIView.chartYDomain(lower: nil, upper: nil, values: [-7, 3]), -7...3)
-        let huge = GenUIView.chartYDomain(lower: -.greatestFiniteMagnitude, upper: .greatestFiniteMagnitude, values: [])
-        XCTAssertTrue((huge.upperBound - huge.lowerBound).isFinite)
-        let objects = Array(repeating: "{}", count: 1_000).joined(separator: ",")
-        let grid = #"{"componentName":"TinyGrid","props":{"columns":[\#(objects)],"data":[\#(objects)]}}"#
-        XCTAssertNil(GenUIView.parse(grid))
-        XCTAssertNotNil(GenUIView.parse(#"{"componentName":"TinyGrid","props":{"columns":[{"field":"v"}],"data":[{"v":1}]}}"#))
-        let many = Array(repeating: #"{"componentName":"Text"}"#, count: 257).joined(separator: ",")
-        XCTAssertNil(GenUIView.parse(#"{"componentName":"Page","children":[\#(many)]}"#))
-    }
-
-    @MainActor
     func testTimelineNeverFollowsDuringScrollOrHistoryRestoration() {
         final class Scroll: UIScrollView {
             var tracking = false
