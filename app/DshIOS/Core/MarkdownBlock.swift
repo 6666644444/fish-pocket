@@ -22,7 +22,7 @@ enum MarkdownBlock: Equatable {
         let rowIndices: [Int]
 
         init?(rows: [[String]], requested: Int) {
-            guard let width = rows.first?.count, (1...maxColumns).contains(width) else { return nil }
+            guard let width = rows.first?.count, (1...Self.maxColumns).contains(width) else { return nil }
             let capacity = min(64, Self.cellLimit / width - 1)
             let dataCount = rows.count - 1
             let pages = max(1, (dataCount + capacity - 1) / capacity)
