@@ -241,6 +241,26 @@ jobs:
             split($2,a,","); split(a[1], v, ".");
             printf "%04d%04d%04d\t%d\t%s\n", v[1], v[2], v[3], ($0 !~ /name:iPhone [0-9]+( Pro)? *\}/), $0
           }' | sort | cut -f3-)"
+          # CoreSimulator can leave bootstatus waiting forever when a hosted
+          # runtime is present in showdestinations but its service did not mount.
+          # Bound each disposable candidate so the next installed runtime gets
+          # a chance instead of consuming the whole job timeout.
+          bootstatus_with_timeout() {
+            local udid="$1" limit=90 pid
+            xcrun simctl bootstatus "$udid" -b >"$RUNNER_TEMP/bootstatus-$udid.log" 2>&1 &
+            pid=$!
+            for ((second=0; second<limit; second++)); do
+              if ! kill -0 "$pid" 2>/dev/null; then
+                wait "$pid"
+                return $?
+              fi
+              sleep 1
+            done
+            echo "bootstatus timed out for $udid" >&2
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            return 124
+          }
           while IFS= read -r line; do
             udid="$(echo "$line" | sed -nE 's/.*id:([0-9A-F-]{36}).*/\1/p')"
             [ -n "$udid" ] || continue
@@ -255,7 +275,7 @@ jobs:
               fi
             fi
             xcrun simctl boot "$udid" || true
-            if xcrun simctl bootstatus "$udid" -b && \
+            if bootstatus_with_timeout "$udid" && \
                xcodebuild -project DshIOS.xcodeproj -scheme DshIOS -showdestinations 2>/dev/null | grep -F "id:$udid" >/dev/null; then
               echo "picked: $line"
               echo "udid=$udid" >> "$GITHUB_OUTPUT"
@@ -341,7 +361,7 @@ jobs:
               fi
             fi
             xcrun simctl boot "$udid" || true
-            if xcrun simctl bootstatus "$udid" -b; then
+            if bootstatus_with_timeout "$udid"; then
               echo "Retrying XCTest with a different runtime: $line"
               if [ -d build/TestResults.xcresult ]; then
                 mv build/TestResults.xcresult build/RuntimeUnavailable.xcresult
