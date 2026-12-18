@@ -494,6 +494,7 @@ enum SelectableMarkdownBuilder {
     /// enclosing view. Keeping it as an attribute preserves a single selection range.
     private static let quoteAttribute = NSAttributedString.Key("dsh.markdown.quote")
     static let formulaAttribute = NSAttributedString.Key("firefly.markdown.formula")
+    private static let formulaOccurrence = NSAttributedString.Key("firefly.markdown.formulaOccurrence")
 
     static func readableSelection(in text: NSAttributedString?, range: NSRange) -> String {
         guard let text else { return "" }
@@ -501,8 +502,11 @@ enum SelectableMarkdownBuilder {
         guard safe.length > 0 else { return "" }
         var result = ""
         text.enumerateAttribute(formulaAttribute, in: safe) { value, span, _ in
-            if let source = value as? String { result += source }
-            else {
+            if let source = value as? String {
+                // Equal neighbours may share a source run. Each occurrence can
+                // itself span several attachments separated by wrap points.
+                text.enumerateAttribute(formulaOccurrence, in: span) { _, _, _ in result += source }
+            } else {
                 result += (text.string as NSString).substring(with: span)
                     .replacingOccurrences(of: "\u{FFFC}", with: "")
                     .replacingOccurrences(of: "\t", with: " ")
@@ -882,6 +886,7 @@ enum SelectableMarkdownBuilder {
                             let rendered = math.tinted ? piece.withTintColor(textColor, renderingMode: .alwaysOriginal) : piece
                             let att = NSTextAttachment()
                             att.image = rendered
+                            att.accessibilityLabel = idx == 0 ? formula.latex : ""
                             att.bounds = CGRect(x: 0, y: -math.descent, width: piece.size.width, height: piece.size.height)
                             let attStr = NSMutableAttributedString(attachment: att)
                             attStr.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: attStr.length))
@@ -889,7 +894,9 @@ enum SelectableMarkdownBuilder {
                             attachmentCount += 1
                         }
                         let range = NSRange(location: formulaStart, length: result.length - formulaStart)
-                        if range.length > 0 { result.addAttribute(formulaAttribute, value: formula.source, range: range) }
+                        if range.length > 0 {
+                            result.addAttributes([formulaAttribute: formula.source, formulaOccurrence: NSNumber(value: formulaStart)], range: range)
+                        }
                     } else {
                         // A cached fallback would skip the observable KaTeX slot on subsequent
                         // draws, so the text could never pick up its finished image.

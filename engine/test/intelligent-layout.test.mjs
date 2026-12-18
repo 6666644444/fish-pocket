@@ -109,6 +109,9 @@ test('real DSH loop: the default adds only the static layout section; single inf
   assert.ok(enabled.startsWith(original + '\n\n'));
   assert.equal(enabled.split('```firefly-view').length - 1, 1);
   assert.ok(Buffer.byteLength(enabled) < 3000, 'keep the stable instruction prefix small');
+  for (const limit of ['children≤12', 'fallback≤768字节', '合计≤256', '每条曲线计81点']) {
+    assert.ok(enabled.includes(limit), 'missing native layout limit: ' + limit);
+  }
   const example = JSON.parse(enabled.match(/```firefly-view\n(.*?)\n```/)[1]);
   assert.equal(example.version, 1);
   assert.ok(example.fallback);

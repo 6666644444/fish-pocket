@@ -16,6 +16,7 @@ private struct Review: Encodable {
     var inputsChangingAFormula = 0
     var mostInputsChangingOneResult = 0
     var initialFormulaErrors = 0
+    var emptyPlotSeries = 0
 
     init(_ capture: Capture) {
         for block in MarkdownBlock.parse(capture.answer) {
@@ -54,19 +55,48 @@ private struct Review: Encodable {
         var inputs: [String: JSON] = [:]
         var alternatives: [String: [JSON]] = [:]
         var expressions: [String] = []
+        var chartValues: [String] = []
+        var annotations: [String] = []
         var plots: [JSON] = []
         var counts: [String: Int] = [:]
 
         func visit(_ value: JSON) {
             if let kind = value["type"].string {
                 counts[kind, default: 0] += 1
-                if kind == "plot" { plots.append(value); return }
+                // An updated label or caption alone does not update a calculator's
+                // result. Keep those formulas in the initial-error diagnostics.
+                switch kind {
+                case "plot": plots.append(value)
+                case "chart":
+                    for series in value["series"].array {
+                        chartValues += series["values"].array.compactMap { $0["="].string }
+                    }
+                case "metric":
+                    if let source = value["value"]["="].string { expressions.append(source) }
+                    annotations += ["label", "caption"].compactMap { value[$0]["="].string }
+                case "progress":
+                    annotations += ["label", "valueLabel"].compactMap { value[$0]["="].string }
+                case "text", "callout":
+                    if let source = value["text"]["="].string { expressions.append(source) }
+                case "table":
+                    for row in value["rows"].array {
+                        expressions += row.array.compactMap { $0["="].string }
+                    }
+                default: break
+                }
                 if let id = value["id"].string {
                     let preferred = value["value"].nonNull
                     switch kind {
                     case "slider", "number":
                         inputs[id] = preferred ?? value["min"]
-                        alternatives[id] = [value["min"], value["max"]]
+                        if let low = value["min"].double, let high = value["max"].double,
+                           let step = value["step"].double {
+                            // Include interior steps. Endpoints alone miss conditional
+                            // results, and a raw maximum can lie off the control's grid.
+                            let span = (high - low) / step
+                            let probes: [Double] = [0, 1, span / 2, span.rounded(.down), span]
+                            alternatives[id] = Array(Set(probes.map { JSON.number(min(high, low + $0.rounded() * step)) }))
+                        }
                     case "toggle", "details":
                         inputs[id] = preferred ?? .bool(false)
                         if kind == "toggle" { alternatives[id] = [.bool(false), .bool(true)] }
@@ -77,38 +107,57 @@ private struct Review: Encodable {
                     }
                 }
             }
-            if let source = value["="].string { expressions.append(source) }
-            for child in value.array { visit(child) }
-            for child in value.object.values { visit(child) }
+            for child in value["children"].array { visit(child) }
+            for option in value["options"].array {
+                for child in option["children"].array { visit(child) }
+            }
         }
         visit(root)
         components.merge(counts, uniquingKeysWith: +)
         adjustableInputs += alternatives.count
 
-        func evaluate(_ values: [String: JSON]) -> [ViewFormula.Value?] {
+        func evaluate(_ values: [String: JSON]) -> (outputs: [ViewFormula.Value?], emptySeries: Int) {
             let scope = ViewFormula.Scope(inputs: values, lets: .null, inlineMath: true)
             var outputs = expressions.map { scope.value(of: $0) }
-            for plot in plots {
-                guard let low = plot["min"].double, let high = plot["max"].double else { continue }
-                for series in plot["series"].array {
-                    guard let source = series["y"]["="].string, let tree = ViewFormula.inlineExpression(source) else { continue }
-                    for x in [low, (low + high) / 2, high] {
-                        outputs.append(scope.ordinate(of: tree, at: x).map(ViewFormula.Value.number))
-                    }
+            // Mirror BotViewBody.points: formatted text, flags and oversized
+            // numbers are not chart marks. The UI falls back to a table.
+            for source in chartValues {
+                if case .number(let value)? = scope.value(of: source), value.isFinite, abs(value) <= 1e12 {
+                    outputs.append(.number(value))
+                } else {
+                    outputs.append(nil)
                 }
             }
-            return outputs
+            var empty = 0
+            for plot in plots {
+                let data = IntelligentLayoutPlotData(node: plot, scope: scope)
+                for series in plot["series"].array {
+                    // Align by series and sample index, including gaps. Segment
+                    // numbers and the compacted sample array vary with inputs.
+                    var slots = [ViewFormula.Value?](repeating: nil, count: IntelligentLayout.plotSamples)
+                    let name = series["name"].string ?? ""
+                    for point in data.samples where point.series == name {
+                        slots[point.index] = .number(point.y)
+                    }
+                    if slots.allSatisfy({ $0 == nil }) { empty += 1 }
+                    outputs += slots
+                }
+            }
+            return (outputs, empty)
         }
-        let initial = evaluate(inputs)
-        // Plot gaps can be intentional. Only count failed ordinary expressions here.
-        initialFormulaErrors += initial.prefix(expressions.count).filter { $0 == nil }.count
+        let (initial, empty) = evaluate(inputs)
+        emptyPlotSeries += empty
+        // Partial plot gaps can be intentional. Keep them out of formula errors.
+        initialFormulaErrors += initial.prefix(expressions.count + chartValues.count).filter { $0 == nil }.count
+        let defaults = ViewFormula.Scope(inputs: inputs, lets: .null, inlineMath: true)
+        initialFormulaErrors += annotations.filter { defaults.value(of: $0) == nil }.count
         var influences = Array(repeating: 0, count: initial.count)
         for (id, candidates) in alternatives {
             var affected = Set<Int>()
             for value in candidates where value != inputs[id] {
                 var changed = inputs
                 changed[id] = value
-                let outputs = evaluate(changed)
+                let outputs = evaluate(changed).outputs
                 for index in initial.indices {
                     guard let before = initial[index], let after = outputs[index] else { continue }
                     if before != after { affected.insert(index) }

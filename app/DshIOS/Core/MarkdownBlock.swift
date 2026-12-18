@@ -9,6 +9,30 @@ enum MarkdownBlock: Equatable {
     case code(String?, String)
     case intelligentLayout(String, closed: Bool, endsAtEOF: Bool, ordinal: Int)
     case table([[String]])
+
+    /// A Grid eagerly creates every cell, including empty ones. Limit the visible
+    /// rectangle, keep the header on each page, and never slice the stored message.
+    /// Very wide tables use a single text view instead of thousands of columns.
+    struct TablePage {
+        static let cellLimit = 256
+        let columns: Int
+        let count: Int
+        let index: Int
+        let rowIndices: [Int]
+
+        init?(rows: [[String]], requested: Int) {
+            guard let width = rows.first?.count, (1...64).contains(width) else { return nil }
+            let capacity = min(64, Self.cellLimit / width - 1)
+            let dataCount = rows.count - 1
+            let pages = max(1, (dataCount + capacity - 1) / capacity)
+            let selected = min(max(0, requested), pages - 1)
+            let first = 1 + selected * capacity
+            columns = width
+            count = pages
+            index = selected
+            rowIndices = [0] + Array(first..<min(rows.count, first + capacity))
+        }
+    }
     case rule
     /// `$$ … $$` or `\[ … \]` on lines of its own.
     case math(String)
@@ -277,6 +301,9 @@ enum MarkdownBlock: Equatable {
         private var items: [Item] = []
         private var ordered = false
         private var rows: [[String]] = []
+        // Keep short streamed rows rectangular. Across the entire message never
+        // synthesize more than a page of empty strings for sparse/malformed rows.
+        private var paddingRemaining = TablePage.cellLimit
         private var fence: Fence?
         private var firstLine = 0
         private var code: String?
@@ -329,7 +356,8 @@ enum MarkdownBlock: Equatable {
                     }
                     continue
                 }
-                if let header = rows.first, let row = MarkdownBlock.tableRow(trimmed, columns: header.count) {
+                if let header = rows.first,
+                   let row = MarkdownBlock.tableRow(trimmed, columns: header.count, paddingRemaining: &paddingRemaining) {
                     rows.append(row)
                     lines = lines.dropFirst()
                     continue
@@ -454,15 +482,17 @@ enum MarkdownBlock: Equatable {
         return header
     }
 
-    private static func tableRow(_ line: String, columns: Int) -> [String]? {
+    private static func tableRow(_ line: String, columns: Int, paddingRemaining: inout Int) -> [String]? {
         guard line.contains("|"), !line.hasPrefix(">"), !line.hasPrefix("#"),
               Fence(line) == nil, listItem(line) == nil else { return nil }
         var row = cells(line)
         guard line.hasPrefix("|") || row.count > 1 else { return nil }
         // An incomplete row must not move earlier cells into another column. Avoid
         // multiplying the memory cost of a pathological, very wide header by every row.
-        if row.count < columns && columns <= 64 {
-            row += Array(repeating: "", count: columns - row.count)
+        if row.count < columns && columns <= 64 && columns - row.count <= paddingRemaining {
+            let fill = columns - row.count
+            paddingRemaining -= fill
+            row += Array(repeating: "", count: fill)
         } else if row.count > columns {
             let last = row[(columns - 1)...].joined(separator: " | ")
             row.replaceSubrange((columns - 1)..., with: [last])

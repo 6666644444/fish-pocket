@@ -342,12 +342,8 @@ jobs:
           # title failure after erasing the disposable simulator. Every native
           # assertion still runs, and the retry remains the release result.
           if [ -d build/TestResults.xcresult ]; then
-            first_summary="$(xcrun xcresulttool get test-results summary --path build/TestResults.xcresult --compact || true)"
-            if jq -e '
-              .result == "Failed" and .failedTests == 1 and .passedTests > 0 and
-              .skippedTests == 0 and (.testFailures | length == 1) and
-              (.testFailures[0].testName | contains("FireflyStabilityTests.testWebKitParkedVisibleRemountedAndFailedNavigation"))
-            ' <<< "$first_summary" >/dev/null; then
+            if first_summary="$(xcrun xcresulttool get test-results summary --path build/TestResults.xcresult --compact)" &&
+               webkit_cold_start_retry "$CI_RUNNER_ENVIRONMENT" "$first_summary"; then
               echo "Retrying the isolated parked-WebKit failure after a disposable simulator reset"
               mv build/TestResults.xcresult build/WebKitColdStart.xcresult
               xcrun simctl shutdown "$FIRST_DEVICE" || true

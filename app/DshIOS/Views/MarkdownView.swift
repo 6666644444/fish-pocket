@@ -277,27 +277,8 @@ struct MarkdownView: View {
                 CodeBlockView(language: language, code: code)
             }
         case .table(let rows):
-            SidewaysScroll {
-                Grid(alignment: .leading, horizontalSpacing: readingStyle.tableCellPadding * 1.5,
-                     verticalSpacing: readingStyle.space(8)) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                        GridRow {
-                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                inline(cell, .callout, useCache: useCache || index < rows.count - 1)
-                                    .font(index == 0 ? .callout.weight(.semibold) : .callout)
-                                    .lineSpacing(readingStyle.tableLineSpacing)
-                                    .frame(maxWidth: drawnAsPicture ? nil : readingStyle.tableCellWidth, alignment: .leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .accessibilityAddTraits(index == 0 ? .isHeader : [])
-                            }
-                        }
-                        if index < rows.count - 1 {
-                            Divider().opacity(index == 0 ? 1 : 0.55).gridCellUnsizedAxes(.horizontal)
-                        }
-                    }
-                }
-                .padding(.vertical, readingStyle.space(3))
-                .padding(.horizontal, readingStyle.space(2))
+            MarkdownTable(rows: rows, style: readingStyle) { value, index in
+                inline(value, .callout, useCache: useCache || index < rows.count - 1)
             }
         case .rule:
             Divider()
@@ -373,6 +354,82 @@ extension MarkdownView {
             string[run.range].backgroundColor = nil
         }
         return string
+    }
+}
+
+private struct MarkdownTable<Cell: View>: View {
+    let rows: [[String]]
+    let style: MarkdownReadingStyle
+    let cell: (String, Int) -> Cell
+    @Environment(\.drawnAsPicture) private var picture
+    @State private var requested = 0
+
+    var body: some View {
+        if let page = MarkdownBlock.TablePage(rows: rows, requested: requested),
+           !picture || page.count == 1 {
+            VStack(alignment: .leading, spacing: 4) {
+                SidewaysScroll {
+                    grid(page)
+                }
+                if page.count > 1 {
+                    navigation(page)
+                }
+            }
+        } else {
+            // A picture cannot turn pages. Preserve all data in one wrapping
+            // text view. Wide tables on screen also retain expand and copy.
+            let text = rows.map { "| " + $0.joined(separator: " | ") + " |" }.joined(separator: "\n")
+            if picture {
+                Text(verbatim: text)
+                    .font(.system(.footnote, design: .monospaced))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                CodeBlockView(language: "markdown", code: text)
+            }
+        }
+    }
+
+    private func grid(_ page: MarkdownBlock.TablePage) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: style.tableCellPadding * 1.5,
+             verticalSpacing: style.space(8)) {
+            ForEach(page.rowIndices, id: \.self) { index in
+                let row = rows[index]
+                GridRow {
+                    ForEach(0..<page.columns, id: \.self) { column in
+                        cell(column < row.count ? row[column] : "", index)
+                            .font(index == 0 ? .callout.weight(.semibold) : .callout)
+                            .lineSpacing(style.tableLineSpacing)
+                            .frame(maxWidth: picture ? nil : style.tableCellWidth, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(index == 0 ? .isHeader : [])
+                    }
+                }
+                if index != page.rowIndices.last {
+                    Divider().opacity(index == 0 ? 1 : 0.55).gridCellUnsizedAxes(.horizontal)
+                }
+            }
+        }
+        .padding(.vertical, style.space(3))
+        .padding(.horizontal, style.space(2))
+    }
+
+    private func navigation(_ page: MarkdownBlock.TablePage) -> some View {
+        HStack(spacing: 8) {
+            Button { requested = page.index - 1 } label: {
+                Image(systemName: "chevron.backward").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("表格上一页")
+            .disabled(page.index == 0)
+            Text(verbatim: "\(page.index + 1) / \(page.count)")
+                .font(.footnote).monospacedDigit().foregroundStyle(Palette.secondary)
+            Button { requested = page.index + 1 } label: {
+                Image(systemName: "chevron.forward").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("表格下一页")
+            .disabled(page.index + 1 >= page.count)
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
     }
 }
 

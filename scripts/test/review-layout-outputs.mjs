@@ -118,6 +118,7 @@ export function reviewCaptures(input, binary) {
     if (structure) {
       if (Object.keys(structure.rejections).length) flags.push('fallback');
       if (structure.initialFormulaErrors) flags.push('check-initial-formulas');
+      if (structure.emptyPlotSeries) flags.push('check-empty-plot');
       if (item.minimumInputs && structure.mostInputsChangingOneResult < item.minimumInputs) flags.push('check-calculator-bindings');
       if (['text', 'clarify', 'code'].includes(item.expected) && structure.markdown.layout) flags.push('check-unnecessary-card');
     }
@@ -186,6 +187,47 @@ function selfTest(binary) {
     assert.equal(prose.structure.markdown.paragraph, 1);
     assert.equal(report.firstAttempts.structure.answersWithAllFencesReady, 4);
     assert.equal(report.allAttempts.structure.answersWithAllFencesReady, 6);
+
+    // Separate the result a person can inspect from decorative formulas, invalid
+    // numeric marks, and unrelated outputs in one card. A change in which samples
+    // exist must not shift subsequent points into another series' result slots.
+    const probe = output => fence({ version: 1, fallback: 'Probe', root: { type: 'stack', children: [
+      ...['a', 'b'].map(id => ({ type: 'slider', id, label: id, min: 1, max: 4, step: 1, value: 2 })),
+      output,
+    ] } });
+    const plotOf = (...sources) => ({ type: 'plot', min: -1, max: 1,
+      series: sources.map((source, i) => ({ name: 's' + i, y: { '=': source } })) });
+    const chartOf = (...sources) => ({ type: 'chart', kind: 'bar', categories: sources.map((_, i) => 'x' + i),
+      series: [{ name: 'Values', values: sources.map(source => ({ '=': source })) }] });
+    const probes = [
+      plotOf('a*b*x*(x-1)*(x+1)'),
+      plotOf('x<a/5?1/0:x', 'b*x'),
+      { type: 'metric', label: { '=': 'a*b' }, caption: { '=': 'a+b' }, value: 10 },
+      chartOf('format(a*b,2)', 'a*b*1000000000000'),
+      chartOf('a', 'b'),
+      chartOf('a*b'),
+      plotOf('sqrt(-1)'),
+      { type: 'metric', label: 'Interior', value: { '=': 'a==3?b:0' } },
+    ];
+    const checked = reviewCaptures(probes.map((output, i) => sample('q' + (33 + i), probe(output))).join('\n'), binary);
+    assert.ok(checked.rows.every(row => row.structure.ready === 1));
+    const [curve, gaps, label, chartErrors, separateCells, joint, empty, interior] = checked.rows;
+    assert.equal(curve.structure.mostInputsChangingOneResult, 2);
+    assert.equal(gaps.structure.inputsChangingAFormula, 1);
+    assert.equal(gaps.structure.mostInputsChangingOneResult, 1);
+    assert.equal(gaps.structure.emptyPlotSeries, 0);
+    assert.equal(label.structure.inputsChangingAFormula, 0);
+    assert.equal(chartErrors.structure.initialFormulaErrors, 2);
+    assert.equal(chartErrors.structure.mostInputsChangingOneResult, 0);
+    assert.ok(chartErrors.flags.includes('check-initial-formulas'));
+    assert.equal(separateCells.structure.inputsChangingAFormula, 2);
+    assert.equal(separateCells.structure.mostInputsChangingOneResult, 1);
+    assert.ok(separateCells.flags.includes('check-calculator-bindings'));
+    assert.equal(joint.structure.mostInputsChangingOneResult, 2);
+    assert.ok(!joint.flags.includes('check-calculator-bindings'));
+    assert.equal(empty.structure.emptyPlotSeries, 1);
+    assert.ok(empty.flags.includes('check-empty-plot'));
+    assert.equal(interior.structure.inputsChangingAFormula, 1);
   } else assert.equal(report.firstAttempts.structure, null);
   return { fixtureSelfTest: 'passed', decoder: report.decoder };
 }

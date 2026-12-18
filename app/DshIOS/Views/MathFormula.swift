@@ -150,11 +150,13 @@ enum MathText {
             // Two equal formulas side by side share a run.
             for _ in string[run.range].characters {
                 if let math = MathTypesetter.typeset(formula, size: size) {
+                    var expression = Text(verbatim: "")
                     for (index, piece) in math.picture(dark: dark).parts.enumerated() {
                         // A zero-width space: the line may end there. Between two pictures alone it may not.
-                        if index > 0 { text = text + Text(verbatim: "\u{200B}") }
-                        text = text + Text(math.image(piece)).baselineOffset(-math.descent)
+                        if index > 0 { expression = expression + Text(verbatim: "\u{200B}") }
+                        expression = expression + Text(math.image(piece)).baselineOffset(-math.descent)
                     }
+                    text = text + expression.accessibilityLabel(Text(verbatim: formula.latex))
                 } else {
                     text = text + Text(verbatim: formula.source).font(.system(size: size * 0.9, design: .monospaced))
                 }

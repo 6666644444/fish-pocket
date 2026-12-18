@@ -76,6 +76,7 @@ required.update({
         "testWideFencesKeepExamplesLiteralAcrossDisplayParts",
         "testUnclosedLegacySchemaAndMalformedFencesStayInert",
         "testTableDelimiterEscapesAndStreamingRowWidths",
+        "testSparseTableHasBoundedStorageAndReachablePages",
         "testFenceWidthsAndOrdinalsSurviveProjectionAndCopy",
     ),
 })

@@ -50,12 +50,28 @@ final class MarkdownReadingStyleTests: XCTestCase {
     }
 
     @MainActor
-    func testSelectionSanitizesListTabAndMathAttachmentPlaceholders() {
+    func testSelectionSanitizesListTabAndMathAttachmentPlaceholders() throws {
         let value = NSAttributedString(string: "•\t项目\u{FFFC}")
         let result = SelectableMarkdownBuilder.readableSelection(
             in: value,
             range: NSRange(location: 0, length: value.length)
         )
         XCTAssertEqual(result, "• 项目")
+
+        let source = #"前\(x\)\(x\)后"#
+        let rendered = SelectableMarkdownBuilder.build(
+            blocks: [.paragraph(source)], dark: false, linksFiles: false, fileMentions: [:], isRemote: false
+        )
+        XCTAssertEqual(rendered.string, "前\u{FFFC}\u{FFFC}后")
+        XCTAssertEqual(SelectableMarkdownBuilder.readableSelection(
+            in: rendered, range: NSRange(location: 0, length: rendered.length)
+        ), source)
+        for position in [1, 2] {
+            let attachment = try XCTUnwrap(rendered.attribute(.attachment, at: position, effectiveRange: nil) as? NSTextAttachment)
+            XCTAssertEqual(attachment.accessibilityLabel, "x")
+            XCTAssertEqual(SelectableMarkdownBuilder.readableSelection(
+                in: rendered, range: NSRange(location: position, length: 1)
+            ), #"\(x\)"#)
+        }
     }
 }

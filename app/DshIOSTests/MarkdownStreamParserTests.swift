@@ -175,6 +175,42 @@ final class MarkdownStreamParserTests: XCTestCase {
         XCTAssertEqual(MarkdownBlock.parse("```swift\n1\n```code\n2\n```"), [.code("swift", "1\n```code\n2")])
     }
 
+    func testSparseTableHasBoundedStorageAndReachablePages() throws {
+        let header = "|" + String(repeating: "H|", count: 64) + "\n|" + String(repeating: "---|", count: 64) + "\n"
+        let stream = MarkdownStreamParser()
+        let sparse = header + String(repeating: "|\n", count: 20_000)
+        XCTAssertEqual(sparse.utf8.count, 40_388)
+        _ = stream.blocks(for: header + "|\n|\n|")
+        let source = sparse + "| 尾行 | 9 |\n\n之后\n~~~firefly-view\n" + payload + "\n~~~"
+        let blocks = stream.blocks(for: source)
+        XCTAssertEqual(blocks, MarkdownBlock.parse(source))
+        guard case .table(let rows)? = blocks.first else { return XCTFail("Missing table") }
+        XCTAssertEqual(rows.count, 20_002)
+        XCTAssertLessThanOrEqual(rows.reduce(0) { $0 + $1.count }, 64 + 256 + 2)
+        XCTAssertEqual(blocks.dropFirst().first, .paragraph("之后"))
+        XCTAssertEqual(blocks.last, .intelligentLayout(payload, closed: true, endsAtEOF: true, ordinal: 0))
+        let last = try XCTUnwrap(MarkdownBlock.TablePage(rows: rows, requested: .max))
+        XCTAssertEqual(last.index, last.count - 1)
+        XCTAssertEqual(last.rowIndices.last, rows.count - 1)
+        XCTAssertEqual(rows.last?.prefix(2).map { $0 }, ["尾行", "9"])
+        var next = 1
+        for index in 0..<last.count {
+            let page = try XCTUnwrap(MarkdownBlock.TablePage(rows: rows, requested: index))
+            XCTAssertEqual(page.rowIndices.first, 0)
+            XCTAssertLessThanOrEqual(page.rowIndices.count * page.columns, 256)
+            for row in page.rowIndices.dropFirst() {
+                XCTAssertEqual(row, next)
+                next += 1
+            }
+        }
+        XCTAssertEqual(next, rows.count)
+        XCTAssertNil(MarkdownBlock.TablePage(rows: [Array(repeating: "wide", count: 65)], requested: 0))
+        let short = try XCTUnwrap(MarkdownBlock.TablePage(rows: [["a", "b"], ["1"]], requested: last.index))
+        XCTAssertEqual(short.rowIndices, [0, 1])
+        XCTAssertEqual(short.count, 1)
+        XCTAssertEqual(stream.blocks(for: header + "| 甲"), MarkdownBlock.parse(header + "| 甲"))
+    }
+
     func testTableDelimiterEscapesAndStreamingRowWidths() {
         let parser = MarkdownStreamParser()
         let header = "| 方案 | 成本 | 说明 |\n| :--- | ---: | :---: |\n"
