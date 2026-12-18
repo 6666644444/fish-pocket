@@ -282,54 +282,36 @@ enum MarkdownBlock: Equatable {
     }
 
     static func parse(_ source: String) -> [MarkdownBlock] {
-        let (raw, endings) = splitLinesWithEndings(source)
-        return parseLines(raw.map { String($0) }, original: raw, endings: endings)
+        let raw = splitLines(source)
+        return parseLines(raw.map { String($0) }, original: raw, endings: splitLineEndings(source))
     }
 
     static func splitLines(_ source: String) -> [Substring] {
-        splitLinesWithEndings(source).0
+        // Keep Foundation's established Character-boundary behavior. In
+        // particular, a lone CR remains part of the line while CRLF is one
+        // separator, matching the parser used before line-ending preservation.
+        source.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
     }
 
     static func splitLineEndings(_ source: String) -> [String] {
-        splitLinesWithEndings(source).1
-    }
-
-    private static func splitLinesWithEndings(_ source: String) -> ([Substring], [String]) {
-        var lines: [Substring] = []
+        // Count separators by UTF-8 byte. This cannot normalize or split the
+        // text and remains aligned with splitLines for Unicode prefixes.
+        let bytes = Array(source.utf8)
         var endings: [String] = []
-        var start = source.startIndex
-        var cursor = start
-        while cursor < source.endIndex {
-            let character = source[cursor]
-            // Swift's String can expose CRLF as one extended grapheme cluster.
-            // Keep the explicit two-character branch as well for runtimes that
-            // iterate the pair separately.
-            if character == "\r\n" {
-                lines.append(source[start..<cursor])
+        var index = 0
+        while index < bytes.count {
+            if bytes[index] == 13, index + 1 < bytes.count, bytes[index + 1] == 10 {
                 endings.append("\r\n")
-                cursor = source.index(after: cursor)
-                start = cursor
-                continue
-            }
-            guard character == "\r" || character == "\n" else {
-                cursor = source.index(after: cursor)
-                continue
-            }
-            let next = source.index(after: cursor)
-            if character == "\r", next < source.endIndex, source[next] == "\n" {
-                lines.append(source[start..<cursor])
-                endings.append("\r\n")
-                cursor = source.index(after: next)
+                index += 2
+            } else if bytes[index] == 10 {
+                endings.append("\n")
+                index += 1
             } else {
-                lines.append(source[start..<cursor])
-                endings.append(String(character))
-                cursor = next
+                index += 1
             }
-            start = cursor
         }
-        lines.append(source[start..<source.endIndex])
         endings.append("")
-        return (lines, endings)
+        return endings
     }
 
     private static func parseLines(_ input: [String], original: [Substring] = [], endings: [String] = [],
