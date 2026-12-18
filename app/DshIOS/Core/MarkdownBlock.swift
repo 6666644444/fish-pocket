@@ -15,13 +15,14 @@ enum MarkdownBlock: Equatable {
     /// Very wide tables use a single text view instead of thousands of columns.
     struct TablePage {
         static let cellLimit = 256
+        static let maxColumns = 64
         let columns: Int
         let count: Int
         let index: Int
         let rowIndices: [Int]
 
         init?(rows: [[String]], requested: Int) {
-            guard let width = rows.first?.count, (1...64).contains(width) else { return nil }
+            guard let width = rows.first?.count, (1...maxColumns).contains(width) else { return nil }
             let capacity = min(64, Self.cellLimit / width - 1)
             let dataCount = rows.count - 1
             let pages = max(1, (dataCount + capacity - 1) / capacity)
@@ -471,7 +472,7 @@ enum MarkdownBlock: Equatable {
         guard separator.contains("|"), separator.contains("---") else { return nil }
         let header = cells(line)
         let rule = cells(separator.trimmingCharacters(in: .whitespaces))
-        guard !header.isEmpty, header.count == rule.count,
+        guard !header.isEmpty, header.count <= TablePage.maxColumns, header.count == rule.count,
               header.count > 1 || line.hasPrefix("|"),
               rule.allSatisfy({ value in
                   var marks = value[...]

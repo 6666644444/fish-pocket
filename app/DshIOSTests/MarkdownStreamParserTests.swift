@@ -205,6 +205,9 @@ final class MarkdownStreamParserTests: XCTestCase {
         }
         XCTAssertEqual(next, rows.count)
         XCTAssertNil(MarkdownBlock.TablePage(rows: [Array(repeating: "wide", count: 65)], requested: 0))
+        let wideHeader = "|" + String(repeating: "H|", count: 65) + "\n|"
+            + String(repeating: "---|", count: 65) + "\n| value |\n"
+        XCTAssertEqual(MarkdownBlock.parse(wideHeader), [.paragraph(wideHeader)])
         let short = try XCTUnwrap(MarkdownBlock.TablePage(rows: [["a", "b"], ["1"]], requested: last.index))
         XCTAssertEqual(short.rowIndices, [0, 1])
         XCTAssertEqual(short.count, 1)
