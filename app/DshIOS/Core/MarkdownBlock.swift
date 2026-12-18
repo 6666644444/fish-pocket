@@ -282,19 +282,61 @@ enum MarkdownBlock: Equatable {
     }
 
     static func parse(_ source: String) -> [MarkdownBlock] {
-        let raw = splitLines(source)
-        return parseLines(raw.map { String($0) }, original: raw)
+        let (raw, endings) = splitLinesWithEndings(source)
+        return parseLines(raw.map { String($0) }, original: raw, endings: endings)
     }
 
     static func splitLines(_ source: String) -> [Substring] {
-        source.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
+        splitLinesWithEndings(source).0
     }
 
-    private static func parseLines(_ input: [String], original: [Substring] = [],
+    static func splitLineEndings(_ source: String) -> [String] {
+        splitLinesWithEndings(source).1
+    }
+
+    private static func splitLinesWithEndings(_ source: String) -> ([Substring], [String]) {
+        var lines: [Substring] = []
+        var endings: [String] = []
+        var start = source.startIndex
+        var cursor = start
+        while cursor < source.endIndex {
+            let character = source[cursor]
+            // Swift's String can expose CRLF as one extended grapheme cluster.
+            // Keep the explicit two-character branch as well for runtimes that
+            // iterate the pair separately.
+            if character == "\r\n" {
+                lines.append(source[start..<cursor])
+                endings.append("\r\n")
+                cursor = source.index(after: cursor)
+                start = cursor
+                continue
+            }
+            guard character == "\r" || character == "\n" else {
+                cursor = source.index(after: cursor)
+                continue
+            }
+            let next = source.index(after: cursor)
+            if character == "\r", next < source.endIndex, source[next] == "\n" {
+                lines.append(source[start..<cursor])
+                endings.append("\r\n")
+                cursor = source.index(after: next)
+            } else {
+                lines.append(source[start..<cursor])
+                endings.append(String(character))
+                cursor = next
+            }
+            start = cursor
+        }
+        lines.append(source[start..<source.endIndex])
+        endings.append("")
+        return (lines, endings)
+    }
+
+    private static func parseLines(_ input: [String], original: [Substring] = [], endings: [String] = [],
                                    onFence: (FenceSpan) -> Void = { _ in }) -> [MarkdownBlock] {
         var parser = Parser()
         var lines = input[...]
-        parser.consume(&lines, original: original, final: true, onFence: onFence)
+        parser.consume(&lines, original: original, endings: endings, final: true, onFence: onFence)
         return parser.blocks
     }
 
@@ -351,15 +393,16 @@ enum MarkdownBlock: Equatable {
             code = nil
         }
 
-        mutating func consume(_ lines: inout ArraySlice<String>, original: [Substring], final: Bool,
+        mutating func consume(_ lines: inout ArraySlice<String>, original: [Substring], endings: [String],
+                              final: Bool,
                               onFence: (FenceSpan) -> Void = { _ in }) {
             // ArraySlice retains its original indices in both streaming passes. Only
             // literal tables need the exact terminator, including a final CRLF.
             func literalLine(_ line: String, _ index: Int) -> String {
-                guard original.indices.contains(index) else { return line + "\n" }
-                let raw = original[index]
-                guard raw.endIndex < raw.base.endIndex else { return line }
-                return line + String(raw.base[raw.endIndex])
+                // Callers that only provide normalized lines (the display-projection
+                // scanner) retain the historical newline separator behavior.
+                guard endings.indices.contains(index) else { return line + "\n" }
+                return line + endings[index]
             }
             while let line = lines.first {
                 let index = lines.startIndex
@@ -375,7 +418,7 @@ enum MarkdownBlock: Equatable {
                 }
                 if literalTable != nil {
                     if MarkdownBlock.isRowCandidate(trimmed),
-                       trimmed.hasPrefix("|") || MarkdownBlock.scanCells(trimmed) > 1 {
+                       (trimmed.hasPrefix("|") || MarkdownBlock.scanCells(trimmed) > 1) {
                         literalTable?.append(literalLine(line, index))
                         lines = lines.dropFirst()
                         continue
