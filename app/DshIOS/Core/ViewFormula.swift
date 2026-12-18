@@ -55,6 +55,12 @@ enum ViewFormula {
         "round": 1...2, "clamp": 3...3, "fixed": 1...2, "format": 1...2, "percent": 1...2,
     ]
 
+    // The Bot's deep-view grammar is unchanged. Only a validated inline presentation
+    // opts into these pure numeric functions. No script, arbitrary name lookup or eval.
+    private static let inlineArity: [String: ClosedRange<Int>] = [
+        "sin": 1...1, "cos": 1...1, "exp": 1...1, "log": 1...1, "pmt": 3...3,
+    ]
+
     private static func tokenize(_ source: String) throws -> [Token] {
         var tokens: [Token] = []
         let chars = Array(source)
@@ -108,6 +114,7 @@ enum ViewFormula {
 
     private struct Parser {
         let tokens: [Token]
+        let inlineMath: Bool
         var index = 0
         var depth = 0
 
@@ -167,7 +174,7 @@ enum ViewFormula {
                     if name == "false" { return .value(.flag(false)) }
                     return .name(name)
                 }
-                guard let takes = ViewFormula.arity[name] else { throw Failure() }
+                guard let takes = ViewFormula.arity[name] ?? (inlineMath ? ViewFormula.inlineArity[name] : nil) else { throw Failure() }
                 index += 1
                 var args: [Node] = []
                 if !isOp(")") {
@@ -183,13 +190,54 @@ enum ViewFormula {
     }
 
     static func parse(_ source: String) -> Node? {
+        parse(source, inlineMath: false)
+    }
+
+    private static func parse(_ source: String, inlineMath: Bool) -> Node? {
         guard let tokens = try? tokenize(source), !tokens.isEmpty else { return nil }
-        var parser = Parser(tokens: tokens)
+        var parser = Parser(tokens: tokens, inlineMath: inlineMath)
         guard let tree = try? parser.ternary(), parser.index == tokens.count else { return nil }
         return tree
     }
 
+    private final class Expression: NSObject {
+        let tree: Node
+        init(_ tree: Node) { self.tree = tree }
+    }
+
+    private static let compiled: NSCache<NSString, Expression> = {
+        let result = NSCache<NSString, Expression>()
+        result.countLimit = 256
+        result.totalCostLimit = 16 * 1024
+        return result
+    }()
+
+    /// Cache syntax only. Input bindings, computed values, and plot samples never enter
+    /// this cache. The validator still checks each name against the current card's scope.
+    static func inlineExpression(_ source: String) -> Node? {
+        let cost = source.utf8.count
+        guard (1...120).contains(cost) else { return nil }
+        let key = source as NSString
+        if let hit = compiled.object(forKey: key) { return hit.tree }
+        guard let tree = parse(source, inlineMath: true) else { return nil }
+        compiled.setObject(Expression(tree), forKey: key, cost: cost)
+        return tree
+    }
+
     // MARK: Evaluation
+
+    /// Positive end-of-period payment. The rate is a fraction per period, not an
+    /// annual percentage. log1p/expm1 avoid cancellation near zero and pow overflow.
+    static func payment(principal: Double, rate: Double, periods: Double) throws -> Double {
+        guard principal.isFinite, principal >= 0, rate.isFinite, rate >= 0,
+              periods.isFinite, periods >= 1, periods.rounded() == periods else { throw Failure() }
+        if rate == 0 { return principal / periods }
+        let denominator = -expm1(-periods * log1p(rate))
+        guard denominator > 0, denominator.isFinite else { throw Failure() }
+        let result = principal * (rate / denominator)
+        guard result.isFinite else { throw Failure() }
+        return result
+    }
 
     private static func number(_ value: Value) throws -> Double {
         switch value {
@@ -227,19 +275,34 @@ enum ViewFormula {
         return (value < 0 && !zero ? "-" : "") + String(whole.reversed()) + (parts.count > 1 ? "." + parts[1] : "")
     }
 
-    static func run(_ node: Node, _ lookup: (String) throws -> Value) throws -> Value {
+    private static func run(_ node: Node, bounded: Bool = false, _ lookup: (String) throws -> Value) throws -> Value {
+        let result = try evaluate(node, bounded: bounded, lookup)
+        if bounded, case .number(let value) = result, !value.isFinite { throw Failure() }
+        return result
+    }
+
+    private static func evaluate(_ node: Node, bounded: Bool, _ lookup: (String) throws -> Value) throws -> Value {
         switch node {
         case .value(let value): return value
         case .name(let name): return try lookup(name)
         case .unary(let op, let inner):
-            let value = try run(inner, lookup)
+            let value = try run(inner, bounded: bounded, lookup)
             if op == "!" { return .flag(!value.truthy) }
             return .number(op == "-" ? -(try number(value)) : try number(value))
         case .choice(let test, let yes, let no):
-            return try run(test, lookup).truthy ? try run(yes, lookup) : try run(no, lookup)
+            return try run(test, bounded: bounded, lookup).truthy ? try run(yes, bounded: bounded, lookup) : try run(no, bounded: bounded, lookup)
         case .call(let name, let nodes):
-            let args = try nodes.map { try run($0, lookup) }
+            let args = try nodes.map { try run($0, bounded: bounded, lookup) }
             let first = try number(args[0])
+            if bounded {
+                guard first.isFinite else { throw Failure() }
+                // Do not format an overflow as a value, even through fixed/percent.
+                if ["fixed", "format", "percent"].contains(name) {
+                    let multiplier = name == "percent" ? 100.0 : 1.0
+                    let places = try digits(args.count > 1 ? args[1] : nil)
+                    guard (first * multiplier * pow(10.0, Double(places))).isFinite else { throw Failure() }
+                }
+            }
             switch name {
             case "min": return .number(try args.map(number).min() ?? first)
             case "max": return .number(try args.map(number).max() ?? first)
@@ -248,6 +311,19 @@ enum ViewFormula {
             case "ceil": return .number(first.rounded(.up))
             case "sqrt": return .number(first.squareRoot())
             case "pow": return .number(pow(first, try number(args[1])))
+            case "pmt":
+                return .number(try payment(principal: first, rate: number(args[1]), periods: number(args[2])))
+            case "sin", "cos", "exp", "log":
+                guard first.isFinite else { throw Failure() }
+                let result: Double
+                switch name {
+                case "sin": result = sin(first)
+                case "cos": result = cos(first)
+                case "exp": result = exp(first)
+                default: result = log(first)
+                }
+                guard result.isFinite else { throw Failure() }
+                return .number(result)
             case "round": return .number(round(first, to: try digits(args.count > 1 ? args[1] : nil)))
             case "clamp": return .number(min(max(first, try number(args[1])), try number(args[2])))
             case "fixed":
@@ -258,14 +334,14 @@ enum ViewFormula {
             }
         case .binary(let op, let leftNode, let rightNode):
             if op == "&&" {
-                let left = try run(leftNode, lookup)
-                return left.truthy ? try run(rightNode, lookup) : .flag(false)
+                let left = try run(leftNode, bounded: bounded, lookup)
+                return left.truthy ? try run(rightNode, bounded: bounded, lookup) : .flag(false)
             }
             if op == "||" {
-                let left = try run(leftNode, lookup)
-                return left.truthy ? left : try run(rightNode, lookup)
+                let left = try run(leftNode, bounded: bounded, lookup)
+                return left.truthy ? left : try run(rightNode, bounded: bounded, lookup)
             }
-            let left = try run(leftNode, lookup), right = try run(rightNode, lookup)
+            let left = try run(leftNode, bounded: bounded, lookup), right = try run(rightNode, bounded: bounded, lookup)
             switch op {
             case "+":
                 if case .text = left { return .text(left.shown + right.shown) }
@@ -292,8 +368,10 @@ enum ViewFormula {
         private let lets: [String: Node]
         private var done: [String: Value] = [:]
         private var busy: Set<String> = []
+        private let inlineMath: Bool
 
-        init(inputs: [String: JSON], lets: JSON) {
+        init(inputs: [String: JSON], lets: JSON, inlineMath: Bool = false) {
+            self.inlineMath = inlineMath
             self.inputs = inputs.compactMapValues { value in
                 if let bool = value.bool { return .flag(bool) }
                 if let number = value.double { return .number(number) }
@@ -317,8 +395,20 @@ enum ViewFormula {
 
         /// A formula's value; nil when it cannot be worked out.
         func value(of source: String) -> Value? {
-            guard let tree = ViewFormula.parse(source) else { return nil }
-            return try? ViewFormula.run(tree, lookup)
+            guard let tree = inlineMath ? ViewFormula.inlineExpression(source) : ViewFormula.parse(source) else { return nil }
+            return try? ViewFormula.run(tree, bounded: inlineMath, lookup)
+        }
+
+        /// The independent variable exists only for this invocation. A bad sample is
+        /// a gap, never a zero or a string coerced into a plotted number.
+        func ordinate(of tree: Node, at x: Double) -> Double? {
+            guard inlineMath, x.isFinite else { return nil }
+            let result = try? ViewFormula.run(tree, bounded: true) { name in
+                if name == "x" { return .number(x) }
+                return try self.lookup(name)
+            }
+            guard case .number(let y)? = result, y.isFinite, abs(y) <= 1e12 else { return nil }
+            return y
         }
     }
 }

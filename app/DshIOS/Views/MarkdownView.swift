@@ -1,5 +1,20 @@
 import SwiftUI
 
+private extension IntelligentLayout.Rejection {
+    var notice: String {
+        switch self {
+        case .version: String(localized: "此内容需要新版客户端，已显示文字说明。")
+        case .component: String(localized: "不支持此组件，已显示文字说明。")
+        case .formula: String(localized: "公式未通过校验，已显示文字说明。")
+        case .budget: String(localized: "内容超过安全显示限制。")
+        case .incomplete: String(localized: "组件未完整生成。")
+        case .malformed: String(localized: "组件数据有误，请参考回复中的文字。")
+        case .cardLimit: String(localized: "组件数量已达上限，已显示文字说明。")
+        case .interrupted: String(localized: "回复未完成，交互已停用。")
+        }
+    }
+}
+
 /// Block-level Markdown for assistant replies: headings, paragraphs, lists,
 /// quotes, fenced code, tables, rules, formulas and images of files. Inline
 /// styling (bold, code, links) comes from Foundation's Markdown parser.
@@ -15,81 +30,127 @@ struct MarkdownView: View {
     var intelligentScope: String? = nil
     var persistIntelligentState = false
     var intelligentSummaries = false
+    @State private var streamParser = MarkdownStreamParser()
+    @State private var liveText = SelectableMarkdownBuilder.LivePrefix()
     @Environment(\.fileMentions) private var fileMentions
     /// A remote session: code spans naming a file on the computer open it, as in its own clients.
     @Environment(\.fileLinkScope) private var linkScope
     /// Formulas are drawn at the text's size, so they are redrawn when it changes.
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.legibilityWeight) private var legibilityWeight
     /// A formula with colours of its own is drawn for each.
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.drawnAsPicture) private var drawnAsPicture
     @Environment(\.messageMenuContext) private var menuContext
     @Environment(\.openURL) private var openURL
 
+    private var readingStyle: MarkdownReadingStyle {
+        MarkdownReadingStyle(dynamicTypeSize: dynamicTypeSize, boldText: legibilityWeight == .bold)
+    }
+
     private enum BlockGroup {
         case text([MarkdownBlock])
         case custom(MarkdownBlock, Int)
+
+        var firstBlock: MarkdownBlock {
+            switch self {
+            case .text(let blocks): return blocks[0] // groupTextBlocks never appends an empty run.
+            case .custom(let block, _): return block
+            }
+        }
+        var lastBlock: MarkdownBlock? {
+            switch self {
+            case .text(let blocks): return blocks.last
+            case .custom(let block, _): return block
+            }
+        }
     }
 
     private var useInlineUITextView: Bool {
-        selectable && cached && !drawnAsPicture
+        !drawnAsPicture && (selectable || (!cached && !intelligentSummaries))
     }
 
     var body: some View {
-        let blocks = cached ? MarkdownCache.blocks(text) : MarkdownBlock.parse(text)
+        let blocks = cached ? MarkdownCache.blocks(text) : streamParser.blocks(for: text)
         let lastIndex = blocks.count - 1
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             if useInlineUITextView {
                 let groups = Self.groupTextBlocks(blocks)
                 let hasSelectableProse = groups.contains { if case .text = $0 { true } else { false } }
                 ForEach(Array(groups.enumerated()), id: \.offset) { groupIndex, group in
+                    let previous = groupIndex == 0 ? nil : groups[groupIndex - 1].lastBlock
+                    let gap = readingStyle.gap(from: previous, to: group.firstBlock)
                     switch group {
                     case .text(let run):
-                        selectableTextGroup(run, groupIndex: groupIndex)
+                        selectableTextGroup(run, groupIndex: groupIndex, isLast: groupIndex + 1 == groups.count)
+                            .padding(.top, gap)
                     case .custom(let block, let index):
-                        view(for: block, useCache: true, blockIndex: index, addCardMenu: !hasSelectableProse)
+                        view(for: block, useCache: cached || index < lastIndex, blockIndex: index,
+                             addCardMenu: !hasSelectableProse && cached)
+                            .padding(.top, gap)
                     }
                 }
             } else {
                 ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                     view(for: block, useCache: cached || index < lastIndex, blockIndex: index)
+                        .padding(.top, readingStyle.gap(from: index == 0 ? nil : blocks[index - 1], to: block))
                 }
             }
         }
         .font(.body)
-        .lineSpacing(4)
+        .lineSpacing(readingStyle.lineSpacing)
         .foregroundStyle(Palette.ink)
         .modifier(TextSelecting(enabled: selectable && !useInlineUITextView))
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: cached) { _, finished in
+            if finished { streamParser.reset(); liveText.reset() }
+        }
+        .onDisappear { streamParser.reset(); liveText.reset() }
     }
 
-    private func selectableTextGroup(_ blocks: [MarkdownBlock], groupIndex: Int) -> some View {
+    private func selectableTextGroup(_ blocks: [MarkdownBlock], groupIndex: Int, isLast: Bool) -> some View {
         let dark = colorScheme == .dark
         let isRemote = linkScope?.isRemote == true
         let mentionsHash = linksFiles ? fileMentions.hashValue : 0
         let scopeHash = (linksFiles || isRemote) ? (linkScope?.sessionId.hashValue ?? 0) : 0
-        let cacheKey = "\(text.hashValue)|\(text.utf8.count)|\(groupIndex)|\(blocks.count)|\(dark)|\(dynamicTypeSize)|\(linksFiles)|\(mentionsHash)|\(scopeHash)|\(isRemote)"
+        // A sealed group is independent of later tokens. Source equality is verified
+        // against the actual blocks and link scope, even on a cache-key collision.
+        let source = cached ? text : ""
+        let cacheKey = "\(source.hashValue)|\(source.utf8.count)|\(groupIndex)|\(blocks.count)|\(dark)|\(dynamicTypeSize)|\(readingStyle.boldText)|\(linksFiles)|\(mentionsHash)|\(scopeHash)|\(isRemote)"
         let built = SelectableMarkdownBuilder.buildCached(
             cacheKey: cacheKey,
-            source: text,
+            source: source,
             blocks: blocks,
             dark: dark,
             linksFiles: linksFiles,
             fileMentions: fileMentions,
-            scope: linkScope
+            scope: linkScope, style: readingStyle,
+            livePrefix: !cached && isLast ? liveText : nil
         )
         var effectiveMenu = menuContext
         if effectiveMenu.fullText.isEmpty {
             effectiveMenu.fullText = text
         }
-        return InlineSelectableTextView(
+        let native = InlineSelectableTextView(
             attributedText: built.attributed,
             signature: built.signature,
             menuContext: effectiveMenu,
             renderInputs: built.inputs,
             expandToProposedWidth: true,
+            allowsSelection: selectable && cached,
+            quoteRanges: built.quoteRanges,
             onOpenURL: { url in openURL(url) }
         )
+        return Group {
+            if built.minimumWidth > 0 {
+                ViewThatFits(in: .horizontal) {
+                    native.frame(minWidth: built.minimumWidth, idealWidth: built.minimumWidth, alignment: .leading)
+                    SidewaysScroll {
+                        native.frame(width: built.minimumWidth).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            } else { native }
+        }
     }
 
     private static func groupTextBlocks(_ blocks: [MarkdownBlock]) -> [BlockGroup] {
@@ -138,33 +199,41 @@ struct MarkdownView: View {
         switch block {
         case .heading(let level, let text):
             flowing(text, level == 1 ? .title2 : level == 2 ? .title3 : .headline, useCache: useCache)
-                .font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
-                .padding(.top, 4)
+                .font(Font(readingStyle.heading(level)))
+                .accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
             if let linked = MiniAppCard.linkedApp(text) {
                 MiniAppCard(id: linked.id, title: linked.title)
             } else {
                 flowing(text, useCache: useCache)
             }
-        case .list(let items, let ordered):
-            VStack(alignment: .leading, spacing: 4) {
+        case .list(let items, _):
+            let markers = readingStyle.markers(for: items)
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(item.checked.map { $0 ? "☑︎" : "☐" } ?? (ordered ? "\(item.number ?? index + 1)." : "•"))
+                    let marker = markers[index]
+                    HStack(alignment: .firstTextBaseline, spacing: readingStyle.space(6)) {
+                        Text(verbatim: marker.text)
+                            .font(Font(readingStyle.markerFont))
                             .foregroundStyle(Palette.secondary)
-                            .monospacedDigit()
+                            .frame(width: max(1, marker.content - marker.leading - readingStyle.space(6)), alignment: .trailing)
                         flowing(item.text, useCache: useCache || index < items.count - 1)
                     }
-                    .padding(.leading, CGFloat(item.indent) * 14)
+                    .padding(.leading, marker.leading)
+                    .padding(.top, marker.gapBefore)
                 }
             }
         case .quote(let text):
-            HStack(spacing: 8) {
+            HStack(spacing: readingStyle.space(8)) {
                 RoundedRectangle(cornerRadius: 1.5).fill(Palette.stroke).frame(width: 3)
                 flowing(text, useCache: useCache).foregroundStyle(Palette.secondary)
             }
         case .intelligentLayout(let code, let closed, let endsAtEOF, let ordinal):
             if intelligentSummaries {
+                if intelligentScope != nil && !drawnAsPicture {
+                    Label(IntelligentLayout.Rejection.interrupted.notice, systemImage: "pause.circle")
+                        .font(.footnote).foregroundStyle(Palette.secondary)
+                }
                 if let summary = Self.layoutShareSummary(code) {
                     if addCardMenu { selectableLayoutSummary(summary) }
                     else { Text(verbatim: summary) }
@@ -172,24 +241,31 @@ struct MarkdownView: View {
                     Text("此卡片无法显示，请参考回复中的文字。")
                 }
             } else if let intelligentScope, !drawnAsPicture {
-                if !cached && (!closed || endsAtEOF) {
+                let presentation = IntelligentLayout.presentation(
+                    code, closed: closed, endsAtEOF: endsAtEOF, ordinal: ordinal, streaming: !cached
+                )
+                switch presentation {
+                case .pending:
                     Label("正在整理可视内容", systemImage: "rectangle.3.group")
-                        .font(.footnote)
-                        .foregroundStyle(Palette.secondary)
-                } else if let card = IntelligentLayout.cachedDecode(code) {
-                    if closed, ordinal < IntelligentLayout.cardLimit, let root = card.root {
-                        IntelligentLayoutCard(root: root, stateKey: persistIntelligentState ? "\(intelligentScope):\(blockIndex)" : nil)
-                            .disabled(!persistIntelligentState)
-                        if addCardMenu && persistIntelligentState {
-                            selectableLayoutSummary(card.fallback)
-                        }
-                    } else {
-                        if addCardMenu { selectableLayoutSummary(card.fallback) }
-                        else { Text(verbatim: card.fallback).textSelection(.enabled) }
-                    }
-                } else {
-                    Label("此卡片无法显示，请参考回复中的文字。", systemImage: "info.circle")
                         .font(.footnote).foregroundStyle(Palette.secondary)
+                        .frame(minHeight: 44, alignment: .leading)
+                case .ready(let root, let summary):
+                    IntelligentLayoutCard(root: root, stateKey: persistIntelligentState ? "\(intelligentScope):\(blockIndex)" : nil)
+                        .disabled(!persistIntelligentState)
+                    if addCardMenu && persistIntelligentState {
+                        selectableLayoutSummary(SecretMask.masked(summary) ?? summary)
+                    }
+                case .fallback(let summary, let reason):
+                    VStack(alignment: .leading, spacing: readingStyle.space(5)) {
+                        Label(reason.notice, systemImage: "info.circle")
+                            .font(.footnote).foregroundStyle(Palette.secondary)
+                            .accessibilityIdentifier("firefly.layout.fallback." + reason.rawValue)
+                        if let summary {
+                            let safe = SecretMask.masked(summary) ?? summary
+                            if addCardMenu { selectableLayoutSummary(safe) }
+                            else { Text(verbatim: safe).textSelection(.enabled) }
+                        }
+                    }
                 }
             } else {
                 CodeBlockView(language: IntelligentLayout.language, code: code)
@@ -202,18 +278,26 @@ struct MarkdownView: View {
             }
         case .table(let rows):
             SidewaysScroll {
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                Grid(alignment: .leading, horizontalSpacing: readingStyle.tableCellPadding * 1.5,
+                     verticalSpacing: readingStyle.space(8)) {
                     ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                inline(cell, .callout, useCache: useCache || index < rows.count - 1).font(index == 0 ? .callout.bold() : .callout)
+                                inline(cell, .callout, useCache: useCache || index < rows.count - 1)
+                                    .font(index == 0 ? .callout.weight(.semibold) : .callout)
+                                    .lineSpacing(readingStyle.tableLineSpacing)
+                                    .frame(maxWidth: drawnAsPicture ? nil : readingStyle.tableCellWidth, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityAddTraits(index == 0 ? .isHeader : [])
                             }
                         }
-                        if index == 0 { Divider() }
+                        if index < rows.count - 1 {
+                            Divider().opacity(index == 0 ? 1 : 0.55).gridCellUnsizedAxes(.horizontal)
+                        }
                     }
                 }
-                .padding(10)
-                .background(Palette.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.vertical, readingStyle.space(3))
+                .padding(.horizontal, readingStyle.space(2))
             }
         case .rule:
             Divider()
@@ -230,7 +314,7 @@ struct MarkdownView: View {
     @ViewBuilder
     private func flowing(_ text: String, _ style: UIFont.TextStyle = .body, useCache: Bool) -> some View {
         let content = useCache ? MarkdownCache.inline(text) : MarkdownCache.render(text)
-        let widest = MathText.widest(content, size: UIFont.preferredFont(forTextStyle: style).pointSize, dark: colorScheme == .dark)
+        let widest = MathText.widest(content, size: readingStyle.preferred(style).pointSize, dark: colorScheme == .dark)
         if widest == 0 {
             inline(content, style)
         } else {
@@ -252,7 +336,7 @@ struct MarkdownView: View {
         if linksFiles && !fileMentions.isEmpty { string = Self.linkMentions(string, fileMentions) }
         if linkScope?.isRemote == true { string = Self.linkRemotePaths(string) }
         // Links are blue, as in every chat app; the app's own tint is the text's ink.
-        return MathText.text(string, size: UIFont.preferredFont(forTextStyle: style).pointSize, dark: colorScheme == .dark, linkMarks: true)
+        return MathText.text(string, size: readingStyle.preferred(style).pointSize, dark: colorScheme == .dark, linkMarks: true)
             .tint(Palette.link)
     }
 
@@ -324,12 +408,14 @@ enum MarkdownCache {
     private static let blockCache: NSCache<NSString, Box<[MarkdownBlock]>> = {
         let cache = NSCache<NSString, Box<[MarkdownBlock]>>()
         cache.countLimit = 500
+        cache.totalCostLimit = 2 * 1024 * 1024
         return cache
     }()
 
     private static let inlineCache: NSCache<NSString, Box<AttributedString>> = {
         let cache = NSCache<NSString, Box<AttributedString>>()
         cache.countLimit = 4000
+        cache.totalCostLimit = 1024 * 1024
         return cache
     }()
 
@@ -337,7 +423,8 @@ enum MarkdownCache {
         let key = text as NSString
         if let hit = blockCache.object(forKey: key) { return hit.value }
         let blocks = MarkdownBlock.parse(text)
-        blockCache.setObject(Box(blocks), forKey: key)
+        let bytes = text.utf8.count
+        if bytes <= 256 * 1024 { blockCache.setObject(Box(blocks), forKey: key, cost: bytes) }
         return blocks
     }
 
@@ -345,7 +432,8 @@ enum MarkdownCache {
         let key = text as NSString
         if let hit = inlineCache.object(forKey: key) { return hit.value }
         let value = render(text)
-        inlineCache.setObject(Box(value), forKey: key)
+        let bytes = text.utf8.count
+        if bytes <= 32 * 1024 { inlineCache.setObject(Box(value), forKey: key, cost: bytes) }
         return value
     }
 
@@ -548,6 +636,7 @@ struct CodeBlockView: View {
     @State private var expanded = false
     /// In a picture the code is whole and wraps, with nothing to tap.
     @Environment(\.drawnAsPicture) private var picture
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var cap: Int { picture ? .max : 24 }
 
     var body: some View {
@@ -575,7 +664,7 @@ struct CodeBlockView: View {
             Text(expanded || lines.count <= cap ? code : lines.prefix(cap).joined(separator: "\n"))
                 // A size down in a picture.
                 .font(.system(picture ? .footnote : .subheadline, design: .monospaced))
-                .lineSpacing(2)
+                .lineSpacing(MarkdownReadingStyle(dynamicTypeSize: dynamicTypeSize).codeLineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14)
@@ -602,7 +691,7 @@ struct SidewaysScroll<Content: View>: View {
         if picture {
             content.fixedSize(horizontal: false, vertical: true)
         } else {
-            ScrollView(.horizontal, showsIndicators: false) { content }
+            ScrollView(.horizontal, showsIndicators: true) { content }
         }
     }
 }

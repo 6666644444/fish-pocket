@@ -18,8 +18,8 @@ final class IntelligentLayoutState: ObservableObject {
         var initial: JSON {
             if !node["value"].isNull { return node["value"] }
             switch node["type"].string {
-            case "toggle": return .bool(false)
-            case "choice": return node["options"][0]["value"]
+            case "toggle", "details": return .bool(false)
+            case "choice", "tabs": return node["options"][0]["value"]
             default: return node["min"]
             }
         }
@@ -27,8 +27,8 @@ final class IntelligentLayoutState: ObservableObject {
         // Never persist labels, option values, input names, user text or form data.
         func position(_ value: JSON) -> Double? {
             switch node["type"].string {
-            case "toggle": return value.bool.map { $0 ? 1 : 0 }
-            case "choice": return node["options"].array.firstIndex { $0["value"] == value }.map { Double($0) }
+            case "toggle", "details": return value.bool.map { $0 ? 1 : 0 }
+            case "choice", "tabs": return node["options"].array.firstIndex { $0["value"] == value }.map { Double($0) }
             default:
                 guard let number = value.double, number.isFinite,
                       let low = node["min"].double, let high = node["max"].double,
@@ -40,8 +40,8 @@ final class IntelligentLayoutState: ObservableObject {
         func value(at position: Double) -> JSON? {
             guard position.isFinite else { return nil }
             switch node["type"].string {
-            case "toggle": return position == 0 || position == 1 ? .bool(position == 1) : nil
-            case "choice":
+            case "toggle", "details": return position == 0 || position == 1 ? .bool(position == 1) : nil
+            case "choice", "tabs":
                 guard let index = Int(exactly: position), node["options"].array.indices.contains(index) else { return nil }
                 return node["options"][index]["value"]
             default:
@@ -68,8 +68,12 @@ final class IntelligentLayoutState: ObservableObject {
         func visit(_ item: JSON) {
             switch item["type"].string {
             case "stack", "row": item["children"].array.forEach(visit)
-            case "toggle", "choice", "slider", "number":
+            case "toggle", "choice", "slider", "number", "details", "tabs":
                 if let id = item["id"].string { found.append(Control(id: id, node: item)) }
+                if item["type"].string == "details" { item["children"].array.forEach(visit) }
+                if item["type"].string == "tabs" {
+                    for option in item["options"].array { option["children"].array.forEach(visit) }
+                }
             default: break
             }
         }

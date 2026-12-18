@@ -225,7 +225,15 @@ private struct IntelligentLayoutPreferenceRow: View {
     private func load() async {
         do {
             let result = try await LearningClient(engine: app.client).call("chatPlugins.preferences.get", as: JSON.self)
-            value = result["intelligentLayout"].bool ?? false
+            // An absent value is a protocol failure. Treating it as `false` makes
+            // an old or partial engine response look like an explicit opt-out and
+            // silently hides the user's presentation preference.
+            guard let confirmed = result["intelligentLayout"].bool else {
+                value = nil
+                loadFailed = true
+                return
+            }
+            value = confirmed
             loadFailed = false
         } catch {
             loadFailed = !Task.isCancelled

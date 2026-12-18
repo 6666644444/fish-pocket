@@ -1,7 +1,7 @@
 import Foundation
 
-enum MarkdownBlock {
-    struct Item { var text: String; var indent: Int; var checked: Bool?; var number: Int? }
+enum MarkdownBlock: Equatable {
+    struct Item: Equatable { var text: String; var indent: Int; var checked: Bool?; var number: Int? }
     case heading(Int, String)
     case paragraph(String)
     case list([Item], ordered: Bool)
@@ -12,6 +12,37 @@ enum MarkdownBlock {
     case rule
     /// `$$ … $$` or `\[ … \]` on lines of its own.
     case math(String)
+
+    // One scanner owns rendering, copying, speech and text-part repair. An example
+    // wrapped in four backticks can include literal three-backtick card fences.
+    private struct Fence {
+        let marker: Character
+        let width: Int
+        let language: String
+        var isLayout: Bool { language == IntelligentLayout.language }
+
+        init?(_ trimmed: String) {
+            guard let first = trimmed.first, first == "`" || first == "~" else { return nil }
+            let run = trimmed.prefix { $0 == first }
+            guard run.count >= 3 else { return nil }
+            let info = trimmed[run.endIndex...].trimmingCharacters(in: .whitespaces)
+            guard first != "`" || !info.contains("`") else { return nil }
+            marker = first
+            width = run.count
+            language = info
+        }
+
+        /// 0 is a malformed card terminator. Keep subsequent prose but never
+        /// promote it to an interactive card. In code samples it is literal text.
+        func closingWidth(_ trimmed: String) -> Int? {
+            guard trimmed.first == marker else { return nil }
+            let run = trimmed.prefix { $0 == marker }
+            guard run.count >= width else { return nil }
+            if run.endIndex == trimmed.endIndex { return run.count }
+            return isLayout ? 0 : nil
+        }
+    }
+
     /// Replace presentation-only JSON in readable copies while preserving the surrounding
     /// Markdown. Never use this path for raw Markdown export or session history.
     static func replacingIntelligentLayouts(in source: String, transform: (String) -> String = { $0 }) -> String {

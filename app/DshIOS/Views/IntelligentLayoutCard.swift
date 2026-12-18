@@ -57,11 +57,19 @@ struct IntelligentLayoutCard: View {
                 }
             }
             .foregroundStyle(Palette.ink)
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, state.hasControls ? 8 : 16)
-            .background(Palette.background, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Palette.stroke))
+            .padding(.horizontal, state.hasControls ? 14 : 0)
+            .padding(.top, state.hasControls ? 14 : 0)
+            .padding(.bottom, state.hasControls ? 6 : 0)
+            .background {
+                if state.hasControls {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Palette.field.opacity(0.5))
+                }
+            }
+            .overlay {
+                if state.hasControls {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.stroke)
+                }
+            }
             .onChange(of: phase) { _, next in if next != .active { state.flush() } }
             .onDisappear { state.flush() }
         }
@@ -135,6 +143,43 @@ struct IntelligentLayoutRow<Content: View>: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: min(minimum, 200)), spacing: 12, alignment: .topLeading)],
                   alignment: .leading, spacing: 12) {
             content
+        }
+    }
+}
+
+/// Native text and a decorative rail. There is no arbitrary path, image request,
+/// link or submission action embedded in the timeline.
+struct IntelligentLayoutTimeline: View {
+    let items: [JSON]
+    @ScaledMetric(relativeTo: .body) private var inset: CGFloat = 22
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                VStack(alignment: .leading, spacing: 4) {
+                    if let label = item["label"].string {
+                        Text(verbatim: label).font(.caption.weight(.medium)).foregroundStyle(Palette.secondary)
+                    }
+                    Text(verbatim: item["title"].string ?? "").font(.body.weight(.semibold))
+                    if let detail = item["detail"].string {
+                        Text(verbatim: detail).font(.callout).foregroundStyle(Palette.secondary)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, index + 1 == items.count ? 0 : 16)
+                .padding(.leading, min(inset, 32))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .topLeading) {
+                    VStack(spacing: 3) {
+                        Circle().fill(Palette.link).frame(width: 8, height: 8)
+                        if index + 1 < items.count {
+                            Rectangle().fill(Palette.stroke).frame(width: 1)
+                        }
+                    }
+                    .padding(.top, 5).accessibilityHidden(true)
+                }
+                .accessibilityElement(children: .combine)
+            }
         }
     }
 }

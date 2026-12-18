@@ -262,7 +262,7 @@ test('native settings default to stock tone and prefetch on, can turn both off, 
       return { assembled, refreshed };
     } finally { toolSet.dispose(); }
   };
-  assert.deepEqual(chatPluginPreferences(store), { memePrefetch: true, toneOriginal: true, intelligentLayout: false });
+  assert.deepEqual(chatPluginPreferences(store), { memePrefetch: true, toneOriginal: true, intelligentLayout: true });
   assert.throws(() => setChatPluginPreference(store, { key: 'other', enabled: true }), /choose a chat plugin setting/);
 
   const first = await inspect();
@@ -279,7 +279,7 @@ test('native settings default to stock tone and prefetch on, can turn both off, 
   // Explicitly turning preferences off switches to lightweight tone prompt and disables prefetch.
   setChatPluginPreference(store, { key: 'memePrefetch', enabled: false });
   setChatPluginPreference(store, { key: 'toneOriginal', enabled: false });
-  assert.deepEqual(chatPluginPreferences(store), { memePrefetch: false, toneOriginal: false, intelligentLayout: false });
+  assert.deepEqual(chatPluginPreferences(store), { memePrefetch: false, toneOriginal: false, intelligentLayout: true });
   const lookupsBefore = lookups;
   const muted = await inspect();
   assert.match(muted.assembled.sections.find(({ name }) => name === 'fish-tone:voice')?.text, /natural and conversational/);

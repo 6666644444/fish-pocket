@@ -16,7 +16,7 @@ import { LlmAdapter, LlmRuntime, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { checkShownView, hasInputs, resolve, viewScope } from 'deep-view/core';
 import { setCall } from '../plugins/ios-call/index.mjs';
 import { TeamIndex } from '../plugins/learning/dsbot.mjs';
-import { installChatPluginPolicies, setChatPluginPreference } from '../plugins/learning/chat-plugin-policy.mjs';
+import { chatPluginPreferences, installChatPluginPolicies, setChatPluginPreference } from '../plugins/learning/chat-plugin-policy.mjs';
 import { LearningStore } from '../plugins/learning/store.mjs';
 
 const input = (overrides) => createUserMessage({
@@ -24,6 +24,17 @@ const input = (overrides) => createUserMessage({
 });
 const flag = (store, enabled) => setChatPluginPreference(store, { key: 'intelligentLayout', enabled });
 const layoutName = 'firefly:intelligent-layout';
+
+test('layout fixture examples stay bounded, declarative and readable without a model call', () => {
+  const examples = JSON.parse(fs.readFileSync(new URL('./fixtures/intelligent-layout-examples.json', import.meta.url), 'utf8'));
+  assert.deepEqual(examples.map(({ id }) => id), ['quantity', 'trend', 'mortgage', 'motion', 'choice', 'diagram']);
+  for (const { id, card } of examples) {
+    assert.equal(card.version, 1, id);
+    assert.ok(typeof card.fallback === 'string' && card.fallback.length > 0, id);
+    assert.ok(Buffer.byteLength(JSON.stringify(card), 'utf8') < 12_288, id);
+    assert.equal(new RegExp('<script|javascript:|https?://', 'i').test(JSON.stringify(card)), false, id);
+  }
+});
 
 async function fixture(t, withLoop = false) {
   const ctx = new Context();
@@ -71,7 +82,7 @@ async function fixture(t, withLoop = false) {
   return { ctx, store, file, calls };
 }
 
-test('real DSH loop: opt-in only adds the static layout section; single inference, same model and tools', async (t) => {
+test('real DSH loop: the default adds only the static layout section; single inference, same model and tools', async (t) => {
   const { ctx, store, calls } = await fixture(t, true);
   const ask = async (agent, source) => {
     const before = calls.length;
@@ -88,11 +99,16 @@ test('real DSH loop: opt-in only adds the static layout section; single inferenc
   };
   const create = (id) => ctx.get('agentLoop').create(id, { provider: 'fixture', model: 'fixture-model', maxTokens: 256 }, { cwd: process.cwd() });
   const ordinary = await create('ordinary');
+  assert.equal(chatPluginPreferences(store).intelligentLayout, true);
+  assert.equal(store.db.prepare("SELECT value FROM meta WHERE key = 'chat_plugin_option:intelligentLayout'").get(), undefined);
+  assert.equal(setChatPluginPreference(store, { key: 'intelligentLayout', enabled: false }).intelligentLayout, false);
   const original = await ask(ordinary);
   assert.equal(original, 'You are an AI agent powered by DeepSeek Harness.\n\nOriginal persona');
   assert.equal(flag(store, true).intelligentLayout, true);
   const enabled = await ask(ordinary);
   assert.ok(enabled.startsWith(original + '\n\n'));
+  assert.equal(enabled.split('```firefly-view').length - 1, 1);
+  assert.ok(Buffer.byteLength(enabled) < 3000, 'keep the stable instruction prefix small');
   const example = JSON.parse(enabled.match(/```firefly-view\n(.*?)\n```/)[1]);
   assert.equal(example.version, 1);
   assert.ok(example.fallback);
@@ -150,10 +166,15 @@ test('layout provenance fails closed; aborted, mixed and background turns never 
 
   store.setSessionMode({ sessionId: 'lesson', mode: 'qa' });
   store.setOwnerMode({ kind: 'bot', id: 'bird', mode: 'qa' });
+  for (const [id, expected] of [['lesson', true], ['private', true]]) {
+    const learner = owner(id);
+    claim(learner);
+    assert.equal(await hasGuide(learner), expected, `${id} learning turn`);
+  }
   setCall('phone', true);
   t.after(() => setCall('phone', false));
   for (const agent of [
-    ...['private', 'lesson', 'group', 'member', 'background', 'old', 'heartbeat', 'standalone', 'phone'].map(id => owner(id)),
+    ...['group', 'member', 'background', 'old', 'heartbeat', 'standalone', 'phone'].map(id => owner(id)),
     owner('child', { origin: 'subagent' }), owner('delegated', { delegationDepth: 1 }),
     owner('miniapp', { cwd: '/home/dsh/apps' }),
   ]) {

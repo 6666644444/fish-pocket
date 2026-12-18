@@ -3,12 +3,40 @@ import Foundation
 /// Versioned assistant presentation. This parser is deliberately separate from tool arguments:
 /// a card has no action handler, code interpreter, URL loader or model-provider permissions.
 struct IntelligentLayout {
+    /// A small user-safe diagnosis. Never echo the rejected expression or raw JSON.
+    enum Rejection: String {
+        case version, component, formula, budget, incomplete, malformed, cardLimit, interrupted
+    }
+
+    enum Presentation: Equatable {
+        case pending
+        case ready(root: JSON, summary: String)
+        case fallback(summary: String?, reason: Rejection)
+    }
+
+    /// Keep the partial JSON private and inert. A closing delimiter at the stream
+    /// tail can still be extended into a malformed one by the very next character.
+    static func presentation(_ source: String, closed: Bool, endsAtEOF: Bool, ordinal: Int,
+                             streaming: Bool) -> Presentation {
+        if streaming && endsAtEOF { return .pending }
+        guard source.utf8.count <= byteLimit else { return .fallback(summary: nil, reason: .budget) }
+        let card = cachedDecode(source)
+        guard closed else { return .fallback(summary: card?.fallback, reason: .incomplete) }
+        guard let card else { return .fallback(summary: nil, reason: .malformed) }
+        guard (0..<cardLimit).contains(ordinal) else { return .fallback(summary: card.fallback, reason: .cardLimit) }
+        guard let root = card.root else { return .fallback(summary: card.fallback, reason: card.rejection ?? .component) }
+        return .ready(root: root, summary: card.fallback)
+    }
     let fallback: String
     let root: JSON?
+    let rejection: Rejection?
 
     static let language = "firefly-view"
     static let cardLimit = 4
-    private static let byteLimit = 12_288
+    static let plotSamples = 81
+    /// Shared with the text renderer so a rejected oversized card can explain that it
+    /// was bounded without exposing its JSON.
+    static let byteLimit = 12_288
 
     private final class CacheEntry: NSObject {
         let value: IntelligentLayout?
@@ -37,10 +65,19 @@ struct IntelligentLayout {
     static func decode(_ source: String) -> Self? {
         guard source.utf8.count <= byteLimit, boundedJSON(source),
               let json = try? JSONDecoder().decode(JSON.self, from: Data(source.utf8)),
-              let fallback = json["fallback"].string, !fallback.isEmpty, fallback.utf8.count <= 768 else { return nil }
+              let fallback = json["fallback"].string, !fallback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, fallback.utf8.count <= 768 else { return nil }
         var budget = Budget()
-        let valid = json["version"].double == 1 && keys(json, ["version", "fallback", "root"]) && budget.node(json["root"], depth: 0) && budget.formulaNames.isSubset(of: budget.inputs)
-        return Self(fallback: fallback, root: valid ? json["root"] : nil)
+        let rejection: Rejection?
+        if json["version"].double != 1 {
+            rejection = .version
+        } else if !keys(json, ["version", "fallback", "root"]) || !budget.node(json["root"], depth: 0) {
+            rejection = budget.rejection
+        } else if !budget.formulaNames.isSubset(of: budget.inputs) || (budget.hasPlot && budget.inputs.contains("x")) {
+            rejection = .formula
+        } else {
+            rejection = nil
+        }
+        return Self(fallback: fallback, root: rejection == nil ? json["root"] : nil, rejection: rejection)
     }
 
     /// Round-trip numeric data rather than Apple's default six-digit formatting.
@@ -95,7 +132,7 @@ struct IntelligentLayout {
 
     private static func string(_ value: JSON, max: Int = 256) -> Bool {
         guard let string = value.string else { return false }
-        return !string.isEmpty && string.utf8.count <= max
+        return string.utf8.count <= max && !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private static func number(_ value: JSON) -> Double? {
@@ -109,9 +146,12 @@ struct IntelligentLayout {
         var heavyRemaining = 6
         var inputs = Set<String>()
         var formulaNames = Set<String>()
+        var hasPlot = false
+        var rejection = Rejection.component
 
         mutating func node(_ v: JSON, depth: Int) -> Bool {
-            guard depth <= 6, remaining > 0, let type = v["type"].string else { return false }
+            guard depth <= 6, remaining > 0 else { rejection = .budget; return false }
+            guard let type = v["type"].string else { return false }
             remaining -= 1
             func only(_ properties: Set<String>) -> Bool { IntelligentLayout.keys(v, properties.union(["type"])) }
             func optionalText(_ key: String) -> Bool { v[key].isNull || IntelligentLayout.string(v[key]) }
@@ -122,6 +162,35 @@ struct IntelligentLayout {
                 guard only(type == "stack" && depth == 0 ? ["title", "children"] : ["children"]), optionalText("title"), let children = IntelligentLayout.list(v["children"], 1...(type == "row" ? 4 : 12)) else { return false }
                 for child in children where !node(child, depth: depth + 1) { return false }
                 return true
+            case "timeline":
+                guard only(["items"]), let items = IntelligentLayout.list(v["items"], 1...12),
+                      spendDetails(items.count) else { return false }
+                return items.allSatisfy { item in
+                    IntelligentLayout.keys(item, ["label", "title", "detail"])
+                        && IntelligentLayout.string(item["title"], max: 128)
+                        && (item["label"].isNull || IntelligentLayout.string(item["label"], max: 64))
+                        && (item["detail"].isNull || IntelligentLayout.string(item["detail"], max: 384))
+                }
+            case "details":
+                guard only(["id", "title", "children", "value"]),
+                      IntelligentLayout.string(v["title"], max: 128),
+                      v["value"].isNull || v["value"].bool != nil, input(v),
+                      let children = IntelligentLayout.list(v["children"], 1...12) else { return false }
+                for child in children where !node(child, depth: depth + 1) { return false }
+                return true
+            case "tabs":
+                guard only(["id", "options", "value"]), input(v),
+                      let options = IntelligentLayout.list(v["options"], 2...4) else { return false }
+                var values = Set<JSON>()
+                for option in options {
+                    guard IntelligentLayout.keys(option, ["label", "value", "children"]),
+                          IntelligentLayout.string(option["label"], max: 64),
+                          Self.identifier(option["value"]), values.insert(option["value"]).inserted,
+                          let children = IntelligentLayout.list(option["children"], 1...12) else { return false }
+                    // Inspect even invisible panes. Hiding a control must not hide its cost or permissions.
+                    for child in children where !node(child, depth: depth + 1) { return false }
+                }
+                return v["value"].isNull || values.contains(v["value"])
             case "text", "callout":
                 return only(["text", "tone"]) && display(v["text"]) && tone(["muted", "good", "warn", "bad"])
             case "metric":
@@ -162,6 +231,25 @@ struct IntelligentLayout {
                     let numbers = values.compactMap(IntelligentLayout.number)
                     return numbers.count == values.count && numbers.allSatisfy { $0 >= 0 } && numbers.contains { $0 > 0 }
                 }
+            case "plot":
+                guard only(["title", "min", "max", "xLabel", "yLabel", "series"]), optionalText("title"),
+                      v["xLabel"].isNull || IntelligentLayout.string(v["xLabel"], max: 64),
+                      v["yLabel"].isNull || IntelligentLayout.string(v["yLabel"], max: 64),
+                      let low = IntelligentLayout.number(v["min"]), let high = IntelligentLayout.number(v["max"]),
+                      high - low >= 0.000_001,
+                      let series = IntelligentLayout.list(v["series"], 1...2),
+                      Set(series.map { $0["name"] }).count == series.count,
+                      spendDetails(IntelligentLayout.plotSamples * series.count) else { return false }
+                let step = (high - low) / Double(IntelligentLayout.plotSamples - 1)
+                // Adjacent points must be distinguishable even near the ends of a large domain.
+                guard step >= max(low.ulp, high.ulp) else { return false }
+                hasPlot = true
+                for item in series {
+                    guard IntelligentLayout.keys(item, ["name", "y"]),
+                          IntelligentLayout.string(item["name"], max: 64),
+                          formula(item["y"], localX: true) else { return false }
+                }
+                return true
             case "number", "slider":
                 guard only(["id", "label", "min", "max", "step", "value", "unit"]),
                       let lo = IntelligentLayout.number(v["min"]), let hi = IntelligentLayout.number(v["max"]), lo < hi,
@@ -192,7 +280,7 @@ struct IntelligentLayout {
         }
 
         private mutating func spendDetails(_ count: Int) -> Bool {
-            guard heavyRemaining > 0, detailRemaining >= count else { return false }
+            guard heavyRemaining > 0, detailRemaining >= count else { rejection = .budget; return false }
             heavyRemaining -= 1
             detailRemaining -= count
             return true
@@ -222,8 +310,9 @@ struct IntelligentLayout {
         }
 
         private mutating func input(_ value: JSON) -> Bool {
+            guard inputs.count < 12 else { rejection = .budget; return false }
             guard Self.identifier(value["id"]), let id = value["id"].string,
-                  !["true", "false"].contains(id), inputs.count < 12 else { return false }
+                  !["true", "false"].contains(id) else { return false }
             return inputs.insert(id).inserted
         }
 
@@ -231,9 +320,10 @@ struct IntelligentLayout {
             IntelligentLayout.string(value) || IntelligentLayout.number(value) != nil || value.bool != nil || formula(value)
         }
 
-        private mutating func formula(_ value: JSON) -> Bool {
-            guard IntelligentLayout.keys(value, ["="]), let expression = value["="].string,
-                  (1...120).contains(expression.utf8.count) else { return false }
+        private mutating func formula(_ value: JSON, localX: Bool = false) -> Bool {
+            guard IntelligentLayout.keys(value, ["="]), let expression = value["="].string else { return false }
+            guard expression.utf8.count <= 120 else { rejection = .budget; return false }
+            rejection = .formula
             // Choice values are short identifiers. Allow those as single-quoted literals,
             // not arbitrary quoted prose, escaped text, or let assignments.
             let parts = expression.split(separator: "'", omittingEmptySubsequences: false)
@@ -245,19 +335,23 @@ struct IntelligentLayout {
                     guard Self.identifier(.string(String(part))) else { return false }
                 }
             }
-            guard let tree = ViewFormula.parse(expression) else { return false }
-            return inspect(tree)
+            guard let tree = ViewFormula.inlineExpression(expression), inspect(tree, localX: localX) else { return false }
+            rejection = .component
+            return true
         }
 
-        private mutating func inspect(_ node: ViewFormula.Node) -> Bool {
+        private mutating func inspect(_ node: ViewFormula.Node, localX: Bool) -> Bool {
             switch node {
             case .value(.number(let number)): return number.isFinite && abs(number) <= 1e12
             case .value: return true
-            case .name(let name): formulaNames.insert(name); return true
-            case .unary(_, let child): return inspect(child)
-            case .binary(_, let left, let right): return inspect(left) && inspect(right)
-            case .choice(let test, let yes, let no): return inspect(test) && inspect(yes) && inspect(no)
-            case .call(_, let children): return children.allSatisfy { inspect($0) }
+            case .name(let name):
+                if !localX || name != "x" { formulaNames.insert(name) }
+                return true
+            case .unary(_, let child): return inspect(child, localX: localX)
+            case .binary(_, let left, let right): return inspect(left, localX: localX) && inspect(right, localX: localX)
+            case .choice(let test, let yes, let no):
+                return inspect(test, localX: localX) && inspect(yes, localX: localX) && inspect(no, localX: localX)
+            case .call(_, let children): return children.allSatisfy { inspect($0, localX: localX) }
             }
         }
     }

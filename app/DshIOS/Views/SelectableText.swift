@@ -124,6 +124,8 @@ struct InlineSelectableTextView: UIViewRepresentable {
     var expandToProposedWidth: Bool = true
     var lineLimit: Int? = nil
     var selectionTint: UIColor? = nil
+    var allowsSelection = true
+    var quoteRanges: [NSRange] = []
     var onOpenURL: ((URL) -> Void)?
 
     func makeCoordinator() -> Coordinator {
@@ -139,7 +141,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
         let view = SizingTextView(usingTextLayoutManager: true)
         view.delegate = coordinator
         view.isEditable = false
-        view.isSelectable = true
+        view.isSelectable = allowsSelection
         view.isScrollEnabled = false
         view.clipsToBounds = false
         view.backgroundColor = .clear
@@ -162,6 +164,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(.required, for: .vertical)
         view.attributedText = attributedText
+        view.setQuoteRanges(quoteRanges)
         #if DEBUG && targetEnvironment(simulator)
         view.witnessStudyFraction()
         #endif
@@ -171,8 +174,18 @@ struct InlineSelectableTextView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: SizingTextView, context: Context) {
-        context.coordinator.menuContext = menuContext
-        context.coordinator.onOpenURL = onOpenURL
+        updateTextView(view, coordinator: context.coordinator)
+    }
+
+    func updateTextView(_ view: SizingTextView, coordinator: Coordinator) {
+        coordinator.menuContext = menuContext
+        coordinator.onOpenURL = onOpenURL
+        // Streaming and completed prose share one TextKit container. Finalization can
+        // enable the standard interaction without replacing the view or its text.
+        if view.isSelectable != allowsSelection {
+            if !allowsSelection { ActiveTextSelectionCoordinator.shared.clearSelection(in: view) }
+            view.isSelectable = allowsSelection
+        }
         let desiredTint = selectionTint ?? (UIColor(named: "Ink") ?? .label)
         if view.tintColor != desiredTint {
             view.tintColor = desiredTint
@@ -181,17 +194,18 @@ struct InlineSelectableTextView: UIViewRepresentable {
         if view.textContainer.maximumNumberOfLines != targetLines {
             view.textContainer.maximumNumberOfLines = targetLines
             view.textContainer.lineBreakMode = lineLimit != nil ? .byTruncatingTail : .byWordWrapping
-            context.coordinator.cachedSize = nil
+            coordinator.cachedSize = nil
             view.invalidateIntrinsicContentSize()
         }
         // Only rewrite `attributedText` when the rendered content or appearance actually changed,
         // so active selection handles and the Liquid Glass edit menu never reset or stutter mid-drag.
-        if context.coordinator.lastSignature != signature || context.coordinator.lastRenderInputs != renderInputs {
+        if coordinator.lastSignature != signature || coordinator.lastRenderInputs != renderInputs {
             ActiveTextSelectionCoordinator.shared.clearSelection(in: view)
-            context.coordinator.lastSignature = signature
-            context.coordinator.lastRenderInputs = renderInputs
-            context.coordinator.cachedSize = nil
+            coordinator.lastSignature = signature
+            coordinator.lastRenderInputs = renderInputs
+            coordinator.cachedSize = nil
             view.attributedText = attributedText
+            view.setQuoteRanges(quoteRanges)
             #if DEBUG && targetEnvironment(simulator)
             view.witnessStudyFraction()
             #endif
@@ -222,6 +236,47 @@ struct InlineSelectableTextView: UIViewRepresentable {
     }
 
     final class SizingTextView: UITextView {
+        // Paint the rule outside the glyphs. It spans wrapped lines, doesn't become
+        // part of a copied quote, and doesn't split the continuous selection range.
+        private var quoteRanges: [NSRange] = []
+        private var quoteSize: CGSize?
+        private var quoteLayer: CAShapeLayer?
+
+        func setQuoteRanges(_ ranges: [NSRange]) {
+            quoteRanges = ranges
+            quoteSize = nil
+            if ranges.isEmpty {
+                quoteLayer?.removeFromSuperlayer()
+                quoteLayer = nil
+            } else {
+                setNeedsLayout()
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard !quoteRanges.isEmpty, bounds.width > 0, bounds.height > 0, quoteSize != bounds.size else { return }
+            quoteSize = bounds.size
+            let path = UIBezierPath()
+            for range in quoteRanges where range.length > 0 && NSMaxRange(range) <= textStorage.length {
+                guard let start = position(from: beginningOfDocument, offset: range.location),
+                      let end = position(from: beginningOfDocument, offset: NSMaxRange(range)) else { continue }
+                let top = caretRect(for: start).minY
+                let bottom = caretRect(for: end).maxY
+                guard top.isFinite, bottom.isFinite, bottom > top else { continue }
+                let left = baseWritingDirection(for: start, in: .forward) == .rightToLeft ? bounds.width - 3 : 0
+                path.append(UIBezierPath(roundedRect: CGRect(x: left, y: top, width: 3, height: bottom - top), cornerRadius: 1.5))
+            }
+            let rule = quoteLayer ?? CAShapeLayer()
+            if rule.superlayer == nil { layer.addSublayer(rule) }
+            quoteLayer = rule
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            rule.path = path.cgPath
+            rule.fillColor = UIColor.secondaryLabel.resolvedColor(with: traitCollection).withAlphaComponent(0.42).cgColor
+            CATransaction.commit()
+        }
+
         #if DEBUG && targetEnvironment(simulator)
         // Observe the assigned UIKit content, never ask the renderer to redraw or
         // populate the cache. In particular a pending/raw fraction must not pass.
@@ -319,7 +374,9 @@ struct InlineSelectableTextView: UIViewRepresentable {
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
             let nsText = (textView.attributedText?.string ?? textView.text ?? "") as NSString
             let safeRange = NSIntersectionRange(range, NSRange(location: 0, length: nsText.length))
-            let selected = safeRange.length > 0 ? nsText.substring(with: safeRange) : ""
+            let selected = safeRange.length > 0
+                ? SelectableMarkdownBuilder.readableSelection(in: textView.attributedText, range: safeRange)
+                : ""
             let trimmedSelected = selected.trimmingCharacters(in: .whitespacesAndNewlines)
 
             let finishAction: () -> Void = { [weak textView] in
@@ -433,20 +490,65 @@ struct InlineSelectableTextView: UIViewRepresentable {
 /// seamlessly across multiple paragraphs of a reply, just like Claude iOS.
 @MainActor
 enum SelectableMarkdownBuilder {
+    /// A paragraph decoration kept out of the copied string and painted by TextKit's
+    /// enclosing view. Keeping it as an attribute preserves a single selection range.
+    private static let quoteAttribute = NSAttributedString.Key("dsh.markdown.quote")
+    private static let formulaAttribute = NSAttributedString.Key("firefly.markdown.formula")
+
+    static func readableSelection(in text: NSAttributedString?, range: NSRange) -> String {
+        guard let text else { return "" }
+        let safe = NSIntersectionRange(range, NSRange(location: 0, length: text.length))
+        guard safe.length > 0 else { return "" }
+        var result = ""
+        text.enumerateAttribute(formulaAttribute, in: safe) { value, span, _ in
+            if let source = value as? String { result += source }
+            else {
+                result += (text.string as NSString).substring(with: span)
+                    .replacingOccurrences(of: "\u{FFFC}", with: "")
+                    .replacingOccurrences(of: "\t", with: " ")
+            }
+        }
+        return result
+    }
+
+    private static func quoteRanges(in text: NSAttributedString) -> [NSRange] {
+        var ranges: [NSRange] = []
+        text.enumerateAttribute(quoteAttribute, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            if value != nil { ranges.append(range) }
+        }
+        return ranges
+    }
+
+    /// A fixed attachment may not fit in the line fragment. Ordinary CJK and
+    /// Latin text can wrap and must never force the whole answer to scroll sideways.
+    private static func minimumWidth(of text: NSAttributedString) -> CGFloat {
+        var width: CGFloat = 0
+        text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            guard let attachment = value as? NSTextAttachment else { return }
+            let paragraph = text.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle
+            width = max(width, ceil(attachment.bounds.width + (paragraph?.headIndent ?? 0)))
+        }
+        return width
+    }
+
     /// The lookup bucket may collide. Equality must still verify the text, the effective
     /// file mapping and its owner before reusing attributed links or UIKit state.
     struct RenderInputs: Equatable {
         let source: String
+        let blocks: [MarkdownBlock]
         let linksFiles: Bool
         let fileMentions: [String: String]
         let scope: FileLinkScope?
         let dark: Bool
+        let style: MarkdownReadingStyle
     }
 
     struct BuiltResult {
         let attributed: NSAttributedString
         let signature: String
         let inputs: RenderInputs
+        let quoteRanges: [NSRange]
+        let minimumWidth: CGFloat
     }
 
     private final class CacheBox: NSObject {
@@ -457,8 +559,26 @@ enum SelectableMarkdownBuilder {
     private static let cache: NSCache<NSString, CacheBox> = {
         let c = NSCache<NSString, CacheBox>()
         c.countLimit = 256
+        c.totalCostLimit = 4 * 1024 * 1024
         return c
     }()
+
+    /// Owned by the live row. At most one sealed prefix survives an update. The
+    /// changing tail never enters the finished-message cache. An unresolved image
+    /// cannot be frozen, otherwise the eventual KaTeX result would never appear.
+    final class LivePrefix {
+        fileprivate var inputs: RenderInputs?
+        fileprivate var body: NSAttributedString?
+        fileprivate var attachments = 0
+        fileprivate var endGap: CGFloat = 0
+
+        func reset() {
+            inputs = nil
+            body = nil
+            attachments = 0
+            endGap = 0
+        }
+    }
 
     static func buildCached(
         cacheKey: String,
@@ -467,15 +587,18 @@ enum SelectableMarkdownBuilder {
         dark: Bool,
         linksFiles: Bool,
         fileMentions: [String: String],
-        scope: FileLinkScope?
+        scope: FileLinkScope?,
+        style: MarkdownReadingStyle = .init(),
+        livePrefix: LivePrefix? = nil
     ) -> BuiltResult {
         let isRemote = scope?.isRemote == true
         let inputs = RenderInputs(
-            source: source, linksFiles: linksFiles, fileMentions: linksFiles ? fileMentions : [:],
-            scope: (linksFiles || isRemote) ? scope : nil, dark: dark
+            source: source, blocks: blocks, linksFiles: linksFiles,
+            fileMentions: linksFiles ? fileMentions : [:],
+            scope: (linksFiles || isRemote) ? scope : nil, dark: dark, style: style
         )
         let key = cacheKey as NSString
-        if let hit = cache.object(forKey: key), hit.result.inputs == inputs {
+        if livePrefix == nil, let hit = cache.object(forKey: key), hit.result.inputs == inputs {
             return hit.result
         }
         var attachments = 0
@@ -487,12 +610,18 @@ enum SelectableMarkdownBuilder {
             fileMentions: fileMentions,
             isRemote: isRemote,
             attachmentCount: &attachments,
-            pendingAttachments: &pendingAttachments
+            pendingAttachments: &pendingAttachments,
+            style: style, livePrefix: livePrefix, liveInputs: livePrefix == nil ? nil : inputs
         )
         let signature = "\(cacheKey)|\(attributed.length)|\(attachments)"
-        let built = BuiltResult(attributed: attributed, signature: signature, inputs: inputs)
-        if !pendingAttachments {
-            cache.setObject(CacheBox(built), forKey: key)
+        let built = BuiltResult(
+            attributed: attributed, signature: signature, inputs: inputs,
+            quoteRanges: quoteRanges(in: attributed),
+            minimumWidth: minimumWidth(of: attributed)
+        )
+        let cost = source.utf8.count + attributed.length * 4 + attachments * 4096
+        if livePrefix == nil, !pendingAttachments, cost <= 512 * 1024 {
+            cache.setObject(CacheBox(built), forKey: key, cost: max(1, cost))
         }
         return built
     }
@@ -502,7 +631,8 @@ enum SelectableMarkdownBuilder {
         dark: Bool,
         linksFiles: Bool,
         fileMentions: [String: String],
-        isRemote: Bool
+        isRemote: Bool,
+        style: MarkdownReadingStyle = .init()
     ) -> NSAttributedString {
         var attachments = 0
         var pendingAttachments = false
@@ -513,7 +643,8 @@ enum SelectableMarkdownBuilder {
             fileMentions: fileMentions,
             isRemote: isRemote,
             attachmentCount: &attachments,
-            pendingAttachments: &pendingAttachments
+            pendingAttachments: &pendingAttachments,
+            style: style
         )
     }
 
@@ -524,23 +655,49 @@ enum SelectableMarkdownBuilder {
         fileMentions: [String: String],
         isRemote: Bool,
         attachmentCount: inout Int,
-        pendingAttachments: inout Bool
+        pendingAttachments: inout Bool,
+        style: MarkdownReadingStyle,
+        livePrefix: LivePrefix? = nil,
+        liveInputs: RenderInputs? = nil
     ) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let ink = UIColor(named: "Ink") ?? .label
         let secondary = UIColor(named: "TextSecondary") ?? .secondaryLabel
         let bubble = UIColor(named: "Bubble") ?? .secondarySystemFill
 
-        for (blockIndex, block) in blocks.enumerated() {
+        var start = 0
+        if let livePrefix, let previous = livePrefix.inputs, let prefix = livePrefix.body,
+           let current = liveInputs, previous.dark == current.dark, previous.style == current.style,
+           previous.linksFiles == current.linksFiles, previous.fileMentions == current.fileMentions,
+           previous.scope == current.scope, previous.blocks.count < blocks.count,
+           blocks.starts(with: previous.blocks),
+           style.gap(from: previous.blocks.last, to: blocks[previous.blocks.count]) == livePrefix.endGap {
+            start = previous.blocks.count
+            out.append(prefix)
+            attachmentCount = livePrefix.attachments
+        } else { livePrefix?.reset() }
+
+        for blockIndex in start..<blocks.count {
+            let block = blocks[blockIndex]
             let isLastBlock = blockIndex == blocks.count - 1
+            let gap = isLastBlock ? 0 : style.gap(from: block, to: blocks[blockIndex + 1])
+            if isLastBlock, start != blockIndex, let livePrefix, let current = liveInputs {
+                if !pendingAttachments, out.length <= 128 * 1024 {
+                    livePrefix.inputs = RenderInputs(source: "", blocks: Array(blocks.dropLast()),
+                        linksFiles: current.linksFiles, fileMentions: current.fileMentions, scope: current.scope,
+                        dark: current.dark, style: current.style)
+                    livePrefix.body = NSAttributedString(attributedString: out)
+                    livePrefix.attachments = attachmentCount
+                    livePrefix.endGap = style.gap(from: blocks[blockIndex - 1], to: block)
+                } else { livePrefix.reset() }
+            }
             switch block {
             case .heading(let level, let text):
-                let style: UIFont.TextStyle = level == 1 ? .title2 : level == 2 ? .title3 : .headline
-                let baseFont = boldFont(for: style)
+                let baseFont = style.heading(level)
                 let para = NSMutableParagraphStyle()
-                para.lineSpacing = 4
-                para.paragraphSpacingBefore = blockIndex > 0 ? 4 : 0
-                para.paragraphSpacing = isLastBlock ? 0 : 10
+                para.lineSpacing = style.headingLineSpacing
+                para.paragraphSpacing = gap
+                let headingStart = out.length
                 out.append(renderInline(
                     text,
                     baseFont: baseFont,
@@ -551,18 +708,23 @@ enum SelectableMarkdownBuilder {
                     linksFiles: linksFiles,
                     fileMentions: fileMentions,
                     isRemote: isRemote,
+                    style: style, cacheInline: livePrefix == nil || !isLastBlock,
                     attachmentCount: &attachmentCount,
                     pendingAttachments: &pendingAttachments
                 ))
+                if out.length > headingStart {
+                    out.addAttribute(.accessibilityTextHeadingLevel, value: NSNumber(value: level),
+                                     range: NSRange(location: headingStart, length: out.length - headingStart))
+                }
                 if !isLastBlock {
                     out.append(NSAttributedString(string: "\n", attributes: [.font: baseFont, .paragraphStyle: para]))
                 }
 
             case .paragraph(let text):
-                let baseFont = UIFont.preferredFont(forTextStyle: .body)
+                let baseFont = style.body
                 let para = NSMutableParagraphStyle()
-                para.lineSpacing = 4
-                para.paragraphSpacing = isLastBlock ? 0 : 10
+                para.lineSpacing = style.lineSpacing
+                para.paragraphSpacing = gap
                 out.append(renderInline(
                     text,
                     baseFont: baseFont,
@@ -573,6 +735,7 @@ enum SelectableMarkdownBuilder {
                     linksFiles: linksFiles,
                     fileMentions: fileMentions,
                     isRemote: isRemote,
+                    style: style, cacheInline: livePrefix == nil || !isLastBlock,
                     attachmentCount: &attachmentCount,
                     pendingAttachments: &pendingAttachments
                 ))
@@ -580,20 +743,21 @@ enum SelectableMarkdownBuilder {
                     out.append(NSAttributedString(string: "\n", attributes: [.font: baseFont, .paragraphStyle: para]))
                 }
 
-            case .list(let items, let ordered):
-                let baseFont = UIFont.preferredFont(forTextStyle: .body)
-                let markerFont = UIFont.monospacedDigitSystemFont(ofSize: baseFont.pointSize, weight: .regular)
+            case .list(let items, _):
+                let baseFont = style.body
+                let markerFont = style.markerFont
+                let markers = style.markers(for: items)
                 for (itemIdx, item) in items.enumerated() {
                     let isLastItem = itemIdx == items.count - 1
-                    let indent = CGFloat(item.indent) * 14
-                    let marker = item.checked.map { $0 ? "☑︎ " : "☐ " } ?? (ordered ? "\(item.number ?? itemIdx + 1). " : "• ")
+                    let marker = markers[itemIdx]
                     let para = NSMutableParagraphStyle()
-                    para.lineSpacing = 4
-                    para.firstLineHeadIndent = indent
-                    para.headIndent = indent + 16
-                    para.paragraphSpacing = isLastItem ? (isLastBlock ? 0 : 10) : 4
+                    para.lineSpacing = style.lineSpacing
+                    para.firstLineHeadIndent = marker.leading
+                    para.headIndent = marker.content
+                    para.tabStops = [NSTextTab(textAlignment: .natural, location: marker.content, options: [:])]
+                    para.paragraphSpacing = isLastItem ? gap : markers[itemIdx + 1].gapBefore
 
-                    out.append(NSAttributedString(string: marker, attributes: [
+                    out.append(NSAttributedString(string: marker.text + "\t", attributes: [
                         .font: markerFont,
                         .foregroundColor: secondary,
                         .paragraphStyle: para,
@@ -608,6 +772,7 @@ enum SelectableMarkdownBuilder {
                         linksFiles: linksFiles,
                         fileMentions: fileMentions,
                         isRemote: isRemote,
+                        style: style, cacheInline: livePrefix == nil || !isLastBlock || !isLastItem,
                         attachmentCount: &attachmentCount,
                         pendingAttachments: &pendingAttachments
                     ))
@@ -617,17 +782,13 @@ enum SelectableMarkdownBuilder {
                 }
 
             case .quote(let text):
-                let baseFont = UIFont.preferredFont(forTextStyle: .body)
+                let baseFont = style.body
                 let para = NSMutableParagraphStyle()
-                para.lineSpacing = 4
-                para.firstLineHeadIndent = 10
-                para.headIndent = 10
-                para.paragraphSpacing = isLastBlock ? 0 : 10
-                out.append(NSAttributedString(string: "▎ ", attributes: [
-                    .font: baseFont,
-                    .foregroundColor: UIColor(named: "Stroke") ?? .separator,
-                    .paragraphStyle: para,
-                ]))
+                para.lineSpacing = style.lineSpacing
+                para.firstLineHeadIndent = style.quoteInset
+                para.headIndent = style.quoteInset
+                para.paragraphSpacing = gap
+                let quoteStart = out.length
                 out.append(renderInline(
                     text,
                     baseFont: baseFont,
@@ -638,9 +799,11 @@ enum SelectableMarkdownBuilder {
                     linksFiles: linksFiles,
                     fileMentions: fileMentions,
                     isRemote: isRemote,
+                    style: style, cacheInline: livePrefix == nil || !isLastBlock,
                     attachmentCount: &attachmentCount,
                     pendingAttachments: &pendingAttachments
                 ))
+                out.addAttribute(quoteAttribute, value: true, range: NSRange(location: quoteStart, length: out.length - quoteStart))
                 if !isLastBlock {
                     out.append(NSAttributedString(string: "\n", attributes: [.font: baseFont, .paragraphStyle: para]))
                 }
@@ -671,28 +834,6 @@ enum SelectableMarkdownBuilder {
         ])
     }
 
-    private static func boldFont(for style: UIFont.TextStyle) -> UIFont {
-        let base = UIFont.preferredFont(forTextStyle: style)
-        if let desc = base.fontDescriptor.withSymbolicTraits(.traitBold) {
-            return UIFont(descriptor: desc, size: base.pointSize)
-        }
-        return base
-    }
-
-    private static func fontWithTraits(_ base: UIFont, bold: Bool, italic: Bool, code: Bool) -> UIFont {
-        if code {
-            let size = UIFont.preferredFont(forTextStyle: .callout).pointSize
-            return UIFont.monospacedSystemFont(ofSize: size, weight: bold ? .semibold : .regular)
-        }
-        var traits = base.fontDescriptor.symbolicTraits
-        if bold { traits.insert(.traitBold) }
-        if italic { traits.insert(.traitItalic) }
-        if let desc = base.fontDescriptor.withSymbolicTraits(traits) {
-            return UIFont(descriptor: desc, size: base.pointSize)
-        }
-        return base
-    }
-
     private static func renderInline(
         _ text: String,
         baseFont: UIFont,
@@ -703,10 +844,12 @@ enum SelectableMarkdownBuilder {
         linksFiles: Bool,
         fileMentions: [String: String],
         isRemote: Bool,
+        style: MarkdownReadingStyle,
+        cacheInline: Bool,
         attachmentCount: inout Int,
         pendingAttachments: inout Bool
     ) -> NSAttributedString {
-        var source = MarkdownCache.inline(text)
+        var source = cacheInline ? MarkdownCache.inline(text) : MarkdownCache.render(text)
         if linksFiles && !fileMentions.isEmpty { source = MarkdownView.linkMentionsPublic(source, fileMentions) }
         if isRemote { source = MarkdownView.linkRemotePaths(source) }
 
@@ -731,6 +874,7 @@ enum SelectableMarkdownBuilder {
                 for _ in runText {
                     let state = MathTypesetter.renderState(formula, size: size)
                     if case .ready(let math) = state {
+                        let formulaStart = result.length
                         for (idx, piece) in math.picture(dark: dark).parts.enumerated() {
                             if idx > 0 {
                                 result.append(NSAttributedString(string: "\u{200B}", attributes: [.font: baseFont, .paragraphStyle: paragraph]))
@@ -744,6 +888,8 @@ enum SelectableMarkdownBuilder {
                             result.append(attStr)
                             attachmentCount += 1
                         }
+                        let range = NSRange(location: formulaStart, length: result.length - formulaStart)
+                        if range.length > 0 { result.addAttribute(formulaAttribute, value: formula.source, range: range) }
                     } else {
                         // A cached fallback would skip the observable KaTeX slot on subsequent
                         // draws, so the text could never pick up its finished image.
@@ -765,7 +911,7 @@ enum SelectableMarkdownBuilder {
             let isStrike = intent.contains(.strikethrough)
 
             var attrs: [NSAttributedString.Key: Any] = [
-                .font: fontWithTraits(baseFont, bold: isBold, italic: isItalic, code: isCode),
+                .font: style.inlineFont(baseFont, bold: isBold, italic: isItalic, code: isCode),
                 .foregroundColor: run.link != nil ? UIColor.link : textColor,
                 .paragraphStyle: paragraph,
             ]

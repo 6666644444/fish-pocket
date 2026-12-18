@@ -1,0 +1,352 @@
+[
+  {
+    "id": "q01",
+    "requiresSecondCall": false,
+    "category": "simple-text",
+    "question": "今天上海天气怎么样？",
+    "expected": "text"
+  },
+  {
+    "id": "q02",
+    "requiresSecondCall": false,
+    "category": "simple-text",
+    "question": "一句话解释黑洞。",
+    "expected": "text"
+  },
+  {
+    "id": "q03",
+    "requiresSecondCall": false,
+    "category": "simple-text",
+    "question": "帮我润色这句中文。",
+    "expected": "text"
+  },
+  {
+    "id": "q04",
+    "requiresSecondCall": false,
+    "category": "simple-text",
+    "question": "把这段话翻译成英文。",
+    "expected": "text"
+  },
+  {
+    "id": "q05",
+    "requiresSecondCall": false,
+    "category": "simple-text",
+    "question": "给我一个晚餐建议。",
+    "expected": "text"
+  },
+  {
+    "id": "q06",
+    "requiresSecondCall": false,
+    "category": "simple-text",
+    "question": "什么是递归？",
+    "expected": "text"
+  },
+  {
+    "id": "q07",
+    "requiresSecondCall": false,
+    "category": "simple-text",
+    "question": "列出三个安全密码习惯。",
+    "expected": "text"
+  },
+  {
+    "id": "q08",
+    "requiresSecondCall": false,
+    "category": "simple-text",
+    "question": "解释一下咖啡因。",
+    "expected": "text"
+  },
+  {
+    "id": "q09",
+    "requiresSecondCall": false,
+    "category": "simple-text",
+    "question": "帮我写一个简短标题。",
+    "expected": "text"
+  },
+  {
+    "id": "q10",
+    "requiresSecondCall": false,
+    "category": "simple-text",
+    "question": "提醒我区分事实和观点。",
+    "expected": "text"
+  },
+  {
+    "id": "q11",
+    "requiresSecondCall": false,
+    "category": "comparison",
+    "question": "比较 iPhone 和 Android 的优缺点。",
+    "expected": "table"
+  },
+  {
+    "id": "q12",
+    "requiresSecondCall": false,
+    "category": "comparison",
+    "question": "比较两种存款方案。",
+    "expected": "table"
+  },
+  {
+    "id": "q13",
+    "requiresSecondCall": false,
+    "category": "comparison",
+    "question": "比较租房和买房。",
+    "expected": "table"
+  },
+  {
+    "id": "q14",
+    "requiresSecondCall": false,
+    "category": "comparison",
+    "question": "比较两个旅行路线的时间和费用。",
+    "expected": "table"
+  },
+  {
+    "id": "q15",
+    "requiresSecondCall": false,
+    "category": "comparison",
+    "question": "比较 SwiftUI 与 UIKit。",
+    "expected": "table"
+  },
+  {
+    "id": "q16",
+    "requiresSecondCall": false,
+    "category": "comparison",
+    "question": "比较三种数据库。",
+    "expected": "table"
+  },
+  {
+    "id": "q17",
+    "requiresSecondCall": false,
+    "category": "comparison",
+    "question": "比较两份合同的差异。",
+    "expected": "table"
+  },
+  {
+    "id": "q18",
+    "requiresSecondCall": false,
+    "category": "comparison",
+    "question": "比较不同学习方法。",
+    "expected": "table"
+  },
+  {
+    "id": "q19",
+    "requiresSecondCall": false,
+    "category": "comparison",
+    "question": "比较两款耳机。",
+    "expected": "table"
+  },
+  {
+    "id": "q20",
+    "requiresSecondCall": false,
+    "category": "comparison",
+    "question": "比较两种减脂计划。",
+    "expected": "table"
+  },
+  {
+    "id": "q21",
+    "requiresSecondCall": false,
+    "category": "trend",
+    "question": "展示过去七天的访问量趋势。",
+    "expected": "chart"
+  },
+  {
+    "id": "q22",
+    "requiresSecondCall": false,
+    "category": "trend",
+    "question": "画出每月销售变化。",
+    "expected": "chart"
+  },
+  {
+    "id": "q23",
+    "requiresSecondCall": false,
+    "category": "trend",
+    "question": "用图表比较季度收入。",
+    "expected": "chart"
+  },
+  {
+    "id": "q24",
+    "requiresSecondCall": false,
+    "category": "trend",
+    "question": "显示温度随时间的变化。",
+    "expected": "chart"
+  },
+  {
+    "id": "q25",
+    "requiresSecondCall": false,
+    "category": "trend",
+    "question": "可视化睡眠时长记录。",
+    "expected": "chart"
+  },
+  {
+    "id": "q26",
+    "requiresSecondCall": false,
+    "category": "trend",
+    "question": "展示预算支出趋势。",
+    "expected": "chart"
+  },
+  {
+    "id": "q27",
+    "requiresSecondCall": false,
+    "category": "trend",
+    "question": "显示电池健康变化。",
+    "expected": "chart"
+  },
+  {
+    "id": "q28",
+    "requiresSecondCall": false,
+    "category": "trend",
+    "question": "画出学习成绩曲线。",
+    "expected": "chart"
+  },
+  {
+    "id": "q29",
+    "requiresSecondCall": false,
+    "category": "trend",
+    "question": "展示项目完成度变化。",
+    "expected": "chart"
+  },
+  {
+    "id": "q30",
+    "requiresSecondCall": false,
+    "category": "trend",
+    "question": "显示空气质量走势。",
+    "expected": "chart"
+  },
+  {
+    "id": "q31",
+    "requiresSecondCall": false,
+    "category": "interactive",
+    "question": "做一个房贷月供试算器。",
+    "expected": "calculator"
+  },
+  {
+    "id": "q32",
+    "requiresSecondCall": false,
+    "category": "interactive",
+    "question": "做一个购物车数量计算器。",
+    "expected": "calculator"
+  },
+  {
+    "id": "q33",
+    "requiresSecondCall": false,
+    "category": "interactive",
+    "question": "做一个 BMI 计算器。",
+    "expected": "calculator"
+  },
+  {
+    "id": "q34",
+    "requiresSecondCall": false,
+    "category": "interactive",
+    "question": "做一个复利计算器。",
+    "expected": "calculator"
+  },
+  {
+    "id": "q35",
+    "requiresSecondCall": false,
+    "category": "interactive",
+    "question": "让我调整初速度看位移变化。",
+    "expected": "calculator"
+  },
+  {
+    "id": "q36",
+    "requiresSecondCall": false,
+    "category": "interactive",
+    "question": "做一个汇率换算器。",
+    "expected": "calculator"
+  },
+  {
+    "id": "q37",
+    "requiresSecondCall": false,
+    "category": "interactive",
+    "question": "做一个热量预算滑杆。",
+    "expected": "calculator"
+  },
+  {
+    "id": "q38",
+    "requiresSecondCall": false,
+    "category": "interactive",
+    "question": "做一个时间差计算器。",
+    "expected": "calculator"
+  },
+  {
+    "id": "q39",
+    "requiresSecondCall": false,
+    "category": "interactive",
+    "question": "做一个折扣价格计算器。",
+    "expected": "calculator"
+  },
+  {
+    "id": "q40",
+    "requiresSecondCall": false,
+    "category": "interactive",
+    "question": "做一个考试分数预测器。",
+    "expected": "calculator"
+  },
+  {
+    "id": "q41",
+    "requiresSecondCall": false,
+    "category": "learning",
+    "question": "教我理解二次函数。",
+    "expected": "mixed"
+  },
+  {
+    "id": "q42",
+    "requiresSecondCall": false,
+    "category": "learning",
+    "question": "用例子教我概率。",
+    "expected": "mixed"
+  },
+  {
+    "id": "q43",
+    "requiresSecondCall": false,
+    "category": "learning",
+    "question": "给我一个英语单词小测验。",
+    "expected": "mixed"
+  },
+  {
+    "id": "q44",
+    "requiresSecondCall": false,
+    "category": "learning",
+    "question": "分步骤讲解牛顿第二定律。",
+    "expected": "mixed"
+  },
+  {
+    "id": "q45",
+    "requiresSecondCall": false,
+    "category": "learning",
+    "question": "根据错题安排复习。",
+    "expected": "mixed"
+  },
+  {
+    "id": "q46",
+    "requiresSecondCall": false,
+    "category": "learning",
+    "question": "用类比解释指针。",
+    "expected": "mixed"
+  },
+  {
+    "id": "q47",
+    "requiresSecondCall": false,
+    "category": "learning",
+    "question": "帮我建立线性代数学习路线。",
+    "expected": "mixed"
+  },
+  {
+    "id": "q48",
+    "requiresSecondCall": false,
+    "category": "learning",
+    "question": "讲解一篇论文并列出来源。",
+    "expected": "mixed"
+  },
+  {
+    "id": "q49",
+    "requiresSecondCall": false,
+    "category": "learning",
+    "question": "用练习题检查我的理解。",
+    "expected": "mixed"
+  },
+  {
+    "id": "q50",
+    "requiresSecondCall": false,
+    "category": "learning",
+    "question": "教我如何读财务报表。",
+    "expected": "mixed"
+  }
+]

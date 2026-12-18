@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { LAYOUT_GUIDE } from '../plugins/learning/layout-guide.mjs';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -30,13 +33,13 @@ const original = { provider, model: 'fixture-a', reasoningEffort: 'high' };
 const alternate = { ...original, model: 'fixture-b' };
 const text = (text) => ({ type: 'text', text });
 
-function response(issued, model, { compact, switchTo, editOutput, editEvents } = {}) {
+function response(issued, model, { compact, switchTo, editOutput, editEvents, directReply } = {}) {
   const index = issued.length + 1;
   const id = 'resp_' + index;
   const output = [{ id: 'msg_' + index, type: 'message', role: 'assistant', status: 'completed',
-    phase: index === 1 ? 'commentary' : 'final_answer',
-    content: [{ type: 'output_text', text: compact ? '待续事项：请继续查书' : ['查书', '找到', '解释', '补充', '继续'][index - 1] ?? '继续', annotations: [] }] }];
-  if (index === 1) output.push({ type: 'function_call', id: 'fc_lookup', call_id: 'call_lookup',
+    phase: index === 1 && directReply === undefined ? 'commentary' : 'final_answer',
+    content: [{ type: 'output_text', text: directReply ?? (compact ? '待续事项：请继续查书' : ['查书', '找到', '解释', '补充', '继续'][index - 1] ?? '继续'), annotations: [] }] }];
+  if (index === 1 && directReply === undefined) output.push({ type: 'function_call', id: 'fc_lookup', call_id: 'call_lookup',
     name: switchTo ? 'learning_mode' : 'lookup',
     arguments: switchTo ? JSON.stringify({ mode: switchTo }) : '{}', status: 'completed' });
   if (index === 1) editOutput?.(output);
@@ -59,7 +62,7 @@ function response(issued, model, { compact, switchTo, editOutput, editEvents } =
     JSON.stringify({ ...event, sequence_number: event.sequence_number ?? sequence_number }) + '\n\n').join(''), { headers: { 'content-type': 'text/event-stream' } });
 }
 
-async function persistedFixture(t, { learning = false, compaction = false, switchTo, onLookup, editOutput, editEvents } = {}) {
+async function persistedFixture(t, { learning = false, compaction = false, switchTo, onLookup, editOutput, editEvents, directReply } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'firefly-responses-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   if (learning) {
@@ -83,7 +86,7 @@ async function persistedFixture(t, { learning = false, compaction = false, switc
     const body = JSON.parse(init?.body ?? await url.text());
     requests.push({ url: String(url.url ?? url), body });
     return response(issued, body.model, {
-      compact: JSON.stringify(body.input).includes('You are now acting as a compaction engine'), switchTo, editOutput, editEvents,
+      compact: JSON.stringify(body.input).includes('You are now acting as a compaction engine'), switchTo, editOutput, editEvents, directReply,
     });
   });
 
@@ -900,3 +903,56 @@ for (const [packageName, pattern] of [
     assert.match(stdout, new RegExp('ℹ pass ' + count));
   });
 }
+
+// Real middleware, SQLite preferences, DSH agent, Responses wire, streaming and
+// JSONL replay. Only the transport is replaced. This never scores a live model.
+test('layout reaches ordinary and all five learning modes once and survives Responses history', async (t) => {
+  const examples = JSON.parse(readFileSync(new URL('./fixtures/intelligent-layout-examples.json', import.meta.url), 'utf8'));
+  const card = JSON.stringify(examples.find(item => item.id === 'mortgage').card);
+  const reply = '按初始条件，月供约 4216.04 元。\n\n```firefly-view\n' + card + '\n```\n\n可调整本金、利率和年限。';
+  const fixture = await persistedFixture(t, {
+    learning: true, directReply: reply,
+    editEvents(events) {
+      const index = events.findIndex(event => event.type === 'response.output_text.delta');
+      assert.ok(index > 0);
+      const delta = events[index];
+      // Split inside a fence, a field and a formula, then verify the reassembled history.
+      const offsets = [0, reply.indexOf('fly-view') + 2, reply.indexOf('slider') + 2, reply.indexOf('pmt') + 2, reply.length];
+      events.splice(index, 1, ...offsets.slice(1).map((end, i) => ({ ...delta, delta: reply.slice(offsets[i], end) })));
+    },
+  });
+  const { withSession, follow, requests, post } = fixture;
+  const ask = '贷款100万元，年利率3%，分30年等额本息。我想看看改变这三个条件每月会差多少。';
+  for (const mode of [null, 'qa', 'socratic', 'quiz', 'solve', 'mastery']) {
+    const id = 'layout-' + (mode ?? 'ordinary');
+    const before = requests.length;
+    await withSession(false, async agent => {
+      if (mode) await post('sessions.setMode', { sessionId: id, mode });
+      await follow(agent, ask, { kind: 'user', rpcId: randomUUID() });
+    }, id);
+    assert.equal(requests.length, before + 1, id);
+    const { body, url } = requests.at(-1);
+    assert.equal(url, baseURL + '/responses');
+    assert.equal(body.model, original.model);
+    assert.equal(body.reasoning.effort, original.reasoningEffort);
+    const wire = JSON.stringify(body);
+    const guide = JSON.stringify(LAYOUT_GUIDE).slice(1, -1);
+    assert.equal(wire.split(guide).length - 1, 1, id);
+    assert.ok(wire.includes(ask));
+    if (mode) assert.ok(JSON.stringify(body.input).includes('learning-' + mode), id);
+    assert.equal(body.tools.some(tool => tool.name === 'firefly-view'), false);
+    await withSession(true, async agent => {
+      const assistant = agent.session.deriveMessages().filter(m => m.role === 'assistant');
+      assert.equal(assistant.length, 1);
+      assert.equal(assistant[0].content.filter(part => part.type === 'text').map(part => part.text).join(''), reply);
+    }, id);
+    assert.equal(requests.length, before + 1, 'history must not trigger an inference');
+  }
+  assert.equal(fixture.calls, 0, 'no tool or second inference is needed to present a local calculator');
+  await withSession(false, async agent => {
+    await post('chatPlugins.preferences.set', { key: 'intelligentLayout', enabled: false });
+    await follow(agent, ask, { kind: 'user', rpcId: randomUUID() });
+  }, 'layout-explicit-off');
+  assert.equal(requests.length, 7);
+  assert.ok(!JSON.stringify(requests.at(-1).body).includes('firefly-view'));
+});

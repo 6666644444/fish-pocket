@@ -37,6 +37,19 @@ final class FireflyStabilityTests: XCTestCase {
     }
 
     @MainActor
+    func testLegacyChartBoundsRecoverFromReversedAndFlatAxes() {
+        let reversed = GenUIView.chartYDomain(lower: 10, upper: 1, values: [2, 4])
+        XCTAssertLessThan(reversed.lowerBound, reversed.upperBound)
+        XCTAssertEqual(reversed.lowerBound, 1)
+        XCTAssertEqual(reversed.upperBound, 10)
+        let flat = GenUIView.chartYDomain(lower: 5, upper: 5, values: [5])
+        XCTAssertLessThan(flat.lowerBound, 5)
+        XCTAssertGreaterThan(flat.upperBound, 5)
+        let missing = GenUIView.chartYDomain(lower: nil, upper: nil, values: [.infinity, -.infinity])
+        XCTAssertEqual(missing, 0...1)
+    }
+
+    @MainActor
     func testReadinessRequiresMatchingSegmentIdentityAndToolScope() {
         let ready: JSON = [
             "ok": true, "persisted": true, "bound": true, "botId": "a", "sessionId": "a2",

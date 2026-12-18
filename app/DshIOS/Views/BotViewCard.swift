@@ -87,7 +87,9 @@ struct BotViewBody: View {
 
     var body: some View {
         // One scope per pass: every formula of the view reads the same inputs.
-        let scope = ViewFormula.Scope(inputs: inputs, lets: root["let"])
+        // Inline assistant cards opt into the bounded math extensions. Bot views keep
+        // their existing formula grammar and reply semantics.
+        let scope = ViewFormula.Scope(inputs: inputs, lets: root["let"], inlineMath: inlineInputs != nil)
         node(root, scope, path: "0")
             .onAppear { if inlineInputs == nil { seed(root) } }
     }
@@ -103,6 +105,21 @@ struct BotViewBody: View {
                 return AnyView(IntelligentLayoutRow { children(node, scope, path) })
             }
             return AnyView(HStack(alignment: .top, spacing: 10) { children(node, scope, path) })
+        case "timeline" where inlineInputs != nil:
+            return AnyView(IntelligentLayoutTimeline(items: node["items"].array))
+        case "details" where inlineInputs != nil:
+            let id = node["id"].string ?? ""
+            let expanded = Binding(get: { inputs[id]?.bool ?? false }, set: { inputs[id] = .bool($0) })
+            return AnyView(DisclosureGroup(isExpanded: expanded) {
+                VStack(alignment: .leading, spacing: 12) { children(node, scope, path) }
+                    .padding(.vertical, 6)
+            } label: {
+                Text(verbatim: node["title"].string ?? "").font(.body.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 44, alignment: .leading)
+            })
+        case "tabs" where inlineInputs != nil:
+            return AnyView(tabs(node, scope, path))
         case "diagram" where inlineInputs != nil:
             return AnyView(IntelligentLayoutDiagram(node: node))
         case "text":
@@ -116,6 +133,8 @@ struct BotViewBody: View {
             return AnyView(table(node, scope))
         case "chart":
             return AnyView(chart(node, scope, path: path))
+        case "plot" where inlineInputs != nil:
+            return AnyView(IntelligentLayoutPlot(node: node, scope: scope))
         case "progress":
             return AnyView(progress(node, scope))
         case "callout":
@@ -159,6 +178,46 @@ struct BotViewBody: View {
         ForEach(Array(node["children"].array.enumerated()), id: \.offset) { index, child in self.node(child, scope, path: "\(path).\(index)") }
     }
 
+    private func tabs(_ node: JSON, _ scope: ViewFormula.Scope, _ path: String) -> some View {
+        let options = node["options"].array
+        let id = node["id"].string ?? ""
+        let selected = inputs[id]?.string ?? options.first?["value"].string ?? ""
+        return VStack(alignment: .leading, spacing: 12) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) {
+                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                        let active = option["value"].string == selected
+                        Button { inputs[id] = option["value"] } label: {
+                            Text(verbatim: option["label"].string ?? "")
+                                .font(.subheadline.weight(active ? .semibold : .regular))
+                                .foregroundStyle(active ? Palette.ink : Palette.secondary)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .overlay(alignment: .bottom) {
+                                    if active { Capsule().fill(Palette.ink).frame(height: 2) }
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                Picker("切换内容", selection: Binding(get: { selected }, set: { inputs[id] = .string($0) })) {
+                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                        Text(verbatim: option["label"].string ?? "").tag(option["value"].string ?? "")
+                    }
+                }
+                .pickerStyle(.menu)
+                .frame(minHeight: 44)
+            }
+            if let index = options.firstIndex(where: { $0["value"].string == selected }) {
+                VStack(alignment: .leading, spacing: 12) {
+                    children(options[index], scope, "\(path).tab.\(index)")
+                }
+                .id(index)
+            }
+        }
+    }
+
     private func metric(_ node: JSON, _ scope: ViewFormula.Scope) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(Self.display(node["label"], scope)).font(.caption).foregroundStyle(Palette.secondary)
@@ -183,7 +242,10 @@ struct BotViewBody: View {
                 ForEach(Array(node["rows"].array.enumerated()), id: \.offset) { _, row in
                     GridRow {
                         ForEach(Array(row.array.enumerated()), id: \.offset) { _, cell in
-                            Text(Self.display(cell, scope)).font(.footnote).lineLimit(3)
+                            Text(Self.display(cell, scope)).font(inlineInputs == nil ? .footnote : .callout)
+                                .lineLimit(inlineInputs == nil ? 3 : nil)
+                                .frame(maxWidth: inlineInputs == nil ? nil : 220, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -283,9 +345,53 @@ struct BotViewBody: View {
                     }
                 }
             } else {
-                drawn.frame(height: 180)
+                if inlineInputs != nil {
+                    InspectableChart(kind: kind, points: data.points)
+                } else {
+                    drawn.frame(height: 180)
+                }
             }
             if !node["caption"].isNull { Text(Self.display(node["caption"], scope)).font(.caption2).foregroundStyle(Palette.faint) }
+        }
+    }
+
+    /// Local inspection only. A tap never sends data or changes a model tool call.
+    private struct InspectableChart: View {
+        let kind: String
+        let points: [Point]
+        @State private var category: String?
+        @State private var angle: Double?
+        @ScaledMetric(relativeTo: .body) private var height: CGFloat = 192
+
+        private var selection: String? {
+            guard kind == "donut" else { return category }
+            guard let angle, angle.isFinite, angle >= 0 else { return nil }
+            var limit: Double = 0
+            for point in points where point.value > 0 {
+                limit += point.value
+                if angle <= limit { return point.category }
+            }
+            return nil
+        }
+
+        var body: some View {
+            let picture = ChartPicture(kind: kind, points: points)
+            let lines = points.filter { $0.category == selection }
+            VStack(alignment: .leading, spacing: 6) {
+                Group {
+                    if kind == "donut" { picture.chartAngleSelection(value: $angle) }
+                    else if kind == "hbar" { picture.chartYSelection(value: $category) }
+                    else { picture.chartXSelection(value: $category) }
+                }
+                .frame(height: min(300, max(180, height)))
+                if let first = lines.first {
+                    Text(verbatim: ([first.category] + lines.map { "\($0.series) \(ViewFormula.Value.number($0.value).shown)" }).joined(separator: "  ·  "))
+                        .font(.caption).monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("轻点图表查看数值").font(.caption).foregroundStyle(Palette.secondary)
+                }
+            }
         }
     }
 

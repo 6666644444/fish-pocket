@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Require the actual layout and state tests to have passed in the simulator result."""
+"""Require the protocol, state, typography, plot and hosted visual tests on the simulator."""
 import json
 import runpy
 import sys
@@ -37,6 +37,31 @@ required.update({
         "testBotMenuTextMasksOnlyDecodedCardFallback",
         "testSelectableLinksRespectScopeAndSameCountMapping",
         "testCanvasAndCardLayoutAtCompactWidthInBothAppearances",
+    ),
+    "MarkdownReadingStyleTests": (
+        "testMarkersKeepExplicitNumbersAndIndentedWrappedTextAligned",
+        "testHeadingHierarchyFollowsDynamicTypeWithoutFlatteningBody",
+        "testSelectableBuilderMarksHeadingAndQuoteSemantics",
+        "testSelectionSanitizesListTabAndMathAttachmentPlaceholders",
+    ),
+    "IntelligentLayoutPlotTests": (
+        "testFunctionPlotAndMortgageFormulaValidateInOneCard",
+        "testPlotCannotStealAnInputNamedXOrUseUnknownNames",
+        "testPlotBudgetAndFormulaFunctionsStayBounded",
+        "testUndefinedSamplesBreakLinesAndKeepBothSeriesAtSelection",
+        "testTimelineDisclosureAndTabsAreBoundedAndReadOnly",
+    ),
+    "IntelligentLayoutVisualTests": (
+        "testMarkdownReferenceMatrix",
+        "testComponentReferenceMatrix",
+        "testStreamingKeepsTextGeometryAndEnablesSelection",
+        "testMortgageWaitsForClosingFenceBeforeShowingControls",
+        "testInvalidCardsKeepFallbackAndHideRejectedInput",
+        "testPlotReactsToBoundInputAndRestores",
+    ),
+    "MarkdownStreamParserTests": (
+        "testPartialFenceRemainsInertAndCompletesAfterClosingLine",
+        "testResetDropsOldSnapshotAndOversizedInputIsBounded",
     ),
 })
 try:

@@ -1,0 +1,57 @@
+[
+  {
+    "id": "quantity",
+    "card": {"version":1,"fallback":"每件 5 元，2 件共 10 元。","root":{"type":"stack","children":[{"type":"slider","id":"n","label":"件数","min":1,"max":10,"step":1,"value":2},{"type":"metric","label":"合计（元）","value":{"=":"n*5"}}]}}
+  },
+  {
+    "id": "trend",
+    "card": {"version":1,"fallback":"周二最低，周三回升至 8 人。","root":{"type":"chart","kind":"line","categories":["一","二","三"],"series":[{"name":"访客（人）","values":[6,4,8]}]}}
+  },
+  {
+    "id": "mortgage",
+    "card": {
+      "version": 1, "fallback": "等额本息示例，贷款 100 万元，年利率 3%，30 年，月供约 4216.04 元。",
+      "root": {"type":"stack","title":"等额本息试算","children":[
+        {"type":"slider","id":"p","label":"本金（万元）","min":10,"max":500,"step":1,"value":100},
+        {"type":"slider","id":"r","label":"年利率（%）","min":0,"max":10,"step":0.05,"value":3},
+        {"type":"slider","id":"y","label":"期限（年）","min":1,"max":30,"step":1,"value":30},
+        {"type":"row","children":[
+          {"type":"metric","label":"月供（元）","value":{"=":"format(pmt(p*10000,r/1200,y*12),2)"}},
+          {"type":"metric","label":"总利息（万元）","value":{"=":"format(pmt(p,r/1200,y*12)*y*12-p,2)"}}
+        ]}
+      ]}
+    }
+  },
+  {
+    "id": "motion",
+    "card": {
+      "version": 1, "fallback": "忽略空气阻力。竖直向上初速为 19.6 米/秒时，2 秒到达最高点，4 秒回到起点。",
+      "root": {"type":"stack","children":[
+        {"type":"slider","id":"v","label":"初速度（米/秒）","min":10,"max":30,"step":0.1,"value":19.6},
+        {"type":"plot","title":"竖直上抛的位移","xLabel":"时间（秒）","yLabel":"位移（米）","min":0,"max":4,"series":[{"name":"位移","y":{"=":"v*x-4.9*x*x"}}]},
+        {"type":"metric","label":"到达最高点（秒）","value":{"=":"round(v/9.8,2)"}}
+      ]}
+    }
+  },
+  {
+    "id": "choice",
+    "card": {
+      "version": 1, "fallback": "标准版每次 10 元，优惠版每次 8 元。示例默认选择标准版 3 次，共 30 元。",
+      "root": {"type":"stack","children":[
+        {"type":"choice","id":"mode","label":"方案","options":[{"label":"标准版","value":"regular"},{"label":"优惠版","value":"special"}],"value":"regular"},
+        {"type":"number","id":"count","label":"次数","min":1,"max":50,"step":1,"value":3},
+        {"type":"table","columns":[{"label":"单价（元）"},{"label":"总价（元）"}],"rows":[[{"=":"mode=='special'?8:10"},{"=":"count*(mode=='special'?8:10)"}]]}
+      ]}
+    }
+  },
+  {
+    "id": "diagram",
+    "card": {
+      "version": 1, "fallback": "从矩形左下角向右上角画一条对角线，可分成两个全等的直角三角形。",
+      "root": {"type":"diagram","summary":"矩形及其对角线","shapes":[
+        {"kind":"rect","x":0.1,"y":0.1,"width":0.8,"height":0.8,"tone":"muted"},
+        {"kind":"line","x":0.1,"y":0.9,"x2":0.9,"y2":0.1,"tone":"accent"}
+      ]}
+    }
+  }
+]

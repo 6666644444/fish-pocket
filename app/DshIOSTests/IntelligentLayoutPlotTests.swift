@@ -1,0 +1,105 @@
+import XCTest
+@testable import DshIOS
+
+final class IntelligentLayoutPlotTests: XCTestCase {
+    private func card(_ root: String) -> String {
+        #"{"version":1,"fallback":"可读说明","root":\#(root)}"#
+    }
+
+    func testFunctionPlotAndMortgageFormulaValidateInOneCard() throws {
+        let source = card(#"""
+        {"type":"stack","children":[
+            {"type":"slider","id":"v","label":"初速度","min":10,"max":30,"step":0.1,"value":19.6},
+            {"type":"plot","title":"位移","min":0,"max":4,"series":[{"name":"s","y":{"=":"v*x-4.9*x*x"}}]},
+            {"type":"metric","label":"月供","value":{"=":"pmt(1000000,0.03/12,360)"}}
+        ]}
+        """#)
+        let layout = try XCTUnwrap(IntelligentLayout.decode(source))
+        XCTAssertNil(layout.rejection)
+        let root = try XCTUnwrap(layout.root)
+        let scope = ViewFormula.Scope(inputs: ["v": 19.6], lets: .null, inlineMath: true)
+        let expression = try XCTUnwrap(root["children"][1]["series"][0]["y"]["="].string)
+        let tree = try XCTUnwrap(ViewFormula.inlineExpression(expression))
+        XCTAssertEqual(try XCTUnwrap(scope.ordinate(of: tree, at: 2)), 19.6, accuracy: 0.0001)
+        guard case .number(let payment)? = scope.value(of: "pmt(1000000,0.03/12,360)") else {
+            return XCTFail("Valid loan must produce a numeric payment")
+        }
+        XCTAssertEqual(payment, 4216.04033729456, accuracy: 1e-7)
+        XCTAssertEqual(scope.value(of: "format(pmt(1000000,0.03/12,360),2)"), .text("4,216.04"))
+        XCTAssertNil(ViewFormula.parse("pmt(1000000,0.03/12,360)"), "Do not change show_view's grammar")
+    }
+
+    func testPlotCannotStealAnInputNamedXOrUseUnknownNames() {
+        let hasX = card(#"""
+        {"type":"stack","children":[
+            {"type":"slider","id":"x","label":"x","min":0,"max":1,"step":0.1},
+            {"type":"plot","min":0,"max":1,"series":[{"name":"f","y":{"=":"x*x"}}]}
+        ]}
+        """#)
+        let unknown = card(#"{"type":"plot","min":0,"max":1,"series":[{"name":"f","y":{"=":"missing*x"}}]}"#)
+        XCTAssertEqual(IntelligentLayout.decode(hasX)?.rejection, .formula)
+        XCTAssertEqual(IntelligentLayout.decode(unknown)?.rejection, .formula)
+    }
+
+    func testPlotBudgetAndFormulaFunctionsStayBounded() {
+        let many = Array(repeating: #"{"name":"f","y":{"=":"sin(x)"}}"#, count: 3).joined(separator: ",")
+        let oversized = card(#"{"type":"plot","min":0,"max":1,"series":[\#(many)]}"#)
+        XCTAssertEqual(IntelligentLayout.decode(oversized)?.rejection, .component)
+        let unsupported = card(#"{"type":"metric","label":"x","value":{"=":"random(1)"}}"#)
+        XCTAssertEqual(IntelligentLayout.decode(unsupported)?.rejection, .formula)
+        let scope = ViewFormula.Scope(inputs: [:], lets: .null, inlineMath: true)
+        XCTAssertEqual(scope.value(of: "pmt(100,0,4)"), .number(25))
+        XCTAssertEqual(scope.value(of: "sin(0)+cos(0)+log(exp(1))"), .number(2))
+        XCTAssertNil(scope.value(of: "log(0)"))
+        XCTAssertNil(scope.value(of: "pmt(1,0,1.5)"))
+        XCTAssertNil(scope.value(of: "pmt(1,-1,4)"))
+        XCTAssertNil(scope.value(of: "pmt(1,1,0)"))
+        XCTAssertNil(scope.value(of: "exp(9999)"))
+        XCTAssertNil(scope.value(of: "format(1/0,2)"))
+        XCTAssertNil(scope.value(of: "sqrt(-1)"))
+        XCTAssertNil(scope.value(of: "1/0"))
+        XCTAssertEqual(scope.value(of: "0==0?0:1/0"), .number(0), "Only evaluate the chosen side")
+    }
+
+    func testUndefinedSamplesBreakLinesAndKeepBothSeriesAtSelection() throws {
+        let payload = card(#"{"type":"plot","min":-1,"max":1,"series":[{"name":"f","y":{"=":"1/x"}},{"name":"g","y":{"=":"x*x"}}]}"#)
+        let root = try XCTUnwrap(IntelligentLayout.decode(payload)?.root)
+        let scope = ViewFormula.Scope(inputs: [:], lets: .null, inlineMath: true)
+        let plot = IntelligentLayoutPlotData(node: root, scope: scope)
+        XCTAssertEqual(plot.samples.count, 161)
+        XCTAssertEqual(Set(plot.samples.map(\.id)).count, 161)
+        let left = try XCTUnwrap(plot.samples.first { $0.series == "f" && $0.index == 39 })
+        let right = try XCTUnwrap(plot.samples.first { $0.series == "f" && $0.index == 41 })
+        XCTAssertNotEqual(left.segment, right.segment, "No synthetic line through a pole")
+        XCTAssertEqual(plot.readings(at: 0).map(\.series), ["g"])
+        XCTAssertEqual(plot.readings(at: 0.5).map(\.series), ["f", "g"])
+        XCTAssertEqual(plot.readings(at: 0.5).map(\.y), [2, 0.25])
+        XCTAssertTrue(plot.readings(at: .nan).isEmpty)
+        XCTAssertTrue(plot.readings(at: 1.1).isEmpty)
+        XCTAssertEqual(plot.samples.last?.x, 1)
+        XCTAssertTrue(plot.hasGaps)
+    }
+
+    func testTimelineDisclosureAndTabsAreBoundedAndReadOnly() throws {
+        let root = #"""
+        {"type":"stack","children":[
+            {"type":"timeline","items":[{"label":"1 月","title":"播种"},{"label":"3 月","title":"开花","detail":"气温回升"}]},
+            {"type":"details","id":"open","title":"解法","children":[{"type":"text","text":"展开后阅读"}]},
+            {"type":"tabs","id":"mode","options":[
+              {"label":"甲","value":"a","children":[{"type":"number","id":"n","label":"数量","min":0,"max":10,"step":1}]},
+              {"label":"乙","value":"b","children":[{"type":"metric","label":"数量","value":{"=":"n*2"}}]}
+            ]}
+        ]}
+        """#
+        XCTAssertNotNil(try XCTUnwrap(IntelligentLayout.decode(card(root))).root)
+        for bad in [
+            root.replacingOccurrences(of: #""id":"n""#, with: #""id":"mode""#),
+            root.replacingOccurrences(of: #""value":"b""#, with: #""value":"a""#),
+            root.replacingOccurrences(of: #""type":"metric""#, with: #""type":"submit""#),
+            root.replacingOccurrences(of: #""title":"播种""#, with: #""title":"播种","url":"https://example.org""#),
+            root.replacingOccurrences(of: #""title":"解法""#, with: #""title":"解法","value":"not a flag""#)
+        ] {
+            XCTAssertNil(try XCTUnwrap(IntelligentLayout.decode(card(bad))).root)
+        }
+    }
+}

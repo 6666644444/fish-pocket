@@ -47,6 +47,7 @@ enum MathTypesetter {
     private static let cache: NSCache<NSString, Entry> = {
         let cache = NSCache<NSString, Entry>()
         cache.countLimit = 600
+        cache.totalCostLimit = 24 * 1024 * 1024
         return cache
     }()
 
@@ -75,7 +76,9 @@ enum MathTypesetter {
         let key = "\(formula.display ? "D" : "T")\(size) \(formula.latex)" as NSString
         if let hit = cache.object(forKey: key) { return hit.math }
         let math = draw(formula, size: size)
-        cache.setObject(Entry(math), forKey: key)
+        let image = math?.picture.image.cgImage
+        let cost = (image?.bytesPerRow ?? 0) * (image?.height ?? 0) + formula.latex.utf8.count
+        if cost <= 4 * 1024 * 1024 { cache.setObject(Entry(math), forKey: key, cost: max(cost, 1)) }
         return math
     }
 
@@ -177,20 +180,24 @@ enum MathText {
 struct MathBlockView: View {
     let latex: String
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.legibilityWeight) private var legibilityWeight
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let size = UIFont.preferredFont(forTextStyle: .body).pointSize
+        let style = MarkdownReadingStyle(dynamicTypeSize: dynamicTypeSize, boldText: legibilityWeight == .bold)
+        let size = style.body.pointSize
         if let math = MathTypesetter.typeset(.init(latex: latex, display: true, source: latex), size: size) {
             let image = math.image(math.picture(dark: colorScheme == .dark).image).accessibilityLabel(Text(verbatim: latex))
             ViewThatFits(in: .horizontal) {
                 image.frame(maxWidth: .infinity)
                 ScrollView(.horizontal, showsIndicators: false) { image }
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, style.space(3))
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(verbatim: latex).font(.system(.footnote, design: .monospaced))
+                Text(verbatim: latex)
+                    .font(.system(.footnote, design: .monospaced))
+                    .textSelection(.enabled)
             }
         }
     }

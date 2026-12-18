@@ -23,6 +23,24 @@ struct GenUIView: View {
         return ""
     }
 
+    /// Legacy schemaJson charts are decoded without the stricter inline-card validator.
+    /// Keep malformed axis bounds from constructing an invalid ClosedRange and trapping
+    /// while Swift Charts lays out the reply.
+    static func chartYDomain(lower: Double?, upper: Double?, values: [Double]) -> ClosedRange<Double> {
+        let finite = values.filter { $0.isFinite }
+        let minimum = finite.min() ?? 0
+        let maximum = finite.max() ?? max(1, minimum + 1)
+        var low = lower.flatMap { $0.isFinite ? $0 : nil } ?? minimum
+        var high = upper.flatMap { $0.isFinite ? $0 : nil } ?? maximum
+        if low > high { swap(&low, &high) }
+        if low == high {
+            let padding = max(abs(low) * 0.05, 1)
+            low -= padding
+            high += padding
+        }
+        return low...high
+    }
+
     var body: some View {
         GenUINode(node: node)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -145,6 +163,7 @@ private struct ChartView: View {
         }
         let lower = options["yAxis"]["min"].double
         let upper = options["yAxis"]["max"].double
+        let domain = GenUIView.chartYDomain(lower: lower, upper: upper, values: points.map { $0.value })
         VStack(alignment: .leading, spacing: 6) {
             if let title = options["title"]["text"].string { Text(title).font(.subheadline.bold()) }
             Chart(points) { point in
@@ -162,7 +181,7 @@ private struct ChartView: View {
                         .position(by: .value("系列", point.series))
                 }
             }
-            .chartYScale(domain: (lower ?? 0)...(upper ?? (points.map(\.value).max() ?? 1) * 1.1))
+            .chartYScale(domain: domain)
             .chartPlotStyle { $0.clipped() }
             .frame(height: 220)
         }

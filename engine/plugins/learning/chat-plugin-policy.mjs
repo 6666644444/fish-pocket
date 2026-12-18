@@ -1,3 +1,4 @@
+import { LAYOUT_GUIDE } from './layout-guide.mjs';
 import { learningOwner } from './dsbot.mjs';
 import { LearningError } from './store.mjs';
 import { onCall } from '../ios-call/index.mjs';
@@ -14,18 +15,10 @@ const MEME_LOOKUP = 'search_meme_wiki';
 const MEME_FEEDBACK = 'feedback_meme_wiki';
 const BOT_MEMORY_WRITES = new Set(['bot_remember', 'bot_forget']);
 const OPTIONS = ['memePrefetch', 'toneOriginal', 'intelligentLayout'];
-const OPTION_DEFAULTS = { memePrefetch: true, toneOriginal: true, intelligentLayout: false };
-
-// Keep this small, constant and last. No extra tool, model call or dynamic
-// per-session values in the prompt prefix. See IntelligentLayout.swift.
-const LAYOUT_GUIDE = [
-  '默认用清晰的 Markdown，遵守用户指定格式。仅在图解、比较或试算明显更好时，正文中可插入一个独立的 firefly-view 围栏，如：',
-  '```firefly-view',
-  '{"version":1,"fallback":"每件 5 元，2 件 10 元","root":{"type":"stack","children":[{"type":"slider","id":"n","label":"件数","min":1,"max":10,"step":1,"value":2},{"type":"metric","label":"合计（元）","value":{"=":"n*5"}}]}}',
-  '```',
-  '严格 JSON，fallback 写出可独立阅读的结论。children 可用 text(text)、row(children)、progress(percent 0–100)、table(columns:[{label}],rows:[[值]])、chart(kind:bar/line/area/hbar/donut,categories:[名称],series:[{name,values:[等长数字]}])、diagram(summary,shapes:[{kind:"line",x,y,x2,y2}],animate:布尔，坐标 0–1)。',
-  '本地输入 id 唯一：number 同 slider，toggle(id,label,value:布尔)，choice(id,label,options:[{label,value:英文标识符}])；公式如 mode == \'special\' ? 8 : 10。禁止 HTML、脚本、敏感输入和发送操作；需提交时仅在可用时用已有 show_view。',
-].join('\n');
+// The capability is available in ordinary local chat by default. An explicit
+// `0` in the learning database continues to win, so existing users who turned
+// it off are not silently opted back in.
+const OPTION_DEFAULTS = { memePrefetch: true, toneOriginal: true, intelligentLayout: true };
 
 // SessionModel.prompt sends a UUID; DSH preserves it as source.rpcId.
 // IM, API, handoffs and Mini Apps can also arrive as role=user.
@@ -166,9 +159,8 @@ export function installChatPluginPolicies(ctx, open, team, companion = null, pro
         || onCall(id) || companion?.isHeartbeatEngineSession?.(agent)) return false;
       const { known, owner } = team.resolveOwner(id);
       if (!known) return false;
-      if (!owner) return !companion?.isFishSession?.(id) && !open().getSessionMode({ sessionId: id });
-      return owner.kind === 'bot' && (team.currentBotSession(owner.botId) ?? owner.botId) === id
-        && !open().getOwnerMode({ kind: 'bot', id: owner.botId });
+      if (!owner) return !companion?.isFishSession?.(id);
+      return owner.kind === 'bot' && (team.currentBotSession(owner.botId) ?? owner.botId) === id;
     } catch { return false; }
   };
 

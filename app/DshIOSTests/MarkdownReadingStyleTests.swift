@@ -1,0 +1,61 @@
+import UIKit
+import XCTest
+@testable import DshIOS
+
+final class MarkdownReadingStyleTests: XCTestCase {
+    func testMarkersKeepExplicitNumbersAndIndentedWrappedTextAligned() {
+        let style = MarkdownReadingStyle(dynamicTypeSize: .large)
+        let items = [
+            MarkdownBlock.Item(text: "九", indent: 0, checked: nil, number: 9),
+            MarkdownBlock.Item(text: "十", indent: 0, checked: nil, number: 10),
+            MarkdownBlock.Item(text: "子项", indent: 1, checked: nil, number: nil),
+            MarkdownBlock.Item(text: "已完成", indent: 2, checked: true, number: nil),
+        ]
+        let markers = style.markers(for: items)
+        XCTAssertEqual(markers.map(\.text), ["9.", "10.", "◦", "☑︎"])
+        XCTAssertEqual(markers[1].content, markers[0].content)
+        XCTAssertGreaterThan(markers[2].content, markers[1].content)
+        XCTAssertGreaterThan(markers[3].content, markers[2].content)
+    }
+
+    func testHeadingHierarchyFollowsDynamicTypeWithoutFlatteningBody() {
+        let style = MarkdownReadingStyle(dynamicTypeSize: .accessibility3)
+        XCTAssertGreaterThan(style.heading(1).pointSize, style.body.pointSize)
+        XCTAssertGreaterThan(style.heading(2).pointSize, style.heading(3).pointSize)
+        XCTAssertGreaterThan(style.body.pointSize, UIFont.preferredFont(forTextStyle: .body).pointSize)
+        XCTAssertLessThanOrEqual(style.lineSpacing, 5 * 1.55)
+    }
+
+    @MainActor
+    func testSelectableBuilderMarksHeadingAndQuoteSemantics() {
+        let blocks: [MarkdownBlock] = [
+            .heading(2, "标题"),
+            .quote("引用内容"),
+            .paragraph("正文"),
+        ]
+        let result = SelectableMarkdownBuilder.buildCached(
+            cacheKey: "reading-style-\(UUID().uuidString)",
+            source: "# fixture",
+            blocks: blocks,
+            dark: false,
+            linksFiles: false,
+            fileMentions: [:],
+            scope: nil,
+            style: MarkdownReadingStyle(dynamicTypeSize: .large)
+        )
+        XCTAssertEqual(result.attributed.attribute(.accessibilityTextHeadingLevel, at: 0, effectiveRange: nil) as? NSNumber, 2)
+        XCTAssertEqual(result.quoteRanges.count, 1)
+        XCTAssertTrue(result.attributed.string.contains("引用内容"))
+        XCTAssertFalse(result.attributed.string.contains("▎"))
+    }
+
+    @MainActor
+    func testSelectionSanitizesListTabAndMathAttachmentPlaceholders() {
+        let value = NSAttributedString(string: "•\t项目\u{FFFC}")
+        let result = SelectableMarkdownBuilder.readableSelection(
+            in: value,
+            range: NSRange(location: 0, length: value.length)
+        )
+        XCTAssertEqual(result, "• 项目")
+    }
+}
