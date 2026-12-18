@@ -9,7 +9,23 @@ struct MarkdownReadingStyle: Equatable {
     let boldText: Bool
 
     init(dynamicTypeSize: DynamicTypeSize? = nil, boldText: Bool = false) {
-        category = UIContentSizeCategory(dynamicTypeSize)
+        if let dynamicTypeSize {
+            if dynamicTypeSize == .xSmall { category = .extraSmall }
+            else if dynamicTypeSize == .small { category = .small }
+            else if dynamicTypeSize == .medium { category = .medium }
+            else if dynamicTypeSize == .large { category = .large }
+            else if dynamicTypeSize == .xLarge { category = .extraLarge }
+            else if dynamicTypeSize == .xxLarge { category = .extraExtraLarge }
+            else if dynamicTypeSize == .xxxLarge { category = .extraExtraExtraLarge }
+            else if dynamicTypeSize == .accessibility1 { category = .accessibilityMedium }
+            else if dynamicTypeSize == .accessibility2 { category = .accessibilityLarge }
+            else if dynamicTypeSize == .accessibility3 { category = .accessibilityExtraLarge }
+            else if dynamicTypeSize == .accessibility4 { category = .accessibilityExtraExtraLarge }
+            else if dynamicTypeSize == .accessibility5 { category = .accessibilityExtraExtraExtraLarge }
+            else { category = .unspecified }
+        } else {
+            category = .unspecified
+        }
         self.boldText = boldText
     }
 
