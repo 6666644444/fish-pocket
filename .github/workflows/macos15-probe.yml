@@ -1,0 +1,20 @@
+name: macOS 15 runner probe
+on:
+  push:
+    branches: ["experiment/codex-macos15-probe-minimal-20261218"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - name: Print runner and Xcode versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$(uname -m)"
+          sw_vers
+          xcode-select -p
+          xcodebuild -version
