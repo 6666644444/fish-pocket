@@ -89,23 +89,23 @@ final class IntelligentLayoutInteractionTests: XCTestCase {
     @MainActor
     func testTimelineNeverFollowsDuringScrollOrHistoryRestoration() {
         final class Scroll: UIScrollView {
-            var tracking = false
-            var dragging = false
+            var trackingOverride = false
+            var draggingOverride = false
             var coasting = false
-            override var isTracking: Bool { tracking }
-            override var isDragging: Bool { dragging }
+            override var isTracking: Bool { trackingOverride }
+            override var isDragging: Bool { draggingOverride }
             override var isDecelerating: Bool { coasting }
         }
         let box = TimelineScroll.Box()
         let scroll = Scroll()
         box.scrollView = scroll
         XCTAssertTrue(box.canFollow)
-        scroll.tracking = true
+        scroll.trackingOverride = true
         XCTAssertFalse(box.canFollow)
-        scroll.tracking = false
-        scroll.dragging = true
+        scroll.trackingOverride = false
+        scroll.draggingOverride = true
         XCTAssertFalse(box.canFollow)
-        scroll.dragging = false
+        scroll.draggingOverride = false
         scroll.coasting = true
         XCTAssertFalse(box.canFollow)
         scroll.coasting = false
