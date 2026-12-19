@@ -2,34 +2,44 @@
 # Sourced by separate workflow steps. Keep a record even if CoreSimulator
 # or xcodebuild never returns. Only stop the command started by this call.
 simulator_command() {
-  local seconds="$1" log="$2" pid watchdog result
+  local seconds="$1" log="$2" pid watchdog result started elapsed next_report
   shift 2
   mkdir -p "$(dirname "$log")" || return 1
+  started=$SECONDS
   "$@" >"$log" 2>&1 &
   pid=$!
   (
-    elapsed=0
+    next_report=60
     while kill -0 "$pid" 2>/dev/null; do
       sleep 2
-      elapsed=$((elapsed + 2))
+      # Loaded hosts can take minutes to schedule a two-second sleep.
+      elapsed=$((SECONDS - started))
       if [ "$elapsed" -ge "$seconds" ]; then
-        echo "::error::Timed out after ${elapsed}s in $log" >&2
-        ps -axo pid,ppid,etime,pcpu,rss,comm | grep -E 'xcodebuild|swift-frontend|CoreSimulator|xctest|DshIOS' >&2 || true
         kill -TERM "$pid" 2>/dev/null || exit 0
         sleep 8
         kill -KILL "$pid" 2>/dev/null || true
         exit 0
       fi
-      if (( elapsed % 60 == 0 )); then
+      if (( elapsed >= next_report )); then
+        next_report=$((elapsed + 60))
         echo "[$log] ${elapsed}s, $(wc -c < "$log") bytes" >&2
         tail -n 2 "$log" | cut -c1-220 >&2
       fi
     done
-  ) &
+  ) >/dev/null &
   watchdog=$!
   if wait "$pid"; then result=0; else result=$?; fi
+  elapsed=$((SECONDS - started))
   kill "$watchdog" 2>/dev/null || true
   wait "$watchdog" 2>/dev/null || true
+  # bootstatus can exit successfully while the watchdog is waking or handling TERM.
+  if (( elapsed >= seconds )); then
+    echo "Timed out after ${elapsed}s in $log (limit ${seconds}s)" >&2
+    # Collect diagnostics after termination, never delay TERM behind a process dump.
+    ps -axo pid,ppid,etime,pcpu,rss,comm 2>/dev/null |
+      grep -E 'xcodebuild|swift-frontend|CoreSimulator|xctest|DshIOS' > "${log%.log}-processes.log" || true
+    result=124
+  fi
   if [ "$result" -ne 0 ]; then
     grep -E 'error:|failed|Failing tests:' "$log" | tail -n 35 | cut -c1-600 >&2 || true
     tail -n 24 "$log" | cut -c1-600 >&2
@@ -38,7 +48,41 @@ simulator_command() {
 }
 
 bootstatus_with_timeout() {
-  simulator_command 90 "build/xctest-bootstatus-$1.log" xcrun simctl bootstatus "$1" -b
+  simulator_command "${2:-90}" "build/xctest-bootstatus-$1.log" xcrun simctl bootstatus "$1" -b
+}
+
+# Keep the oldest runtime first, but try a different runtime before another
+# phone on the same potentially unmounted disk image.
+simulator_candidates() {
+  awk -F'OS:' '
+    NF > 1 && /platform:iOS Simulator,/ && /arch:arm64,/ && /name:iPhone / &&
+      !/name:iPhone (Duo|Fold)|error:/ {
+      split($2,a,","); split(a[1],v,"[.]")
+      printf "%04d%04d%04d\t%d\t%s\n", v[1],v[2],v[3], ($0 !~ /name:iPhone [0-9]+( Pro)? *\}/), $0
+    }' | LC_ALL=C sort | awk -F'\t' '{
+      id=$0; sub(/^.*id:/,"",id); sub(/,.*/,"",id)
+      if (length(id) != 36 || id !~ /^[0-9A-F-]+$/ || seen[id]++) next
+      printf "%04d\t%s\n", rank[$1]++, $0
+    }' | LC_ALL=C sort | cut -f4-
+}
+
+prepare_simulator() {
+  local environment="$1" udid="$2"
+  if [ "$environment" = github-hosted ]; then
+    # Only erase disposable hosted devices. A shutdown device can reject shutdown.
+    simulator_command 30 "build/xctest-shutdown-$udid.log" xcrun simctl shutdown "$udid" || true
+    simulator_command 60 "build/xctest-erase-$udid.log" xcrun simctl erase "$udid" || return 1
+  fi
+  # -b boots if needed. Include cold launch in the deadline, and recheck
+  # Xcode's eligible destinations because a mounted runtime can disappear.
+  if bootstatus_with_timeout "$udid" 240 &&
+     simulator_destinations "-$udid" | simulator_candidates | grep -F "id:$udid," >/dev/null; then
+    return 0
+  fi
+  if [ "$environment" = github-hosted ]; then
+    simulator_command 30 "build/xctest-cleanup-$udid.log" xcrun simctl shutdown "$udid" || true
+  fi
+  return 1
 }
 
 # This method also checks stale screenshots, failed navigation and browser
@@ -62,7 +106,8 @@ webkit_cold_start_retry() {
 }
 
 simulator_destinations() {
-  simulator_command 180 build/xctest-destinations.log xcodebuild -project DshIOS.xcodeproj \
+  local log="build/xctest-destinations${1:-}.log"
+  simulator_command 180 "$log" xcodebuild -project DshIOS.xcodeproj \
     -scheme DshIOS -derivedDataPath build/DerivedData -showdestinations || return 1
-  cat build/xctest-destinations.log
+  cat "$log"
 }

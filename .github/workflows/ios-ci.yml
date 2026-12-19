@@ -237,10 +237,6 @@ jobs:
           path: app/build/DerivedData/SourcePackages
           key: spm-${{ runner.os }}-${{ hashFiles('app/project.yml') }}
 
-      # 找一台可用的 iPhone 模拟器（arm64），测试需要具体设备，generic 目的地跑不了测试。
-      # Prefer regular iPhone models on the oldest available runtime. The preview
-      # runner exposed iOS 27.2 during discovery, then lost it before tests started
-      # (run 47661933259); the same runner still listed iOS 27.0 phones.
       - name: Resolve simulator packages
         working-directory: app
         timeout-minutes: 8
@@ -250,55 +246,11 @@ jobs:
             -project DshIOS.xcodeproj -scheme DshIOS -derivedDataPath build/DerivedData
           tail -n 12 build/xctest-packages.log
 
-      - name: Pick and boot simulator
-        timeout-minutes: 12
-        id: sim
-        working-directory: app
-        env:
-          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: |
-          source "$RUNNER_TEMP/simulator-ci.sh"
-          dests="$(simulator_destinations \
-            | grep -F 'platform:iOS Simulator' | grep -F 'arch:arm64' | grep -F 'name:iPhone' | grep -vE 'name:iPhone (Duo|Fold)')"
-          echo "$dests"
-          candidates="$(echo "$dests" | awk -F'OS:' 'NF>1 {
-            split($2,a,","); split(a[1], v, ".");
-            printf "%04d%04d%04d\t%d\t%s\n", v[1], v[2], v[3], ($0 !~ /name:iPhone [0-9]+( Pro)? *\}/), $0
-          }' | sort | cut -f3-)"
-          while IFS= read -r line; do
-            udid="$(echo "$line" | sed -nE 's/.*id:([0-9A-F-]{36}).*/\1/p')"
-            [ -n "$udid" ] || continue
-            # The same binary and native assertions passed after a simulator erase
-            # in run 49087793027. Only reset disposable GitHub-hosted devices.
-            if [ "$CI_RUNNER_ENVIRONMENT" = github-hosted ]; then
-              echo "Resetting disposable hosted simulator $udid before XCTest"
-              xcrun simctl shutdown "$udid" || true
-              if ! xcrun simctl erase "$udid"; then
-                echo "Could not reset hosted simulator $udid" >&2
-                continue
-              fi
-            fi
-            xcrun simctl boot "$udid" || true
-            if bootstatus_with_timeout "$udid" && \
-               simulator_destinations | grep -F "id:$udid" >/dev/null; then
-              echo "picked: $line"
-              echo "udid=$udid" >> "$GITHUB_OUTPUT"
-              echo "$candidates" > build/simulator-candidates.txt
-              exit 0
-            fi
-          done <<< "$candidates"
-          echo "no booted iPhone simulator still accepted by xcodebuild" >&2
-          exit 1
-
-      # vendored 的 xcframework 只有 arm64，所以固定 ARCHS=arm64。不签名。
-      # Use the exact simulator whose boot was verified above. Parallel XCTest
-      # workers may clone it and encounter the preview runtime mount failure at install time.
+      # Only compile here. The vendored frameworks are arm64-only. Discover
+      # the concrete runtime after compilation so it cannot go stale during it.
       - name: Build for simulator testing
         timeout-minutes: 26
         working-directory: app
-        env:
-          FIRST_DEVICE: ${{ steps.sim.outputs.udid }}
-          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           set -o pipefail
           # Let Xcode package simulator entitlements and sign the app and its nested
@@ -310,11 +262,37 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Add :keychain-access-groups:0 string FIREFLYCI.$(PRODUCT_BUNDLE_IDENTIFIER)' "$entitlements" || exit 1
           source "$RUNNER_TEMP/simulator-ci.sh"
           simulator_command 1440 build/xctest-build.log xcodebuild -project DshIOS.xcodeproj -scheme DshIOS \
-            -destination "platform=iOS Simulator,id=$FIRST_DEVICE" \
+            -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build/DerivedData -skipPackagePluginValidation \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
             build-for-testing
           tail -n 6 build/xctest-build.log
+
+      # Allow discovery and a second runtime after a slow cold-boot timeout.
+      # The hosted image lost an advertised runtime in run 47661933259.
+      - name: Pick and boot simulator
+        timeout-minutes: 19
+        id: sim
+        working-directory: app
+        env:
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -eo pipefail
+          source "$RUNNER_TEMP/simulator-ci.sh"
+          simulator_destinations | simulator_candidates > build/simulator-candidates.txt
+          cat build/simulator-candidates.txt
+          while IFS= read -r line; do
+            udid="$(sed -nE 's/.*id:([0-9A-F-]{36}),.*/\1/p' <<< "$line")"
+            [ -n "$udid" ] || continue
+            echo "Preparing: $line"
+            if prepare_simulator "$CI_RUNNER_ENVIRONMENT" "$udid" </dev/null; then
+              echo "picked: $line"
+              echo "udid=$udid" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done < build/simulator-candidates.txt
+          echo "no booted iPhone simulator still accepted by xcodebuild" >&2
+          exit 1
 
       - name: Build and test (iOS simulator)
         id: xctest
@@ -348,13 +326,7 @@ jobs:
                webkit_cold_start_retry "$CI_RUNNER_ENVIRONMENT" "$first_summary"; then
               echo "Retrying the isolated parked-WebKit failure after a disposable simulator reset"
               mv build/TestResults.xcresult build/WebKitColdStart.xcresult
-              xcrun simctl shutdown "$FIRST_DEVICE" || true
-              if ! xcrun simctl erase "$FIRST_DEVICE"; then
-                echo "Could not reset the simulator for the parked-WebKit retry" >&2
-                exit 1
-              fi
-              xcrun simctl boot "$FIRST_DEVICE" || true
-              bootstatus_with_timeout "$FIRST_DEVICE" || exit 1
+              prepare_simulator "$CI_RUNNER_ENVIRONMENT" "$FIRST_DEVICE" || exit 1
               run_tests "$FIRST_DEVICE" webkit-retry || exit 1
               echo "udid=$FIRST_DEVICE" >> "$GITHUB_OUTPUT"
               exit 0
@@ -370,16 +342,7 @@ jobs:
             [ -n "$os" ] && [ "$os" != "$first_os" ] || continue
             udid="$(sed -nE 's/.*id:([0-9A-F-]{36}).*/\1/p' <<< "$line")"
             [ -n "$udid" ] || continue
-            if [ "$CI_RUNNER_ENVIRONMENT" = github-hosted ]; then
-              echo "Resetting disposable hosted simulator $udid before XCTest"
-              xcrun simctl shutdown "$udid" || true
-              if ! xcrun simctl erase "$udid"; then
-                echo "Could not reset hosted simulator $udid" >&2
-                continue
-              fi
-            fi
-            xcrun simctl boot "$udid" || true
-            if bootstatus_with_timeout "$udid"; then
+            if prepare_simulator "$CI_RUNNER_ENVIRONMENT" "$udid" </dev/null; then
               echo "Retrying XCTest with a different runtime: $line"
               if [ -d build/TestResults.xcresult ]; then
                 mv build/TestResults.xcresult build/RuntimeUnavailable.xcresult
@@ -394,6 +357,7 @@ jobs:
       # 从结果包里读出用例数并打印。一个用例都没跑也算失败，
       # 免得测试目标没接上时 CI 依然显示绿色。
       - name: Upload simulator diagnostics
+        timeout-minutes: 4
         if: always()
         uses: actions/upload-artifact@v4
         with:
