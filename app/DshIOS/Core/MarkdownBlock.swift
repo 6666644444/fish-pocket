@@ -88,7 +88,11 @@ enum MarkdownBlock: Equatable {
         var output: [String] = []
         var cursor = 0
         _ = parseLines(lines) { span in
-            guard span.isLayout else { return }
+            // A readable copy may only replace a fully closed card. The display
+            // parser keeps malformed or unfinished fences inert, so copying and
+            // speech must preserve their source as well instead of stripping
+            // JSON from a reply that was never validly terminated.
+            guard span.isLayout, span.closed else { return }
             output.append(contentsOf: lines[cursor..<span.first])
             if let summary = IntelligentLayout.cachedDecode(span.body)?.fallback {
                 output.append(transform(summary))

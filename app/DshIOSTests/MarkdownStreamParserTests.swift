@@ -171,7 +171,10 @@ final class MarkdownStreamParserTests: XCTestCase {
         let bad = "~~~firefly-view\n" + payload + "\n~~~invalid\n后文"
         XCTAssertEqual(parser.blocks(for: bad), [.intelligentLayout(payload, closed: false, endsAtEOF: false, ordinal: 0),
                                                  .paragraph("后文")])
-        XCTAssertEqual(MarkdownBlock.replacingIntelligentLayouts(in: bad), "可读说明\n后文")
+        XCTAssertEqual(MarkdownBlock.replacingIntelligentLayouts(in: bad), bad)
+        XCTAssertEqual(MarkdownBlock.replacingIntelligentLayoutsForSpeech(in: bad), bad)
+        let unfinished = "~~~firefly-view\n" + payload
+        XCTAssertEqual(MarkdownBlock.replacingIntelligentLayouts(in: unfinished), unfinished)
         XCTAssertEqual(MarkdownBlock.parse("```swift\n1\n```code\n2\n```"), [.code("swift", "1\n```code\n2")])
     }
 
