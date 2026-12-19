@@ -34,6 +34,7 @@ class LayoutVisualGateTests(unittest.TestCase):
         # name in the gate must be caught before a hosted Mac is needed.
         files = sorted(TESTS.glob("IntelligentLayout*Tests.swift"))
         files.extend(sorted(TESTS.glob("Markdown*Tests.swift")))
+        files.append(TESTS / "ReadAloudTests.swift")
         suites = []
         for path in files:
             source = path.read_text(encoding="utf-8")

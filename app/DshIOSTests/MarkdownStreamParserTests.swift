@@ -171,31 +171,38 @@ final class MarkdownStreamParserTests: XCTestCase {
         let bad = "~~~firefly-view\n" + payload + "\n~~~invalid\n后文"
         XCTAssertEqual(parser.blocks(for: bad), [.intelligentLayout(payload, closed: false, endsAtEOF: false, ordinal: 0),
                                                  .paragraph("后文")])
-        let readableBad = MarkdownBlock.replacingIntelligentLayouts(in: bad)
-        XCTAssertFalse(readableBad.contains(payload))
-        XCTAssertFalse(readableBad.contains("~~~invalid"))
-        XCTAssertTrue(readableBad.contains("可读说明"))
-        XCTAssertTrue(readableBad.contains("后文"))
-        let unfinished = "~~~firefly-view\n" + payload
-        let readableUnfinished = MarkdownBlock.replacingIntelligentLayouts(in: unfinished)
-        XCTAssertFalse(readableUnfinished.contains(payload))
-        XCTAssertEqual(MarkdownBlock.replacingIntelligentLayoutsForSpeech(in: unfinished), "可读说明")
-        let unfinishedBackticks = "```firefly-view\n" + payload
-        XCTAssertFalse(MarkdownBlock.replacingIntelligentLayouts(in: unfinishedBackticks).contains(payload))
-        let damaged = "~~~firefly-view\n{\"token\":\"secret\"}\n~~~\n后文"
-        let readableDamaged = MarkdownBlock.replacingIntelligentLayouts(in: damaged)
-        XCTAssertFalse(readableDamaged.contains("secret"))
-        XCTAssertTrue(readableDamaged.contains("后文"))
-        let malformedBackticks = "```firefly-view\n" + payload + "\n```invalid\n后文"
-        let mixed = "前文\n~~~firefly-view\n" + payload + "\n~~~\n" + malformedBackticks
-        let readableMixed = MarkdownBlock.replacingIntelligentLayouts(in: mixed)
-        XCTAssertFalse(readableMixed.contains(payload))
-        XCTAssertFalse(readableMixed.contains("```invalid"))
-        XCTAssertEqual(readableMixed.components(separatedBy: "可读说明").count - 1, 2)
-        XCTAssertTrue(readableMixed.contains("前文"))
-        XCTAssertTrue(readableMixed.contains("后文"))
-        XCTAssertEqual(MarkdownBlock.removingFencedCodeForSpeech(in: "前文\n~~~~markdown\n~~~firefly-view\nsecret\n~~~\n~~~~\n后文"), "前文\n后文")
+        XCTAssertEqual(MarkdownBlock.replacingIntelligentLayouts(in: bad), "可读说明\n后文")
         XCTAssertEqual(MarkdownBlock.parse("```swift\n1\n```code\n2\n```"), [.code("swift", "1\n```code\n2")])
+    }
+
+    func testReadableAndSpokenFencesConsumeOnlyOriginalSpans() {
+        let valid = "~~~firefly-view\n" + payload + "\n~~~"
+        for marker in ["```", "~~~"] {
+            let open = marker + "firefly-view\n"
+            let incomplete = open + payload
+            let malformed = incomplete + "\n" + marker + "invalid"
+            let broken = open + String(payload.dropLast()) + "\n" + marker
+            let cases = [
+                (incomplete, "可读说明"),
+                (valid + "\n中间\n" + incomplete, "可读说明\n中间\n可读说明"),
+                (malformed + "\n" + valid + "\n尾声", "可读说明\n可读说明\n尾声"),
+                (valid + "\n" + malformed + "\n尾声", "可读说明\n可读说明\n尾声"),
+                ("前文\n" + broken + "\n后文", "前文\n后文"),
+                (open + "{\"token\":\"secret\"}\n" + marker, ""),
+                (valid + "\n" + open + "{\"token\":\"secret\"", "可读说明"),
+            ]
+            for (source, expected) in cases {
+                XCTAssertEqual(MarkdownBlock.replacingIntelligentLayouts(in: source), expected)
+                XCTAssertEqual(MarkdownBlock.replacingIntelligentLayoutsForSpeech(in: source), expected)
+            }
+            // A decoded summary is text. It must not open display math around a later code sample.
+            let math = valid.replacingOccurrences(of: "可读说明", with: "$$")
+            let code = marker + "swift\nsecret\n" + marker
+            let reply = [math, code, "$$", "后文"].joined(separator: "\n")
+            XCTAssertEqual(MarkdownBlock.replacingIntelligentLayouts(in: reply), "$$\n" + code + "\n$$\n后文")
+            XCTAssertEqual(MarkdownBlock.replacingIntelligentLayoutsForSpeech(in: reply, omittingCode: true),
+                           "$$\n$$\n后文")
+        }
     }
 
     func testSparseTableHasBoundedStorageAndReachablePages() throws {

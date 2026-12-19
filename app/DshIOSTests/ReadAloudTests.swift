@@ -7,20 +7,18 @@ final class ReadAloudTests: XCTestCase {
 
     @MainActor
     func testPlainRedactsMalformedAndUnfinishedLayoutFences() {
-        let malformed = "~~~firefly-view\n" + payload + "\n~~~invalid\n后文"
-        let speech = ReadAloud.plain(malformed)
-        XCTAssertFalse(speech.contains(payload))
-        XCTAssertFalse(speech.contains("invalid"))
-        XCTAssertTrue(speech.contains("可读说明"))
-        XCTAssertTrue(speech.contains("后文"))
-
-        let unfinished = "```firefly-view\n" + payload
-        XCTAssertFalse(ReadAloud.plain(unfinished).contains(payload))
-
-        let damaged = "~~~firefly-view\n{\"token\":\"secret\"}\n~~~\n后文"
-        let damagedSpeech = ReadAloud.plain(damaged)
-        XCTAssertFalse(damagedSpeech.contains("secret"))
-        XCTAssertTrue(damagedSpeech.contains("后文"))
+        let valid = "~~~firefly-view\n" + payload + "\n~~~"
+        for marker in ["```", "~~~"] {
+            let open = marker + "firefly-view\n"
+            let unfinished = open + payload
+            let malformed = unfinished + "\n" + marker + "invalid"
+            XCTAssertEqual(ReadAloud.plain(malformed + "\n后文"), "可读说明\n后文")
+            XCTAssertEqual(ReadAloud.plain(valid + "\n" + unfinished), "可读说明\n可读说明")
+            XCTAssertEqual(ReadAloud.plain(valid + "\n" + malformed + "\n后文"), "可读说明\n可读说明\n后文")
+            let damaged = open + String(payload.dropLast()) + "\n" + marker
+            XCTAssertEqual(ReadAloud.plain("前文\n" + damaged + "\n后文"), "前文\n后文")
+            XCTAssertEqual(ReadAloud.plain(open + "{\"token\":\"secret\"}"), "")
+        }
     }
 
     @MainActor
@@ -34,10 +32,17 @@ final class ReadAloudTests: XCTestCase {
 
     @MainActor
     func testPlainMasksSensitiveLayoutFallbacks() {
-        let secret = "~~~firefly-view\n{\"version\":1,\"fallback\":\"api_key=sk-test-secret-abcdefghijklmnop123\",\"root\":{\"type\":\"text\",\"text\":\"内容\"}}\n~~~"
-        let speech = ReadAloud.plain(secret)
-        XCTAssertFalse(speech.contains("sk-test-secret-abcdefghijklmnop123"))
-        XCTAssertTrue(speech.contains("•"))
+        let body = payload.replacingOccurrences(of: "可读说明", with: #"示例 sk-\u0031abcdefghijabcdefghijabcdefghij"#)
+        XCTAssertNil(SecretMask.masked(body))
+        for marker in ["```", "~~~"] {
+            for end in ["", "\n" + marker, "\n" + marker + "invalid"] {
+                let source = marker + "firefly-view\n" + body + end
+                let speech = ReadAloud.plain(source)
+                XCTAssertEqual(speech, AssistantTurnView.readableMenuText(source))
+                XCTAssertTrue(speech.contains("•"))
+                XCTAssertFalse(speech.contains("abcdefghij"))
+            }
+        }
     }
 
     @MainActor
@@ -46,5 +51,8 @@ final class ReadAloudTests: XCTestCase {
         XCTAssertEqual(ReadAloud.plain(nested), "后文")
         XCTAssertEqual(ReadAloud.plain("前文\n~~~swift\nsecret\n~~~\n后文"), "前文\n后文")
         XCTAssertEqual(ReadAloud.plain("前文\n```swift\nsecret"), "前文")
+        let math = payload.replacingOccurrences(of: "可读说明", with: "$$")
+        let reply = ["~~~firefly-view", math, "~~~", "```swift", "secret", "```", "$$", "后文"]
+        XCTAssertEqual(ReadAloud.plain(reply.joined(separator: "\n")), "$$\n$$\n后文")
     }
 }

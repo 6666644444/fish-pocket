@@ -83,19 +83,22 @@ enum MarkdownBlock: Equatable {
     /// Replace presentation-only JSON in readable copies while preserving the surrounding
     /// Markdown. Never use this path for raw Markdown export or session history.
     static func replacingIntelligentLayouts(in source: String, transform: (String) -> String = { $0 }) -> String {
-        guard source.contains(IntelligentLayout.language) else { return source }
+        projectFences(in: source, omittingCode: false, transform: transform)
+    }
+
+    /// Scan the original Markdown once. A decoded fallback such as "$$" is text,
+    /// never a new delimiter that can hide a later code fence from the scanner.
+    private static func projectFences(in source: String, omittingCode: Bool, transform: (String) -> String) -> String {
+        guard omittingCode ? (source.contains("```") || source.contains("~~~"))
+                          : source.contains(IntelligentLayout.language) else { return source }
         let lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         var output: [String] = []
         var cursor = 0
         _ = parseLines(lines) { span in
-            // A readable copy must redact every layout fence, including malformed
-            // and unfinished ones. The display parser keeps those cards inert and
-            // may still have decoded a safe fallback, but their source can contain
-            // credentials or other model-controlled JSON that must never reach
-            // copying, sharing, search or speech.
-            guard span.isLayout else { return }
+            // Even malformed and unfinished cards expose only a decoded summary.
+            guard span.isLayout || omittingCode else { return }
             output.append(contentsOf: lines[cursor..<span.first])
-            if let summary = IntelligentLayout.cachedDecode(span.body)?.fallback {
+            if span.isLayout, let summary = IntelligentLayout.cachedDecode(span.body)?.fallback {
                 output.append(transform(summary))
             }
             cursor = span.last + 1
@@ -105,27 +108,9 @@ enum MarkdownBlock: Equatable {
         return output.joined(separator: "\n")
     }
 
-    /// Remove ordinary fenced code before speech. Markdown regexes cannot keep
-    /// delimiter width and marker type paired, so use the same scanner as the
-    /// renderer. Layout fences have already become their safe fallback text.
-    static func removingFencedCodeForSpeech(in source: String) -> String {
-        guard source.contains("```") || source.contains("~~~") else { return source }
-        let lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-        var output: [String] = []
-        var cursor = 0
-        _ = parseLines(lines) { span in
-            guard !span.isLayout else { return }
-            output.append(contentsOf: lines[cursor..<span.first])
-            cursor = span.last + 1
-        }
-        guard cursor != 0 else { return source }
-        output.append(contentsOf: lines[cursor...])
-        return output.joined(separator: "\n")
-    }
-
-    static func replacingIntelligentLayoutsForSpeech(in source: String,
+    static func replacingIntelligentLayoutsForSpeech(in source: String, omittingCode: Bool = false,
                                                       transform: (String) -> String = { $0 }) -> String {
-        replacingIntelligentLayouts(in: source) {
+        projectFences(in: source, omittingCode: omittingCode) {
             transform($0.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "~", with: ""))
         }
     }

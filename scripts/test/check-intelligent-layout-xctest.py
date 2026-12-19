@@ -38,6 +38,12 @@ required.update({
         "testSelectableLinksRespectScopeAndSameCountMapping",
         "testCanvasAndCardLayoutAtCompactWidthInBothAppearances",
     ),
+    "ReadAloudTests": (
+        "testPlainRedactsMalformedAndUnfinishedLayoutFences",
+        "testPlainRemovesWideAndTildeCodeFencesWithoutReadingNestedCards",
+        "testPlainMasksSensitiveLayoutFallbacks",
+        "testPlainRemovesBacktickAndUnclosedCodeFences",
+    ),
     "MarkdownReadingStyleTests": (
         "testMarkersKeepExplicitNumbersAndIndentedWrappedTextAligned",
         "testHeadingHierarchyFollowsDynamicTypeWithoutFlatteningBody",
@@ -82,6 +88,7 @@ required.update({
         "testLongStreamOnlyParsesNewLinesAndMutableTail",
         "testWideFencesKeepExamplesLiteralAcrossDisplayParts",
         "testUnclosedLegacySchemaAndMalformedFencesStayInert",
+        "testReadableAndSpokenFencesConsumeOnlyOriginalSpans",
         "testTableDelimiterEscapesAndStreamingRowWidths",
         "testSparseTableHasBoundedStorageAndReachablePages",
         "testWideTableKeepsLiteralRowsAndLineEndingsAcrossStreamingAndHistory",

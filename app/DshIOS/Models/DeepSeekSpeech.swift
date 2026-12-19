@@ -446,9 +446,9 @@ final class ReadAloud {
 
     /// The reply as it is heard: no code blocks, link targets or Markdown marks.
     static func plain(_ text: String) -> String {
-        MarkdownBlock.removingFencedCodeForSpeech(
-            in: MarkdownBlock.replacingIntelligentLayoutsForSpeech(in: text) { SecretMask.masked($0) ?? $0 }
-        )
+        MarkdownBlock.replacingIntelligentLayoutsForSpeech(in: text, omittingCode: true) {
+            SecretMask.masked($0) ?? $0
+        }
             .replacingOccurrences(of: #"\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
             .replacingOccurrences(of: #"[`*_#>|~]"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
