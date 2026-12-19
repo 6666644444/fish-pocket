@@ -67,8 +67,11 @@ simulator_candidates() {
 }
 
 simulator_is_booted_and_available() {
-  local log="build/xctest-availability-$1.log"
-  simulator_command 30 "$log" xcrun simctl list devices available -j || return 1
+  local log="build/xctest-availability-$1.log" limit=30
+  # A cold hosted device can finish bootstatus well before CoreSimulator
+  # answers list. Keep checking the exact UDID and reject late/partial output.
+  if [ "${2:-}" = github-hosted ]; then limit=300; fi
+  simulator_command "$limit" "$log" xcrun simctl list devices available -j || return 1
   jq -se --arg id "$1" '
     length == 1 and
     ([.[0].devices[][] | select(.udid == $id)] |
@@ -92,7 +95,7 @@ prepare_simulator() {
   # The scheme was already queried before boot. Recheck the selected device
   # without making Xcode resolve every destination during iOS cold start.
   if bootstatus_with_timeout "$udid" 240 &&
-     simulator_is_booted_and_available "$udid"; then
+     simulator_is_booted_and_available "$udid" "$environment"; then
     return 0
   fi
   if [ "$environment" = github-hosted ]; then

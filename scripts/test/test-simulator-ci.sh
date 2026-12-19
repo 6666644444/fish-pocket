@@ -47,6 +47,8 @@ EOF
   mkdir -p build
   available="$(jq -cn --arg id "$a" '{devices:{ios:[{udid:$id,state:"Booted",isAvailable:true}]}}')"
   device_list="$available"
+  list_result=0
+  list_seconds=0
   cleanup_result=0
   all_result=0
   reset_result=0
@@ -55,6 +57,8 @@ EOF
     if [ "$5" = list ]; then
       [ "$6 $7 $8" = "devices available -j" ] || return 1
       printf '%s\n' "$device_list" > "$2"
+      if [ "$list_seconds" -ge "$1" ]; then return 124; fi
+      return "$list_result"
     elif [ "$5" = shutdown ]; then
       if [ "$6" = all ]; then return "$all_result"; fi
       if [[ "$2" = *cleanup* ]]; then return "$cleanup_result"; fi
@@ -70,6 +74,31 @@ EOF
   boot_result=0
   prepare_simulator self-hosted "$a"
   test "$(cat actions)" = "$(printf '%s\n' bootstatus list)"
+  # Run 397: bootstatus finished on all four devices, then the list query
+  # hit its 30s deadline. A slow healthy device should not be erased again.
+  : > actions
+  list_seconds=120
+  prepare_simulator github-hosted "$a"
+  test "$(cat actions)" = "$(printf '%s\n' shutdown erase bootstatus list)"
+  list_seconds=29
+  simulator_is_booted_and_available "$a" self-hosted
+  list_seconds=30
+  if simulator_is_booted_and_available "$a" self-hosted; then exit 1; fi
+  list_seconds=299
+  simulator_is_booted_and_available "$a" github-hosted
+  # Do not trust a timed-out query even when stdout contains a valid device.
+  list_seconds=300
+  if simulator_is_booted_and_available "$a" github-hosted; then exit 1; fi
+  list_seconds=0
+  list_result=124
+  : > actions
+  if prepare_simulator github-hosted "$a"; then exit 1; fi
+  test "$(cat actions)" = "$(printf '%s\n' shutdown erase bootstatus list shutdown)"
+  list_result=0
+  for device_list in "" "not JSON" "$available $available"; do
+    if simulator_is_booted_and_available "$a" 2>/dev/null; then exit 1; fi
+  done
+  device_list="$available"
   : > actions
   if prepare_simulator github-hosted "$d"; then exit 1; fi
   test "$(cat actions)" = "$(printf '%s\n' shutdown erase bootstatus list shutdown)"
