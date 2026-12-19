@@ -44,6 +44,9 @@ echo "Simulator command deadline, success and failure propagation verified."
 EOF
   got="$(simulator_candidates < devices | sed -nE 's/.*id:([0-9A-F-]{36}),.*/\1/p')"
   test "$got" = "$(printf '%s\n' "$a" "$c" "$b")"
+  preferred="$(simulator_candidates 27.2 < devices | sed -nE 's/.*id:([0-9A-F-]{36}),.*/\1/p')"
+  test "$preferred" = "$(printf '%s\n' "$c" "$a" "$b")"
+  test "$(simulator_candidates 27.1 < devices)" = "$(simulator_candidates < devices)"
   mkdir -p build
   available="$(jq -cn --arg id "$a" '{devices:{ios:[{udid:$id,state:"Booted",isAvailable:true}]}}')"
   device_list="$available"

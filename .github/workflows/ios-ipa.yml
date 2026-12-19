@@ -74,6 +74,10 @@ jobs:
         id: xcode
         run: |
           latest="$(ls -d /Applications/Xcode_*.app | sed -E 's#.*/Xcode_([0-9.]+)\.app#\1#' | grep -E '^[0-9.]+$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)"
+          # Use the same toolchain as the isolated layout acceptance run.
+          if [[ "$GITHUB_REF" == refs/heads/sync/candidate-codex-layout-acceptance-* ]]; then
+            latest=27.2
+          fi
           sudo xcode-select -s "/Applications/Xcode_${latest}.app"
           xcodebuild -version
           echo "version=$latest" >> "$GITHUB_OUTPUT"

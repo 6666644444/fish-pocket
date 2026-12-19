@@ -150,13 +150,17 @@ jobs:
           cache: npm
           cache-dependency-path: engine/package-lock.json
 
-      # 选镜像里版本号最高的 Xcode。ios-build.yml 注释提到旧编译器会拒绝部分 SwiftUI 代码，
-      # 所以尽量用最新的；实际选中的版本打印在日志里，缓存键也带上它。
+      # Match ios-build.yml for the isolated layout acceptance line. The
+      # highest numeric alias on the new image can point to a release candidate.
       - name: Xcode
         id: xcode
         run: |
           ls -d /Applications/Xcode*.app
           latest="$(ls -d /Applications/Xcode_*.app | sed -E 's#.*/Xcode_([0-9.]+)\.app#\1#' | grep -E '^[0-9.]+$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)"
+          if [[ "$GITHUB_REF" == refs/heads/sync/candidate-codex-layout-acceptance-* ]]; then
+            latest=27.2
+            echo "simulator_os=$latest" >> "$GITHUB_OUTPUT"
+          fi
           sudo xcode-select -s "/Applications/Xcode_${latest}.app"
           xcodebuild -version
           echo "version=$latest" >> "$GITHUB_OUTPUT"
@@ -276,10 +280,11 @@ jobs:
         working-directory: app
         env:
           CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          PREFERRED_SIMULATOR_OS: ${{ steps.xcode.outputs.simulator_os }}
         run: |
           set -eo pipefail
           source "$RUNNER_TEMP/simulator-ci.sh"
-          simulator_destinations | simulator_candidates > build/simulator-candidates.txt
+          simulator_destinations | simulator_candidates "$PREFERRED_SIMULATOR_OS" > build/simulator-candidates.txt
           cat build/simulator-candidates.txt
           while IFS= read -r line; do
             udid="$(sed -nE 's/.*id:([0-9A-F-]{36}),.*/\1/p' <<< "$line")"
@@ -359,8 +364,18 @@ jobs:
           done < build/simulator-candidates.txt
           exit 1
 
-      # 从结果包里读出用例数并打印。一个用例都没跑也算失败，
-      # 免得测试目标没接上时 CI 依然显示绿色。
+      # A hung simulator can starve even the artifact uploader after XCTest
+      # fails. Only release disposable hosted devices after all retries ended.
+      - name: Stop failed candidate simulator before collecting diagnostics
+        if: >-
+          failure() && steps.xctest.outcome == 'failure' && runner.environment == 'github-hosted' &&
+          startsWith(github.ref, 'refs/heads/sync/candidate-codex-layout-acceptance-')
+        timeout-minutes: 3
+        working-directory: app
+        run: |
+          source "$RUNNER_TEMP/simulator-ci.sh"
+          simulator_command 120 build/xctest-shutdown-after-failure.log xcrun simctl shutdown all
+
       - name: Upload simulator diagnostics
         timeout-minutes: 4
         if: always()
@@ -556,6 +571,7 @@ jobs:
 
       - name: Upload results
         if: always()
+        timeout-minutes: 20
         uses: actions/upload-artifact@v4
         with:
           name: TestResults-attempt-${{ github.run_attempt }}

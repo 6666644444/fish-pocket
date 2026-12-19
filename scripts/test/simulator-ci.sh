@@ -51,14 +51,14 @@ bootstatus_with_timeout() {
   simulator_command "${2:-90}" "build/xctest-bootstatus-$1.log" xcrun simctl bootstatus "$1" -b
 }
 
-# Keep the oldest runtime first, but try a different runtime before another
-# phone on the same potentially unmounted disk image.
+# Prefer a requested runtime when present, otherwise start with the oldest.
+# Try another runtime before a second phone on a potentially missing image.
 simulator_candidates() {
-  awk -F'OS:' '
+  awk -F'OS:' -v preferred="${1:-}" '
     NF > 1 && /platform:iOS Simulator,/ && /arch:arm64,/ && /name:iPhone / &&
       !/name:iPhone (Duo|Fold)|error:/ {
       split($2,a,","); split(a[1],v,"[.]")
-      printf "%04d%04d%04d\t%d\t%s\n", v[1],v[2],v[3], ($0 !~ /name:iPhone [0-9]+( Pro)? *\}/), $0
+      printf "%d%04d%04d%04d\t%d\t%s\n", (a[1] != preferred), v[1],v[2],v[3], ($0 !~ /name:iPhone [0-9]+( Pro)? *\}/), $0
     }' | LC_ALL=C sort | awk -F'\t' '{
       id=$0; sub(/^.*id:/,"",id); sub(/,.*/,"",id)
       if (length(id) != 36 || id !~ /^[0-9A-F-]+$/ || seen[id]++) next
