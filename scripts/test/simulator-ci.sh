@@ -66,21 +66,38 @@ simulator_candidates() {
     }' | LC_ALL=C sort | cut -f4-
 }
 
+simulator_is_booted_and_available() {
+  local log="build/xctest-availability-$1.log"
+  simulator_command 30 "$log" xcrun simctl list devices available -j || return 1
+  jq -se --arg id "$1" '
+    length == 1 and
+    ([.[0].devices[][] | select(.udid == $id)] |
+      length == 1 and .[0].isAvailable == true and .[0].state == "Booted")
+  ' "$log" >/dev/null
+}
+
 prepare_simulator() {
   local environment="$1" udid="$2"
   if [ "$environment" = github-hosted ]; then
     # Only erase disposable hosted devices. A shutdown device can reject shutdown.
-    simulator_command 30 "build/xctest-shutdown-$udid.log" xcrun simctl shutdown "$udid" || true
-    simulator_command 60 "build/xctest-erase-$udid.log" xcrun simctl erase "$udid" || return 1
+    local stopped=1
+    simulator_command 90 "build/xctest-shutdown-$udid.log" xcrun simctl shutdown "$udid" || stopped=0
+    if ! simulator_command 60 "build/xctest-erase-$udid.log" xcrun simctl erase "$udid"; then
+      if [ "$stopped" = 0 ]; then
+        simulator_command 60 "build/xctest-cleanup-all-$udid.log" xcrun simctl shutdown all || return 2
+      fi
+      return 1
+    fi
   fi
-  # -b boots if needed. Include cold launch in the deadline, and recheck
-  # Xcode's eligible destinations because a mounted runtime can disappear.
+  # The scheme was already queried before boot. Recheck the selected device
+  # without making Xcode resolve every destination during iOS cold start.
   if bootstatus_with_timeout "$udid" 240 &&
-     simulator_destinations "-$udid" | simulator_candidates | grep -F "id:$udid," >/dev/null; then
+     simulator_is_booted_and_available "$udid"; then
     return 0
   fi
   if [ "$environment" = github-hosted ]; then
-    simulator_command 30 "build/xctest-cleanup-$udid.log" xcrun simctl shutdown "$udid" || true
+    simulator_command 90 "build/xctest-cleanup-$udid.log" xcrun simctl shutdown "$udid" ||
+      simulator_command 60 "build/xctest-cleanup-all-$udid.log" xcrun simctl shutdown all || return 2
   fi
   return 1
 }
@@ -106,8 +123,9 @@ webkit_cold_start_retry() {
 }
 
 simulator_destinations() {
-  local log="build/xctest-destinations${1:-}.log"
+  local log="build/xctest-destinations.log"
   simulator_command 180 "$log" xcodebuild -project DshIOS.xcodeproj \
-    -scheme DshIOS -derivedDataPath build/DerivedData -showdestinations || return 1
+    -scheme DshIOS -derivedDataPath build/DerivedData -skipPackagePluginValidation \
+    -onlyUsePackageVersionsFromResolvedFile -showdestinations || return 1
   cat "$log"
 }

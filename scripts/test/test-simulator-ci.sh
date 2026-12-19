@@ -44,9 +44,24 @@ echo "Simulator command deadline, success and failure propagation verified."
 EOF
   got="$(simulator_candidates < devices | sed -nE 's/.*id:([0-9A-F-]{36}),.*/\1/p')"
   test "$got" = "$(printf '%s\n' "$a" "$c" "$b")"
-  simulator_destinations() { cat devices; }
+  mkdir -p build
+  available="$(jq -cn --arg id "$a" '{devices:{ios:[{udid:$id,state:"Booted",isAvailable:true}]}}')"
+  device_list="$available"
+  cleanup_result=0
+  all_result=0
+  reset_result=0
   simulator_command() {
     printf '%s\n' "$5" >> actions
+    if [ "$5" = list ]; then
+      [ "$6 $7 $8" = "devices available -j" ] || return 1
+      printf '%s\n' "$device_list" > "$2"
+    elif [ "$5" = shutdown ]; then
+      if [ "$6" = all ]; then return "$all_result"; fi
+      if [[ "$2" = *cleanup* ]]; then return "$cleanup_result"; fi
+      return "$reset_result"
+    elif [ "$5" = erase ]; then
+      return "$reset_result"
+    fi
     if [ "$5" = bootstatus ]; then
       [ "$7" = -b ] || return 1
       return "$boot_result"
@@ -54,10 +69,14 @@ EOF
   }
   boot_result=0
   prepare_simulator self-hosted "$a"
-  test "$(cat actions)" = bootstatus
+  test "$(cat actions)" = "$(printf '%s\n' bootstatus list)"
   : > actions
   if prepare_simulator github-hosted "$d"; then exit 1; fi
-  test "$(cat actions)" = "$(printf '%s\n' shutdown erase bootstatus shutdown)"
+  test "$(cat actions)" = "$(printf '%s\n' shutdown erase bootstatus list shutdown)"
+  for change in '.devices.ios[0].state="Shutdown"' '.devices.ios[0].isAvailable=false' '.devices.ios += .devices.ios' '.devices.ios=[]'; do
+    device_list="$(jq -c "$change" <<< "$available")"
+    if simulator_is_booted_and_available "$a"; then exit 1; fi
+  done
   boot_result=124
   : > actions
   if prepare_simulator self-hosted "$a"; then exit 1; fi
@@ -65,6 +84,20 @@ EOF
   : > actions
   if prepare_simulator github-hosted "$a"; then exit 1; fi
   test "$(cat actions)" = "$(printf '%s\n' shutdown erase bootstatus shutdown)"
+  cleanup_result=124
+  for all_result in 0 124; do
+    : > actions
+    status=0
+    prepare_simulator github-hosted "$a" || status=$?
+    test "$status" -eq "$((1 + (all_result != 0)))"
+    test "$(cat actions)" = "$(printf '%s\n' shutdown erase bootstatus shutdown shutdown)"
+  done
+  : > actions
+  reset_result=124
+  status=0
+  prepare_simulator github-hosted "$a" || status=$?
+  test "$status" -eq 2
+  test "$(cat actions)" = "$(printf '%s\n' shutdown erase shutdown)"
 )
 echo "Simulator runtime order, boot eligibility and hosted-only cleanup verified."
 

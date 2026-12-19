@@ -289,6 +289,9 @@ jobs:
               echo "picked: $line"
               echo "udid=$udid" >> "$GITHUB_OUTPUT"
               exit 0
+            elif [ "$?" -eq 2 ]; then
+              echo "Cannot safely start another simulator after failed cleanup" >&2
+              exit 1
             fi
           done < build/simulator-candidates.txt
           echo "no booted iPhone simulator still accepted by xcodebuild" >&2
@@ -350,6 +353,8 @@ jobs:
               run_tests "$udid" retry || exit 1
               echo "udid=$udid" >> "$GITHUB_OUTPUT"
               exit 0
+            elif [ "$?" -eq 2 ]; then
+              exit 1
             fi
           done < build/simulator-candidates.txt
           exit 1
