@@ -171,10 +171,30 @@ final class MarkdownStreamParserTests: XCTestCase {
         let bad = "~~~firefly-view\n" + payload + "\n~~~invalid\n后文"
         XCTAssertEqual(parser.blocks(for: bad), [.intelligentLayout(payload, closed: false, endsAtEOF: false, ordinal: 0),
                                                  .paragraph("后文")])
-        XCTAssertEqual(MarkdownBlock.replacingIntelligentLayouts(in: bad), bad)
-        XCTAssertEqual(MarkdownBlock.replacingIntelligentLayoutsForSpeech(in: bad), bad)
+        let readableBad = MarkdownBlock.replacingIntelligentLayouts(in: bad)
+        XCTAssertFalse(readableBad.contains(payload))
+        XCTAssertFalse(readableBad.contains("~~~invalid"))
+        XCTAssertTrue(readableBad.contains("可读说明"))
+        XCTAssertTrue(readableBad.contains("后文"))
         let unfinished = "~~~firefly-view\n" + payload
-        XCTAssertEqual(MarkdownBlock.replacingIntelligentLayouts(in: unfinished), unfinished)
+        let readableUnfinished = MarkdownBlock.replacingIntelligentLayouts(in: unfinished)
+        XCTAssertFalse(readableUnfinished.contains(payload))
+        XCTAssertEqual(MarkdownBlock.replacingIntelligentLayoutsForSpeech(in: unfinished), "可读说明")
+        let unfinishedBackticks = "```firefly-view\n" + payload
+        XCTAssertFalse(MarkdownBlock.replacingIntelligentLayouts(in: unfinishedBackticks).contains(payload))
+        let damaged = "~~~firefly-view\n{\"token\":\"secret\"}\n~~~\n后文"
+        let readableDamaged = MarkdownBlock.replacingIntelligentLayouts(in: damaged)
+        XCTAssertFalse(readableDamaged.contains("secret"))
+        XCTAssertTrue(readableDamaged.contains("后文"))
+        let malformedBackticks = "```firefly-view\n" + payload + "\n```invalid\n后文"
+        let mixed = "前文\n~~~firefly-view\n" + payload + "\n~~~\n" + malformedBackticks
+        let readableMixed = MarkdownBlock.replacingIntelligentLayouts(in: mixed)
+        XCTAssertFalse(readableMixed.contains(payload))
+        XCTAssertFalse(readableMixed.contains("```invalid"))
+        XCTAssertEqual(readableMixed.components(separatedBy: "可读说明").count - 1, 2)
+        XCTAssertTrue(readableMixed.contains("前文"))
+        XCTAssertTrue(readableMixed.contains("后文"))
+        XCTAssertEqual(MarkdownBlock.removingFencedCodeForSpeech(in: "前文\n~~~~markdown\n~~~firefly-view\nsecret\n~~~\n~~~~\n后文"), "前文\n后文")
         XCTAssertEqual(MarkdownBlock.parse("```swift\n1\n```code\n2\n```"), [.code("swift", "1\n```code\n2")])
     }
 

@@ -88,11 +88,12 @@ enum MarkdownBlock: Equatable {
         var output: [String] = []
         var cursor = 0
         _ = parseLines(lines) { span in
-            // A readable copy may only replace a fully closed card. The display
-            // parser keeps malformed or unfinished fences inert, so copying and
-            // speech must preserve their source as well instead of stripping
-            // JSON from a reply that was never validly terminated.
-            guard span.isLayout, span.closed else { return }
+            // A readable copy must redact every layout fence, including malformed
+            // and unfinished ones. The display parser keeps those cards inert and
+            // may still have decoded a safe fallback, but their source can contain
+            // credentials or other model-controlled JSON that must never reach
+            // copying, sharing, search or speech.
+            guard span.isLayout else { return }
             output.append(contentsOf: lines[cursor..<span.first])
             if let summary = IntelligentLayout.cachedDecode(span.body)?.fallback {
                 output.append(transform(summary))
@@ -104,9 +105,28 @@ enum MarkdownBlock: Equatable {
         return output.joined(separator: "\n")
     }
 
-    static func replacingIntelligentLayoutsForSpeech(in source: String) -> String {
+    /// Remove ordinary fenced code before speech. Markdown regexes cannot keep
+    /// delimiter width and marker type paired, so use the same scanner as the
+    /// renderer. Layout fences have already become their safe fallback text.
+    static func removingFencedCodeForSpeech(in source: String) -> String {
+        guard source.contains("```") || source.contains("~~~") else { return source }
+        let lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var output: [String] = []
+        var cursor = 0
+        _ = parseLines(lines) { span in
+            guard !span.isLayout else { return }
+            output.append(contentsOf: lines[cursor..<span.first])
+            cursor = span.last + 1
+        }
+        guard cursor != 0 else { return source }
+        output.append(contentsOf: lines[cursor...])
+        return output.joined(separator: "\n")
+    }
+
+    static func replacingIntelligentLayoutsForSpeech(in source: String,
+                                                      transform: (String) -> String = { $0 }) -> String {
         replacingIntelligentLayouts(in: source) {
-            $0.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "~", with: "")
+            transform($0.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "~", with: ""))
         }
     }
 
