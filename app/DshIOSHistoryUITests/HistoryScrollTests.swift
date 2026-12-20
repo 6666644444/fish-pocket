@@ -1,5 +1,4 @@
 #if DEBUG && targetEnvironment(simulator)
-import Darwin
 import XCTest
 
 final class HistoryScrollTests: XCTestCase {
@@ -83,12 +82,7 @@ final class HistoryScrollTests: XCTestCase {
             // Subscribe before the real drag. A remote AX snapshot can still
             // describe the old pan even after the app has published the next one.
             let event = "Firefly.History.\(run).advance.\(pan + 1)"
-            let signal = DispatchSemaphore(value: 0)
-            var token: Int32 = -1
-            guard notify_register_dispatch(event, &token, DispatchQueue.global(), { @Sendable _ in
-                _ = signal.signal()
-            }) == 0 else { return XCTFail("Could not observe pan \(pan + 1)") }
-            defer { _ = notify_cancel(token) }
+            let signal = XCTDarwinNotificationExpectation(notificationName: event)
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.18)
             // Wait for a new event, never issue another gesture from an old offer.
             // If the native probe does not publish one, fail rather than extending the run.
@@ -100,10 +94,11 @@ final class HistoryScrollTests: XCTestCase {
             let started = ProcessInfo.processInfo.systemUptime
             // The signal has no coordinates. The next iteration must still
             // obtain a newer, valid AX offer before it can issue another drag.
-            let sample = Self.readAdvance(deadline: started + settlingBudget,
-                                         now: { ProcessInfo.processInfo.systemUptime },
-                                         read: { signal.wait(timeout: .now()) == .success ? true : nil },
-                                         yieldFor: { RunLoop.current.run(until: Date(timeIntervalSinceNow: $0)) })
+            let sample: (value: Bool?, reads: Int) = Self.readAdvance(
+                deadline: started + settlingBudget, now: { ProcessInfo.processInfo.systemUptime }
+            ) { remaining in
+                XCTWaiter.wait(for: [signal], timeout: remaining) == .completed
+            }
             let waitEnded = ProcessInfo.processInfo.systemUptime
             guard sample.value == true else {
                 let observed = meter.value as? String ?? "<not available>"
@@ -136,33 +131,29 @@ final class HistoryScrollTests: XCTestCase {
         }
     }
 
-    // Sample immediately. Never accept an event observed after the shared deadline.
+    // Wait on this pan's expectation exactly once, even when the initial AX
+    // query overlapped delivery. Reject late completions independently of XCTest.
     private static func readAdvance<Value>(
         deadline: TimeInterval, now: () -> TimeInterval,
-        read: () -> Value?, yieldFor: (TimeInterval) -> Void
+        read: (TimeInterval) -> Value?
     ) -> (value: Value?, reads: Int) {
-        var reads = 0
-        while now() < deadline {
-            let value = read()
-            reads += 1
-            let observedAt = now()
-            guard observedAt <= deadline else { break }
-            if let value { return (value, reads) }
-            let remaining = deadline - observedAt
-            guard remaining > 0 else { break }
-            yieldFor(min(remaining, 0.05))
-        }
-        return (nil, reads)
+        let remaining = deadline - now()
+        guard remaining > 0 else { return (nil, 0) }
+        let value = read(remaining)
+        let observedAt = now()
+        guard observedAt <= deadline else { return (nil, 1) }
+        return (value, 1)
     }
 
     private func verifyShortHistoryWait() {
         func read(delay: TimeInterval, value: String?, deadline: TimeInterval = 0.34) -> (value: String?, reads: Int) {
             var now = 0.0
-            return Self.readAdvance(deadline: deadline, now: { now }, read: {
+            return Self.readAdvance(deadline: deadline, now: { now }) { remaining in
+                XCTAssertEqual(remaining, deadline)
                 now += delay
                 guard let value, Self.advanced(value, after: 4) else { return nil }
                 return value
-            }, yieldFor: { now += $0 })
+            }
         }
         XCTAssertEqual(read(delay: 0.28, value: "ready|1,2,3|40,5").value, "ready|1,2,3|40,5")
         XCTAssertNil(read(delay: 0.35, value: "ready|1,2,3|40,5").value)
@@ -171,18 +162,16 @@ final class HistoryScrollTests: XCTestCase {
         XCTAssertNil(read(delay: 0.10, value: nil).value)
         XCTAssertEqual(read(delay: 0.10, value: "inserting||").reads, 1)
         XCTAssertNil(read(delay: 0.926, value: "ready|1,2,3|2291,5", deadline: 0.626).value)
-        let queued = DispatchSemaphore(value: 0)
-        queued.signal()
-        func poll() -> (value: Bool?, reads: Int) {
-            var clock = 0.0
-            return Self.readAdvance(deadline: 0.626, now: { clock }, read: {
-                queued.wait(timeout: .now()) == .success ? true : nil
-            }, yieldFor: { clock += $0 })
+        let queued = XCTestExpectation(description: "Already delivered before the old AX read returned")
+        queued.fulfill()
+        let event: (value: Bool?, reads: Int) = Self.readAdvance(deadline: 2, now: { 1.374 }) { remaining in
+            XCTAssertEqual(remaining, 0.626, accuracy: 0.0001)
+            return XCTWaiter.wait(for: [queued], timeout: remaining) == .completed
         }
-        let event = poll()
         XCTAssertEqual(event.value, true)
         XCTAssertEqual(event.reads, 1)
-        XCTAssertNil(poll().value, "A consumed event cannot acknowledge another drag")
+        XCTAssertNil(read(delay: 0, value: "ready|1,2,3|2291,4").value)
+        XCTAssertEqual(read(delay: 0, value: "inserting||", deadline: 0).reads, 0)
     }
 }
 #endif

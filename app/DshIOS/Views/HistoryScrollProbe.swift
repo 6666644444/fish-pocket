@@ -1,5 +1,5 @@
 #if DEBUG && targetEnvironment(simulator)
-import Darwin
+import CoreFoundation
 import SwiftUI
 
 /// Test-only witness. No offsets, attachments, app defaults or engine state are written here.
@@ -98,7 +98,8 @@ struct HistoryScrollProbe: UIViewRepresentable {
                state == "ready" || state == "top" || state == "inserting" || state == "reading" {
                 let event = "Firefly.History.\(run).advance.\(panSerial)"
                 signalledPan = panSerial
-                if notify_post(event) != 0 { return report("failed", "could not publish pan \(panSerial)") }
+                let name = CFNotificationName(rawValue: event as CFString)
+                CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), name, nil, nil, true)
             }
             if state == "failed" || state == "done" { stop() }
         }
