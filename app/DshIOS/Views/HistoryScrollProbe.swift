@@ -1,4 +1,5 @@
 #if DEBUG && targetEnvironment(simulator)
+import Darwin
 import SwiftUI
 
 /// Test-only witness. No offsets, attachments, app defaults or engine state are written here.
@@ -41,6 +42,7 @@ struct HistoryScrollProbe: UIViewRepresentable {
         private var panTime: TimeInterval?
         private var readyPoints = ""
         private var reportedPan = -1
+        private var signalledPan = 0
         private var reportedTop = CGFloat.infinity
         private var phase = "boot"
         private var evidence = ""
@@ -90,6 +92,14 @@ struct HistoryScrollProbe: UIViewRepresentable {
         private func report(_ state: String, _ note: String = "") {
             phase = state
             accessibilityValue = "\(state)|\(note)|\(evidence)"
+            // Wake the UI test only after publishing a stationary offer or page
+            // transition. A pan ending while still decelerating is not an offer.
+            if panSerial > signalledPan, let run = HistoryScrollProbe.run,
+               state == "ready" || state == "top" || state == "inserting" || state == "reading" {
+                let event = "Firefly.History.\(run).advance.\(panSerial)"
+                signalledPan = panSerial
+                if notify_post(event) != 0 { return report("failed", "could not publish pan \(panSerial)") }
+            }
             if state == "failed" || state == "done" { stop() }
         }
 

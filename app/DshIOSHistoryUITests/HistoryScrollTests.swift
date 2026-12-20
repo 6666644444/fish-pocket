@@ -1,4 +1,5 @@
 #if DEBUG && targetEnvironment(simulator)
+import Darwin
 import XCTest
 
 final class HistoryScrollTests: XCTestCase {
@@ -60,7 +61,12 @@ final class HistoryScrollTests: XCTestCase {
         // Do not drag a full viewport through the top. Aim within the real 36 pt
         // loading row, leaving room for the recognizer's movement threshold.
         for _ in 0..<28 {
-            guard let offer = meter.value as? String, offer.hasPrefix("ready|") else { break }
+            guard let offer = meter.value as? String else { return XCTFail("Missing history probe") }
+            if offer.hasPrefix("failed|") { return XCTFail(offer) }
+            guard offer.hasPrefix("ready|") else {
+                guard Self.advanced(offer, after: priorPan) else { return XCTFail("Invalid transition: \(offer)") }
+                break
+            }
             let parts = offer.components(separatedBy: "|")
             guard parts.count == 3 else { return XCTFail("Missing drag offer: \(offer)") }
             let fields = parts[2].components(separatedBy: ",")
@@ -74,6 +80,15 @@ final class HistoryScrollTests: XCTestCase {
             sent.name = "history-input-\(pan)"
             sent.lifetime = .keepAlways
             add(sent)
+            // Subscribe before the real drag. A remote AX snapshot can still
+            // describe the old pan even after the app has published the next one.
+            let event = "Firefly.History.\(run).advance.\(pan + 1)"
+            let signal = DispatchSemaphore(value: 0)
+            var token: Int32 = -1
+            guard notify_register_dispatch(event, &token, DispatchQueue.global(), { @Sendable _ in
+                _ = signal.signal()
+            }) == 0 else { return XCTFail("Could not observe pan \(pan + 1)") }
+            defer { _ = notify_cancel(token) }
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.18)
             // Wait for a new event, never issue another gesture from an old offer.
             // If the native probe does not publish one, fail rather than extending the run.
@@ -83,17 +98,18 @@ final class HistoryScrollTests: XCTestCase {
                 continue
             }
             let started = ProcessInfo.processInfo.systemUptime
-            let sample = Self.readAdvance(after: pan, deadline: started + settlingBudget,
-                                          now: { ProcessInfo.processInfo.systemUptime },
-                                          read: { meter.value as? String },
-                                          yieldFor: { RunLoop.current.run(until: Date(timeIntervalSinceNow: $0)) })
+            // The signal has no coordinates. The next iteration must still
+            // obtain a newer, valid AX offer before it can issue another drag.
+            let sample = Self.readAdvance(deadline: started + settlingBudget,
+                                         now: { ProcessInfo.processInfo.systemUptime },
+                                         read: { signal.wait(timeout: .now()) == .success ? true : nil },
+                                         yieldFor: { RunLoop.current.run(until: Date(timeIntervalSinceNow: $0)) })
             let waitEnded = ProcessInfo.processInfo.systemUptime
-            guard let advanced = sample.value else {
+            guard sample.value == true else {
                 let observed = meter.value as? String ?? "<not available>"
                 let readEnded = ProcessInfo.processInfo.systemUptime
                 return XCTFail("Drag produced no settled offer or page transition: sent=\(offer), beforeWait=\(latest), observed=\(observed), waitStarted=\(started), waitEnded=\(waitEnded), readEnded=\(readEnded), samples=\(sample.reads), budget=\(settlingBudget)")
             }
-            if advanced.hasPrefix("failed|") { return XCTFail(advanced) }
             settlingBudget -= waitEnded - started
         }
         _ = try wait("reading", timeout: 15)
@@ -120,19 +136,18 @@ final class HistoryScrollTests: XCTestCase {
         }
     }
 
-    // The normal XCTest predicate poll may not sample at all with a short
-    // remaining shared budget. Sample immediately; late AX results are diagnostic only.
-    private static func readAdvance(
-        after pan: Int, deadline: TimeInterval, now: () -> TimeInterval,
-        read: () -> String?, yieldFor: (TimeInterval) -> Void
-    ) -> (value: String?, reads: Int) {
+    // Sample immediately. Never accept an event observed after the shared deadline.
+    private static func readAdvance<Value>(
+        deadline: TimeInterval, now: () -> TimeInterval,
+        read: () -> Value?, yieldFor: (TimeInterval) -> Void
+    ) -> (value: Value?, reads: Int) {
         var reads = 0
         while now() < deadline {
             let value = read()
             reads += 1
             let observedAt = now()
             guard observedAt <= deadline else { break }
-            if let value, advanced(value, after: pan) { return (value, reads) }
+            if let value { return (value, reads) }
             let remaining = deadline - observedAt
             guard remaining > 0 else { break }
             yieldFor(min(remaining, 0.05))
@@ -141,10 +156,11 @@ final class HistoryScrollTests: XCTestCase {
     }
 
     private func verifyShortHistoryWait() {
-        func read(delay: TimeInterval, value: String?) -> (value: String?, reads: Int) {
+        func read(delay: TimeInterval, value: String?, deadline: TimeInterval = 0.34) -> (value: String?, reads: Int) {
             var now = 0.0
-            return Self.readAdvance(after: 4, deadline: 0.34, now: { now }, read: {
+            return Self.readAdvance(deadline: deadline, now: { now }, read: {
                 now += delay
+                guard let value, Self.advanced(value, after: 4) else { return nil }
                 return value
             }, yieldFor: { now += $0 })
         }
@@ -154,6 +170,19 @@ final class HistoryScrollTests: XCTestCase {
         XCTAssertNil(read(delay: 0.10, value: "unexpected||").value)
         XCTAssertNil(read(delay: 0.10, value: nil).value)
         XCTAssertEqual(read(delay: 0.10, value: "inserting||").reads, 1)
+        XCTAssertNil(read(delay: 0.926, value: "ready|1,2,3|2291,5", deadline: 0.626).value)
+        let queued = DispatchSemaphore(value: 0)
+        queued.signal()
+        func poll() -> (value: Bool?, reads: Int) {
+            var clock = 0.0
+            return Self.readAdvance(deadline: 0.626, now: { clock }, read: {
+                queued.wait(timeout: .now()) == .success ? true : nil
+            }, yieldFor: { clock += $0 })
+        }
+        let event = poll()
+        XCTAssertEqual(event.value, true)
+        XCTAssertEqual(event.reads, 1)
+        XCTAssertNil(poll().value, "A consumed event cannot acknowledge another drag")
     }
 }
 #endif
