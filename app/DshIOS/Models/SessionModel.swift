@@ -503,7 +503,15 @@ final class SessionModel {
             applyStream(["type": "end", "attemptId": attempt])
             running = false
         }
-        for index in 1...120 {
+        // A hosted UI test can spend over a minute driving the real pans alone.
+        // Supply live deltas through the prepend and return-to-bottom checks.
+        // Keep the manual debug fixture and the stream cadence unchanged.
+        #if targetEnvironment(simulator)
+        let chunkLimit = deferOlderPage ? 600 : 120
+        #else
+        let chunkLimit = 120
+        #endif
+        for index in 1...chunkLimit {
             do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
             applyStream(["type": "chunk", "attemptId": attempt, "chunk": [
                 "type": "text-delta", "index": 0, "text": .string("Synthetic live output \(index).\n"),

@@ -166,9 +166,11 @@ struct HistoryScrollProbe: UIViewRepresentable {
                 offerDrag(scroll)
                 return
             }
-            guard scroll === watched, model.running, !editing,
-                  case .text(_, let text)? = model.live.first, text.hasPrefix("Synthetic live output ") else {
-                return report("failed", "lost scroll, focus or synthetic stream")
+            guard scroll === watched else { return report("failed", "scroll view changed during \(phase)") }
+            guard !editing else { return report("failed", "composer focused during \(phase)") }
+            guard model.running else { return report("failed", "stream stopped during \(phase)") }
+            guard case .text(_, let text)? = model.live.first, text.hasPrefix("Synthetic live output ") else {
+                return report("failed", "missing synthetic text during \(phase)")
             }
             if phase == "ready" || phase == "top" {
                 if model.loadingOlder || (dragged && stationary(scroll) && scroll.contentOffset.y + scroll.adjustedContentInset.top <= 36) {
