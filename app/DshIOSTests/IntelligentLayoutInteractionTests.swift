@@ -87,6 +87,49 @@ final class IntelligentLayoutInteractionTests: XCTestCase {
     }
 
     @MainActor
+    func testStreamUpdatesOnlyVerifiedAttributedTailsAndRebuildsChangedPrefixes() throws {
+        let live = SelectableMarkdownBuilder.LivePrefix()
+        @MainActor func render(_ source: String, dark: Bool = false, finished: Bool = false) -> InlineSelectableTextView {
+            let built = SelectableMarkdownBuilder.buildCached(cacheKey: "stream-test", source: finished ? source : "",
+                blocks: MarkdownBlock.parse(source), dark: dark, linksFiles: false, fileMentions: [:],
+                scope: nil, livePrefix: finished ? nil : live)
+            return InlineSelectableTextView(attributedText: built.attributed, signature: built.signature,
+                menuContext: MessageMenuContext(), renderInputs: built.inputs, streamingPrefix: built.streamingPrefix,
+                allowsSelection: finished, quoteRanges: built.quoteRanges)
+        }
+        let initial = render("# 标题\n\n> 单位\n\n正在**计")
+        let coordinator = initial.makeCoordinator()
+        let view = initial.makeTextView(coordinator: coordinator)
+        let next = render("# 标题\n\n> 单位\n\n正在**计算**📐")
+        XCTAssertNotNil(coordinator.writtenPrefix)
+        XCTAssertTrue(next.streamingPrefix?.reused === coordinator.writtenPrefix)
+        next.updateTextView(view, coordinator: coordinator)
+        XCTAssertEqual(view.attributedText.string, next.attributedText.string)
+        let expanded = render("# 标题\n\n> 单位\n\n正在**计算**📐\n\n答案")
+        expanded.updateTextView(view, coordinator: coordinator)
+        XCTAssertEqual(view.attributedText.string, expanded.attributedText.string)
+        #if DEBUG && targetEnvironment(simulator)
+        XCTAssertEqual(coordinator.tailWrites, 2)
+        #endif
+        _ = render("# 改写\n\n> 单位\n\n正在**计算**📐\n\n答案")
+        let changed = render("# 改写\n\n> 单位\n\n正在**计算**📐\n\n后文")
+        XCTAssertFalse(changed.streamingPrefix?.reused === coordinator.writtenPrefix)
+        changed.updateTextView(view, coordinator: coordinator)
+        XCTAssertEqual(view.attributedText.string, changed.attributedText.string)
+        let restyled = render("# 改写\n\n> 单位\n\n正在**计算**📐\n\n后文", dark: true)
+        XCTAssertNil(restyled.streamingPrefix?.reused)
+        restyled.updateTextView(view, coordinator: coordinator)
+        let completed = render("# 改写\n\n> 单位\n\n正在**计算**📐\n\n后文", dark: true, finished: true)
+        completed.updateTextView(view, coordinator: coordinator)
+        XCTAssertTrue(view.isSelectable)
+        XCTAssertNil(coordinator.writtenPrefix)
+        XCTAssertEqual(view.attributedText.string, completed.attributedText.string)
+        #if DEBUG && targetEnvironment(simulator)
+        XCTAssertEqual(coordinator.tailWrites, 2)
+        #endif
+    }
+
+    @MainActor
     func testTimelineNeverFollowsDuringScrollOrHistoryRestoration() {
         final class Scroll: UIScrollView {
             var trackingOverride = false

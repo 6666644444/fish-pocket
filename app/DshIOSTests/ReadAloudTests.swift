@@ -55,4 +55,24 @@ final class ReadAloudTests: XCTestCase {
         let reply = ["~~~firefly-view", math, "~~~", "```swift", "secret", "```", "$$", "后文"]
         XCTAssertEqual(ReadAloud.plain(reply.joined(separator: "\n")), "$$\n$$\n后文")
     }
+
+    func testLiveCallHidesSplitFencesWithoutClosingOnEmbeddedMarkers() {
+        for marker in ["~", "`"] {
+            let fence = String(repeating: marker, count: 4)
+            var inline = SpeakableStream()
+            let example = "示例：" + fence + "x" + fence + "，后文"
+            XCTAssertEqual(inline.take(example), example)
+            let body = "正文\n" + fence + "firefly-view\n" + payload + "\n" + String(fence.dropLast())
+                + "\nsecret\n" + fence + "  \n尾声"
+            for boundary in body.indices {
+                var stream = SpeakableStream()
+                let head = stream.take(String(body[..<boundary]))
+                let tail = stream.take(String(body[boundary...]))
+                XCTAssertEqual(head + tail, "正文\n尾声")
+            }
+            var unfinished = SpeakableStream()
+            XCTAssertEqual(unfinished.take("普通~内容\n" + fence + "firefly-view\n" + payload), "普通~内容\n")
+            XCTAssertEqual(unfinished.take("\n" + fence + "invalid\nsecret"), "")
+        }
+    }
 }

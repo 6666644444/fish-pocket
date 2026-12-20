@@ -27,6 +27,7 @@ python3 scripts/test/check-reference-model.py
 python3 scripts/test/check-command-draft-ack.py
 python3 scripts/test/check-regeneration-source.py
 python3 scripts/test/check-candidate-identity.py
+run StreamMuxTests app/DshIOS/Core/JSON.swift app/DshIOS/Core/EngineClient.swift app/DshIOS/Core/StreamMux.swift
 run SessionMentionDraftTests app/DshIOS/Models/SessionMentionDraft.swift
 run DraftEditorCaptureTests app/DshIOS/Models/SessionMentionDraft.swift app/DshIOS/Models/DraftEditorCapture.swift
 run DraftQuoteRestoreTests app/DshIOS/Core/JSON.swift app/DshIOS/Models/MessageQuotes.swift

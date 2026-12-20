@@ -385,6 +385,7 @@ export class ResearchRunner {
   runningIn(sessionId) {
     if (typeof sessionId !== 'string' || !sessionId) return undefined;
     const key = this.keyOf(sessionId);
+    if (!key) return undefined;
     for (const [jobId, entry] of this.running) if (entry.sessionId && this.keyOf(entry.sessionId) === key) return jobId;
     return undefined;
   }
@@ -398,6 +399,7 @@ export class ResearchRunner {
     if (includesWeb(job) && !webAllowed(store)) return { started: false, reason: WEB_REVOKED_MESSAGE };
     if (job.awaitingOutline || job.awaitingClarification) return { started: false, reason: 'confirm the pending research step before resuming' };
     const owner = agent?.session?.id ?? job.sessionId ?? undefined;
+    if (owner && !this.keyOf(owner)) return { started: false, reason: 'learning owner unavailable' };
     const other = this.runningIn(owner);
     if (other !== undefined) return { started: false, reason: `research #${other} is already running in this conversation; one runs at a time` };
     const cfg = readResearchConfig(store);
@@ -578,7 +580,8 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
       // Match the same owner used for paused notices and concurrent runs.
       // The app's separate management routes can still handle unowned jobs.
       const owner = runner.keyOf(sessionId);
-      const owns = id => Boolean(id && owner && runner.keyOf(id) === owner);
+      if (!owner) throw new LearningError('conflict', 'learning owner unavailable');
+      const owns = id => Boolean(id && runner.keyOf(id) === owner);
       if (args.action === 'list') return { jobs: store.listResearchJobs({ limit: 10 }, owns) };
       let known;
       if (args.action !== 'start') {

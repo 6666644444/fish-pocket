@@ -128,6 +128,11 @@ enum FishPocketBillingTests {
         expect(FishPocketPricing.initialChoice(plans: [], packs: ["p1", "p2"]), "p1", "first pack without subscriptions")
         expect(FishPocketPricing.initialChoice(plans: [], packs: []), nil, "nothing loaded")
 
+        // A purchase the customer asked Apple to refund; the flag is missing once decided, and from an older service.
+        let pending = FishPocketCreditEntry(json(#"{"id":"l1","kind":"purchase","credits":25000,"at":1797765812000,"refundPending":true}"#))
+        expect(pending?.refundPending, true, "refund pending")
+        expect(FishPocketCreditEntry(json(#"{"id":"l2","kind":"purchase","credits":25000,"at":1797765812000}"#))?.refundPending, false, "no refund pending")
+
         if failures > 0 { print("\(failures) failed"); exit(1) }
         print("all passed")
     }

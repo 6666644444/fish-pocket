@@ -8,7 +8,11 @@ export { indexTeam, TeamIndex, teamFile } from '../../runtime/bot-compatibility.
  * 'relay': it gets nothing.
  */
 export function learningOwner(team, sessionId) {
-  const found = team?.ownerOf?.(sessionId);
+  // An invalid team snapshot cannot vouch for a plain conversation. Keep
+  // learning and research unavailable until the owner can be resolved again.
+  const resolved = team?.resolveOwner?.(sessionId);
+  if (resolved && !resolved.known) return { kind: 'unknown', id: sessionId };
+  const found = resolved ? resolved.owner : team?.ownerOf?.(sessionId);
   if (!found) return { kind: 'session', id: sessionId };
   if (found.kind === 'bot') return { kind: 'bot', id: found.botId };
   if (found.kind === 'task') return { kind: 'task', id: sessionId };
@@ -19,6 +23,7 @@ export function learningOwner(team, sessionId) {
 /** The key that groups a research job's Sessions: one research at a time per key. */
 export function ownerKey(team, sessionId) {
   const owner = learningOwner(team, sessionId);
+  if (owner.kind === 'unknown') return undefined;
   return owner.kind === 'relay' ? `room:${owner.id}` : `${owner.kind}:${owner.id}`;
 }
 
@@ -38,7 +43,7 @@ const LEARNING_ROLES = {
  * another Bot's errand.
  */
 export function learningTurn(ownerKind, messages) {
-  if (ownerKind === 'relay' || ownerKind === 'task') return false;
+  if (!['session', 'bot', 'room'].includes(ownerKind)) return false;
   for (const message of messages ?? []) {
     if (message?.role !== 'user') continue;
     const source = message.source ?? { kind: 'user' };

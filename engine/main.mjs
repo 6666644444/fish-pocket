@@ -57,6 +57,10 @@ const env = {
   // No terminal to answer prompts: pnpm would otherwise stop and ask before
   // purging a node_modules it wants to rebuild.
   pnpm_config_confirm_modules_purge: process.env.pnpm_config_confirm_modules_purge ?? 'false',
+  // Neither can be updated here, and every pnpm and pip run would otherwise end in a line telling
+  // the agent how to: lines that stay in its history, and lead it to try.
+  pnpm_config_update_notifier: process.env.pnpm_config_update_notifier ?? 'false',
+  PIP_DISABLE_PIP_VERSION_CHECK: process.env.PIP_DISABLE_PIP_VERSION_CHECK ?? '1',
 };
 // iOS sets this to the real container, and nothing in the engine needs it.
 delete env.CFFIXED_USER_HOME;

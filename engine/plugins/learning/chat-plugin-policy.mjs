@@ -82,6 +82,7 @@ export function setChatPluginPreference(store, { key, enabled }) {
 }
 
 function pausedForLearning(store, team, owner) {
+  if (owner.kind === 'unknown') return true;
   if (owner.kind === 'session') return Boolean(store.getSessionMode({ sessionId: owner.id }));
   if (owner.kind === 'bot') return Boolean(store.getOwnerMode(owner));
   if (owner.kind === 'task') return false;
@@ -119,6 +120,7 @@ export function installChatPluginPolicies(ctx, open, team, companion = null, pro
   const moodOwner = (sessionId) => {
     try {
       const { kind, id, botId } = learningOwner(team, sessionId);
+      if (kind === 'unknown') return undefined;
       return JSON.stringify([kind, id, botId]);
     } catch { return undefined; }
   };

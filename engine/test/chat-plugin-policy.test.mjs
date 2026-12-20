@@ -47,8 +47,28 @@ async function setup(t, promptConfig, withProposals = false) {
   await new Promise(setImmediate);
   const agent = (id, origin) => ({ session: { id, header: { origin } } });
   const admit = (agent) => ctx.tools.resolve({ agent, signal: new AbortController().signal });
-  return { ctx, store, agent, admit, indexed };
+  return { ctx, store, agent, admit, indexed, team };
 }
+
+test('unreadable Bot ownership suspends prefetch and mood until recovery', async (t) => {
+  const { ctx, team, agent, admit } = await setup(t);
+  const calls = [];
+  for (const name of ['feiyu-mood', 'memewiki:prefetch']) {
+    ctx.systemPrompt.context({ name, order: 900, text: () => { calls.push(name); return 'context'; } });
+  }
+  const owner = agent('bird-now');
+  const inspect = async () => {
+    const toolSet = await admit(owner);
+    try { await ctx.systemPrompt.assemble({ agent: owner, scope: owner, toolSet }); }
+    finally { toolSet.dispose(); }
+  };
+  team.resolveOwner = () => ({ known: false });
+  await inspect();
+  assert.deepEqual(calls, []);
+  team.resolveOwner = id => ({ known: true, owner: team.ownerOf(id) });
+  await inspect();
+  assert.deepEqual(calls.sort(), ['feiyu-mood', 'memewiki:prefetch']);
+});
 
 test('Fish Tone follows each Bot or group across their parts, and learning pauses it', async (t) => {
   const { ctx, store, agent, admit } = await setup(t);

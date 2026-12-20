@@ -27,7 +27,7 @@ export function transientModelError(error) {
     ?? /^(?:HTTP\s+)?(\d{3})\b/i.exec(error?.message ?? '')?.[1];
   if (status != null) return [408, 429, 500, 502, 503, 504].includes(Number(status));
   return ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'RATE_LIMIT', 'RATE_LIMITED', 'SERVER', 'TIMEOUT',
-    'TRANSPORT', 'EMPTY_RESPONSE', 'system_cpu_overloaded'].includes(error?.code)
+    'TRANSPORT', 'system_cpu_overloaded'].includes(error?.code)
     || /\bsystem_cpu_overloaded\b/.test(error?.message ?? '');
 }
 

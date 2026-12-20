@@ -366,6 +366,18 @@ extension View {
         #endif
     }
 
+    /// `.disabled` for a button in an `.alert` whose field opens empty. On iOS 17 a button that is
+    /// disabled when the alert appears and enabled later by typing only closes the alert when
+    /// tapped: its action never runs (#367). There the button stays enabled, so the action must
+    /// check the field itself; from iOS 18 it is greyed out as usual.
+    @ViewBuilder func alertActionDisabled(_ disabled: Bool) -> some View {
+        if #available(iOS 18.0, *) {
+            self.disabled(disabled)
+        } else {
+            self
+        }
+    }
+
     /// Row fill (and no separators: rows group by space) for lists styled with
     /// `groupedList()`; applies to every row of a `Section`.
     func groupedRow() -> some View { modifier(GroupedRowStyle()) }

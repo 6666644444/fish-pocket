@@ -328,9 +328,12 @@ test('Gemini SSE replays same-name calls in order with a model-bound opaque sign
   }
 });
 
-test('Gemini cancels an open native SSE response without a success or reroute', { timeout: 7000 }, async (t) => {
-  const provider = 'gemini-cancel', model = 'gemini-3-fixture';
-  const baseURL = 'http://127.0.0.1:1/v1beta';
+for (const [provider, model, api, suffix] of [
+  ['gemini-cancel', 'gemini-3-fixture', 'google-generative-ai', '/v1beta'],
+  ['responses-cancel', 'fixture', 'openai-responses', '/v1'],
+]) test(api + ' cancels an open native SSE response without a success or reroute', { timeout: 7000 }, async (t) => {
+  const baseURL = 'http://127.0.0.1:1' + suffix;
+  const responses = api === 'openai-responses';
   const oldEnv = process.env.FIREFLY_TEST_LOOPBACK_TOKEN;
   process.env.FIREFLY_TEST_LOOPBACK_TOKEN = 'fixture-token';
   t.after(() => { if (oldEnv === undefined) delete process.env.FIREFLY_TEST_LOOPBACK_TOKEN; else process.env.FIREFLY_TEST_LOOPBACK_TOKEN = oldEnv; });
@@ -342,7 +345,7 @@ test('Gemini cancels an open native SSE response without a success or reroute', 
   apply({
     inject() {}, on() {}, get() {}, fiber: {}, logger: { warn() {}, debug() {} }, llm,
     waterfall: (_event, _request, headers) => headers,
-  }, { providers: { get: () => ({ [provider]: { api: 'google-generative-ai', baseURL,
+  }, { providers: { get: () => ({ [provider]: { api, baseURL,
     apiKeyEnv: 'FIREFLY_TEST_LOOPBACK_TOKEN', models: [{ id: model }] } }) } });
 
   const urls = [];
@@ -362,10 +365,21 @@ test('Gemini cancels an open native SSE response without a success or reroute', 
   });
 
   const opening = { candidates: [{ index: 0, content: { role: 'model', parts: [{ text: '开始' }] } }] };
+  const slot = { output_index: 0, item_id: 'msg_one', content_index: 0 };
+  const events = [
+    { type: 'response.created', response: { id: 'resp_one', model, status: 'in_progress', output: [] } },
+    { type: 'response.output_item.added', output_index: 0, item: { id: slot.item_id, type: 'message',
+      role: 'assistant', phase: 'final_answer', status: 'in_progress', content: [] } },
+    { type: 'response.content_part.added', ...slot, part: { type: 'output_text', text: '', annotations: [] } },
+    { type: 'response.output_text.delta', ...slot, delta: '开始' },
+  ];
+  const prefix = responses ? events.map((event, sequence_number) =>
+    'event: ' + event.type + '\ndata: ' + JSON.stringify({ ...event, sequence_number }) + '\n\n').join('')
+    : 'data: ' + JSON.stringify(opening) + '\n\n';
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     urls.push(String(url.url ?? url));
     if (urls.length > 1) throw new Error('unexpected second fixture request');
-    transportSignal = init?.signal;
+    transportSignal = init?.signal ?? url.signal;
     const body = new ReadableStream({
       start(stream) {
         const onTransportAbort = () => {
@@ -379,7 +393,7 @@ test('Gemini cancels an open native SSE response without a success or reroute', 
           transportSignal?.removeEventListener('abort', onTransportAbort);
           stream.error(error);
         };
-        stream.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(opening) + '\n\n'));
+        stream.enqueue(new TextEncoder().encode(prefix));
         // An in-memory fetch fixture has no network body to tear down automatically.
         transportSignal?.addEventListener('abort', onTransportAbort, { once: true });
         if (signal.aborted) stopBody(signal.reason);
@@ -412,5 +426,5 @@ test('Gemini cancels an open native SSE response without a success or reroute', 
   assert.ok(!chunks.some((chunk) => chunk.type === 'tool-call-delta' || chunk.blockType === 'tool-call' || chunk.block?.type === 'tool-call'));
   assert.deepEqual(chunks.filter((chunk) => chunk.type === 'finish').map(({ reason, replayState }) =>
     [reason.kind, reason.failure?.code, replayState]), [['aborted', 'ABORTED', undefined]]);
-  assert.deepEqual(urls, [baseURL + '/models/' + model + ':streamGenerateContent?alt=sse']);
+  assert.deepEqual(urls, [responses ? baseURL + '/responses' : baseURL + '/models/' + model + ':streamGenerateContent?alt=sse']);
 });

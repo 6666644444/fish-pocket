@@ -38,7 +38,12 @@ required.update({
         "testSelectableLinksRespectScopeAndSameCountMapping",
         "testCanvasAndCardLayoutAtCompactWidthInBothAppearances",
     ),
+    "RoomSearchTests": (
+        "testRedactsNeighborsAndRechecksVisibleTerms",
+        "testFilteredPageStillAdvancesRawCursorAndMasksDecodedToken",
+    ),
     "ReadAloudTests": (
+        "testLiveCallHidesSplitFencesWithoutClosingOnEmbeddedMarkers",
         "testPlainRedactsMalformedAndUnfinishedLayoutFences",
         "testPlainRemovesWideAndTildeCodeFencesWithoutReadingNestedCards",
         "testPlainMasksSensitiveLayoutFallbacks",
@@ -68,6 +73,7 @@ required.update({
         "testPlotReactsToBoundInputAndRestores",
     ),
     "IntelligentLayoutInteractionTests": (
+        "testStreamUpdatesOnlyVerifiedAttributedTailsAndRebuildsChangedPrefixes",
         "testDisclosureAndTabRestoreIsolatedByMessageAndConversation",
         "testPendingAndRejectedLayoutsNeverBecomeActiveByCacheReuse",
         "testLiveTextCacheRechecksSourceStyleAndPreservesFormulaSelection",

@@ -300,13 +300,15 @@ struct DeepSeekKeyRow: View {
             Button("取消", role: .cancel) {}
             if keySet { Button("清除", role: .destructive) { Task { _ = try? await app.client.call("credentials/unset", ["ref": "DEEPSEEK_API_KEY"]); await load() } } }
             Button("保存") {
+                let key = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                // Saving nothing would wipe the key; 清除 is the way to remove it.
+                guard !key.isEmpty else { return }
                 Task {
-                    await app.perform { try await app.client.call("credentials/set", ["ref": "DEEPSEEK_API_KEY", "value": .string(draft.trimmingCharacters(in: .whitespacesAndNewlines))]) }
+                    await app.perform { try await app.client.call("credentials/set", ["ref": "DEEPSEEK_API_KEY", "value": .string(key)]) }
                     await load()
                 }
             }
-            // Saving nothing would wipe the key; 清除 is the way to remove it.
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .alertActionDisabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         } message: {
             Text("只保存在本机引擎里，任何读取接口都不会返回它。")
         }

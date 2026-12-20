@@ -103,7 +103,20 @@ struct RoomInfo: Identifiable, Hashable {
     /// Every Session the group runs: its own earlier parts and the members' hidden ones.
     var sessions: [String] { json["parts"].array.compactMap(\.string) + json["ownParts"].array.compactMap(\.string) }
     /// The last line, `名字：内容` (the user's own lines bare).
-    var preview: String? { json["preview"].string }
+    var preview: String? {
+        guard let raw = json["preview"].string else { return nil }
+        // ds-bot prepends the speaker on the same line as the opening fence.
+        if raw.contains(IntelligentLayout.language) {
+            let first = raw.prefix(while: { !$0.isNewline })
+            for colon in first.indices where first[colon] == "：" {
+                let start = first[first.index(after: colon)...].drop(while: \.isWhitespace)
+                guard start.hasPrefix("~~~") || start.hasPrefix("```") || start.hasPrefix("[A long message") else { continue }
+                let body = String(raw[start.startIndex...])
+                return SecretMask.readableMessage(String(raw[...colon])) + SecretMask.readableMessage(BotEarlierParts.withoutLongNote(body))
+            }
+        }
+        return SecretMask.readableMessage(BotEarlierParts.withoutLongNote(raw))
+    }
     /// When that last line landed.
     var lastAt: Date? { BotInfo.date(json["lastAt"]) }
     /// Its own name rather than one made from the members'.

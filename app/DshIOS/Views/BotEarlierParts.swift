@@ -123,7 +123,7 @@ struct BotEarlierParts: View {
     }
 
     /// A long post starts with the plugin's `[A long message: …]` note.
-    static func withoutLongNote(_ text: String) -> String {
+    nonisolated static func withoutLongNote(_ text: String) -> String {
         guard text.hasPrefix("[A long message"), let end = text.firstIndex(of: "]") else { return text }
         return String(text[text.index(after: end)...]).trimmingCharacters(in: .whitespacesAndNewlines)
     }

@@ -122,6 +122,8 @@ private struct RemoteScanSheet: View {
     @State private var code: RemoteLoginCode?
     @State private var failure: String?
     @State private var cameraDenied = false
+    /// The system keeps the camera from the app: without a word the preview is only a black box.
+    @State private var cameraBusy = false
 
     var body: some View {
         NavigationStack {
@@ -139,7 +141,7 @@ private struct RemoteScanSheet: View {
                         }
                     }
                 } else {
-                    RemoteCodeScanner { text in
+                    RemoteCodeScanner(busy: $cameraBusy) { text in
                         guard code == nil else { return }
                         guard let scanned = RemoteLoginCode(scanned: text) else {
                             failure = String(localized: "这不是 Agents Anywhere 的登录二维码。")
@@ -151,10 +153,23 @@ private struct RemoteScanSheet: View {
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
                     .overlay(alignment: .bottom) {
-                        Text("对准电脑上的登录二维码").font(.footnote.weight(.medium)).foregroundStyle(.white)
-                            .padding(.horizontal, 14).padding(.vertical, 8)
-                            .background(.black.opacity(0.55), in: Capsule())
-                            .padding(.bottom, 16)
+                        if !cameraBusy {
+                            Text("对准电脑上的登录二维码").font(.footnote.weight(.medium)).foregroundStyle(.white)
+                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                .background(.black.opacity(0.55), in: Capsule())
+                                .padding(.bottom, 16)
+                        }
+                    }
+                    .overlay {
+                        if cameraBusy {
+                            ContentUnavailableView {
+                                Label("相机暂时用不了", systemImage: "camera")
+                            } description: {
+                                Text("系统认为还有别的 App 在前台，没有把相机交给 Firefly。退出分屏、关掉其他 App 再试；还是不行，重启设备通常就能恢复。")
+                            }
+                            // On the preview's black, in either appearance.
+                            .environment(\.colorScheme, .dark)
+                        }
                     }
                     .padding(.horizontal, 20)
                     Text("在电脑上打开 Agents Anywhere 的「设置 → 连接手机」，点「开始连接」。")
@@ -217,17 +232,19 @@ private struct RemoteScanSheet: View {
     }
 }
 
-/// The camera, reporting each QR code it reads.
+/// The camera, reporting each QR code it reads, and whether the system is keeping it from the app.
 private struct RemoteCodeScanner: UIViewRepresentable {
+    @Binding var busy: Bool
     let found: (String) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(found: found) }
+    func makeCoordinator() -> Coordinator { Coordinator(busy: $busy, found: found) }
 
     func makeUIView(context: Context) -> Preview {
         let view = Preview()
         view.backgroundColor = .black
         let session = AVCaptureSession()
         context.coordinator.session = session
+        context.coordinator.watchInterruptions(of: session)
         guard let device = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else { return view }
         session.addInput(input)
         let output = AVCaptureMetadataOutput()
@@ -244,6 +261,7 @@ private struct RemoteCodeScanner: UIViewRepresentable {
     func updateUIView(_ view: Preview, context: Context) { context.coordinator.found = found }
 
     static func dismantleUIView(_ view: Preview, coordinator: Coordinator) {
+        coordinator.stopWatching()
         let session = coordinator.session
         DispatchQueue.global(qos: .userInitiated).async { session?.stopRunning() }
     }
@@ -256,10 +274,38 @@ private struct RemoteCodeScanner: UIViewRepresentable {
     final class Coordinator: NSObject, AVCaptureMetadataOutputObjectsDelegate {
         var found: (String) -> Void
         var session: AVCaptureSession?
+        private let busy: Binding<Bool>
+        private var observers: [NSObjectProtocol] = []
         private var last = ""
         private var lastAt = Date.distantPast
 
-        init(found: @escaping (String) -> Void) { self.found = found }
+        init(busy: Binding<Bool>, found: @escaping (String) -> Void) {
+            self.busy = busy
+            self.found = found
+        }
+
+        /// iOS gives no error when it refuses the camera, only an interruption: another app in front
+        /// beside this one (split view, or iOS wrongly taking the Camera app for open, seen on 27.3
+        /// until a restart) or one using the camera. The session goes on by itself once it ends.
+        func watchInterruptions(of session: AVCaptureSession) {
+            let center = NotificationCenter.default
+            let busy = busy
+            observers = [
+                center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: .main) { note in
+                    let reason = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int).flatMap(AVCaptureSession.InterruptionReason.init)
+                    // Leaving the app stops the camera too: nothing to explain, it is back on return.
+                    busy.wrappedValue = reason != .videoDeviceNotAvailableInBackground
+                },
+                center.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: .main) { _ in
+                    busy.wrappedValue = false
+                },
+            ]
+        }
+
+        func stopWatching() {
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+        }
 
         func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject], from connection: AVCaptureConnection) {
             guard let text = (objects.first as? AVMetadataMachineReadableCodeObject)?.stringValue else { return }

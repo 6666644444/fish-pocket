@@ -233,11 +233,12 @@ struct RoomMessage: View {
 
     private var replyMenuContext: MessageMenuContext {
         let text = text
+        let readable = SecretMask.readableMessage(text)
         return MessageMenuContext(
-            fullText: text,
+            fullText: readable,
             allowSelectAll: true,
             quote: actions.quote,
-            shareText: text.isEmpty ? nil : text,
+            shareText: readable.isEmpty ? nil : readable,
             saveMarkdown: text.isEmpty ? nil : .init(name: name, text: text),
             openBotDM: bot.map { target in
                 .init(title: String(localized: "打开\(target.name)的私聊")) {

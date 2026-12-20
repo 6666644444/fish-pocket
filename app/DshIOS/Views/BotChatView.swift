@@ -544,6 +544,7 @@ private struct BotModelPicker: View {
 struct BotChatMenu: View {
     @Environment(AppModel.self) private var app
     @State private var choosingModel = false
+    @State private var searchingRoom = false
     @State private var toneEnabled: Bool?
     @State private var savingTone = false
     let target: BotComposer
@@ -604,17 +605,18 @@ struct BotChatMenu: View {
                     Button { presentShareSheet(MarkdownFile(name: bot.name, text: text).shareItems) } label: {
                         Label("导出为 Markdown", systemImage: "arrow.down.doc")
                     }
-                    Button { copyToPasteboard(text); app.showToast(String(localized: "已复制")) } label: {
+                    Button { copyToPasteboard(model.markdown(title: bot.name, team: team, botName: bot.name, hidden: team.hiddenTurns(of: bot), readable: true)); app.showToast(String(localized: "已复制")) } label: {
                         Label("复制整段对话", systemImage: "doc.on.doc")
                     }
                 }
             case .room(let id):
                 if let room = team.room(id) {
                     let title = team.name(of: room)
+                    Button { searchingRoom = true } label: { Label("搜索群消息", systemImage: "magnifyingglass") }
                     Button { presentShareSheet(MarkdownFile(name: title, text: model.markdown(title: title, team: team, botName: nil)).shareItems) } label: {
                         Label("导出为 Markdown", systemImage: "arrow.down.doc")
                     }
-                    Button { copyToPasteboard(model.markdown(title: title, team: team, botName: nil)); app.showToast(String(localized: "已复制")) } label: {
+                    Button { copyToPasteboard(model.markdown(title: title, team: team, botName: nil, readable: true)); app.showToast(String(localized: "已复制")) } label: {
                         Label("复制整段对话", systemImage: "doc.on.doc")
                     }
                 }
@@ -649,6 +651,12 @@ struct BotChatMenu: View {
         }
         .sheet(isPresented: $choosingModel) {
             if case .bot(let id) = target { CatalogModelSheet(target: .bot(id)) }
+        }
+        .sheet(isPresented: $searchingRoom) {
+            if case .room(let id) = target, let room = team.room(id), !app.isRetired {
+                RoomSearchSheet(roomId: id)
+                    .id([String(app.generation), room.id, room.sessionId])
+            }
         }
     }
 

@@ -125,7 +125,10 @@ struct MarkdownFile {
 extension SessionModel {
     /// The loaded conversation as Markdown: who said what, without the work in between.
     @MainActor
-    func markdown(title: String, team: BotModel, botName: String?, hidden: Set<Int> = []) -> String {
+    func markdown(title: String, team: BotModel, botName: String?, hidden: Set<Int> = [], readable: Bool = false) -> String {
+        func project(_ raw: String) -> String {
+            readable ? SecretMask.readableMessage(raw) : raw
+        }
         var parts = ["# \(title)"]
         let timeline = BotTimeline(hiddenTurns: hidden)
         for item in items where !timeline.hides(item) {
@@ -138,11 +141,11 @@ extension SessionModel {
                 if let relay = RoomRelay(blocks: blocks) {
                     for reply in team.replies(of: relay) where reply["kind"].isNull {
                         let name = reply["botId"].string.flatMap(team.bot)?.name ?? reply["name"].string ?? "Bot"
-                        parts.append("**\(name)**\n\n\(BotEarlierParts.withoutLongNote(reply["text"].string ?? ""))")
+                        parts.append("**\(name)**\n\n\(project(BotEarlierParts.withoutLongNote(reply["text"].string ?? "")))")
                     }
                 } else {
                     let text = blocks.compactMap { if case .text(_, let text) = $0 { text } else { nil } }.joined(separator: "\n\n")
-                    if !text.isEmpty { parts.append("**\(botName ?? "Bot")**\n\n\(text)") }
+                    if !text.isEmpty { parts.append("**\(botName ?? "Bot")**\n\n\(project(text))") }
                 }
             default: break
             }

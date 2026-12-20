@@ -121,6 +121,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
     let signature: String
     let menuContext: MessageMenuContext
     var renderInputs: SelectableMarkdownBuilder.RenderInputs? = nil
+    var streamingPrefix: SelectableMarkdownBuilder.PrefixUpdate? = nil
     var expandToProposedWidth: Bool = true
     var lineLimit: Int? = nil
     var selectionTint: UIColor? = nil
@@ -176,6 +177,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
         #endif
         coordinator.lastSignature = signature
         coordinator.lastRenderInputs = renderInputs
+        coordinator.writtenPrefix = allowsSelection ? nil : streamingPrefix?.next
         return view
     }
 
@@ -189,6 +191,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
         // Streaming and completed prose share one TextKit container. Finalization can
         // enable the standard interaction without replacing the view or its text.
         if view.isSelectable != allowsSelection {
+            coordinator.writtenPrefix = nil
             if !allowsSelection { ActiveTextSelectionCoordinator.shared.clearSelection(in: view) }
             view.isSelectable = allowsSelection
         }
@@ -210,7 +213,22 @@ struct InlineSelectableTextView: UIViewRepresentable {
             coordinator.lastSignature = signature
             coordinator.lastRenderInputs = renderInputs
             coordinator.cachedSize = nil
-            view.attributedText = attributedText
+            // Only the builder can certify that the exact attributed prefix was reused.
+            // Coalesced updates, new styles, a different row or a selection transition
+            // must not inherit a previous view's text just because the lengths match.
+            if !allowsSelection, let reused = streamingPrefix?.reused,
+               coordinator.writtenPrefix === reused, reused.length > 0,
+               reused.length <= view.textStorage.length, reused.length <= attributedText.length {
+                let end = reused.length
+                let tail = attributedText.attributedSubstring(from: NSRange(location: end, length: attributedText.length - end))
+                view.textStorage.replaceCharacters(in: NSRange(location: end, length: view.textStorage.length - end), with: tail)
+                #if DEBUG && targetEnvironment(simulator)
+                coordinator.tailWrites += 1
+                #endif
+            } else {
+                view.attributedText = attributedText
+            }
+            coordinator.writtenPrefix = allowsSelection ? nil : streamingPrefix?.next
             view.setQuoteRanges(quoteRanges)
             #if DEBUG && targetEnvironment(simulator)
             view.witnessStudyFraction()
@@ -368,6 +386,10 @@ struct InlineSelectableTextView: UIViewRepresentable {
         var onOpenURL: ((URL) -> Void)?
         var lastSignature: String = ""
         var lastRenderInputs: SelectableMarkdownBuilder.RenderInputs?
+        var writtenPrefix: NSAttributedString?
+        #if DEBUG && targetEnvironment(simulator)
+        var tailWrites = 0
+        #endif
         var cachedSize: (signature: String, renderInputs: SelectableMarkdownBuilder.RenderInputs?, width: CGFloat, expand: Bool, size: CGSize)?
 
         init(menuContext: MessageMenuContext, onOpenURL: ((URL) -> Void)?) {
@@ -569,7 +591,13 @@ enum SelectableMarkdownBuilder {
         let style: MarkdownReadingStyle
     }
 
+    struct PrefixUpdate {
+        let reused: NSAttributedString?
+        let next: NSAttributedString?
+    }
+
     struct BuiltResult {
+        let streamingPrefix: PrefixUpdate?
         let attributed: NSAttributedString
         let signature: String
         let inputs: RenderInputs
@@ -595,6 +623,7 @@ enum SelectableMarkdownBuilder {
     final class LivePrefix {
         fileprivate var inputs: RenderInputs?
         fileprivate var body: NSAttributedString?
+        fileprivate weak var reused: NSAttributedString?
         fileprivate var attachments = 0
         fileprivate var endGap: CGFloat = 0
 
@@ -641,6 +670,7 @@ enum SelectableMarkdownBuilder {
         )
         let signature = "\(cacheKey)|\(attributed.length)|\(attachments)"
         let built = BuiltResult(
+            streamingPrefix: livePrefix.map { PrefixUpdate(reused: $0.reused, next: $0.body) },
             attributed: attributed, signature: signature, inputs: inputs,
             quoteRanges: quoteRanges(in: attributed),
             minimumWidth: minimumWidth(of: attributed)
@@ -692,6 +722,7 @@ enum SelectableMarkdownBuilder {
         let bubble = UIColor(named: "Bubble") ?? .secondarySystemFill
 
         var start = 0
+        livePrefix?.reused = nil
         if let livePrefix, let previous = livePrefix.inputs, let prefix = livePrefix.body,
            let current = liveInputs, previous.dark == current.dark, previous.style == current.style,
            previous.linksFiles == current.linksFiles, previous.fileMentions == current.fileMentions,
@@ -699,6 +730,7 @@ enum SelectableMarkdownBuilder {
            blocks.starts(with: previous.blocks),
            style.gap(from: previous.blocks.last, to: blocks[previous.blocks.count]) == livePrefix.endGap {
             start = previous.blocks.count
+            livePrefix.reused = prefix
             out.append(prefix)
             attachmentCount = livePrefix.attachments
         } else { livePrefix?.reset() }

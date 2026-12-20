@@ -303,7 +303,36 @@ struct BotHomeView: View {
     /// What was said in the Bots' own chats that holds the search words, newest first.
     @State private var hits: [ChatHit] = []
     /// The chat pages read for this search, by Bot: read once while the search field is in use.
-    @State private var chatPages: [String: [JSON]] = [:]
+    @State private var chatPages: [String: [SearchLine]] = [:]
+    private struct SearchLine {
+        let text: String
+        let mine: Bool
+        let time: Double
+    }
+    private struct SearchScope: Equatable {
+        let app: ObjectIdentifier
+        let generation: Int
+        let sessions: [[String]]
+    }
+    private struct SearchKey: Equatable {
+        let scope: SearchScope
+        let words: String
+    }
+    private var searchKey: SearchKey {
+        let team = app.botTeam
+        var sessions: [[String]] = []
+        if !needle.isEmpty {
+            sessions = team.bots.map { ["bot", $0.id] + $0.chatSessions }
+            sessions += team.rooms.map { ["room", $0.id, $0.sessionId] }
+        }
+        return SearchKey(scope: SearchScope(app: ObjectIdentifier(app), generation: app.generation,
+                                           sessions: sessions), words: needle)
+    }
+    @State private var cachedScope: SearchScope?
+    @State private var resultKey: SearchKey?
+    @State private var searchFailed = false
+    /// What was said in the groups that holds the search words (ds-bot's `group-search`), newest first.
+    @State private var roomHits: [RoomSearchHit] = []
 
     struct ChatHit: Identifiable {
         let id: String
@@ -357,7 +386,7 @@ struct BotHomeView: View {
         // Its own sheet, as 设置 is: the pages inside are the system's lists.
         .sheet(isPresented: $settingsOpen) { SheetStack { BotTeamSettingsView() }.settingsStyle() }
         .refreshable { await team.refreshState() }
-        .task(id: query) { await searchMessages() }
+        .task(id: searchKey) { await searchMessages(searchKey) }
         // A key or a provider set in 设置 changes the models a Bot can run on; nothing on the
         // feed says so, so the list is read again when DSH says they changed.
         .task(id: app.revision("llm/adapters-updated", "llm/models-updated", "credentials/reference-updated", "credentials/record-updated")) {
@@ -371,44 +400,74 @@ struct BotHomeView: View {
 
     /// What the user and each Bot said in its own chat, searched here: the engine on a phone
     /// keeps no session index, so the chats' recent pages are read (ds-bot's `chat`) and matched.
-    /// A group's messages are not in those pages; groups match by name, members and last line.
-    private func searchMessages() async {
-        let words = needle
+    /// A group's messages are searched whole in its book by ds-bot (`group-search`).
+    private func searchMessages(_ key: SearchKey) async {
+        let words = key.words
+        resultKey = nil
+        searchFailed = false
+        if cachedScope != key.scope {
+            chatPages.removeAll()
+            cachedScope = key.scope
+        }
         guard words.count >= 2 else {
             hits = []
+            roomHits = []
             if words.isEmpty { chatPages = [:] }
             return
         }
         try? await Task.sleep(for: .milliseconds(300))
         if Task.isCancelled { return }
         let team = app.botTeam
+        guard !app.isRetired, key == searchKey else { return }
+        var inRooms: [RoomSearchHit] = []
+        var incomplete = false
+        for room in team.rooms {
+            let result = try? await RoomSearchHit.search(team, roomId: room.id, query: words)
+            guard !Task.isCancelled, !app.isRetired, key == searchKey else { return }
+            guard let page = result else { incomplete = true; continue }
+            if page.hits.isEmpty && page.next != nil { incomplete = true }
+            inRooms += page.hits
+        }
+        roomHits = Array(inRooms.sorted { $0.time > $1.time }.prefix(30))
         var found: [ChatHit] = []
         for bot in team.bots {
             if chatPages[bot.id] == nil {
                 var items: [JSON] = []
                 var cursor: JSON = .null
+                var failed = false
                 for _ in 0..<3 {
                     var payload: [String: JSON] = ["botId": .string(bot.id)]
                     if !cursor.isNull { payload["cursor"] = cursor }
-                    guard let page = try? await team.call("chat", .object(payload)) else { break }
+                    let result = try? await team.call("chat", .object(payload))
+                    guard !Task.isCancelled, !app.isRetired, key == searchKey else { return }
+                    guard let page = result else { failed = true; break }
                     items = page["items"].array + items
                     cursor = page["cursor"]
                     if cursor.isNull { break }
                 }
                 if Task.isCancelled { return }
-                chatPages[bot.id] = items
+                if failed { incomplete = true; continue }
+                // Retain only the visible projection. Repeated keystrokes do not reparse
+                // the same cards or keep the underlying JSON in the view's search cache.
+                chatPages[bot.id] = items.compactMap { item -> SearchLine? in
+                    guard let kind = item["kind"].string, kind == "user" || kind == "bot",
+                          let raw = item["text"].string else { return nil }
+                    return SearchLine(text: SecretMask.readableMessage(BotEarlierParts.withoutLongNote(raw)),
+                                      mine: kind == "user", time: item["time"].double ?? 0)
+                }
             }
             for (index, item) in (chatPages[bot.id] ?? []).enumerated() {
-                guard let kind = item["kind"].string, kind == "user" || kind == "bot", let raw = item["text"].string else { continue }
-                let text = kind == "bot" ? MarkdownBlock.replacingIntelligentLayouts(in: raw) { SecretMask.masked($0) ?? $0 } : raw
+                let text = item.text
                 guard let range = text.range(of: words, options: .caseInsensitive) else { continue }
                 let from = text.index(range.lowerBound, offsetBy: -24, limitedBy: text.startIndex) ?? text.startIndex
                 let to = text.index(range.upperBound, offsetBy: 60, limitedBy: text.endIndex) ?? text.endIndex
                 let snippet = (from > text.startIndex ? "…" : "") + text[from..<to].replacingOccurrences(of: "\n", with: " ") + (to < text.endIndex ? "…" : "")
-                found.append(ChatHit(id: "\(bot.id):\(index)", botId: bot.id, mine: kind == "user", snippet: snippet, time: item["time"].double ?? 0))
+                found.append(ChatHit(id: "\(bot.id):\(index)", botId: bot.id, mine: item.mine, snippet: snippet, time: item.time))
             }
         }
         hits = Array(found.sorted { $0.time > $1.time }.prefix(30))
+        searchFailed = incomplete
+        resultKey = key
     }
 
     /// Pinned first, then the most recently active. The list
@@ -435,19 +494,22 @@ struct BotHomeView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .tabEdgesSoftened()
-        .searchable(text: $query, isPresented: $searchActive, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索 Bot、群聊和私聊记录")
+        .searchable(text: $query, isPresented: $searchActive, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索 Bot、群聊和聊天记录")
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
     }
 
     // MARK: Search
 
-    /// What matches: Bots and groups by name, then what was said in the Bots' own chats.
+    /// What matches: Bots and groups by name, then what was said in the Bots' own chats and in the groups.
     @ViewBuilder
     private var searchRows: some View {
         let team = app.botTeam
         let botList = bots(matching: needle)
         let roomList = rooms(matching: needle)
+        let current = !app.isRetired && resultKey == searchKey
+        let hits = current ? self.hits : []
+        let roomHits = current ? self.roomHits : []
         if !botList.isEmpty {
             Section("Bot") {
                 ForEach(botList) { bot in
@@ -472,7 +534,23 @@ struct BotHomeView: View {
                 }
             }
         }
-        if botList.isEmpty && roomList.isEmpty && hits.isEmpty {
+        if !roomHits.isEmpty {
+            let terms = RoomSearchHit.terms(needle)
+            Section("群聊里说过的") {
+                ForEach(roomHits) { hit in
+                    Button { pick(.room(hit.roomId)) } label: {
+                        RoomSearchHitRow(hit: hit, terms: terms, roomName: team.room(hit.roomId).map { team.name(of: $0) })
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.clear)
+                }
+            }
+        }
+        if !current && needle.count >= 2 {
+            ProgressView().listRowBackground(Color.clear)
+        } else if current && searchFailed {
+            Text("没能搜索，稍后再试").font(.footnote).foregroundStyle(Palette.secondary).listRowBackground(Color.clear)
+        } else if botList.isEmpty && roomList.isEmpty && hits.isEmpty && roomHits.isEmpty {
             Section { Text("没有找到「\(query)」").font(.footnote).foregroundStyle(Palette.secondary).listRowBackground(Color.clear) }
         }
     }
@@ -591,7 +669,7 @@ struct BotHomeView: View {
                         Text(Date(timeIntervalSince1970: hit.time / 1000), format: .dateTime.month().day().hour().minute()).font(.caption2).foregroundStyle(Palette.faint)
                     }
                 }
-                Text(hit.snippet).font(.footnote).foregroundStyle(Palette.secondary).lineLimit(2)
+                Text(RoomSearchHit.marked(hit.snippet, terms: [needle])).font(.footnote).foregroundStyle(Palette.secondary).lineLimit(2)
             }
         }
         .contentShape(Rectangle())

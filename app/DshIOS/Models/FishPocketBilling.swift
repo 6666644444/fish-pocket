@@ -145,6 +145,9 @@ struct FishPocketCreditEntry: Identifiable, Equatable {
     let kind: Kind
     let credits: Int
     let at: Date
+    /// The customer asked Apple to refund this purchase and Apple has not decided: what is left
+    /// of it cannot be used meanwhile. False from a service too old to say.
+    let refundPending: Bool
 
     init?(_ json: JSON) {
         guard let id = json["id"].string, let credits = json["credits"].int, let at = json["at"].double else { return nil }
@@ -152,6 +155,7 @@ struct FishPocketCreditEntry: Identifiable, Equatable {
         kind = json["kind"].string.flatMap(Kind.init) ?? (credits < 0 ? .refund : .admin)
         self.credits = credits
         self.at = Date(timeIntervalSince1970: at / 1000)
+        refundPending = json["refundPending"].bool ?? false
     }
 }
 

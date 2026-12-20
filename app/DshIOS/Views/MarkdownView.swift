@@ -136,6 +136,7 @@ struct MarkdownView: View {
             signature: built.signature,
             menuContext: effectiveMenu,
             renderInputs: built.inputs,
+            streamingPrefix: built.streamingPrefix,
             expandToProposedWidth: true,
             allowsSelection: selectable && cached,
             quoteRanges: built.quoteRanges,

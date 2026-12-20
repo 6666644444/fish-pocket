@@ -126,6 +126,7 @@ final class AppModel {
     private(set) var workspaces: [Workspace] = []
     private(set) var pinned: [String] = []
     private(set) var archived: Set<String> = []
+    @ObservationIgnored private var workspacesRead = false
     private(set) var sessions: [String: SessionSummary] = [:]
     /// `sessions` as the session lists read it (`sessions(in:)`). The lists are rebuilt whole from
     /// it, so it is kept apart: a session starting or stopping reaches it with the next read of the
@@ -298,6 +299,7 @@ final class AppModel {
             // The list is read whole once the engine's events reach here and kept by them after, as
             // the web keeps it: read before, what changed until the stream opened would be missed.
             followRemoteEvents()
+            followWorkspaces()
             let ready = ContinuousClock.now + .seconds(3)
             while !connected, !isRetired, !Task.isCancelled, ContinuousClock.now < ready {
                 try? await Task.sleep(for: .milliseconds(20))
@@ -307,7 +309,6 @@ final class AppModel {
             guard !isRetired else { return }
             await reloadTheme()
             guard !isRetired else { return }
-            followWorkspaces()
             followControl()
             followScheduleCatalog()
             followJobs()
@@ -631,6 +632,8 @@ final class AppModel {
     }
 
     private func syncListed() {
+        // Never flash archived sessions before the workspace baseline arrives.
+        guard workspacesRead else { return }
         if listed != sessions { listed = sessions }
     }
 
@@ -855,6 +858,10 @@ final class AppModel {
             BrowserModel.releasePages(of: nextArchived.subtracting(before))
             let nextPinned = frame["value"]["pinnedSessionIds"].array.compactMap(\.string)
             if pinned != nextPinned { pinned = nextPinned }
+            if !workspacesRead {
+                workspacesRead = true
+                syncListed()
+            }
         case "upsert":
             let workspace = Workspace(frame["workspace"])
             if let index = workspaces.firstIndex(where: { $0.id == workspace.id }) {

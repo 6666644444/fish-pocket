@@ -296,6 +296,32 @@ struct FishPocketRecordsPage: View {
         .joined(separator: separator.hasPrefix(" ") ? "\u{00A0}" + separator.dropFirst() : separator)
     }
 
+    // MARK: Refund pending
+
+    /// The customer asked Apple for a refund: why those credits are missing from the balance, and
+    /// what becomes of them.
+    private func refundNotice(_ credits: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "clock")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Palette.spot)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("退款处理中")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.ink)
+                Text("你向 Apple 申请了退款，处理期间 \(credits) 积分暂停使用。退款通过后收回，没有通过则恢复。")
+                    .font(.footnote)
+                    .foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardSurface()
+        .accessibilityElement(children: .combine)
+    }
+
     // MARK: History
 
     @ViewBuilder
@@ -308,6 +334,7 @@ struct FishPocketRecordsPage: View {
         case .failed:
             retry { await records.loadHistory() }
         case .loaded(let entries):
+            if let held = records.heldForRefund { refundNotice(held).padding(.bottom, 16) }
             VStack(alignment: .leading, spacing: 2) {
                 Text("累计到账").font(.footnote.weight(.medium)).foregroundStyle(Palette.secondary)
                 amount(records.historyTotal ?? entries.reduce(0) { $0 + $1.credits })
@@ -355,9 +382,9 @@ struct FishPocketRecordsPage: View {
                 Text(signed(entry.credits))
                     .font(.system(.callout, design: .rounded).weight(.semibold).monospacedDigit())
                     .foregroundStyle(entry.credits < 0 ? Palette.secondary : Palette.ink)
-                Text(entry.credits < 0 ? "已扣回" : "已到账")
+                Text(entry.credits < 0 ? "已扣回" : entry.refundPending ? "退款处理中" : "已到账")
                     .font(.caption2)
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(entry.refundPending ? Palette.spot : Palette.secondary)
             }
         }
         .padding(.horizontal, 16)
@@ -377,7 +404,7 @@ struct FishPocketRecordsPage: View {
     }
 
     private func signed(_ credits: Int) -> String {
-        (credits < 0 ? "−" : "+") + abs(credits).formatted(.number)
+        (credits < 0 ? "−" : "+") + credits.magnitude.formatted(.number)
     }
 
     // MARK: Pieces

@@ -741,6 +741,17 @@ test('the model may not resume, inspect, modify or copy research for a different
   assert.equal((await p.post('research.get', { id: done })).body.result.report, 'Owner-only synthetic fixture');
 });
 
+test('unknown ownership never matches another unknown job or starts research', async (t) => {
+  const p = plugin();
+  t.after(p.dispose);
+  const runner = p.instance.research;
+  runner.keyOf = () => undefined;
+  const tool = p.research.tool;
+  await assert.rejects(tool.execute({ action: 'start', topic: 'Blocked', sources: ['kb'] }, { agent }), { kind: 'conflict' });
+  await assert.rejects(tool.execute({ action: 'list' }, { agent }), { kind: 'conflict' });
+  assert.equal((await p.post('research.list')).body.result.length, 0);
+});
+
 test('research list scopes before pagination; Bot parts and room members still share their own jobs', async (t) => {
   const p = plugin();
   t.after(p.dispose);

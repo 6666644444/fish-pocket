@@ -251,15 +251,27 @@ test('the team index: Bot chats with every part, member Sessions, the group\'s o
   assert.equal(indexTeam(team({ admin: 'gone-bot' })).rooms.get('room-g3').admin, undefined, 'an admin who is not a member is none');
 });
 
-test('a missing, broken or odd team file is no team: plain conversations stay as they are', () => {
+test('only a missing team file proves no team; damaged owner tables block learning until recovered', () => {
   const dir = temp('dsh-learning-noteam-');
   const index = new TeamIndex(() => teamFile(dir));
   assert.equal(index.ownerOf('s-hei-2'), undefined);
   fs.mkdirSync(path.join(dir, 'bot'));
+  assert.deepEqual(learningOwner(index, 'plain'), { kind: 'session', id: 'plain' });
+  writeTeam(dir, team());
+  assert.equal(learningOwner(index, 's-g3-test').kind, 'room');
   fs.writeFileSync(teamFile(dir), '{ not json');
+  const blocked = learningOwner(index, 's-g3-test');
+  assert.equal(blocked.kind, 'unknown');
+  assert.equal(learningTurn(blocked.kind, [{ role: 'user', source: { kind: 'user' } }]), false);
+  assert.equal(ownerKey(index, 's-g3-test'), undefined);
+  assert.equal(quizAllowed({}, index, 's-g3-test'), false);
+  assert.equal(turnNote({}, 's-g3-test', [], { team: index }), undefined);
   assert.equal(index.ownerOf('s-hei-2'), undefined);
   writeTeam(dir, { bots: 'x', rooms: [1, null] });
   assert.equal(index.ownerOf('s-hei-2'), undefined);
+  assert.equal(learningOwner(index, 'plain').kind, 'unknown');
+  writeTeam(dir, team());
+  assert.equal(ownerKey(index, 's-g3-test'), 'room:room-g3');
   assert.deepEqual(learningOwner(index, 'plain'), { kind: 'session', id: 'plain' });
 });
 

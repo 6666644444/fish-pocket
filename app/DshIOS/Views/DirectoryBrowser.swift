@@ -42,7 +42,7 @@ struct NewWorkspaceView: View {
                 .autocorrectionDisabled()
             Button("取消", role: .cancel) {}
             Button("创建") { Task { await createFolder() } }
-                .disabled(folderName.trimmingCharacters(in: .whitespaces).isEmpty)
+                .alertActionDisabled(folderName.trimmingCharacters(in: .whitespaces).isEmpty)
         } message: {
             Text(verbatim: String(localized: "在\"\(listing?.name ?? "")\"中新建文件夹"))
         }
@@ -84,6 +84,7 @@ struct NewWorkspaceView: View {
     private func createFolder() async {
         guard let parent = listing?.path else { return }
         let name = folderName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
         do {
             let created = try await app.client.call("directoryPicker/createDirectory", ["path": .string(parent), "name": .string(name)])
             Haptics.success()

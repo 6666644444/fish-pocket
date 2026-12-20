@@ -458,6 +458,12 @@ enum ReasoningSummary {
 /// Credentials in a user's text are drawn masked (C-132): only what is shown changes,
 /// the copy menu and the message itself keep the original.
 enum SecretMask {
+    /// For readable copies and searches only. Decode cards before masking escaped tokens.
+    static func readableMessage(_ raw: String) -> String {
+        let text = MarkdownBlock.replacingIntelligentLayouts(in: raw)
+        return masked(text) ?? text
+    }
+
     private struct Format {
         let regex: NSRegularExpression
         /// The capture to mask entirely; nil for prefixed tokens, which keep their first 8 characters.

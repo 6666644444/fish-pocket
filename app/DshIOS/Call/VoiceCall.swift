@@ -899,33 +899,56 @@ final class VoiceCall {
     }
 }
 
-/// The answer's text as it streams, without its fenced code blocks: what is said aloud. A fence's
-/// backticks can arrive split across pieces, so a run of them waits for the next piece.
+/// Stream prose immediately. A delimiter can span deltas, so only the marker
+/// and its length are retained. Never buffer a fenced payload for speech.
 struct SpeakableStream {
-    private var inFence = false
-    /// Rest of the line that opened a fence (its language tag).
-    private var skippingLine = false
-    private var ticks = 0
+    private var marker: Character?
+    private var width = 0
+    private var atStart = true
+    private var run: Character?
+    private var count = 0
+    private var closing = false
 
     mutating func take(_ piece: String) -> String {
         var out = ""
-        for character in piece {
-            if character == "`" {
-                ticks += 1
+        for char in piece {
+            if let marker {
+                if char.isNewline {
+                    if closing || (atStart && count >= width) { self.marker = nil }
+                    closing = false
+                    atStart = true
+                    count = 0
+                } else if atStart && char == marker {
+                    count += 1
+                } else if atStart && count == 0 && char.isWhitespace {
+                    continue
+                } else {
+                    closing = (closing || (atStart && count >= width)) && char.isWhitespace
+                    atStart = false
+                }
                 continue
             }
-            if ticks >= 3 {
-                inFence.toggle()
-                skippingLine = inFence
-            } else if ticks > 0, !inFence {
-                out += String(repeating: "`", count: ticks)
+            if let run, char != run {
+                if count >= 3 {
+                    marker = run
+                    width = count
+                    self.run = nil
+                    count = 0
+                    atStart = char.isNewline
+                    continue
+                }
+                out += String(repeating: String(run), count: count)
+                self.run = nil
+                count = 0
+                atStart = false
             }
-            ticks = 0
-            if skippingLine {
-                if character == "\n" { skippingLine = false }
-                continue
+            if atStart && (char == "`" || char == "~") {
+                run = char
+                count += 1
+            } else {
+                out.append(char)
+                atStart = char.isNewline || (atStart && char.isWhitespace)
             }
-            if !inFence { out.append(character) }
         }
         return out
     }

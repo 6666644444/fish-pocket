@@ -229,6 +229,8 @@ test('custom research Responses only retries eligible output limits on the same 
   const reason = value => ({ incomplete_details: { reason: value } });
   const refusal = { ...responseMessage('final_answer'), content: [{ type: 'refusal', refusal: 'declined' }] };
   for (const [name, extra, outcome] of [
+    ['completed commentary must not incur a retry', { status: 'completed', usage: { output_tokens: 7 },
+      output: [responseMessage('commentary', 'checking…')] }, 'empty'],
     ['missing reason', {}, 'limit'],
     ['missing reason on details', { incomplete_details: {} }, 'limit'],
     ['progress is not an answer', { output: [responseMessage('commentary', 'checking…')] }, 'limit'],
@@ -255,12 +257,13 @@ test('custom research Responses only retries eligible output limits on the same 
         },
       });
       const result = await runResearch(store, job.id, { llm: runtime.llmCall, signal: controller.signal,
-        tools: { kb: async () => ({ results: [] }) }, confirmOutline: true, sleep: async () => assert.fail('unexpected retry') });
+        tools: { kb: async () => ({ results: [] }) }, confirmOutline: true,
+        sleep: async () => { if (outcome !== 'empty') assert.fail('unexpected retry'); } });
       const limits = outcome === 'limit' ? [1500, 4096] : [1500];
       assert.deepEqual(calls, limits.map(limit => ['https://relay.invalid/v1/responses', limit]));
       assert.equal(store.getResearchStep({ jobId: job.id, key: 'plan' }), null);
-      assert.equal(result.status, ['limit', 'aborted'].includes(outcome) ? 'paused' : 'failed');
-      if (outcome === 'limit') assert.equal(result.phase, 'model-incomplete');
+      assert.equal(result.status, ['limit', 'empty', 'aborted'].includes(outcome) ? 'paused' : 'failed');
+      if (['limit', 'empty'].includes(outcome)) assert.equal(result.phase, 'model-incomplete');
       if (outcome === 'refused') assert.match(result.error, /declined/);
     });
   }

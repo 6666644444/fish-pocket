@@ -21,6 +21,9 @@ final class FishPocketRecords {
     private(set) var history: Load<[FishPocketCreditEntry]> = .loading
     /// Net credits of the whole history (purchases and grants less refunds).
     private(set) var historyTotal: Int?
+    /// Credits that cannot be used while Apple decides on a refund the customer asked for; nil
+    /// when there are none.
+    private(set) var heldForRefund: Int?
     private(set) var loadingMore = false
     @ObservationIgnored private var historyCursor: String?
     var hasMoreHistory: Bool { historyCursor != nil }
@@ -55,6 +58,7 @@ final class FishPocketRecords {
             let reply = try await account.read("v1/credit-history")
             history = .loaded(reply["entries"].array.compactMap(FishPocketCreditEntry.init))
             historyTotal = reply["total"].int
+            heldForRefund = reply["held"].int.flatMap { $0 > 0 ? $0 : nil }
             historyCursor = reply["next"].string
         } catch {
             guard !Task.isCancelled else { return }
