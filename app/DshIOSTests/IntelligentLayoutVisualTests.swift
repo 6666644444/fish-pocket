@@ -154,7 +154,9 @@ final class IntelligentLayoutVisualTests: XCTestCase {
         var standardHeight: CGFloat = 0
         var standardBody: CGFloat = 0
         for accessible in [false, true] {
-            let stage = try Stage(Phone(width: 320, dark: false, accessible: accessible))
+            // Exercise both live and selectable text at the actual window edge.
+            // Moving the comparison fixture below the status bar must not mask a blur here.
+            let stage = try Stage(Phone(width: 320, dark: false, accessible: accessible), atWindowEdge: true)
             defer { stage.close() }
             stage.mount(reply(Self.prose, live: true))
             let live = try capture(stage, "a-stream")
@@ -247,11 +249,11 @@ final class IntelligentLayoutVisualTests: XCTestCase {
         let stage = try Stage(Phone(width: 390, dark: false))
         defer { stage.close() }
         stage.mount(control)
-        let initial = try capture(stage, "c-motion-initial")
+        let initial = try await capturePlot(stage, "c-motion-initial")
         XCTAssertEqual(model.inputs["v"], .number(19.6))
         control.inputs.wrappedValue = ["v": 29.4]
         await fulfillment(of: [didEdit], timeout: 3)
-        let edited = try capture(stage, "c-motion-edited")
+        let edited = try await capturePlot(stage, "c-motion-edited")
         XCTAssertEqual(model.inputs["v"], .number(29.4))
         XCTAssertGreaterThan(edited.plotDifference(from: initial), 30, "The native plot did not update")
         let metric = root["children"][2]["value"]
@@ -260,16 +262,51 @@ final class IntelligentLayoutVisualTests: XCTestCase {
         let reopened = IntelligentLayoutState(root: root, stateKey: "motion", defaults: defaults)
         XCTAssertEqual(reopened.inputs, model.inputs)
         let didReset = expectation(description: "SwiftUI observed the reset")
-        stage.mount(BoundBody(root: root, model: reopened) { didReset.fulfill() })
-        let restored = try capture(stage, "c-motion-restored")
+        // A retained chart from the edit must not stand in for a restored one.
+        let restoredStage = try Stage(stage.phone)
+        defer { restoredStage.close() }
+        restoredStage.mount(BoundBody(root: root, model: reopened) { didReset.fulfill() })
+        let restored = try await capturePlot(restoredStage, "c-motion-restored")
         XCTAssertEqual(restored.height, edited.height, accuracy: 1)
         XCTAssertLessThan(restored.plotDifference(from: edited), restored.plotDifference(from: initial))
         reopened.reset()
         await fulfillment(of: [didReset], timeout: 3)
-        let reset = try capture(stage, "c-motion-reset")
+        let reset = try await capturePlot(restoredStage, "c-motion-reset")
         XCTAssertFalse(reopened.modified)
+        XCTAssertEqual(reopened.inputs["v"], .number(19.6))
+        XCTAssertEqual(BotViewBody.number(metric, ViewFormula.Scope(inputs: reopened.inputs, lets: .null)), 2)
+        XCTAssertEqual(reset.height, initial.height, accuracy: 1)
         XCTAssertLessThan(reset.plotDifference(from: initial), reset.plotDifference(from: restored))
         XCTAssertNil(defaults.data(forKey: IntelligentLayoutState.storageKey))
+    }
+
+    // onChange reports the inputs, not the presentation of Swift Charts. Allow
+    // one full display interval after layout, then capture exactly once. A stale
+    // curve still fails the pixel assertions, with no polling for a desired image.
+    @MainActor
+    private func capturePlot(_ stage: Stage, _ label: String) async throws -> Frame {
+        let view = try fit(stage, label)
+        let ready = expectation(description: "Display interval for \(label)")
+        let observer = DisplayInterval(ready)
+        let link = CADisplayLink(target: observer, selector: #selector(DisplayInterval.tick(_:)))
+        defer { link.invalidate() }
+        link.add(to: .main, forMode: .common)
+        await fulfillment(of: [ready], timeout: 3)
+        return try capture(stage, label, fitted: view)
+    }
+
+    @MainActor
+    private final class DisplayInterval: NSObject {
+        private let ready: XCTestExpectation
+        private var started = false
+
+        init(_ ready: XCTestExpectation) { self.ready = ready }
+
+        @objc func tick(_ link: CADisplayLink) {
+            guard started else { started = true; return }
+            link.invalidate()
+            ready.fulfill()
+        }
     }
 
     @MainActor
@@ -291,10 +328,12 @@ final class IntelligentLayoutVisualTests: XCTestCase {
         let phone: Phone
         let window: UIWindow
         let host = UIHostingController(rootView: AnyView(EmptyView()))
+        let atWindowEdge: Bool
         private let previous: UIWindow?
 
-        init(_ phone: Phone) throws {
+        init(_ phone: Phone, atWindowEdge: Bool = false) throws {
             self.phone = phone
+            self.atWindowEdge = atWindowEdge
             let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             let scene = try XCTUnwrap(scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)
             previous = scene.keyWindow
@@ -303,6 +342,7 @@ final class IntelligentLayoutVisualTests: XCTestCase {
             window.overrideUserInterfaceStyle = phone.dark ? .dark : .light
             window.rootViewController = container
             window.makeKeyAndVisible()
+            window.layoutIfNeeded()
             host.safeAreaRegions = []
             host.traitOverrides.preferredContentSizeCategory = phone.accessible ? .accessibilityMedium : .large
             container.addChild(host)
@@ -430,10 +470,33 @@ final class IntelligentLayoutVisualTests: XCTestCase {
             ])
         }
         let view = try XCTUnwrap(stage.host.view)
-        view.frame = CGRect(x: 0, y: 0, width: stage.phone.width, height: ceil(size.height))
+        // Compare both revisions in the reading area, outside system bar overlays.
+        // Only the host's window position changes. Capture the same full view bounds.
+        let top = stage.atWindowEdge ? 0 : stage.window.safeAreaInsets.top
+        view.frame = CGRect(x: 0, y: top, width: stage.phone.width, height: ceil(size.height))
         view.setNeedsLayout()
         view.layoutIfNeeded()
         return view
+    }
+
+    // These fixtures start with high-contrast Chinese text after 16 pt of padding.
+    // Ink coverage alone passes a completely blurred first line. Count adjacent
+    // pixel transitions within that line, away from the margins and second row.
+    private func verifyOpeningText(_ image: CGImage, name: String) throws {
+        let band = try XCTUnwrap(image.cropping(to: CGRect(x: 36, y: 44, width: 512, height: 36)))
+        let width = band.width, height = band.height
+        var gray = [UInt8](repeating: 0, count: width * height)
+        try gray.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(band, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        var edges = 0
+        for index in 1..<gray.count where index % width != 0 {
+            if abs(Int(gray[index]) - Int(gray[index - 1])) > 60 { edges += 1 }
+        }
+        XCTAssertGreaterThan(edges, 24, "Missing or blurred first line in \(name)")
     }
 
     @MainActor
@@ -455,6 +518,9 @@ final class IntelligentLayoutVisualTests: XCTestCase {
 
         // A transparent, blank or wrong-appearance attachment must fail even if the host fit.
         let cgImage = try XCTUnwrap(image.cgImage)
+        if label.hasPrefix("a-") || label == "c-quantity" || label.hasPrefix("c-mortgage-") {
+            try verifyOpeningText(cgImage, name: name)
+        }
         let width = 128, height = 192
         var pixels = [UInt8](repeating: 0, count: width * height)
         try pixels.withUnsafeMutableBytes { bytes in

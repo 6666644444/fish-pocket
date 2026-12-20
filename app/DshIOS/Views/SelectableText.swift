@@ -143,6 +143,12 @@ struct InlineSelectableTextView: UIViewRepresentable {
         view.isEditable = false
         view.isSelectable = allowsSelection
         view.isScrollEnabled = false
+        // This text is a self-sizing row. Only the conversation's outer scroll
+        // view owns bar effects; a second edge fade can obscure the first line.
+        if #available(iOS 26.0, *) {
+            view.topEdgeEffect.isHidden = true
+            view.bottomEdgeEffect.isHidden = true
+        }
         view.clipsToBounds = false
         view.backgroundColor = .clear
         view.textContainerInset = UIEdgeInsets(top: 4, left: 0, bottom: 3, right: 0)
