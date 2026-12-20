@@ -38,6 +38,25 @@ final class MarkdownReadingStyleTests: XCTestCase {
         XCTAssertEqual(markers[1].content, markers[0].content)
         XCTAssertGreaterThan(markers[2].content, markers[1].content)
         XCTAssertGreaterThan(markers[3].content, markers[2].content)
+
+        // A wide number can occur below the root too. Returning to a shallower
+        // level must restore its alignment, even with accessibility text.
+        let nested = [
+            MarkdownBlock.Item(text: "起点", indent: 0, checked: nil, number: nil),
+            MarkdownBlock.Item(text: "编号", indent: 1, checked: nil, number: 1000),
+            MarkdownBlock.Item(text: "说明", indent: 2, checked: nil, number: nil),
+            MarkdownBlock.Item(text: "细节", indent: 3, checked: false, number: nil),
+            MarkdownBlock.Item(text: "同级", indent: 1, checked: nil, number: 1),
+            MarkdownBlock.Item(text: "返回", indent: 0, checked: nil, number: nil),
+        ]
+        for readingStyle in [style, MarkdownReadingStyle(dynamicTypeSize: .accessibility3, boldText: true)] {
+            let columns = readingStyle.markers(for: nested).map(\.content)
+            XCTAssertGreaterThan(columns[1], columns[0])
+            XCTAssertGreaterThan(columns[2], columns[1])
+            XCTAssertGreaterThan(columns[3], columns[2])
+            XCTAssertEqual(columns[4], columns[1])
+            XCTAssertEqual(columns[5], columns[0])
+        }
     }
 
     func testHeadingHierarchyFollowsDynamicTypeWithoutFlatteningBody() {

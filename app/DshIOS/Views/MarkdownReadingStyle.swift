@@ -134,6 +134,11 @@ struct MarkdownReadingStyle: Equatable {
             widths[depth] = max(widths[depth], min(width, 72))
             return (text, width, depth)
         }
+        // A narrower child marker must not consume the indentation step
+        // after a wide parent number. Share the widest ancestor column.
+        for depth in 1...depthLimit {
+            widths[depth] = max(widths[depth], widths[depth - 1])
+        }
         return entries.enumerated().map { index, entry in
             let inset = CGFloat(entry.depth) * step
             let width = widths[entry.depth]
