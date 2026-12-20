@@ -554,10 +554,11 @@ final class SessionModel {
 
     /// Read the page before the oldest loaded event (C-11). Smaller pages keep the non-lazy
     /// timeline responsive while scrolling up; turn jumps still ask for larger batches (`anchor`).
-    func loadOlder(minMessages: Int = 30, beforePrepending: (@MainActor () -> Void)? = nil) async {
+    func loadOlder(minMessages: Int = 30, canPrepend: (@MainActor () -> Bool)? = nil,
+                   beforePrepending: (@MainActor () -> Void)? = nil) async {
         #if DEBUG
         if let records = debugHistoryRecords {
-            await loadOlder(minMessages: minMessages, beforePrepending: beforePrepending) { request in
+            await loadOlder(minMessages: minMessages, canPrepend: canPrepend, beforePrepending: beforePrepending) { request in
                 try await Task.sleep(for: .milliseconds(650))
                 let before = request["request"]["beforeSeq"].int ?? 0
                 let remaining = records.prefix(max(0, min(records.count, before - 1)))
@@ -568,12 +569,13 @@ final class SessionModel {
             return
         }
         #endif
-        await loadOlder(minMessages: minMessages, beforePrepending: beforePrepending) { request in
+        await loadOlder(minMessages: minMessages, canPrepend: canPrepend, beforePrepending: beforePrepending) { request in
             try await client.call("session/page", request)
         }
     }
 
-    func loadOlder(minMessages: Int = 30, beforePrepending: (@MainActor () -> Void)? = nil,
+    func loadOlder(minMessages: Int = 30, canPrepend: (@MainActor () -> Bool)? = nil,
+                   beforePrepending: (@MainActor () -> Void)? = nil,
                    fetch: @MainActor (JSON) async throws -> JSON) async {
         guard !Task.isCancelled, hasMoreHistory, !loadingOlder, let first = events.first?["seq"].int else { return }
         let epoch = historyEpoch
@@ -593,6 +595,13 @@ final class SessionModel {
             guard let page = SessionHistoryPage(reply, before: first, through: through) else {
                 app.showToast(String(localized: "加载失败"))
                 return
+            }
+            // Keep the fetched page pinned while UIKit is still moving the rows.
+            // Recheck the window after every suspension, including same-cursor
+            // replacements. Anchor capture and insertion stay on one main turn.
+            while canPrepend?() == false {
+                try await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled, historyEpoch == epoch, events.first?["seq"].int == first else { return }
             }
             beforePrepending?()
             events.insert(contentsOf: page.events, at: 0)

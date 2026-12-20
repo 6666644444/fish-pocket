@@ -1099,6 +1099,12 @@ struct TimelineScroll: Equatable {
             return current == offer && model.automaticHistoryPage == offer.page
         }
 
+        @MainActor
+        var canPrependHistory: Bool {
+            // A detached scroll view has no reading position to protect.
+            scrollView?.window == nil || canFollow
+        }
+
         #if DEBUG && targetEnvironment(simulator)
         weak var historyMeter: HistoryScrollProbe.Meter?
 
@@ -1878,7 +1884,11 @@ private struct LoadOlderTrigger: View {
                 // Its own task: scrolling on must not cancel the request halfway.
                 Task { @MainActor in
                     guard scroll.box.canLoadOlder(offer, in: model) else { return }
-                    await model.loadOlder(beforePrepending: scroll.preservePosition)
+                    let box = scroll.box
+                    await model.loadOlder(canPrepend: { box.canPrependHistory }, beforePrepending: {
+                        guard box.scrollView?.window != nil else { return }
+                        box.preservePosition()
+                    })
                 }
             }
             .accessibilityLabel("正在加载更早的消息")

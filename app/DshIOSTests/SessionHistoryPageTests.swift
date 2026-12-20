@@ -77,6 +77,91 @@ final class SessionHistoryPageTests: XCTestCase {
     }
 
     @MainActor
+    func testFetchedPageWaitsForDecelerationAndCapturesTheSettledAnchorOnce() async throws {
+        final class Scroll: UIScrollView {
+            var coasting = true
+            override var isDecelerating: Bool { coasting }
+        }
+        let app = AppModel(launchURL: try XCTUnwrap(URL(string: "http://127.0.0.1:1")))
+        let model = SessionModel(sessionId: "history-fixture", app: app)
+        model.apply(["type": "snapshot", "cursor": 42, "hasMore": true,
+                     "records": .array([userRecord(20, "current")])])
+        let box = TimelineScroll.Box()
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow()
+        let scroll = Scroll(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        box.scrollView = scroll
+        XCTAssertTrue(box.canPrependHistory, "A detached view must not hold a reply")
+        window.addSubview(scroll)
+        defer { scroll.removeFromSuperview(); window.isHidden = true }
+        XCTAssertFalse(box.canPrependHistory)
+        let pending = expectation(description: "Reply held during deceleration")
+        var checks = 0
+        var anchors = 0
+        let load = Task { @MainActor in
+            await model.loadOlder(canPrepend: {
+                checks += 1
+                if checks == 1 { pending.fulfill() }
+                return box.canPrependHistory
+            }, beforePrepending: {
+                XCTAssertFalse(scroll.isDecelerating)
+                XCTAssertTrue(model.loadingOlder)
+                XCTAssertEqual(model.items.first?.id, "u20")
+                anchors += 1
+            }) { _ in
+                ["cursor": 42, "hasMore": false, "records": .array([self.userRecord(19, "older")])]
+            }
+        }
+        defer { load.cancel() }
+        await fulfillment(of: [pending], timeout: 3)
+        XCTAssertTrue(model.loadingOlder)
+        XCTAssertEqual(anchors, 0)
+        XCTAssertEqual(model.items.map(\.id), ["u20"])
+        await model.loadOlder { _ in
+            XCTFail("A held reply must keep its single-flight reservation")
+            return self.reply([])
+        }
+        model.apply(["type": "event", "event": userRecord(43, "live")["event"]])
+        scroll.coasting = false
+        await load.value
+        XCTAssertEqual(anchors, 1)
+        XCTAssertEqual(model.items.map(\.id), ["u19", "u20", "u43"])
+        XCTAssertFalse(model.loadingOlder)
+        XCTAssertFalse(model.hasMoreHistory)
+    }
+
+    @MainActor
+    func testHeldHistoryDropsOnCancellationOrSameCursorReplacement() async throws {
+        for replace in [true, false] {
+            let app = AppModel(launchURL: try XCTUnwrap(URL(string: "http://127.0.0.1:1")))
+            let model = SessionModel(sessionId: "history-fixture", app: app)
+            let snapshot: JSON = ["type": "snapshot", "cursor": 42, "hasMore": true,
+                                  "records": .array([userRecord(20, "current")])]
+            model.apply(snapshot)
+            let pending = expectation(description: "Pending history reply")
+            var held = true
+            var first = true
+            let load = Task { @MainActor in
+                await model.loadOlder(canPrepend: {
+                    if first { first = false; pending.fulfill() }
+                    return !held
+                }, beforePrepending: { XCTFail("Stale anchor") }) { _ in
+                    ["cursor": 42, "hasMore": false, "records": .array([self.userRecord(19, "stale")])]
+                }
+            }
+            defer { load.cancel() }
+            await fulfillment(of: [pending], timeout: 3)
+            XCTAssertTrue(model.loadingOlder)
+            if replace { model.apply(snapshot) } else { load.cancel() }
+            held = false
+            await load.value
+            XCTAssertEqual(model.items.map(\.id), ["u20"])
+            XCTAssertTrue(model.hasMoreHistory)
+            XCTAssertFalse(model.loadingOlder)
+        }
+    }
+
+    @MainActor
     func testAutomaticHistoryChecksTheRestoredViewportBeforeAnotherRequest() async throws {
         let app = AppModel(launchURL: try XCTUnwrap(URL(string: "http://127.0.0.1:1")))
         let model = SessionModel(sessionId: "history-fixture", app: app)
