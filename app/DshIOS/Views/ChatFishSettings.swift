@@ -195,7 +195,7 @@ struct ChatFishSettings: View {
         } header: {
             Text("上网与 B 站")
         } footer: {
-            Text("Firefly 内置了 FFmpeg，支持她用原版 9 帧拼图看 B 站视频画面和字幕。")
+            Text("Fish 内置了 FFmpeg，支持她用原版 9 帧拼图看 B 站视频画面和字幕。")
         }
         .groupedRow()
     }

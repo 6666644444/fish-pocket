@@ -165,7 +165,7 @@ private struct RemoteScanSheet: View {
                             ContentUnavailableView {
                                 Label("相机暂时用不了", systemImage: "camera")
                             } description: {
-                                Text("系统认为还有别的 App 在前台，没有把相机交给 Firefly。退出分屏、关掉其他 App 再试；还是不行，重启设备通常就能恢复。")
+                                Text("系统认为还有别的 App 在前台，没有把相机交给 Fish。退出分屏、关掉其他 App 再试；还是不行，重启设备通常就能恢复。")
                             }
                             // On the preview's black, in either appearance.
                             .environment(\.colorScheme, .dark)

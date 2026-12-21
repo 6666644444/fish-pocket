@@ -17,7 +17,7 @@ enum PluginPins {
     /// The note for installing `version` of `package`, when the app keeps it at another one.
     static func note(package: String, version: String) -> String? {
         guard let pinned = self.version(of: package), version != pinned else { return nil }
-        return String(localized: "Firefly 目前固定使用 \(package) \(pinned)，不能安装 \(version)。")
+        return String(localized: "Fish 目前固定使用 \(package) \(pinned)，不能安装 \(version)。")
     }
 
     /// The engine's refusal (`pinRefusal` in pins.mjs) as a sentence; nil for any other text.
@@ -25,6 +25,6 @@ enum PluginPins {
         // The engine's own wording (engine/plugins/ios-host/pins.mjs pinRefusal), not the app's name: keep "Fish Pocket".
         guard let text, let match = text.firstMatch(of: /^(\S+) is pinned to (\S+) in Fish Pocket; (.+) cannot be installed\.$/) else { return nil }
         let wanted = String(match.3) == "default branch" ? String(localized: "默认分支") : String(match.3)
-        return String(localized: "Firefly 目前固定使用 \(String(match.1)) \(String(match.2))，不能安装 \(wanted)。")
+        return String(localized: "Fish 目前固定使用 \(String(match.1)) \(String(match.2))，不能安装 \(wanted)。")
     }
 }

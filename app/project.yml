@@ -40,7 +40,7 @@ settings:
     # The name under the icon (also the share sheet's, the widgets' and the watch app's), and the main
     # icon set (the watch app has one of the same name). The international app's are its own, so the
     # two can be told apart on one home screen; docs/design/brand/make-icons.py draws AppIconGlobal.
-    DSH_DISPLAY_NAME: Firefly
+    DSH_DISPLAY_NAME: Fish
     DSH_APP_ICON: AppIcon
     # The container the app and the widget extension share (widget snapshot). Rename it with the bundle ID.
     DSH_APP_GROUP: group.com.wsw.dsh-ios

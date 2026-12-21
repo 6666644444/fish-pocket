@@ -158,7 +158,7 @@ private struct SettingsList: View {
         .alert("重启 App 后生效", isPresented: $languageChanged) {
             Button("好", role: .cancel) {}
         } message: {
-            Text("退出 Firefly 再重新打开，界面就会换成新的语言。")
+            Text("退出 Fish 再重新打开，界面就会换成新的语言。")
         }
         .followSettings()
         .task { await load() }

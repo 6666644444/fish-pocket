@@ -228,7 +228,7 @@ jobs:
         run: scripts/build-engine.sh
 
       - name: Verify Darwin image, Git and filesystem contracts
-        if: startsWith(github.ref, 'refs/heads/sync/candidate-codex-layout-acceptance-') || github.ref == 'refs/heads/feat/firefly-intelligent-layout' || inputs.candidate_sha != ''
+        if: startsWith(github.ref, 'refs/heads/sync/candidate-') || github.ref == 'refs/heads/feat/firefly-intelligent-layout' || inputs.candidate_sha != ''
         timeout-minutes: 10
         shell: bash
         run: |

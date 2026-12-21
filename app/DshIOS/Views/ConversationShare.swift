@@ -145,7 +145,7 @@ struct SharedPicture {
         let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         // A second share with the same title must not overwrite a receiver's still-pending file.
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let url = folder.appendingPathComponent(safe.isEmpty ? "Firefly" : String(safe.prefix(60))).appendingPathExtension("png")
+        let url = folder.appendingPathComponent(safe.isEmpty ? "Fish" : String(safe.prefix(60))).appendingPathExtension("png")
         guard let data = image.pngData(),
               (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)) != nil,
               (try? data.write(to: url, options: .atomic)) != nil else { return [image] }
@@ -348,7 +348,7 @@ struct ConversationShareCard: View {
                 }
                 .frame(width: 22, height: 22)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                Text(verbatim: "Firefly").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink)
+                Text(verbatim: "Fish").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink)
                 Spacer(minLength: 0)
                 Text(Date.now, format: .dateTime.year().month().day())
                     .font(.caption)

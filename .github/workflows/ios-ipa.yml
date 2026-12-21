@@ -183,6 +183,10 @@ jobs:
           build="$($pb -c 'Print CFBundleVersion' "$app/Info.plist")"
           name="$($pb -c 'Print CFBundleDisplayName' "$app/Info.plist")"
           built_id="$($pb -c 'Print CFBundleIdentifier' "$app/Info.plist")"
+          if [[ "$GITHUB_REF" == refs/heads/sync/candidate-codex-layout-acceptance-* ]]; then
+            test "$name" = Fish
+          fi
+          test -n "$($pb -c 'Print CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles:0' "$app/Info.plist")"
           base="Firefly-$version-$build"
           notes=""
           pack() { rm -rf ipa && mkdir -p ipa/Payload && cp -R "$1" ipa/Payload/ && (cd ipa && zip -qry "../$2" Payload); }

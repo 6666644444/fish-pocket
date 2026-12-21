@@ -90,7 +90,7 @@ final class DataExport {
                 "exportedAt": .string(Self.time(Date())),
                 "notice": .string(String(localized: "内容由 AI 生成")),
                 "app": [
-                    "name": .string(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Firefly"),
+                    "name": .string(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Fish"),
                     "version": .string(info?["CFBundleShortVersionString"] as? String ?? ""),
                     "build": .string(info?["CFBundleVersion"] as? String ?? ""),
                 ],
@@ -102,7 +102,7 @@ final class DataExport {
             let data = try encoder.encode(document)
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let file = folder.appendingPathComponent(String(localized: "Firefly 导出 \(Self.day(Date()))") + ".fishpocket")
+            let file = folder.appendingPathComponent(String(localized: "Fish 导出 \(Self.day(Date()))") + ".fishpocket")
             try data.write(to: file, options: .atomic)
             Haptics.success()
             phase = .finished(file)

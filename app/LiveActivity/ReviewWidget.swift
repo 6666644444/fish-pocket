@@ -66,7 +66,7 @@ private struct ReviewWidgetView: View {
 
     /// What the count says under it.
     private var line: String {
-        if entry.snapshot.unset { return String(localized: "打开 Firefly 的学习页后显示") }
+        if entry.snapshot.unset { return String(localized: "打开 Fish 的学习页后显示") }
         if entry.due > 0 { return String(localized: "道错题今天要复习") }
         return entry.snapshot.dueTimes.isEmpty ? String(localized: "错题本是空的") : String(localized: "今天没有要复习的题")
     }

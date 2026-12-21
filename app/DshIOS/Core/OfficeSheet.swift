@@ -70,11 +70,11 @@ struct OfficeSheet: Sendable, Identifiable {
             let root = try book.xml(target)
             guard let table = root.child("sheetData") else { throw OfficePackage.Failure.invalid }
             let hidden: (OfficeElement) -> Bool = { ["1", "true"].contains($0.attr["hidden"] ?? "") }
-            var hiddenColumns = Set<Int>()
+            var hiddenColumns = IndexSet()
             for col in root.child("cols")?.children ?? [] where hidden(col) {
                 guard let lo = Int(col.attr["min"] ?? ""), let hi = Int(col.attr["max"] ?? ""),
-                      lo >= 1, hi >= lo, hi <= 16384, hi-lo < 2048 else { throw OfficePackage.Failure.limit }
-                hiddenColumns.formUnion(lo...hi)
+                      lo >= 1, hi >= lo, hi <= 16384 else { throw OfficePackage.Failure.limit }
+                hiddenColumns.insert(integersIn: lo...hi)
             }
             var cells: [Address: String] = [:], formulas: [Address: String] = [:]
             var numbers: [Address: Double] = [:]
