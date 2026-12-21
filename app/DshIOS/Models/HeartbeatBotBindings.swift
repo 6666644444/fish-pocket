@@ -713,7 +713,7 @@ final class CompanionNotificationDelegate: NSObject, UNUserNotificationCenterDel
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([.banner, .sound])
+        completionHandler(notification.request.identifier.hasPrefix("fish-turn-") ? [] : [.banner, .sound])
     }
 
     func userNotificationCenter(

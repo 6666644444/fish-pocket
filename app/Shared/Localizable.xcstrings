@@ -1,6 +1,1434 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "全量数据备份与恢复" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Full Backup and Restore"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copia de seguridad completa y restauración"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全データのバックアップと復元"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전체 데이터 백업 및 복원"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完整資料備份與回復"
+          }
+        }
+      }
+    },
+    "备份聊天、Bot、群聊、学习资料、技能、附件和工作区。ZIP 未加密，请只存到你信任的位置。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back up chats, Bots, group chats, study materials, skills, attachments, and your workspace. The ZIP file isn’t encrypted. Save it only in a location you trust."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guarda una copia de tus chats, Bots, chats de grupo, materiales de estudio, habilidades, archivos adjuntos y espacio de trabajo. El archivo ZIP no está cifrado. Guárdalo solo en una ubicación de confianza."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャット、Bot、グループチャット、学習資料、スキル、添付ファイル、ワークスペースをバックアップします。ZIPファイルは暗号化されないため、信頼できる場所にのみ保存してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅, Bot, 그룹 채팅, 학습 자료, 스킬, 첨부 파일 및 작업 공간을 백업합니다. ZIP 파일은 암호화되지 않으므로 신뢰할 수 있는 위치에만 저장하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "備份聊天記錄、Bot、群組聊天、學習資料、技能、附件和工作區。ZIP 檔案未加密，請只儲存到你信任的位置。"
+          }
+        }
+      }
+    },
+    "不包含钥匙串、模型密钥配置、缓存、日志和符号链接。聊天与工作区文件仍可能含私人信息。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Backups exclude keychain items, model API key settings, caches, logs, and symbolic links. Chats and workspace files may still contain private information."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La copia no incluye los elementos del llavero, los ajustes de las claves API de los modelos, las cachés, los registros ni los enlaces simbólicos. Los chats y los archivos del espacio de trabajo pueden contener información privada."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キーチェーン、モデルのキー設定、キャッシュ、ログ、シンボリックリンクは含まれません。チャットやワークスペース内のファイルには個人情報が含まれている場合があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키체인, 모델 키 설정, 캐시, 로그 및 심볼릭 링크는 포함되지 않습니다. 채팅과 작업 공간의 파일에는 개인 정보가 포함되어 있을 수 있습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "備份不含鑰匙圈項目、模型金鑰設定、快取、記錄檔和符號連結。聊天記錄和工作區檔案仍可能包含私人資訊。"
+          }
+        }
+      }
+    },
+    "跨证书恢复后，请重新填写语音、知识库和模型等凭据，并检查偏好开关。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After restoring with a different signing certificate, reenter your credentials for voice services, knowledge bases, models, and other services. Check your preferences, too."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si restauras los datos con otro certificado de firma, vuelve a introducir tus credenciales para los servicios de voz, las bases de conocimientos, los modelos y otros servicios. Revisa también tus preferencias."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別の証明書で署名したアプリに復元した後は、音声、ナレッジベース、モデルなどの認証情報を再入力し、各設定のオン／オフを確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 인증서로 서명한 앱에서 복원한 후에는 음성, 지식 베이스, 모델 등의 인증 정보를 다시 입력하고 환경설정에서 각 옵션의 활성화 여부를 확인하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若回復到使用不同憑證簽署的 App，請重新輸入語音、知識庫和模型等服務的認證資訊，並檢查各項偏好設定是否已開啟。"
+          }
+        }
+      }
+    },
+    "导出备份到“文件”" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export Backup to Files"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exportar copia a Archivos"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックアップを「ファイル」に書き出す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업을 ‘파일’ 앱으로 내보내기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將備份匯出到「檔案」"
+          }
+        }
+      }
+    },
+    "从 ZIP 恢复" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore from ZIP"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restaurar desde un ZIP"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIPから復元"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIP에서 복원"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從 ZIP 回復"
+          }
+        }
+      }
+    },
+    "仅导入你信任的备份，恢复的技能和工作区可能包含可执行代码。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import only backups you trust. Restored skills and workspaces may contain executable code."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importa solo copias de seguridad de confianza. Las habilidades y los espacios de trabajo restaurados pueden contener código ejecutable."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "信頼できるバックアップのみを読み込んでください。復元するスキルやワークスペースには実行可能なコードが含まれている場合があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "신뢰할 수 있는 백업만 가져오세요. 복원할 스킬과 작업 공간에 실행 가능한 코드가 포함되어 있을 수 있습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請只匯入你信任的備份。回復的技能和工作區可能包含可執行的程式碼。"
+          }
+        }
+      }
+    },
+    "恢复将替换本机数据，当前数据会保留为回滚副本。请先备份最近的更改。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restoring will replace the data on this device. A copy of your current data will be kept so you can revert if needed. Back up your latest changes first."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La restauración sustituirá los datos de este dispositivo. Se guardará una copia de los datos actuales por si necesitas recuperarlos. Haz primero una copia de los últimos cambios."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復元すると、このデバイスのデータが置き換わります。現在のデータは元に戻せるようコピーを残します。先に最近の変更をバックアップしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복원하면 이 기기의 데이터가 대체됩니다. 현재 데이터는 되돌릴 수 있도록 사본으로 보관합니다. 최근 변경 사항을 먼저 백업하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回復會取代此裝置上的資料。系統會保留目前資料的副本，以便還原。請先備份最近的更改。"
+          }
+        }
+      }
+    },
+    "确认恢复" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirm Restore"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirmar restauración"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復元を確定"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복원 확인"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認回復"
+          }
+        }
+      }
+    },
+    "完全退出 Fish 并重新打开以完成恢复。重启前的新更改不会合并。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit Fish completely and reopen it to finish restoring. Changes you make before restarting won’t be merged."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cierra Fish por completo y vuelve a abrir la app para terminar la restauración. Los cambios que hagas antes de reiniciar la app no se incorporarán a los datos restaurados."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fishを完全に終了してから開き直すと、復元が完了します。再起動までに加えた変更は復元後のデータに反映されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish를 완전히 종료한 다음 다시 열면 복원이 완료됩니다. 앱을 다시 열기 전까지 변경한 내용은 복원된 데이터에 병합되지 않습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請完全關閉 Fish 再重新開啟，以完成回復。重新開啟前所做的更改不會合併到回復的資料中。"
+          }
+        }
+      }
+    },
+    "已恢复备份，请重新配置凭据。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Backup restored. Please reenter your credentials."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copia restaurada. Vuelve a introducir tus credenciales."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックアップを復元しました。認証情報を再設定してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업을 복원했습니다. 인증 정보를 다시 설정하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已從備份回復，請重新設定認證資訊。"
+          }
+        }
+      }
+    },
+    "恢复未完成，已保留原数据。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore incomplete. Your original data has been preserved."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La restauración no se ha completado. Se han conservado los datos originales."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復元が完了しませんでした。元のデータは保持されています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복원을 완료하지 못했습니다. 기존 데이터는 그대로 보관되어 있습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未完成回復，已保留原有資料。"
+          }
+        }
+      }
+    },
+    "无法安全启动。已停止引擎以保护数据，请不要卸载应用。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish can’t start safely. The engine has stopped to protect your data. Don’t delete the app."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish no puede iniciarse de forma segura. El motor se ha detenido para proteger tus datos. No elimines la app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安全に起動できません。データ保護のため、エンジンを停止しました。アプリを削除しないでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "안전하게 시작할 수 없습니다. 데이터 보호를 위해 엔진을 중지했습니다. 앱을 삭제하지 마세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法安全啟動。為保護資料，已停止引擎。請勿刪除 App。"
+          }
+        }
+      }
+    },
+    "定时备份" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scheduled Backups"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copias de seguridad programadas"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定期バックアップ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "정기 백업"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定期備份"
+          }
+        }
+      }
+    },
+    "选择外部文件夹" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose an External Folder"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegir una carpeta externa"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外部フォルダを選択"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "외부 폴더 선택"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇外部檔案夾"
+          }
+        }
+      }
+    },
+    "立即备份到此目录" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back Up to This Folder Now"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hacer copia ahora en esta carpeta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今すぐこのフォルダにバックアップ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금 이 폴더에 백업"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即備份到此檔案夾"
+          }
+        }
+      }
+    },
+    "备份周期" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Backup Frequency"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frecuencia de las copias"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックアップの頻度"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업 주기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "備份頻率"
+          }
+        }
+      }
+    },
+    "每 3 天" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Every 3 Days"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cada 3 días"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3日ごと"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3일마다"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每 3 天"
+          }
+        }
+      }
+    },
+    "上次自动备份" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last Automatic Backup"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Última copia automática"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前回の自動バックアップ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마지막 자동 백업"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次自動備份"
+          }
+        }
+      }
+    },
+    "尚未自动备份" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No automatic backups yet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aún no hay copias automáticas"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "まだ自動バックアップを実行していません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 자동 백업을 실행하지 않았습니다"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未自動備份"
+          }
+        }
+      }
+    },
+    "仅在 Fish 位于前台且空闲时执行。请选择应用外的文件夹。只保留最近三份自动备份。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic backups run only when Fish is in the foreground and idle. Choose a folder outside the app. Only the three most recent automatic backups are kept."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las copias automáticas solo se realizan cuando Fish está en primer plano y sin actividad. Elige una carpeta fuera de la app. Solo se conservan las tres últimas copias automáticas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fishがフォアグラウンドにあり、処理を実行していないときにのみバックアップします。アプリの外にあるフォルダを選択してください。自動バックアップは最新の3件のみ保持されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish가 화면에 열려 있고 실행 중인 작업이 없을 때만 백업합니다. 앱 외부의 폴더를 선택하세요. 자동 백업은 최근 3개만 보관합니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只在 Fish 於前景執行且閒置時備份。請選擇 App 外的檔案夾。僅保留最近三份自動備份。"
+          }
+        }
+      }
+    },
+    "文件夹权限已失效，请重新选择。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish no longer has access to this folder. Please select it again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish ya no tiene acceso a esta carpeta. Vuelve a seleccionarla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダへのアクセス権が失効しました。フォルダを選択し直してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "폴더 접근 권한이 만료되었습니다. 폴더를 다시 선택하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檔案夾的存取權限已失效，請重新選擇。"
+          }
+        }
+      }
+    },
+    "请先暂停会话、通话或后台任务，等待引擎空闲后再试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause any active chats, calls, or background tasks. Try again when the engine is idle."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pon en pausa los chats, las llamadas o las tareas en segundo plano que estén en curso. Vuelve a intentarlo cuando el motor esté inactivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッション、通話、バックグラウンドタスクを一時停止し、エンジンの処理が終了してからやり直してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세션, 통화 또는 백그라운드 작업을 일시 정지하고 엔진이 처리를 마치면 다시 시도하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先暫停進行中的對話、通話或背景作業，等引擎閒置後再試。"
+          }
+        }
+      }
+    },
+    "备份或恢复正在进行" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Backup or restore in progress"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copia de seguridad o restauración en curso"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックアップまたは復元を実行中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업 또는 복원 진행 중"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在備份或回復"
+          }
+        }
+      }
+    },
+    "备份成功" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Backup successful"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copia de seguridad completada"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックアップが完了しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업 완료"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "備份成功"
+          }
+        }
+      }
+    },
+    "备份失败，请检查可用空间和目录权限。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Backup failed. Check available storage and folder permissions."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha podido crear la copia. Comprueba el espacio disponible y los permisos de la carpeta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックアップに失敗しました。空き容量とフォルダへのアクセス権を確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업에 실패했습니다. 여유 공간과 폴더 접근 권한을 확인하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "備份失敗，請檢查可用空間和檔案夾的存取權限。"
+          }
+        }
+      }
+    },
+    "备份已取消，请在前台空闲时重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Backup canceled. Try again when Fish is in the foreground and idle."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copia cancelada. Vuelve a intentarlo cuando Fish esté en primer plano y sin actividad."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックアップをキャンセルしました。アプリを開いたまま、ほかの処理が終了してからやり直してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업이 취소되었습니다. 앱을 화면에 열어 둔 상태에서 실행 중인 작업이 없을 때 다시 시도하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消備份，請在 Fish 於前景執行且閒置時再試。"
+          }
+        }
+      }
+    },
+    "备份包无效、损坏或包含不安全路径。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The backup is invalid, damaged, or contains unsafe file paths."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La copia no es válida, está dañada o contiene rutas de archivo no seguras."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックアップが無効か、破損しているか、安全でないパスが含まれています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업 파일이 유효하지 않거나 손상되었거나 안전하지 않은 경로가 포함되어 있습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "備份檔案無效、已損毀或包含不安全的路徑。"
+          }
+        }
+      }
+    },
+    "备份超出大小或文件数量限制，或可用空间不足。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The backup exceeds the size or file count limit, or there isn’t enough storage space."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La copia supera el límite de tamaño o de número de archivos, o no hay suficiente espacio disponible."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックアップのサイズまたはファイル数が上限を超えているか、空き容量が不足しています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업 크기 또는 파일 수가 한도를 초과했거나 여유 공간이 부족합니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "備份大小或檔案數量超過上限，或可用空間不足。"
+          }
+        }
+      }
+    },
+    "无法验证数据库，请检查备份或稍后重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t verify the database. Check the backup or try again later."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha podido verificar la base de datos. Comprueba la copia o vuelve a intentarlo más tarde."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "データベースを検証できません。バックアップを確認するか、あとでやり直してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데이터베이스를 검증할 수 없습니다. 백업을 확인하거나 나중에 다시 시도하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法驗證資料庫，請檢查備份或稍後再試。"
+          }
+        }
+      }
+    },
+    "无法读取所选文件，请检查权限。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t read the selected file. Check its permissions."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha podido leer el archivo seleccionado. Comprueba sus permisos."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択したファイルを読み込めません。アクセス権を確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택한 파일을 읽을 수 없습니다. 접근 권한을 확인하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取所選的檔案，請檢查存取權限。"
+          }
+        }
+      }
+    },
+    "任务已完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Task complete"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tarea completada"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タスクが完了しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "작업이 완료되었습니다"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任務已完成"
+          }
+        }
+      }
+    },
+    "恢复准备中" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparing to restore…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparando la restauración…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復元を準備中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복원 준비 중"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在準備回復"
+          }
+        }
+      }
+    },
+    "正在备份" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Backing up…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creando copia de seguridad…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックアップ中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업 중"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在備份"
+          }
+        }
+      }
+    },
+    "仅限前台，失败后至少一小时再重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Backups run only in the foreground. If a backup fails, Fish waits at least an hour before trying again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las copias solo se realizan en primer plano. Si una falla, Fish espera al menos una hora antes de volver a intentarlo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォアグラウンドでのみ実行します。失敗した場合は1時間以上経過してから再試行します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱이 화면에 열려 있을 때만 실행합니다. 실패하면 최소 1시간 후에 다시 시도합니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅在前景執行。若備份失敗，至少會等一小時再試。"
+          }
+        }
+      }
+    },
+    "已保存备份，但未能清理旧的自动备份。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Backup saved, but Fish couldn’t remove older automatic backups."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se ha guardado la copia, pero no se han podido eliminar las copias automáticas antiguas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックアップを保存しましたが、古い自動バックアップを削除できませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업을 저장했지만 이전 자동 백업을 삭제하지 못했습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已儲存備份，但無法移除舊的自動備份。"
+          }
+        }
+      }
+    },
+    "上次自动备份结果" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last Automatic Backup Result"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resultado de la última copia automática"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前回の自動バックアップの結果"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마지막 자동 백업 결과"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次自動備份結果"
+          }
+        }
+      }
+    },
+    "仅支持标准 ZIP，单包上限 4 GB，最多 60,000 个条目。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only standard ZIP files are supported. Each file can contain up to 60,000 entries and must be no larger than 4 GB."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo se admiten archivos ZIP estándar de hasta 4 GB y 60 000 entradas cada uno."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標準のZIP形式のみに対応しています。1ファイルにつき最大4 GB、60,000項目までです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "표준 ZIP 형식만 지원합니다. 백업 파일 하나당 최대 4GB, 60,000개 항목까지 허용됩니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅支援標準 ZIP 格式。每個備份檔案上限為 4 GB，最多可包含 60,000 個項目。"
+          }
+        }
+      }
+    },
+    "恢复完成后将保留上一个数据目录。请确保设备有足够空间。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The previous data folder will be kept after the restore. Make sure your device has enough storage space."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se conservará la carpeta de datos anterior tras la restauración. Asegúrate de que el dispositivo tenga suficiente espacio disponible."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復元後も以前のデータフォルダは保持されます。デバイスに十分な空き容量があることを確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복원한 후에도 이전 데이터 폴더는 유지됩니다. 기기에 여유 공간이 충분한지 확인하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回復後會保留原本的資料檔案夾。請確認裝置有足夠的可用空間。"
+          }
+        }
+      }
+    },
+    "重新选择文件夹" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select Folder Again"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volver a seleccionar la carpeta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダを選択し直す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "폴더 다시 선택"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新選擇檔案夾"
+          }
+        }
+      }
+    },
+    "建议先导出当前数据，再选择备份包。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We recommend exporting your current data before selecting a backup."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te recomendamos exportar los datos actuales antes de seleccionar una copia de seguridad."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先に現在のデータを書き出してから、バックアップファイルを選択することをおすすめします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 데이터를 먼저 내보낸 다음 백업 파일을 선택하는 것이 좋습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "建議先匯出目前的資料，再選擇備份檔案。"
+          }
+        }
+      }
+    },
+    "恢复失败，请检查文件或剩余空间。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore failed. Check the file and available storage space."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se han podido restaurar los datos. Comprueba el archivo y el espacio disponible."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復元に失敗しました。ファイルまたは空き容量を確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복원에 실패했습니다. 파일 또는 여유 공간을 확인하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回復失敗，請檢查檔案或剩餘空間。"
+          }
+        }
+      }
+    },
     "工作表" : {
       "localizations" : {
         "en" : {

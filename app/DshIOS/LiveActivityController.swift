@@ -67,6 +67,7 @@ final class LiveActivityController {
     }
 
     func attach(_ app: AppModel) {
+        guard TurnBanner.hasIsland else { return }
         guard !app.isRetired, self.app !== app else { return }
         hold(nil)
         retire()

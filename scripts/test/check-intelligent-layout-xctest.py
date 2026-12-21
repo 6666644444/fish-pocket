@@ -48,6 +48,14 @@ required.update({
         "testRedactsNeighborsAndRechecksVisibleTerms",
         "testFilteredPageStillAdvancesRawCursorAndMasksDecodedToken",
     ),
+    "MigrationTests": (
+        "testRoundTripIncludesWorkspaceWithoutCredentialsOrRecovery",
+        "testWALIsSnapshottedInIsolatedLearningDirectory",
+        "testDesktopRescueAndRejectedZipEntries",
+        "testColdOnlyActivationAndRollbackAtBothMoves",
+        "testAutomaticRetentionAndRetryDoNotTouchOtherArchives",
+        "testBannerNeedsMatchingLiveBackgroundSuccessNoSystemOrIsland",
+    ),
     "ReadAloudTests": (
         "testLiveCallHidesSplitFencesWithoutClosingOnEmbeddedMarkers",
         "testPlainRedactsMalformedAndUnfinishedLayoutFences",

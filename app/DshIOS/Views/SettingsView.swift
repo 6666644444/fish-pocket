@@ -142,6 +142,10 @@ private struct SettingsList: View {
             // on this phone rather than about running the agent.
             Section {
                 NavigationLink { StoragePage() } label: { row("存储空间", "internaldrive") }
+                NavigationLink { MigrationPage() } label: {
+                    row("全量数据备份与恢复", "externaldrive.badge.timemachine",
+                        MigrationManager.shared.needsFolder ? String(localized: "重新选择文件夹") : "")
+                }
                 NavigationLink { DrawerView.archive() } label: {
                     let count = DrawerView.archivedCount(app)
                     row("已归档会话", "archivebox", count > 0 ? "\(count)" : "")

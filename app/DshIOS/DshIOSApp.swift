@@ -10,6 +10,7 @@ struct DshIOSApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        guard MigrationStore.boot != .blocked else { return }
         // JavaScriptCore reads the process environment on first use. Initialize it before
         // the engine starts and writes its launch environment; parse Sucrase in the background.
         MiniAppCompiler.shared.warmUp()
@@ -32,16 +33,23 @@ struct DshIOSApp: App {
 
     var body: some Scene {
         WindowGroup(id: Self.window, for: SessionWindow.self) { $window in
-            RootView(session: window?.session)
-                .environmentObject(engine)
-                .toggleStyle(.appSwitch)
-                .onAppear { engine.start() }
+            if MigrationStore.boot == .blocked {
+                Text("无法安全启动。已停止引擎以保护数据，请不要卸载应用。").padding()
+            } else {
+                RootView(session: window?.session)
+                    .environmentObject(engine)
+                    .toggleStyle(.appSwitch)
+                    .onAppear { engine.start() }
+            }
         }
         .commands { ShellCommands() }
         .backgroundTask(.appRefresh(BackgroundKeeper.refreshIdentifier)) {
+            guard MigrationStore.boot != .blocked else { return }
             await BackgroundKeeper.shared.refreshAppContent()
         }
         .onChange(of: scenePhase) { _, phase in
+            guard MigrationStore.boot != .blocked else { return }
+            MigrationManager.shared.phase(phase)
             // Shared from another app, but the link did not bring the app up: it is taken now.
             if phase == .active, let id = ShareInbox.waiting().first {
                 LinkInbox.shared.request = LinkRequest(link: .share(id))
@@ -115,6 +123,7 @@ final class EngineConnection {
         guard let model = beginConnection(to: url, generation: current) else { return }
         await model.connect()
         guard publish(model) else { return }
+        MigrationManager.shared.resumeTimer()
         if model.heartbeatBindings.pending && model.heartbeatBindings.rules.isEmpty {
             model.heartbeatBindings.synchronize(model.botTeam.bots, engine: model.client)
         }

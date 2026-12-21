@@ -243,6 +243,10 @@ final class AppModel {
     /// `api-session/status` from `$events`: the live running flag, which wins over
     /// `session/list` (that one can read idle while a tool call runs).
     @ObservationIgnored private var runningStatus: [String: Bool] = [:]
+    var idleForMigration: Bool {
+        !runningStatus.values.contains(true) && !sessions.values.contains(where: \.running) &&
+            approvals.isEmpty && questionRequests.isEmpty
+    }
     @ObservationIgnored private var listeners: [UUID: (String, [JSON]) -> Void] = [:]
     /// Subagent children by parent, rebuilt with the list; rows ask per redraw.
     @ObservationIgnored private(set) var childSessions: [String: [String]] = [:]
@@ -791,6 +795,7 @@ final class AppModel {
         let running = sessions.values.filter(\.running)
         // 我的应用: an app the agent changed is published once its turn is over.
         let busy = !running.isEmpty
+        if busy || !liveJobs.isEmpty { MigrationManager.shared.interrupt() }
         if MiniAppPublisher.agentBusy != busy {
             MiniAppPublisher.agentBusy = busy
             if !busy { MiniAppStore.shared.refresh() }
@@ -957,6 +962,7 @@ final class AppModel {
                 eventsClientId = nil
                 if connected { LaunchTrace.log("engine connection lost") }
                 connected = false
+                MigrationManager.shared.interrupt()
                 backgroundKeeper?.markContinuedOutcomeUncertain()
                 approvals = [:]
                 questionRequests = [:]
@@ -1004,6 +1010,7 @@ final class AppModel {
             let args = frame["args"].array
             guard let id = args.first?.string, let running = args.dropFirst().first?.bool else { return }
             runningStatus[id] = running
+            if running { MigrationManager.shared.interrupt() }
             if sessions[id] != nil {
                 record(.status(id, running: running, agentAvailable: true))
                 // The lists hear of it a moment later (`listed`).

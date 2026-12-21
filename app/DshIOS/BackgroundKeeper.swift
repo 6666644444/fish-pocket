@@ -3,6 +3,7 @@ import AVFoundation
 import BackgroundTasks
 import SwiftUI
 import UIKit
+import UserNotifications
 
 /// Keeps the engine running while the app is off screen and something needs it. iOS suspends
 /// the whole process shortly after the app leaves the screen, and with it Node: agent turns,
@@ -55,6 +56,8 @@ final class BackgroundKeeper {
     /// A replay after a lost stream cannot certify a turn tracked before the gap.
     private(set) var turnEvidenceGeneration: UInt64 = 0
     private var systemCompletions: [String: Int] = [:]
+    private var banners = TurnBanner()
+    private var backgroundEpoch: UInt64 = 0
     private var lease = ContinuedTurnLease()
     private var pendingOutcome: Task<Void, Never>?
     /// The 活动 tab lists work that needs the engine: sessions, jobs, automations, chat apps (`update`).
@@ -115,6 +118,7 @@ final class BackgroundKeeper {
     func update(running titles: [String], sessions: Set<String>, keepAlive: Bool) {
         running = titles
         runningSessions = sessions
+        defer { flushBanners() }
         if keepAlive != listed { KeepAliveDiagnostics.note("work \(keepAlive ? "listed" : "none") background=\(inBackground)") }
         listed = keepAlive
         if titles.isEmpty {
@@ -140,6 +144,10 @@ final class BackgroundKeeper {
 
     func updateTurnOutcome(session: String, outcome: TurnOutcome?, live: Bool) {
         turnOutcomes[session] = outcome
+        if !TurnBanner.hasIsland {
+            banners.observe(session, outcome, live: live, background: inBackground && !callActive)
+        }
+        defer { flushBanners() }
         if systemCompletions[session] != outcome?.turn { systemCompletions.removeValue(forKey: session) }
         if submitted != nil || continued != nil {
             lease.observe(session: session, outcome: outcome, isRunning: runningSessions.contains(session),
@@ -158,6 +166,7 @@ final class BackgroundKeeper {
     func markContinuedOutcomeUncertain() {
         // Losing a stream removes our proof of success, not the system's execution window.
         turnEvidenceGeneration &+= 1
+        banners = TurnBanner()
         if submitted != nil || continued != nil { lease.markEvidenceInterrupted() }
     }
 
@@ -180,6 +189,7 @@ final class BackgroundKeeper {
     /// otherwise the system may suspend the app as usual.
     func setCallActive(_ active: Bool) {
         callActive = active
+        if active { MigrationManager.shared.interrupt() }
         KeepAliveDiagnostics.note("call \(active ? "on" : "off") busy=\(busy)")
         guard inBackground else { return }
         if active { stopKeeping() } else if shouldPlay { audio.start() }
@@ -194,6 +204,8 @@ final class BackgroundKeeper {
             if inBackground { KeepAliveDiagnostics.note("foreground") }
             leaving = false
             inBackground = false
+            backgroundEpoch &+= 1
+            banners.foreground()
             pollTask?.cancel()
             stopKeeping()
             endGrace()
@@ -348,6 +360,7 @@ final class BackgroundKeeper {
             return
         }
         submitted = nil
+        defer { flushBanners() }
         guard continuedEnabled, !running.isEmpty else {
             task.setTaskCompleted(success: false)
             return
@@ -400,7 +413,48 @@ final class BackgroundKeeper {
         case completed, unsuccessful, unknown, disabled, expired
     }
 
+    private func canNotify(_ id: String, turn: Int) -> Bool {
+        guard inBackground, UIApplication.shared.applicationState == .background,
+              !callActive, !CallCenter.shared.active, !TurnBanner.hasIsland,
+              !showedSystemCompletion(session: id, turn: turn),
+              let app = EngineConnection.shared.app, app.connected, !app.isRetired,
+              let row = app.sessions[id], !row.running, !row.isSubagent, !row.blank,
+              !app.botTeam.teamSessionIds.contains(id),
+              !app.heartbeatBindings.hiddenEngineSessionIds.contains(id),
+              !app.heartbeatBindings.hiddenFishSessionIds.contains(id),
+              let outcome = turnOutcomes[id], outcome.turn == turn, outcome.phase == .completed,
+              app.control(id, "inbox")?["next-turn"].array.isEmpty != false else { return false }
+        return !app.sessions.values.contains { $0.running && $0.isSubagent && app.rootSession(of: $0.id) == id }
+    }
+
+    private func flushBanners() {
+        guard !banners.pending.isEmpty, submitted == nil, continued == nil else { return }
+        for (id, n) in banners.pending {
+            // Keep the ticket until the last child status settles.
+            if let app = EngineConnection.shared.app,
+               app.sessions.values.contains(where: { $0.running && $0.isSubagent && app.rootSession(of: $0.id) == id }) { continue }
+            let eligible = canNotify(id, turn: n)
+            guard banners.take(id, active: runningSessions.contains(id), systemPending: false,
+                               systemHandled: showedSystemCompletion(session: id, turn: n),
+                               eligible: eligible, hasIsland: TurnBanner.hasIsland) != nil else { continue }
+            let generation = turnEvidenceGeneration, epoch = backgroundEpoch
+            Task { @MainActor in
+                let center = UNUserNotificationCenter.current()
+                let settings = await center.notificationSettings()
+                guard settings.authorizationStatus == .authorized, settings.alertSetting == .enabled,
+                      generation == turnEvidenceGeneration, epoch == backgroundEpoch,
+                      canNotify(id, turn: n) else { return }
+                let content = UNMutableNotificationContent()
+                content.title = String(localized: "任务已完成")
+                content.sound = .default
+                let request = UNNotificationRequest(identifier: "fish-turn-" + UUID().uuidString, content: content, trigger: nil)
+                try? await center.add(request)
+            }
+        }
+    }
+
     private func finishContinued(reason: ContinuedEnd) {
+        defer { flushBanners() }
         guard #available(iOS 26.0, *) else { return }
         pendingOutcome?.cancel()
         pendingOutcome = nil

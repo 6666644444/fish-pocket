@@ -88,7 +88,7 @@ final class NodeEngine: ObservableObject {
     }
 
     func start() {
-        guard !started else { return }
+        guard MigrationStore.boot != .blocked, !started else { return }
         started = true
         guard Self.cpuRunsEngine else {
             phase = .unsupported
