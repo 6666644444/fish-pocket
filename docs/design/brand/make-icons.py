@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the app icon, its recoloured alternates, the launch mark and README mascot from mascot-icon.png.
+"""Build the mascot alternates and README artwork. Fish owns its main icon, preview and launch mark.
 
 Run from the repository root: docs/design/brand/make-icons.py
 The alternate icons without the mascot are drawn by make-drawn-icons.swift; run that first.
@@ -71,9 +71,7 @@ def save_appearances(picture, mask, folder, flat=False):
 
 
 icon = Image.open("docs/design/brand/mascot-icon.png").convert("RGB").resize((1024, 1024), Image.LANCZOS)
-icons = CATALOG + "AppIcon.appiconset/"
 mascot_mask = subject_mask("mascot")
-save_appearances(icon, mascot_mask, icons)
 icon.resize((192, 192), Image.LANCZOS).save("docs/assets/icon.png", optimize=True)
 rounded(icon, 640).save("docs/assets/mascot.png", optimize=True)
 
@@ -97,8 +95,6 @@ def preview(image, name):
     """The picture the icon page shows (app icon sets cannot be loaded as images): 60 pt at 3x."""
     image.resize((180, 180), Image.LANCZOS).save(CATALOG + f"AppIconPreview/{name}.imageset/{name}.png", optimize=True)
 
-
-preview(icon, "Default")
 
 # The alternate icons people can pick in Settings (app/DshIOS/Views/AppIconPage.swift).
 for name, hue, saturation in [("Pink", 335, 0.9), ("Mint", 165, 0.85), ("Violet", 275, 1.0)]:
@@ -133,8 +129,3 @@ for name, source in [("Geometric", "geometric"), ("Pixel", "pixel"), ("Sticker",
     else:
         save_appearances(picture, subject_mask(source), folder, flat=name == "Geometric")
     preview(picture, name)
-
-for scale, suffix in [(2, "@2x"), (3, "@3x")]:
-    mark = rounded(icon, 72 * scale)
-    mark.save(CATALOG + f"LaunchMark.imageset/LaunchMark{suffix}.png", optimize=True)
-    mark.save(CATALOG + f"LaunchMark.imageset/LaunchMark-Dark{suffix}.png", optimize=True)

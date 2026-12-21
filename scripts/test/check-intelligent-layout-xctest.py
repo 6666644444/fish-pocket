@@ -48,6 +48,7 @@ required.update({
         "testRedactsNeighborsAndRechecksVisibleTerms",
         "testFilteredPageStillAdvancesRawCursorAndMasksDecodedToken",
     ),
+    "LaunchAssetTests": ("testLaunchMarkUsesFishInBothAppearances",),
     "MigrationTests": (
         "testRoundTripIncludesWorkspaceWithoutCredentialsOrRecovery",
         "testWALIsSnapshottedInIsolatedLearningDirectory",

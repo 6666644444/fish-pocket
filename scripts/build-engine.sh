@@ -22,6 +22,20 @@ python3 "$root/scripts/bundle-chat-plugins.py" "$out/chat-plugins"
 (cd "$out" && npm install --omit=dev --os=ios --cpu=arm64 --ignore-scripts --no-audit --no-fund --loglevel=error)
 
 nm="$out/node_modules"
+# npm links this file: dependency to ../shims. Some signing tools unzip
+# a link as a text file, which Node then attempts to parse as JavaScript.
+# Only materialize our own package. Copying .bin scripts would change their
+# relative imports and pruning the source would break the pinned-source check.
+shim=node-addon-require-builtin-ios-arm64
+if [ -L "$nm/$shim" ]; then
+  [ "$nm/$shim" -ef "$out/shims/$shim" ] || { echo "Unexpected npm target for $shim" >&2; exit 1; }
+  unlink "$nm/$shim"
+  cp -R "$out/shims/$shim" "$nm/$shim"
+fi
+[ -d "$nm/$shim" ] && [ ! -L "$nm/$shim" ] || { echo "Missing installed $shim directory" >&2; exit 1; }
+for leaf in index.js package.json; do
+  [ ! -L "$nm/$shim/$leaf" ] && cmp "$out/shims/$shim/$leaf" "$nm/$shim/$leaf" || exit 1
+done
 before=$(du -sk "$nm" | cut -f1)
 # Native code: Mach-O/ELF addons and executables for other platforms, and the static
 # libraries a package ships to link its own addon against (libreoffice-kit's prebuilds).
@@ -60,5 +74,16 @@ for notice in "$src"/notices/*.NOTICE; do
   name="$(basename "$notice" .NOTICE)"
   [ -d "$nm/$name" ] && cp "$notice" "$nm/$name/NOTICE"
 done
+# Exercise the real package entry on the build host using the same iOS
+# package selection as NodeMobile. The simulator separately runs the engine.
+(cd "$out" && node --expose-internals --input-type=commonjs - <<'NODE'
+const assert = require('node:assert/strict');
+Object.defineProperties(process, { platform: { value: 'ios' }, arch: { value: 'arm64' } });
+const binding = require('node-addon-require-builtin');
+assert.equal(binding.getBindingInfo().bindingSource, 'optional-package');
+assert.equal(binding.getBindingInfo().optionalPackageName, 'node-addon-require-builtin-ios-arm64');
+assert.equal(binding.requireBuiltin('node:path'), require('node:path'));
+NODE
+)
 after=$(du -sk "$nm" | cut -f1)
 echo "engine: $out ($((before/1024)) MB -> $((after/1024)) MB)"

@@ -35,6 +35,7 @@ class LayoutVisualGateTests(unittest.TestCase):
         files = sorted(TESTS.glob("IntelligentLayout*Tests.swift"))
         files.extend(sorted(TESTS.glob("Markdown*Tests.swift")))
         files.append(TESTS / "ReadAloudTests.swift")
+        files.append(TESTS / "LaunchAssetTests.swift")
         files.append(TESTS / "MigrationTests.swift")
         files.append(TESTS / "RoomSearchTests.swift")
         files.append(TESTS / "OfficePreviewTests.swift")

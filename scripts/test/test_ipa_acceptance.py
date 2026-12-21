@@ -247,6 +247,11 @@ class IPAArchiveTests(unittest.TestCase):
         for name, version in versions.items():
             payload[root + f"nodejs-project/node_modules/{name}/package.json"] = json.dumps(
                 {"name": name, "version": version}).encode()
+        shim = "node-addon-require-builtin-ios-arm64"
+        installed = root + "nodejs-project/node_modules/" + shim
+        for leaf in ("index.js", "package.json"):
+            payload[installed + "/" + leaf] = sources[f"shims/{shim}/{leaf}"]
+        shim_errors = ("shim-link", "shim-text", "shim-missing", "shim-stale", "shim-shadow", "shim-manifest")
         adapter = "@deepseek-ai/dsh-llm-pi-ai"
         manifest = root + f"nodejs-project/node_modules/{adapter}/package.json"
         package_errors = {
@@ -260,6 +265,7 @@ class IPAArchiveTests(unittest.TestCase):
         bootstrap = root + "nodejs-project/boot.mjs"
         extra_skill = root + "nodejs-project/skills/untracked/SKILL.md"
         linked_members = {
+            "linked-shim": installed + "/index.js",
             "linked-auth": auth,
             "linked-office": root + "python/native-packages/docx/templates/default.docx",
             "linked-pointer": root + "python/native-packages/PIL/_imaging.fwork",
@@ -271,10 +277,24 @@ class IPAArchiveTests(unittest.TestCase):
             ipa = Path(directory) / "fixture.ipa"
             for version in ("exact", "missing", "stale", "missing-binary", "bad-pointer", "simulator-binary", "missing-template",
                             "stale-auth", "stale-bootstrap", "linked-auth", "unexpected-skill", "linked-office",
-                            "linked-pointer", "linked-framework", "linked-app-binary", "linked-extension-plist", *package_errors):
+                            "linked-pointer", "linked-framework", "linked-app-binary", "linked-extension-plist", "linked-shim", *shim_errors, *package_errors):
                 with self.subTest(version=version):
                     with zipfile.ZipFile(ipa, "w") as archive:
+                        if version in ("shim-link", "shim-text"):
+                            # Some re-packers extract a Unix link as a JS file containing its target.
+                            entry = zipfile.ZipInfo(installed)
+                            entry.create_system = 3
+                            entry.external_attr = ((stat.S_IFLNK if version == "shim-link" else stat.S_IFREG) | 0o755) << 16
+                            archive.writestr(entry, ("../shims/" + shim).encode())
+                        if version == "shim-shadow":
+                            archive.writestr(installed + ".js", b"wrong")
                         for key, data in payload.items():
+                            if key.startswith(installed + "/"):
+                                if version in ("shim-link", "shim-text", "shim-missing"):
+                                    continue
+                                if (key.endswith("/index.js") and version == "shim-stale") or (
+                                        key.endswith("/package.json") and version == "shim-manifest"):
+                                    data = b"stale"
                             if key == manifest:
                                 if version in ("missing-package", "misplaced-package"):
                                     continue
@@ -326,6 +346,9 @@ class IPAArchiveTests(unittest.TestCase):
                         self.assertEqual(result["verifiedOfficeFiles"], list(office_files))
                         self.assertEqual(result["verifiedEngineManifestVersions"], versions)
                         self.check_delivery(ipa, commit, result)
+                    elif version in shim_errors:
+                        with self.assertRaisesRegex(ValueError, shim):
+                            check(ipa, bundle, commit, v3=True)
                     elif version in package_errors:
                         with self.assertRaisesRegex(ValueError, package_errors[version] + ": " + adapter):
                             check(ipa, bundle, commit, v3=True)

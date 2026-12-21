@@ -75,6 +75,22 @@ def regular_member(archive: zipfile.ZipFile, path: str) -> zipfile.ZipInfo:
     return member
 
 
+def verify_ios_binding(archive: zipfile.ZipFile, engine: str, names: set[str], sources: dict[str, bytes]) -> None:
+    """Node resolves a bare file (including a flattened link) before a package directory."""
+    package = "node-addon-require-builtin-ios-arm64"
+    installed = engine + "node_modules/" + package
+    if any(installed + suffix in names for suffix in ("", ".js", ".json", ".node")):
+        raise ValueError(f"File shadows the installed iOS binding: {package}")
+    for leaf in ("package.json", "index.js"):
+        path = installed + "/" + leaf
+        if path not in names:
+            raise ValueError(f"Missing installed iOS binding file: {path}")
+        member = regular_member(archive, path)
+        expected = sources[f"shims/{package}/{leaf}"]
+        if member.file_size != len(expected) or archive.read(member) != expected:
+            raise ValueError(f"Installed iOS binding differs from pinned source: {path}")
+
+
 def verify_engine_manifests(archive: zipfile.ZipFile, engine: str, commit: str, names: set[str]) -> dict[str, str]:
     # Read the lock at the verified checkout, not npm's possibly rewritten copy in the IPA.
     repo = Path(__file__).resolve().parent.parent
@@ -236,6 +252,7 @@ def verify(ipa: Path, bundle_id: str, source_ref: str | None = None, app_group: 
             details["matchedSourceCommit"] = commit
             details["matchedSourceFiles"] = len(sources)
             if v3:
+                verify_ios_binding(archive, engine, name_set, sources)
                 details["verifiedEngineManifestVersions"] = verify_engine_manifests(archive, engine, commit, name_set)
     with ipa.open("rb") as handle:
         details["sha256"] = hashlib.file_digest(handle, "sha256").hexdigest()
