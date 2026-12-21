@@ -194,6 +194,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
             coordinator.writtenPrefix = nil
             if !allowsSelection { ActiveTextSelectionCoordinator.shared.clearSelection(in: view) }
             view.isSelectable = allowsSelection
+            coordinator.sizes.removeAll(keepingCapacity: true)
         }
         let desiredTint = selectionTint ?? (UIColor(named: "Ink") ?? .label)
         if view.tintColor != desiredTint {
@@ -202,8 +203,9 @@ struct InlineSelectableTextView: UIViewRepresentable {
         let targetLines = lineLimit ?? 0
         if view.textContainer.maximumNumberOfLines != targetLines {
             view.textContainer.maximumNumberOfLines = targetLines
+            view.setQuoteRanges(quoteRanges)
             view.textContainer.lineBreakMode = lineLimit != nil ? .byTruncatingTail : .byWordWrapping
-            coordinator.cachedSize = nil
+            coordinator.sizes.removeAll(keepingCapacity: true)
             view.invalidateIntrinsicContentSize()
         }
         // Only rewrite `attributedText` when the rendered content or appearance actually changed,
@@ -212,14 +214,16 @@ struct InlineSelectableTextView: UIViewRepresentable {
             ActiveTextSelectionCoordinator.shared.clearSelection(in: view)
             coordinator.lastSignature = signature
             coordinator.lastRenderInputs = renderInputs
-            coordinator.cachedSize = nil
+            coordinator.sizes.removeAll(keepingCapacity: true)
             // Only the builder can certify that the exact attributed prefix was reused.
             // Coalesced updates, new styles, a different row or a selection transition
             // must not inherit a previous view's text just because the lengths match.
+            var preserved = 0
             if !allowsSelection, let reused = streamingPrefix?.reused,
                coordinator.writtenPrefix === reused, reused.length > 0,
                reused.length <= view.textStorage.length, reused.length <= attributedText.length {
                 let end = reused.length
+                preserved = end
                 let tail = attributedText.attributedSubstring(from: NSRange(location: end, length: attributedText.length - end))
                 view.textStorage.replaceCharacters(in: NSRange(location: end, length: view.textStorage.length - end), with: tail)
                 #if DEBUG && targetEnvironment(simulator)
@@ -229,7 +233,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
                 view.attributedText = attributedText
             }
             coordinator.writtenPrefix = allowsSelection ? nil : streamingPrefix?.next
-            view.setQuoteRanges(quoteRanges)
+            view.setQuoteRanges(quoteRanges, preserved: preserved)
             #if DEBUG && targetEnvironment(simulator)
             view.witnessStudyFraction()
             #endif
@@ -243,19 +247,21 @@ struct InlineSelectableTextView: UIViewRepresentable {
 
     func fittedSize(width: CGFloat?, view: SizingTextView, coordinator: Coordinator) -> CGSize? {
         guard let width, width.isFinite, width > 0 else { return nil }
-        if let cached = coordinator.cachedSize,
-           cached.signature == signature,
-           cached.renderInputs == renderInputs,
-           cached.width == width,
-           cached.expand == expandToProposedWidth {
-            return cached.size
-        }
+        // SwiftUI can alternate proposed widths during one layout. Neither
+        // measurement is valid until UIKit has received this exact content.
+        let installed = coordinator.lastSignature == signature && coordinator.lastRenderInputs == renderInputs
+        if installed, let hit = coordinator.sizes.first(where: {
+            $0.width == width && $0.expand == expandToProposedWidth
+        }) { return hit.size }
         let fitted = view.sizeThatFits(CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
         let size = CGSize(
             width: expandToProposedWidth ? width : min(ceil(fitted.width), width),
             height: ceil(fitted.height)
         )
-        coordinator.cachedSize = (signature, renderInputs, width, expandToProposedWidth, size)
+        if installed {
+            if coordinator.sizes.count == 2 { coordinator.sizes.removeFirst() }
+            coordinator.sizes.append((width, expandToProposedWidth, size))
+        }
         return size
     }
 
@@ -263,12 +269,16 @@ struct InlineSelectableTextView: UIViewRepresentable {
         // Paint the rule outside the glyphs. It spans wrapped lines, doesn't become
         // part of a copied quote, and doesn't split the continuous selection range.
         private var quoteRanges: [NSRange] = []
-        private var quoteSize: CGSize?
+        private var quoteWidth: CGFloat?
         private var quoteLayer: CAShapeLayer?
 
-        func setQuoteRanges(_ ranges: [NSRange]) {
+        func setQuoteRanges(_ ranges: [NSRange], preserved: Int = 0) {
+            // A sealed paragraph includes its newline. Appending below it
+            // cannot move the rule in this top-aligned, non-scrolling view.
+            if preserved > 0, ranges == quoteRanges,
+               ranges.allSatisfy({ NSMaxRange($0) < preserved }) { return }
             quoteRanges = ranges
-            quoteSize = nil
+            quoteWidth = nil
             if ranges.isEmpty {
                 quoteLayer?.removeFromSuperlayer()
                 quoteLayer = nil
@@ -279,8 +289,8 @@ struct InlineSelectableTextView: UIViewRepresentable {
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            guard !quoteRanges.isEmpty, bounds.width > 0, bounds.height > 0, quoteSize != bounds.size else { return }
-            quoteSize = bounds.size
+            guard !quoteRanges.isEmpty, bounds.width > 0, bounds.height > 0, quoteWidth != bounds.width else { return }
+            quoteWidth = bounds.width
             let path = UIBezierPath()
             for range in quoteRanges where range.length > 0 && NSMaxRange(range) <= textStorage.length {
                 guard let start = position(from: beginningOfDocument, offset: range.location),
@@ -390,7 +400,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
         #if DEBUG && targetEnvironment(simulator)
         var tailWrites = 0
         #endif
-        var cachedSize: (signature: String, renderInputs: SelectableMarkdownBuilder.RenderInputs?, width: CGFloat, expand: Bool, size: CGSize)?
+        var sizes: [(width: CGFloat, expand: Bool, size: CGSize)] = []
 
         init(menuContext: MessageMenuContext, onOpenURL: ((URL) -> Void)?) {
             self.menuContext = menuContext

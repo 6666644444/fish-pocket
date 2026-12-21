@@ -36,6 +36,7 @@ class LayoutVisualGateTests(unittest.TestCase):
         files.extend(sorted(TESTS.glob("Markdown*Tests.swift")))
         files.append(TESTS / "ReadAloudTests.swift")
         files.append(TESTS / "RoomSearchTests.swift")
+        files.append(TESTS / "OfficePreviewTests.swift")
         suites = []
         for path in files:
             source = path.read_text(encoding="utf-8")

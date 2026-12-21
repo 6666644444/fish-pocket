@@ -5,7 +5,7 @@ import sys
 
 
 REQUIRED_NATIVE_STEPS = (
-    "Build for simulator testing", "Build and test (iOS simulator)",
+    "Verify Darwin image, Git and filesystem contracts", "Build for simulator testing", "Build and test (iOS simulator)",
     "Test summary",
     "Verify Firefly native XCTest cases",
     "Verify Intelligent Layout XCTest cases", "Export intelligent layout screenshots", "Preserve candidate screenshots",

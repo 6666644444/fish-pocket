@@ -144,12 +144,16 @@ struct MarkdownView: View {
         )
         return Group {
             if built.minimumWidth > 0 {
-                ViewThatFits(in: .horizontal) {
-                    native.frame(minWidth: built.minimumWidth, idealWidth: built.minimumWidth, alignment: .leading)
-                    SidewaysScroll {
-                        native.frame(width: built.minimumWidth).fixedSize(horizontal: false, vertical: true)
-                    }
+                // One width proposal. Probing at the inline formula's ideal width
+                // first would wrap the entire answer into a very narrow column.
+                SidewaysScroll {
+                    native
+                        .containerRelativeFrame(.horizontal) { available, _ in
+                            max(available, built.minimumWidth)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             } else { native }
         }
     }

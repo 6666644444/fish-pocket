@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Capture Quick Look using the exact files the Python smoke edited or published.
-# This checks the mount and input bytes. Review screenshot contents and export separately.
+# Capture the app preview using the exact files the Python smoke edited or published.
+# Check mounted worksheet values, slide content, Quick Look for DOCX and input bytes. Review screenshot contents and export separately.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 evidence="$(cd "${1:?usage: test-office-preview-sim.sh <office evidence directory>}" && pwd -P)"
@@ -37,9 +37,14 @@ for ext in docx xlsx pptx; do
     [ ! -s "$marker" ] || break
     sleep 1
   done
-  if ! grep -Fxq workspace-stat-and-quick-look-mount "$marker"; then
+  case "$ext" in
+    docx) expected='workspace-stat-and-quick-look-mount' ;;
+    xlsx) expected='worksheet 5 9 14' ;;
+    pptx) expected='slide 1 images 1 萤火虫 PPT 验证' ;;
+  esac
+  if ! grep -Fxq "$expected" "$marker"; then
     xcrun simctl io "$device" screenshot "$evidence/preview-$ext-failure.png" || true
-    echo "Office preview did not mount: $ext" >&2
+    echo "Office preview missing or incorrect: $ext" >&2
     exit 1
   fi
   cp "$marker" "$evidence/preview-$ext.mounted"

@@ -152,7 +152,9 @@ struct RemoteFileView: View {
                 case .webImage: if let localURL { InlineImageWebView(url: localURL).id(revision) }
                 case .pdf: if let localURL { PDFPreview(url: localURL).id(revision) }
                 case .unsupported:
-                    if let localURL, QLPreviewController.canPreview(localURL as NSURL) {
+                    if let localURL, OfficeDocument.supports(name) {
+                        OfficePreviewView(url: localURL, name: name).id(revision)
+                    } else if let localURL, QLPreviewController.canPreview(localURL as NSURL) {
                         QuickLookView(url: localURL).id(revision).ignoresSafeArea(edges: .bottom)
                     } else {
                         unsupported

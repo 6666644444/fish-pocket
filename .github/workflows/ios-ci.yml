@@ -227,6 +227,22 @@ jobs:
       - name: Assemble engine
         run: scripts/build-engine.sh
 
+      - name: Verify Darwin image, Git and filesystem contracts
+        if: startsWith(github.ref, 'refs/heads/sync/candidate-codex-layout-acceptance-') || github.ref == 'refs/heads/feat/firefly-intelligent-layout' || inputs.candidate_sha != ''
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node -p 'process.platform + "/" + process.arch')" = darwin/arm64
+          (cd engine && npm ci --ignore-scripts --no-audit --no-fund)
+          trap 'rm -f vendor/libgit2/macos/dsh_git.node vendor/image/dsh_image.node' EXIT
+          bash scripts/build-git-addon.sh
+          bash scripts/build-image-addon.sh
+          log=app/build/xctest-darwin.log
+          (cd engine && node --test --test-reporter=tap test/sharp.test.mjs test/git.test.mjs test/root.test.mjs) | tee "$log"
+          grep -Ex '^# pass ([3-9][0-9]|[1-9][0-9]{2,})$' "$log"
+          for stat in fail skipped cancelled todo; do grep -Fx "# $stat 0" "$log"; done
+
       - name: Install xcodegen
         run: command -v xcodegen >/dev/null || brew install xcodegen
 

@@ -372,7 +372,7 @@ enum KnowledgeFiles {
         return nil
     }
 
-    private static func inflateRawDeflate(_ compressed: Data, expectedSize: Int) -> Data? {
+    static func inflateRawDeflate(_ compressed: Data, expectedSize: Int) -> Data? {
         guard !compressed.isEmpty else { return Data() }
         guard expectedSize > 0, expectedSize <= maxDocumentXMLBytes else { return nil }
         // Leave one sentinel byte so a decoder that fills the buffer cannot

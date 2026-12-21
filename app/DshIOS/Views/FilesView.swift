@@ -567,7 +567,13 @@ private struct LocalFilePreview: View {
                 case .unsupported:
                     // Office documents, spreadsheets, audio, video: shown in place by the system's
                     // own viewer when it knows the format.
-                    if let localURL, QLPreviewController.canPreview(localURL as NSURL) {
+                    if OfficeDocument.supports(name) {
+                        if !loaded || resolvedStatRevision != revision {
+                            ProgressView("文档渲染中...")
+                        } else if let localURL {
+                            OfficePreviewView(url: localURL, name: name).id(revision)
+                        } else { unsupported }
+                    } else if let localURL, QLPreviewController.canPreview(localURL as NSURL) {
                         QuickLookView(url: localURL).id(revision).ignoresSafeArea(edges: .bottom)
                         #if DEBUG && targetEnvironment(simulator)
                         .onAppear { if loaded { OfficePreviewCheck.recordMounted(localURL) } }
@@ -1280,7 +1286,7 @@ struct QuickLookView: UIViewControllerRepresentable {
 }
 
 #if DEBUG && targetEnvironment(simulator)
-/// Evidence of the workspace stat and Quick Look mount. The screenshot needs separate content review.
+/// Bind the Office smoke to the mounted model. Review the screenshot separately.
 enum OfficePreviewCheck {
     static var path: String? {
         let defaults = UserDefaults.standard
@@ -1289,6 +1295,22 @@ enum OfficePreviewCheck {
               let format = defaults.string(forKey: "dshOfficeFormat"), ["docx", "xlsx", "pptx"].contains(format)
         else { return nil }
         return "/home/dsh/office-preview-\(token)/edited.\(format)"
+    }
+
+    static func recordContent(_ url: URL, document: OfficeDocument) {
+        guard let path, url == EnginePaths.real(path) else { return }
+        let line: String
+        switch document {
+        case .sheets(let sheets):
+            guard let first = sheets.first else { return }
+            let values = (2...4).map { first.values[OfficeSheet.Address($0, 1)] ?? "" }
+            line = "worksheet " + values.joined(separator: " ")
+        case .slides(let slides):
+            guard let first = slides.first else { return }
+            let text = first.items.map { $0.text }.joined()
+            line = "slide \(first.number) images \(first.items.filter { $0.image != nil }.count) " + text
+        }
+        try? Data((line + "\n").utf8).write(to: url.appendingPathExtension("mounted"), options: .atomic)
     }
 
     static func recordMounted(_ url: URL) {

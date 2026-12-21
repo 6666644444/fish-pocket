@@ -38,6 +38,12 @@ required.update({
         "testSelectableLinksRespectScopeAndSameCountMapping",
         "testCanvasAndCardLayoutAtCompactWidthInBothAppearances",
     ),
+    "OfficePreviewTests": (
+        "testSheetRecalculatesMissingAndStaleValuesOrKeepsTheFormula",
+        "testSlideUsesPresentationOrderAndOnlyEmbeddedMedia",
+        "testOfficePreviewRejectsBrokenZipAndInvalidXML",
+        "testOfficePreviewOnlyReadsTheOriginalFile",
+    ),
     "RoomSearchTests": (
         "testRedactsNeighborsAndRechecksVisibleTerms",
         "testFilteredPageStillAdvancesRawCursorAndMasksDecodedToken",

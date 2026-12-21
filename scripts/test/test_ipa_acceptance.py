@@ -41,7 +41,7 @@ class IPAAcceptanceTests(unittest.TestCase):
             "Verify pinned offline chat plugins", "Full engine regression suite",
         )]
         self.jobs["jobs"][1]["steps"] = [dict(name=name, status="completed", conclusion="success") for name in (
-            "Build for simulator testing", "Build and test (iOS simulator)", "Test summary", "Verify Firefly native XCTest cases",
+            "Verify Darwin image, Git and filesystem contracts", "Build for simulator testing", "Build and test (iOS simulator)", "Test summary", "Verify Firefly native XCTest cases",
             "Verify Intelligent Layout XCTest cases", "Export intelligent layout screenshots", "Preserve candidate screenshots", "Learning SQLite on NodeMobile",
             "Python packages on NodeMobile", "Capture Office previews in Firefly",
             "Native engine and moved-container smoke test", "Engine and UI route smoke test",
@@ -114,7 +114,7 @@ class IPAAcceptanceTests(unittest.TestCase):
                 self.check(jobs={"jobs": jobs})
 
     def test_successful_native_job_requires_smoke_layout_and_actual_ui_steps(self):
-        for name in ("Build for simulator testing", "Export intelligent layout screenshots", "Preserve candidate screenshots", "Compare with pinned layout baseline", "Preserve layout comparison", "Upload results",
+        for name in ("Verify Darwin image, Git and filesystem contracts", "Build for simulator testing", "Export intelligent layout screenshots", "Preserve candidate screenshots", "Compare with pinned layout baseline", "Preserve layout comparison", "Upload results",
                      "Engine and UI route smoke test", "Verify Intelligent Layout XCTest cases",
                      "Verify native study layout and history interactions"):
             for mode in ("absent", "skipped", "duplicate", "failure", "in_progress"):
