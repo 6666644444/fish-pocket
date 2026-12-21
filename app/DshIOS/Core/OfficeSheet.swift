@@ -45,6 +45,32 @@ struct OfficeSheet: Sendable, Identifiable {
     let formulas: [Address: String]
     let truncated: Bool
 
+    // Only the anchor of an array or data table has <f>. The other <v>
+    // entries are calculation caches too, even when the anchor is hidden.
+    private static func calculatedRanges(in table: OfficeElement, budget: inout Int) throws -> Set<Address> {
+        var covered = Set<Address>()
+        for row in table.children where row.name == "row" {
+            try Task.checkCancellation()
+            for cell in row.children where cell.name == "c" {
+                guard let formula = cell.child("f"),
+                      let kind = formula.attr["t"], kind == "array" || kind == "dataTable" else { continue }
+                // A non-anchor may repeat the formula type without its own range.
+                let bounds = formula.attr["ref"] ?? cell.attr["r"] ?? ""
+                let range = bounds.split(separator: ":", omittingEmptySubsequences: false)
+                guard (1...2).contains(range.count), let first = Address(String(range[0])),
+                      let last = Address(String(range[range.count - 1])),
+                      first.row <= last.row, first.column <= last.column else { throw OfficePackage.Failure.invalid }
+                let count = (last.row - first.row + 1) * (last.column - first.column + 1)
+                guard count <= budget else { throw OfficePackage.Failure.limit }
+                budget -= count
+                for r in first.row...last.row {
+                    for c in first.column...last.column { covered.insert(Address(r, c)) }
+                }
+            }
+        }
+        return covered
+    }
+
     static func read(_ book: OfficePackage) throws -> [Self] {
         let path = "xl/workbook.xml"
         let sheets = try book.xml(path).child("sheets")?.children ?? []
@@ -60,7 +86,7 @@ struct OfficeSheet: Sendable, Identifiable {
             shared = try book.xml("xl/sharedStrings.xml").children.filter { $0.name == "si" }.map(plain)
         }
         var output: [Self] = []
-        var budget = 20000, textBudget = 4 * 1024 * 1024
+        var budget = 20000, calculatedBudget = 20000, textBudget = 4 * 1024 * 1024
         for sheet in sheets where sheet.name == "sheet" && (sheet.attr["state"] ?? "visible") == "visible" {
             try Task.checkCancellation()
             guard let key = sheet.attr["r:id"], let target = targets[key], target.hasPrefix("xl/worksheets/"),
@@ -79,14 +105,23 @@ struct OfficeSheet: Sendable, Identifiable {
             var cells: [Address: String] = [:], formulas: [Address: String] = [:]
             var numbers: [Address: Double] = [:]
             var skipped = false
-            var omitted = Set<Address>()
+            let calculated = try calculatedRanges(in: table, budget: &calculatedBudget)
+            var omitted = calculated
+            var seenRows = Set<Int>()
             var rowNumber = 0
             var rowIDs = Set<Int>(), columnIDs = Set<Int>()
             for row in table.children where row.name == "row" {
                 try Task.checkCancellation()
                 let rowHidden = hidden(row)
-                rowNumber = Int(row.attr["r"] ?? "") ?? (rowNumber + 1)
-                guard (1...1048576).contains(rowNumber) else { throw OfficePackage.Failure.invalid }
+                if let label = row.attr["r"] {
+                    guard let n = Int(label) else { throw OfficePackage.Failure.invalid }
+                    rowNumber = n
+                } else if let first = row.child("c")?.attr["r"], let address = Address(first) {
+                    rowNumber = address.row
+                } else { rowNumber += 1 }
+                guard (1...1048576).contains(rowNumber), seenRows.insert(rowNumber).inserted else {
+                    throw OfficePackage.Failure.invalid
+                }
                 var column = 0
                 for cell in row.children where cell.name == "c" {
                     let ref: Address
@@ -95,7 +130,12 @@ struct OfficeSheet: Sendable, Identifiable {
                         ref = location
                     } else { ref = Address(rowNumber, column + 1) }
                     column = ref.column
-                    guard column <= 16384, cells[ref] == nil else { throw OfficePackage.Failure.invalid }
+                    guard ref.row == rowNumber, column <= 16384, cells[ref] == nil else { throw OfficePackage.Failure.invalid }
+                    let v = cell.child("v")?.text ?? ""
+                    let kind = cell.attr["t"] ?? "n"
+                    let formula = cell.child("f")
+                    // Formatting alone creates cells in ordinary spreadsheets.
+                    if kind == "n", v.isEmpty, formula == nil, !calculated.contains(ref) { continue }
                     if rowHidden || hiddenColumns.contains(ref.column) { omitted.insert(ref); continue }
                     guard budget > 0, rowIDs.count < 300 || rowIDs.contains(ref.row),
                           columnIDs.count < 52 || columnIDs.contains(ref.column) else {
@@ -104,11 +144,10 @@ struct OfficeSheet: Sendable, Identifiable {
                     rowIDs.insert(ref.row)
                     columnIDs.insert(ref.column)
                     budget -= 1
-                    let v = cell.child("v")?.text ?? ""
-                    let kind = cell.attr["t"] ?? "n"
-                    if let formula = cell.child("f") {
-                        let body = formula.text
-                        formulas[ref] = body
+                    if calculated.contains(ref) || formula != nil {
+                        let body = formula?.text ?? ""
+                        if calculated.contains(ref) { skipped = true }
+                        else { formulas[ref] = body }
                         cells[ref] = body.isEmpty ? "ƒx —" : "=" + String(body.prefix(512))
                     } else if kind == "s" {
                         guard let n = Int(v), shared.indices.contains(n) else { throw OfficePackage.Failure.invalid }
@@ -160,6 +199,9 @@ struct OfficeArithmetic {
     let occupied: Set<Address>
     var active = Set<Address>()
     var remaining = 100000
+    // This evaluator lives only for one immutable worksheet. Cache successful
+    // aggregates, never cycles or partially evaluated ranges.
+    var aggregates: [String: Double] = [:]
 
     mutating func number(_ ref: Address) -> Double? {
         guard remaining > 0 else { return nil }
@@ -195,6 +237,7 @@ struct OfficeArithmetic {
             guard pair.count == 2, let a = address(String(pair[0])), let b = address(String(pair[1])),
                   a.row <= b.row, a.column <= b.column,
                   (b.row-a.row+1)*(b.column-a.column+1) <= 10000 else { return nil }
+            if let cached = aggregates[formula] { return cached }
             var list: [Double] = []
             for row in a.row...b.row {
                 for column in a.column...b.column {
@@ -206,13 +249,16 @@ struct OfficeArithmetic {
                     list.append(n)
                 }
             }
+            let result: Double?
             switch function {
-            case "SUM": return list.reduce(0, +)
-            case "COUNT": return Double(list.count)
-            case "AVERAGE": return list.isEmpty ? nil : list.reduce(0, +) / Double(list.count)
-            case "MIN": return list.min()
-            default: return list.max()
+            case "SUM": result = list.reduce(0, +)
+            case "COUNT": result = Double(list.count)
+            case "AVERAGE": result = list.isEmpty ? nil : list.reduce(0, +) / Double(list.count)
+            case "MIN": result = list.min()
+            default: result = list.max()
             }
+            if let result, result.isFinite { aggregates[formula] = result }
+            return result
         }
         if let literal = Double(formula), literal.isFinite, !formula.contains("X") { return literal }
         let operators = formula.indices.filter { "+-*/".contains(formula[$0]) }

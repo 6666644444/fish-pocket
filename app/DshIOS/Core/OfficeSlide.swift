@@ -14,6 +14,7 @@ struct OfficeSlide: Identifiable, Sendable {
     let number: Int
     let ratio: CGFloat
     let items: [Item]
+    let truncated: Bool
 
     static func read(_ book: OfficePackage) throws -> [Self] {
         let path = "ppt/presentation.xml"
@@ -28,16 +29,19 @@ struct OfficeSlide: Identifiable, Sendable {
         guard width > 0, height > 0, (0.25...4).contains(width / height) else { throw OfficePackage.Failure.invalid }
         var result: [Self] = []
         var images: [String: CGImage] = [:]
-        var pixels = 12_000_000, remaining = 3000
+        var unavailable = Set<String>()
+        var pixels = 12_000_000, remaining = 3000, page = 0
         for entry in presentation.child("sldIdLst")?.children ?? [] where entry.name == "sldId" {
             try Task.checkCancellation()
             guard let key = entry.attr["r:id"], let target = targets[key], target.hasPrefix("ppt/slides/"),
                   !result.contains(where: { $0.id == target }), result.count < 100 else { throw OfficePackage.Failure.limit }
+            page += 1
             let slide = try book.xml(target)
             if ["0", "false"].contains(slide.attr["show"] ?? "") { continue }
             guard let tree = slide.child("cSld")?.child("spTree") else { throw OfficePackage.Failure.invalid }
             let rels = try book.relationships(for: target, type: "image")
             var items: [Item] = []
+            var truncated = false
             // A group's children use a local coordinate system. Show them in the
             // readable outline rather than positioning them in slide coordinates.
             var shapes: [(OfficeElement, Bool)] = []
@@ -54,7 +58,12 @@ struct OfficeSlide: Identifiable, Sendable {
                 try Task.checkCancellation()
                 guard remaining > 0 else { throw OfficePackage.Failure.limit }
                 remaining -= 1
-                let paragraphs = shape.all("p").map { $0.all("t").map(\.text).joined() }
+                let paragraphs = shape.all("p").map { paragraph in
+                    paragraph.children.map { run -> String in
+                        if run.name == "br" { return "\n" }
+                        return run.all("t").map(\.text).joined()
+                    }.joined()
+                }
                 let content = paragraphs.joined(separator: "\n")
                 let xfrm = grouped ? nil : shape.child("spPr")?.child("xfrm")
                 var frame: CGRect?
@@ -64,15 +73,21 @@ struct OfficeSlide: Identifiable, Sendable {
                     frame = CGRect(x: x/width, y: y/height, width: w/width, height: h/height)
                 }
                 var image: CGImage?
-                if shape.name == "pic", let embed = shape.child("blipFill")?.child("blip")?.attr["r:embed"],
-                   let resource = rels[embed], resource.hasPrefix("ppt/media/") {
-                    if let existing = images[resource] { image = existing }
-                    else if pixels > 0, let data = try? book.part(resource), let thumb = thumbnail(data),
-                            thumb.width * thumb.height <= pixels {
-                        pixels -= thumb.width * thumb.height
-                        images[resource] = thumb
-                        image = thumb
+                if shape.name == "pic" {
+                    if let fill = shape.child("blipFill"), let embed = fill.child("blip")?.attr["r:embed"],
+                       let resource = rels[embed], resource.hasPrefix("ppt/media/"), !unavailable.contains(resource) {
+                        if images[resource] == nil, pixels >= 64 * 64 {
+                            let side = min(1200, Int(Double(pixels).squareRoot()))
+                            if let data = try? book.part(resource), let thumb = thumbnail(data, side: side),
+                               thumb.width * thumb.height <= pixels {
+                                pixels -= thumb.width * thumb.height
+                                images[resource] = thumb
+                            } else { unavailable.insert(resource) }
+                        }
+                        // Cropping belongs to this occurrence, not to the shared image.
+                        if let source = images[resource] { image = visiblePart(of: source, fill: fill) }
                     }
+                    if image == nil { truncated = true }
                 }
                 if !content.isEmpty || image != nil {
                     let points = (length(shape.all("rPr").first, "sz") ?? 1800) / 100
@@ -80,13 +95,34 @@ struct OfficeSlide: Identifiable, Sendable {
                                       font: max(0.008, min(0.15, points * 12700 / width))))
                 }
             }
-            result.append(Self(id: target, number: result.count+1, ratio: width / height, items: items))
+            result.append(Self(id: target, number: page, ratio: width / height, items: items, truncated: truncated))
         }
         guard !result.isEmpty else { throw OfficePackage.Failure.invalid }
         return result
     }
 
-    private static func thumbnail(_ data: Data) -> CGImage? {
+    private static func visiblePart(of image: CGImage, fill: OfficeElement) -> CGImage? {
+        guard fill.child("tile") == nil else { return nil }
+        let rects = fill.children.filter { $0.name == "srcRect" }
+        guard let rect = rects.first else { return image }
+        guard rects.count == 1 else { return nil }
+        // DrawingML stores each inset in thousandths of a percent. Round
+        // inwards so a fractional edge never adds a cropped-out pixel.
+        func inset(_ key: String, _ extent: Int) -> Int? {
+            guard let raw = rect.attr[key] else { return 0 }
+            guard let n = Int(raw), (0...100000).contains(n) else { return nil }
+            return (extent * n + 99999) / 100000
+        }
+        guard let left = inset("l", image.width), let right = inset("r", image.width),
+              let top = inset("t", image.height), let bottom = inset("b", image.height),
+              left + right < image.width, top + bottom < image.height else { return nil }
+        if left + right + top + bottom == 0 { return image }
+        return image.cropping(to: CGRect(x: CGFloat(left), y: CGFloat(top),
+                                         width: CGFloat(image.width - left - right),
+                                         height: CGFloat(image.height - top - bottom)))
+    }
+
+    private static func thumbnail(_ data: Data, side: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(source) as String?, ["public.png","public.jpeg","com.compuserve.gif"].contains(type),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -94,7 +130,7 @@ struct OfficeSlide: Identifiable, Sendable {
               (1...16384).contains(w), (1...16384).contains(h), w*h <= 40000000 else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: 1200
+            kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: side
         ] as CFDictionary)
     }
 }

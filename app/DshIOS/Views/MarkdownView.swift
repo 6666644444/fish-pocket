@@ -142,19 +142,31 @@ struct MarkdownView: View {
             quoteRanges: built.quoteRanges,
             onOpenURL: { url in openURL(url) }
         )
-        return Group {
-            if built.minimumWidth > 0 {
-                // One width proposal. Probing at the inline formula's ideal width
-                // first would wrap the entire answer into a very narrow column.
-                SidewaysScroll {
+        return FittingProse(native: native, minimumWidth: built.minimumWidth)
+    }
+
+    /// Keep ordinary text and short inline formulas in one directly sized
+    /// TextKit view. A ScrollView cannot supply a reliable container width
+    /// during the first sizeThatFits pass. Measure its parent independently.
+    private struct FittingProse: View {
+        let native: InlineSelectableTextView
+        let minimumWidth: CGFloat
+        @State private var available: CGFloat = 0
+
+        var body: some View {
+            Group {
+                if minimumWidth > 0, available > 0, minimumWidth > available {
+                    SidewaysScroll {
+                        native.frame(width: minimumWidth).fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
                     native
-                        .containerRelativeFrame(.horizontal) { available, _ in
-                            max(available, built.minimumWidth)
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            } else { native }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                if width.isFinite, width > 0 { available = width }
+            }
         }
     }
 

@@ -275,7 +275,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
         func setQuoteRanges(_ ranges: [NSRange], preserved: Int = 0) {
             // A sealed paragraph includes its newline. Appending below it
             // cannot move the rule in this top-aligned, non-scrolling view.
-            if preserved > 0, ranges == quoteRanges,
+            if preserved > 0, quoteWidth != nil, ranges == quoteRanges,
                ranges.allSatisfy({ NSMaxRange($0) < preserved }) { return }
             quoteRanges = ranges
             quoteWidth = nil
@@ -290,7 +290,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
         override func layoutSubviews() {
             super.layoutSubviews()
             guard !quoteRanges.isEmpty, bounds.width > 0, bounds.height > 0, quoteWidth != bounds.width else { return }
-            quoteWidth = bounds.width
+            var resolved = 0
             let path = UIBezierPath()
             for range in quoteRanges where range.length > 0 && NSMaxRange(range) <= textStorage.length {
                 guard let start = position(from: beginningOfDocument, offset: range.location),
@@ -299,8 +299,11 @@ struct InlineSelectableTextView: UIViewRepresentable {
                 let bottom = caretRect(for: end).maxY
                 guard top.isFinite, bottom.isFinite, bottom > top else { continue }
                 let left = baseWritingDirection(for: start, in: .forward) == .rightToLeft ? bounds.width - 3 : 0
+                resolved += 1
                 path.append(UIBezierPath(roundedRect: CGRect(x: left, y: top, width: 3, height: bottom - top), cornerRadius: 1.5))
             }
+            // TextKit may still be resolving positions during the first layout.
+            quoteWidth = resolved == quoteRanges.count ? bounds.width : nil
             let rule = quoteLayer ?? CAShapeLayer()
             if rule.superlayer == nil { layer.addSublayer(rule) }
             quoteLayer = rule
@@ -569,24 +572,22 @@ enum SelectableMarkdownBuilder {
         return result
     }
 
-    private static func quoteRanges(in text: NSAttributedString) -> [NSRange] {
-        var ranges: [NSRange] = []
-        text.enumerateAttribute(quoteAttribute, in: NSRange(location: 0, length: text.length)) { value, range, _ in
-            if value != nil { ranges.append(range) }
-        }
-        return ranges
-    }
+    // The sealed paragraphs already know where their quote rules and
+    // widest attachments are. Never rescan the whole string on each token.
+    fileprivate struct Geometry {
+        var quotes: [NSRange] = []
+        var minimumWidth: CGFloat = 0
 
-    /// A fixed attachment may not fit in the line fragment. Ordinary CJK and
-    /// Latin text can wrap and must never force the whole answer to scroll sideways.
-    private static func minimumWidth(of text: NSAttributedString) -> CGFloat {
-        var width: CGFloat = 0
-        text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, range, _ in
-            guard let attachment = value as? NSTextAttachment else { return }
-            let paragraph = text.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle
-            width = max(width, ceil(attachment.bounds.width + (paragraph?.headIndent ?? 0)))
+        mutating func includeAttachments(in text: NSAttributedString, from start: Int) {
+            let tail = NSRange(location: start, length: text.length - start)
+            var width = minimumWidth
+            text.enumerateAttribute(.attachment, in: tail) { value, range, _ in
+                guard let attachment = value as? NSTextAttachment else { return }
+                let paragraph = text.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle
+                width = max(width, ceil(attachment.bounds.width + (paragraph?.headIndent ?? 0)))
+            }
+            minimumWidth = width
         }
-        return width
     }
 
     /// The lookup bucket may collide. Equality must still verify the text, the effective
@@ -635,12 +636,14 @@ enum SelectableMarkdownBuilder {
         fileprivate var body: NSAttributedString?
         fileprivate weak var reused: NSAttributedString?
         fileprivate var attachments = 0
+        fileprivate var geometry = Geometry()
         fileprivate var endGap: CGFloat = 0
 
         func reset() {
             inputs = nil
             body = nil
             attachments = 0
+            geometry = Geometry()
             endGap = 0
         }
     }
@@ -666,6 +669,7 @@ enum SelectableMarkdownBuilder {
         if livePrefix == nil, let hit = cache.object(forKey: key), hit.result.inputs == inputs {
             return hit.result
         }
+        var geometry = Geometry()
         var attachments = 0
         var pendingAttachments = false
         let attributed = build(
@@ -674,6 +678,7 @@ enum SelectableMarkdownBuilder {
             linksFiles: linksFiles,
             fileMentions: fileMentions,
             isRemote: isRemote,
+            geometry: &geometry,
             attachmentCount: &attachments,
             pendingAttachments: &pendingAttachments,
             style: style, livePrefix: livePrefix, liveInputs: livePrefix == nil ? nil : inputs
@@ -682,8 +687,8 @@ enum SelectableMarkdownBuilder {
         let built = BuiltResult(
             streamingPrefix: livePrefix.map { PrefixUpdate(reused: $0.reused, next: $0.body) },
             attributed: attributed, signature: signature, inputs: inputs,
-            quoteRanges: quoteRanges(in: attributed),
-            minimumWidth: minimumWidth(of: attributed)
+            quoteRanges: geometry.quotes,
+            minimumWidth: geometry.minimumWidth
         )
         let cost = source.utf8.count + attributed.length * 4 + attachments * 4096
         if livePrefix == nil, !pendingAttachments, cost <= 512 * 1024 {
@@ -700,6 +705,7 @@ enum SelectableMarkdownBuilder {
         isRemote: Bool,
         style: MarkdownReadingStyle = .init()
     ) -> NSAttributedString {
+        var geometry = Geometry()
         var attachments = 0
         var pendingAttachments = false
         return build(
@@ -708,6 +714,7 @@ enum SelectableMarkdownBuilder {
             linksFiles: linksFiles,
             fileMentions: fileMentions,
             isRemote: isRemote,
+            geometry: &geometry,
             attachmentCount: &attachments,
             pendingAttachments: &pendingAttachments,
             style: style
@@ -720,6 +727,7 @@ enum SelectableMarkdownBuilder {
         linksFiles: Bool,
         fileMentions: [String: String],
         isRemote: Bool,
+        geometry: inout Geometry,
         attachmentCount: inout Int,
         pendingAttachments: inout Bool,
         style: MarkdownReadingStyle,
@@ -743,6 +751,7 @@ enum SelectableMarkdownBuilder {
             livePrefix.reused = prefix
             out.append(prefix)
             attachmentCount = livePrefix.attachments
+            geometry = livePrefix.geometry
         } else { livePrefix?.reset() }
 
         for blockIndex in start..<blocks.count {
@@ -756,9 +765,12 @@ enum SelectableMarkdownBuilder {
                         dark: current.dark, style: current.style)
                     livePrefix.body = NSAttributedString(attributedString: out)
                     livePrefix.attachments = attachmentCount
+                    livePrefix.geometry = geometry
                     livePrefix.endGap = style.gap(from: blocks[blockIndex - 1], to: block)
                 } else { livePrefix.reset() }
             }
+            let blockStart = out.length
+            let previousAttachments = attachmentCount
             switch block {
             case .heading(let level, let text):
                 let baseFont = style.heading(level)
@@ -871,13 +883,20 @@ enum SelectableMarkdownBuilder {
                     attachmentCount: &attachmentCount,
                     pendingAttachments: &pendingAttachments
                 ))
-                out.addAttribute(quoteAttribute, value: true, range: NSRange(location: quoteStart, length: out.length - quoteStart))
+                let range = NSRange(location: quoteStart, length: out.length - quoteStart)
+                if range.length > 0 {
+                    out.addAttribute(quoteAttribute, value: true, range: range)
+                    geometry.quotes.append(range)
+                }
                 if !isLastBlock {
                     out.append(NSAttributedString(string: "\n", attributes: [.font: baseFont, .paragraphStyle: para]))
                 }
 
             default:
                 break
+            }
+            if attachmentCount > previousAttachments {
+                geometry.includeAttachments(in: out, from: blockStart)
             }
         }
         return out

@@ -166,6 +166,7 @@ private struct SlidePreview: View {
                 }
             }
             if slide.items.isEmpty { Text("无法完整预览此文件").foregroundStyle(.secondary) }
+            else if slide.truncated { Text("仅显示部分内容").font(.footnote).foregroundStyle(.secondary) }
             Divider()
         }
     }
