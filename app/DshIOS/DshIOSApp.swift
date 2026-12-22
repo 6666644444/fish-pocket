@@ -55,7 +55,7 @@ struct DshIOSApp: App {
                 LinkInbox.shared.request = LinkRequest(link: .share(id))
             }
             if phase == .active, let app = EngineConnection.shared.app, !app.isRetired {
-                app.mux.checkConnection()
+                app.resumeEngineConnection()
             }
             BackgroundKeeper.shared.scenePhaseChanged(to: phase)
             LiveActivityController.shared.scenePhaseChanged(to: phase)

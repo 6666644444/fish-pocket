@@ -192,11 +192,10 @@ struct ModelSearchList: View {
         if isOpen(choice) { levels(choice) }
     }
 
-    /// A model's levels, as capsules under its row. The one marked is what a second tap on the
-    /// row would pick: the level in force for the current model, the default for another. With
-    /// no level picked or reported, that is the off level (`ThinkingLevel.implicit`).
+    /// Only the level in force for this session is selected. Opening another
+    /// model to inspect its levels must not announce a change before a tap.
     private func levels(_ choice: ModelChoice) -> some View {
-        let marked = isCurrent(choice) ? (selection?.effort ?? choice.implicitEffort) : choice.implicitEffort
+        let marked: String? = isCurrent(choice) ? (selection?.effort ?? choice.implicitEffort) : nil
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 Text("推理").font(.caption).foregroundStyle(Palette.secondary)
@@ -236,7 +235,7 @@ struct ModelSearchList: View {
     }
 
     /// A model with no levels is picked at once; one with levels opens them, and a second tap on
-    /// it picks it at the level marked there.
+    /// it selects its default level (or preserves the current level).
     private func tap(_ choice: ModelChoice) {
         if choice.reasoningEfforts.isEmpty {
             pick(choice, effort: nil)

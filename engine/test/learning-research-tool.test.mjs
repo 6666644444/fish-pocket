@@ -33,7 +33,7 @@ const web = {
   fetch: async ({ url }) => ({ url, statusCode: 200, body: { kind: 'html', content: '<p>Hello <b>world</b></p>' }, truncated: false }),
 };
 
-function plugin({ withJobs = true, webService = web, teamFile, fetchImpl, services = {} } = {}) {
+function plugin({ withJobs = true, webService = web, teamFile, fetchImpl, callModel = cannedModel, services = {} } = {}) {
   const routes = new Map();
   const tools = [];
   const started = [];
@@ -55,7 +55,7 @@ function plugin({ withJobs = true, webService = web, teamFile, fetchImpl, servic
     tools: { register: (tool, options) => { tools.push({ tool, options }); return () => {}; } },
   };
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-learning-rtool-')), 'learning', 'learning.db');
-  const instance = new Learning(ctx, { file, teamFile, fetchImpl, embedder: null, callModel: cannedModel, services: { llm: {}, web: webService, jobs: withJobs ? jobs : undefined, ...services } });
+  const instance = new Learning(ctx, { file, teamFile, fetchImpl, embedder: null, callModel, services: { llm: {}, web: webService, jobs: withJobs ? jobs : undefined, ...services } });
   const post = async (method, body) => {
     const response = await routes.get(`${ROUTE}/${method}`).fetch(new Request(`http://x${ROUTE}/${method}`, { method: 'POST', body: JSON.stringify(body ?? {}) }));
     return { status: response.status, body: await response.json() };
@@ -687,6 +687,12 @@ test('a turn opened only by a background job notice cannot start or resume resea
   assert.equal(p.started.length, 0, 'no job was started');
   assert.equal((await p.post('research.list')).body.result.length, 1, 'no research was created');
   assert.ok(isRemoteJsonValue(resumed) && isRemoteJsonValue(fresh));
+  for (const action of ['cancel', 'save_to_notebook']) {
+    const args = { action, id: paused.id };
+    const refused = await p.research.tool.execute(args, { agent });
+    assert.equal(refused.refused, true);
+    assert.match(p.research.tool.output.render(args, refused)[0].text, /background job/);
+  }
   await p.turn('sess-r', [user]);
   assert.equal((await p.research.tool.execute({ action: 'resume', id: paused.id }, { agent })).started, true, 'the user asking is enough');
   p.dispose();
@@ -1081,4 +1087,84 @@ test('unrelated research volume cannot hide a paused job or induce duplicate sam
   await p.started.at(-1).hooks.done;
   assert.equal(store.listResearchJobs({ limit: 100 }).length, 56);
   assert.equal(store.getResearchJob({ id: original.id }).status, 'done');
+});
+
+test('automatic continuation preserves year, place, scope, mode, depth and approval', async (t) => {
+  const p = plugin();
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const topic = '2026 广东学考语数英分值结构';
+  const old = store.createResearchJob({ sessionId: agent.session.id, topic, depth: 'quick', mode: 'report' });
+  store.setResearchStatus({ id: old.id, status: 'paused' });
+  for (const request of [{ topic: topic.replace('2026', '2027') }, { topic: topic.replace('广东', '广西') },
+    { topic: topic + ' 仅数学' }, { depth: 'deep' }, { mode: 'notes' }, { confirmOutline: true }, { clarify: true }]) {
+    const start = await p.research.tool.execute({ action: 'start', topic, depth: 'quick', ...request }, { agent });
+    assert.notEqual(start.job.id, old.id, JSON.stringify(request));
+    await p.instance.research.running.get(start.job.id)?.settled;
+  }
+  assert.equal(store.getResearchJob({ id: old.id }).status, 'paused');
+});
+
+test('clarification retains outline review; approval shows actual subtopics before searching', async (t) => {
+  let searches = 0;
+  const p = plugin({
+    callModel: async (...args) => args[2].system.startsWith('You are Phase 0')
+      ? '{"clear":false,"questions":["Which year?"]}' : cannedModel(...args),
+    webService: { search(args) { searches++; return web.search(args); } },
+  });
+  t.after(p.dispose);
+  const run = args => p.research.tool.execute(args, { agent });
+  const start = await run({ action: 'start', topic: 'Part one', depth: 'quick', clarify: true, confirmOutline: true });
+  const id = start.job.id;
+  await p.instance.research.running.get(id)?.settled;
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const note = () => pausedResearchNote(store, agent.session.id, { running: new Map(), told: new Set() }).content[0].text;
+  assert.equal(store.getResearchJob({ id }).awaitingClarification, true);
+  assert.match(note(), /confirm_clarification/);
+  await run({ action: 'confirm_clarification', id, answers: '2027' });
+  await p.instance.research.running.get(id)?.settled;
+  assert.equal(searches, 0);
+  assert.equal(store.getResearchJob({ id }).awaitingOutline, true);
+  assert.match(note(), /confirm_outline/);
+  assert.doesNotMatch(note(), /action "resume"/);
+  const status = { action: 'status', id };
+  assert.match(p.research.tool.output.render(status, await run(status))[0].text, /Part one/);
+  await run({ action: 'confirm_outline', id, subtopics: [{ title: 'Edited' }] });
+  await p.instance.research.running.get(id)?.settled;
+  assert.equal(store.getResearchJob({ id }).status, 'done');
+  assert.equal(store.listResearchJobs()[0].outline[0].overview, '');
+  assert.equal(searches, 1);
+});
+
+test('cancel removes pending approval, even for a saved outline missing overview', () => {
+  const store = new LearningStore(':memory:');
+  const old = store.createResearchJob({ topic: 'Review' });
+  store.setResearchOutline({ id: old.id, outline: [{ title: 'Test' }] });
+  store.setResearchStatus({ id: old.id, status: 'paused' });
+  const job = store.cancelResearch({ id: old.id });
+  assert.ok(!job.awaitingOutline);
+  assert.equal(job.outline[0].overview, '');
+  store.close();
+});
+
+test('a declined new registration stays resumable with its approval choice, not indefinitely active', async (t) => {
+  let declined = true;
+  const jobs = { start(spec) {
+    if (!declined) spec.run({ append() {}, updateProgress() {} });
+  } };
+  const p = plugin({ services: { jobs } });
+  t.after(p.dispose);
+  const first = await p.research.tool.execute({ action: 'start', topic: 'Study', confirmOutline: true }, { agent });
+  assert.equal(first.started, false);
+  assert.equal(first.job.status, 'paused');
+  declined = false;
+  const id = first.job.id;
+  await p.research.tool.execute({ action: 'resume', id }, { agent });
+  await p.instance.research.running.get(id)?.settled;
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  assert.equal(store.getResearchJob({ id }).awaitingOutline, true);
+  assert.equal(store.listCitations({ jobId: id }).length, 0);
 });

@@ -14,7 +14,8 @@ import { promisify } from 'node:util';
 import { BlockAssembler } from '@deepseek-ai/dsh-llm';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { searchArxiv } from './deeptutor-tools.mjs';
-import { researchPauseReason, researchResult, runResearch, topicSimilarity } from './research.mjs';
+import { webRows } from './research-sources.mjs';
+import { researchPauseReason, researchResult, runResearch } from './research.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -285,8 +286,8 @@ export function researchTools({ web, store, embedder, sources, signal, fetchImpl
   const pdfCache = new Map();
   if (sources.includes('web') && (search || web)) {
     tools.search = search ?? (async (query) => {
-      const result = await web.search({ query, maxResults: 5 }, signal);
-      return { results: (result?.sources ?? []).map((s) => ({ title: s.title ?? s.url, url: s.url, snippet: s.snippet ?? s.summary ?? '' })) };
+      const result = await web.search({ query, maxResults: 10 }, signal);
+      return webRows(query, result?.sources);
     });
     if (web || fetchImpl) {
       tools.fetch = (url, opts = {}) => fetchPage(web, url, signal, {
@@ -360,6 +361,11 @@ export function backgroundOnly(messages) {
 const WEB_REVOKED_MESSAGE = '深度研究的联网搜索已关闭。已保留原进度。';
 const includesWeb = (job) => job.sources.includes('web');
 const webAllowed = (store) => store.getSettings().researchWeb !== false;
+// Auto-resume is an identity decision, not a fuzzy search. A different
+// year, subject, location, negation or scope must never reuse paid work.
+const questionKey = value => String(value).normalize('NFC').trim()
+  .replace(/\s+/gu, ' ').replace(/(?<=\p{Script=Han}) | (?=\p{Script=Han})/gu, '')
+  .replace(/(?<=\p{Script=Han})的(?=\p{Script=Han})/gu, '');
 const sourceKey = (sources) => [...new Set(sources)].sort().join(',');
 
 export class ResearchRunner {
@@ -460,7 +466,11 @@ export class ResearchRunner {
     if (other !== undefined) return { started: false, reason: `research #${other} is already running in this conversation; one runs at a time` };
     const cfg = readResearchConfig(store);
     const { target } = requireResearchSelection(cfg, { agent, job, get: this.get });
-    const shouldClarify = typeof clarify === 'boolean' ? clarify : Boolean(cfg.clarifyBeforeRun);
+    const optionsKey = 'request:review';
+    const saved = store.getResearchStep({ jobId, key: optionsKey });
+    const review = saved ? JSON.parse(saved.output) : {
+      confirmOutline, clarify: typeof clarify === 'boolean' ? clarify : Boolean(cfg.clarifyBeforeRun),
+    };
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, this.stopped.signal]);
     const checkAuthorization = () => {
@@ -518,21 +528,31 @@ export class ResearchRunner {
         maxRetryDelay: 300_000,
         reportTokenLimit: runtime.config.reportTokenLimit,
         checkAuthorization,
-        confirmOutline,
-        clarify: shouldClarify,
+        confirmOutline: review.confirmOutline,
+        clarify: review.clarify && !confirm,
         signal,
         onProgress: progress,
       });
     };
     // The registry checks owner and capacity before synchronously calling run.
     // Keep the saved error and any pending confirmation intact until it accepts.
+    // Keep requested review gates even if the conversation rejects registration.
+    if (!saved) store.putResearchStep({ jobId, key: optionsKey, kind: 'mark', output: JSON.stringify(review) });
     const launch = (progress) => {
       if (confirm) job = confirm();
       if (job.status === 'failed') store.reopenFailedResearch(jobId);
       if (!job.target || job.target.provider !== target.provider || job.target.model !== target.model) {
         store.setResearchTarget({ id: jobId, target });
       }
-      return run(progress);
+      return run(progress).catch(() => {
+        // Initialization can reject before runResearch takes over. Close the
+        // persisted job too, without leaking provider diagnostics to chat.
+        const current = store.getResearchJob({ id: jobId, withReport: false });
+        if (current.cancelRequested) store.finishResearch({ id: jobId, status: 'cancelled' });
+        else if (signal.aborted) store.setResearchStatus({ id: jobId, status: 'paused' });
+        else store.finishResearch({ id: jobId, status: 'failed', error: 'Research could not start. Check the model and source settings, then retry.' });
+        return store.getResearchJob({ id: jobId, withReport: false });
+      });
     };
     const jobs = this.get('jobs');
     let done;
@@ -563,7 +583,10 @@ export class ResearchRunner {
       } finally {
         accepting = false;
       }
-      if (!done) return { started: false, reason: '原会话当前不可用' };
+      if (!done) {
+        if (job.status === 'planned') store.setResearchStatus({ id: jobId, status: 'paused', phase: 'paused' });
+        return { started: false, reason: '原会话当前不可用' };
+      }
     } else {
       done = launch(() => {});
     }
@@ -667,11 +690,11 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
         if (!owns(known.sessionId)) throw new LearningError('not-found', `no research job ${args.id}`);
       }
       // A job notice is not itself a learner request, even when it steers an active turn.
-      const changesResearch = ['start', 'resume', 'confirm_clarification', 'confirm_outline'].includes(args.action);
+      const changesResearch = ['start', 'resume', 'confirm_clarification', 'confirm_outline', 'cancel', 'save_to_notebook'].includes(args.action);
       if (changesResearch) exec?.signal?.throwIfAborted?.();
       if (changesResearch && backgroundTurn(agent)) {
         const reason = 'not started: the latest input was a background job ending, not a new learner request. Tell the learner what happened; research starts or continues only when they ask';
-        return known ? { started: false, reason, job: known } : { started: false, reason, refused: true };
+        return known ? { started: false, reason, job: known, refused: true } : { started: false, reason, refused: true };
       }
       if (changesResearch && args.sources !== undefined) {
         if (!args.sources.length) throw new LearningError('invalid', 'select a non-empty research source list');
@@ -694,14 +717,19 @@ export function researchTool(open, runner, { backgroundTurn = () => false } = {}
         const paused = topic.trim()
           ? store.listResearchJobs({ limit: 50 }, owns).find((j) => (j.status === 'paused' || j.status === 'planned') && !j.cancelRequested
             && !j.awaitingOutline && !j.awaitingClarification && sourceKey(j.sources) === sameSources
-            && topicSimilarity(j.topic, topic) >= 0.6)
+            && (args.depth === undefined || args.depth === j.depth)
+            && (args.mode === undefined || args.mode === j.mode)
+            && args.confirmOutline !== true && args.clarify !== true
+            && questionKey(j.topic) === questionKey(topic))
           : undefined;
         if (paused) return { ...runner.start(paused.id, { agent, toolCall: exec?.toolCall }), resumed: true, job: store.getResearchJob({ id: paused.id, withReport: false }) };
         const cfg = readResearchConfig(store);
         requireResearchSelection(cfg, { agent, get: runner.get });
         const mode = RESEARCH_MODES.includes(args.mode) ? args.mode : (cfg.defaultMode || 'report');
         const job = store.createResearchJob({ topic: args.topic ?? '', depth: args.depth ?? 'standard', mode, sources, sessionId });
-        return { ...runner.start(job.id, { agent, toolCall: exec?.toolCall, confirmOutline: args.confirmOutline === true, ...(typeof args.clarify === 'boolean' ? { clarify: args.clarify } : {}) }), job };
+        const started = runner.start(job.id, { agent, toolCall: exec?.toolCall, confirmOutline: args.confirmOutline === true,
+          ...(typeof args.clarify === 'boolean' ? { clarify: args.clarify } : {}) });
+        return { ...started, job: store.getResearchJob({ id: job.id, withReport: false }) };
       }
       if (args.action === 'confirm_clarification') {
         return runner.confirmStep('clarification', { id: args.id, answers: args.answers ?? '', refinedTopic: args.refinedTopic ?? '' },
@@ -742,6 +770,9 @@ function render(action, value) {
   const head = `Research #${j.id} — ${j.status}${j.phase && j.phase !== j.status ? `, ${j.phase}` : ''}${j.progress ? ` (${j.progress})` : ''}`;
   const extra = value.started === false && value.reason ? ` Not started: ${value.reason}.` : value.started ? ' Running in the background; you will be told when it ends.' : '';
   const resumed = value.resumed ? ` This continues paused research #${j.id} on the same question (finished parts are kept) instead of starting a new one.` : '';
+  const pending = j.awaitingOutline
+    ? '\nReview with the learner before confirm_outline:\n' + j.outline.map((b, i) => `${i + 1}. ${b.title}: ${b.overview}`).join('\n').slice(0, 3000)
+    : j.awaitingClarification ? '\nAsk the learner before confirm_clarification:\n' + j.clarification.questions.join('\n').slice(0, 2000) : '';
   const err = j.error ? ` Error: ${j.error}` : '';
-  return `${head}: ${j.blocksDone}/${j.blocks} parts researched, ${j.citations} sources, ${j.callsUsed} model calls.${extra}${resumed}${err}`;
+  return `${head}: ${j.blocksDone}/${j.blocks} parts researched, ${j.citations} sources, ${j.callsUsed} model calls.${extra}${resumed}${err}${pending}`;
 }

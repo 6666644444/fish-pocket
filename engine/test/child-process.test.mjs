@@ -375,3 +375,29 @@ test('an exited child\'s stdin is destroyed, so execa-style waits on every strea
   assert.equal(child.stdin.destroyed, true);
   assert.equal(await settled, 'ERR_STREAM_PREMATURE_CLOSE');
 });
+
+test('node --check and -c never run checked code, including files, stdin and eval combinations', async () => {
+  const cwd = tmp();
+  fs.writeFileSync(path.join(cwd, 'check.cjs'), 'console.log("executed")');
+  fs.writeFileSync(path.join(cwd, 'check.mjs'), 'import "./never-resolve.mjs"; export const value = await 2;');
+  fs.writeFileSync(path.join(cwd, 'bad.js'), 'let x = ;');
+  for (const flag of ['--check', '-c']) {
+    for (const file of ['check.cjs', 'check.mjs']) {
+      const checked = await execFile('node', [flag, file], { cwd });
+      assert.equal(checked.stdout, '');
+      assert.equal(checked.stderr, '');
+    }
+    await assert.rejects(execFile('node', [flag, 'bad.js'], { cwd }), /SyntaxError/);
+    for (const args of [[flag, '-e', 'console.log(1)'], ['-e', 'console.log(1)', flag]]) {
+      await assert.rejects(execFile('node', args, { cwd }), err => !err.stdout && /--check/.test(err.stderr));
+    }
+  }
+  const check = (input) => {
+    const child = execFile('node', ['--check'], { cwd });
+    child.child.stdin.end(input);
+    return child;
+  };
+  assert.equal((await check('console.log(1)')).stdout, '');
+  await assert.rejects(check('let value = ;'), /SyntaxError/);
+  assert.equal((await execFile('node', ['check.cjs', '--check'], { cwd })).stdout.trim(), 'executed');
+});

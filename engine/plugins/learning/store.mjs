@@ -2002,8 +2002,10 @@ export class LearningStore {
     if (language !== undefined) text(language, 'language', 50);
     const now = this.now();
     const { lastInsertRowid } = this.db.prepare(`
-      INSERT INTO research_jobs(session_id, topic, depth, mode, sources, language, status, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, 'planned', ?, ?)
+      INSERT INTO research_jobs(id, session_id, topic, depth, mode, sources, language, status, created_at, updated_at)
+      VALUES (1 + max(coalesce((SELECT max(id) FROM research_jobs), 0),
+                      coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'research_deleted_max'), 0)),
+              ?, ?, ?, ?, ?, ?, 'planned', ?, ?)
     `).run(sessionId === undefined ? null : sessionKey(sessionId), subject, depth, reportMode, JSON.stringify([...new Set(sources)]), language ?? null, now, now);
     return this.getResearchJob({ id: Number(lastInsertRowid) });
   }
@@ -2093,9 +2095,18 @@ export class LearningStore {
   }
 
   deleteResearchJob({ id: jobId }) {
-    const { changes } = this.db.prepare('DELETE FROM research_jobs WHERE id = ?').run(id(jobId));
-    if (!changes) throw new LearningError('not-found', `no research job ${jobId}`);
-    return { deleted: true };
+    // Keep the high-water mark in the same transaction. SQLite would otherwise
+    // reuse the last deleted id, including for a different conversation.
+    return this.transaction(() => {
+      const { changes } = this.db.prepare('DELETE FROM research_jobs WHERE id = ?').run(id(jobId));
+      if (!changes) throw new LearningError('not-found', `no research job ${jobId}`);
+      this.db.prepare(`
+        INSERT INTO meta(key, value) VALUES ('research_deleted_max', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        WHERE CAST(meta.value AS INTEGER) < CAST(excluded.value AS INTEGER)
+      `).run(String(jobId));
+      return { deleted: true };
+    });
   }
 
   getResearchStep({ jobId, key }) {
@@ -2200,7 +2211,7 @@ export class LearningStore {
   confirmResearchOutline({ id: jobId, subtopics }) {
     const job = this.getResearchJob({ id: jobId, withReport: false });
     if (job.status !== 'paused' || !job.awaitingOutline || job.cancelRequested) throw new LearningError('conflict', 'this research is not awaiting outline confirmation');
-    const list = Array.isArray(subtopics) && subtopics.length ? subtopics : (job.outline ?? []);
+    const list = researchOutline(Array.isArray(subtopics) && subtopics.length ? subtopics : job.outline, job.topic);
     if (!list.length) throw new LearningError('invalid', 'outline has no subtopics');
     return this.transaction(() => {
       this.db.prepare('UPDATE research_jobs SET outline_json = ?, awaiting_outline = 0, status = \'paused\', phase = \'outline-confirmed\', updated_at = ? WHERE id = ?')
@@ -2496,15 +2507,19 @@ export class LearningStore {
 export const RESEARCH_DEPTHS = ['quick', 'standard', 'deep'];
 export const RESEARCH_MODES = ['report', 'notes', 'comparison', 'learning_path'];
 
+// Older confirmed outlines may have only a title. Swift requires both fields.
+const researchOutline = (items, topic) => Array.isArray(items) ? items.map(item => ({
+  title: String(item?.title ?? '').trim() || topic, overview: String(item?.overview ?? '').trim(),
+})) : [];
 const researchRow = (row, withReport, usage = null) => row && ({
   id: row.id, sessionId: row.session_id ?? null, topic: row.topic, depth: row.depth, mode: row.mode || 'report', sources: JSON.parse(row.sources),
   language: row.language ?? null, target: row.model_target ? JSON.parse(row.model_target) : null, status: row.status, phase: row.phase, progress: row.progress,
   cancelRequested: Boolean(row.cancel_requested), callsUsed: row.calls_used, blocks: row.blocks ?? 0,
   blocksDone: row.blocks_done ?? 0, citations: row.citations ?? 0, error: row.error ?? null,
-  ...(row.outline_json ? { outline: JSON.parse(row.outline_json) } : {}),
-  ...(row.awaiting_outline ? { awaitingOutline: true } : {}),
+  ...(row.outline_json ? { outline: researchOutline(JSON.parse(row.outline_json), row.topic) } : {}),
+  ...(row.status === 'paused' && row.awaiting_outline ? { awaitingOutline: true } : {}),
   ...(row.clarification_json ? { clarification: JSON.parse(row.clarification_json) } : {}),
-  ...(row.awaiting_clarification ? { awaitingClarification: true } : {}),
+  ...(row.status === 'paused' && row.awaiting_clarification ? { awaitingClarification: true } : {}),
   ...(usage ? { usage } : {}),
   ...(withReport ? { report: row.report ?? null } : {}), createdAt: row.created_at, updatedAt: row.updated_at,
 });

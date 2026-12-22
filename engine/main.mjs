@@ -73,6 +73,7 @@ const urlFile = path.join(data, 'web-url');
 // screen. A stuck engine answers no HTTP and nothing else reaches this thread, so the
 // app asks by file and reads how it stands from another; this thread is not the
 // worker's, so a worker that hangs does not hold it up.
+const listenerCheck = path.join(data, 'recovery-listener');
 const recoveryRequest = path.join(data, 'recovery-request.json');
 const recoveryState = path.join(data, 'recovery-state.json');
 /** What was done, for the app to tell once it is in (NodeEngine.takeRecoveryReport). */
@@ -318,7 +319,20 @@ let recovering = false;
 // Not unref'd: once restarting has stopped there is no worker left, and this is what
 // keeps Node — which can start only once per process — up for the app to ask.
 setInterval(async () => {
-  if (recovering || restarting || !fs.existsSync(recoveryRequest)) return;
+  if (recovering || restarting) return;
+  // Never overwrite a user repair request or restart the engine to probe it.
+  if (!fs.existsSync(recoveryRequest)) {
+    if (fs.existsSync(listenerCheck)) {
+      try {
+        const port = Number(fs.readFileSync(listenerCheck, 'utf8'));
+        fs.rmSync(listenerCheck, { force: true });
+        if (phase === 'running' && Number.isInteger(port) && port > 0 && port <= 65535) {
+          engine?.postMessage({ type: 'dsh-ios/check-listener', port });
+        }
+      } catch { /* best-effort, the client retries if still disconnected */ }
+    }
+    return;
+  }
   recovering = true;
   let request;
   try {

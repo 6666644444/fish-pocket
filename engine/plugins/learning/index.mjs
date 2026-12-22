@@ -407,15 +407,18 @@ export function pausedResearchNote(store, sessionId, { running, told, keyOf = (i
   for (const j of paused) told.add(j.id);
   const lines = paused.map((j) => {
     const reason = researchPauseReason(j.phase);
-    return `- research #${j.id} "${j.topic}": ${j.blocksDone}/${j.blocks} parts done${reason ? ` (${reason})` : ''}`;
+    const next = j.awaitingClarification ? 'ask the learner for answers before action "confirm_clarification"'
+      : j.awaitingOutline ? 'show the outline and wait for approval before action "confirm_outline"'
+        : 'action "resume" to continue with finished parts kept';
+    return `- research #${j.id} "${j.topic}": ${j.blocksDone}/${j.blocks} parts done${reason ? ` (${reason})` : ''}. ${next}.`;
   });
   return noteMessage([{
     name: 'learning-research',
     text: 'Deep research in this conversation is paused:\n'
       + `${lines.join('\n')}\n`
-      + 'If the user wants to go on with it, call deep_research with action "resume" and that id: it continues from where '
-      + 'it stopped, keeping finished parts. Do not start a new research on the same question. If the user has not '
-      + 'brought it up, mention it briefly once: it can also be continued in the app under 设置 → 学习 → 深度研究.',
+      + 'Use deep_research action "status" with that id for details. Only continue at the learner’s request. '
+      + 'Do not start a new research on the same question. Mention it briefly once if needed. '
+      + 'It can also be continued in the app under 设置 → 学习 → 深度研究.',
   }]);
 }
 

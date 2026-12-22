@@ -2,6 +2,16 @@ import XCTest
 @testable import DshIOS
 
 final class StreamMuxTests: XCTestCase {
+    func testListenerCheckOnlyAfterRepeatedRefusals() {
+        let refused = URLError(.cannotConnectToHost)
+        XCTAssertFalse(NodeEngine.needsListenerCheck(refused, failures: 2))
+        XCTAssertTrue(NodeEngine.needsListenerCheck(refused, failures: 3))
+        XCTAssertFalse(NodeEngine.needsListenerCheck(refused, failures: 4))
+        XCTAssertTrue(NodeEngine.needsListenerCheck(NSError(domain: NSPOSIXErrorDomain, code: Int(ECONNREFUSED)), failures: 7))
+        XCTAssertFalse(NodeEngine.needsListenerCheck(URLError(.timedOut), failures: 7))
+        XCTAssertFalse(NodeEngine.needsListenerCheck(URLError(.cancelled), failures: 3))
+    }
+
     private actor Wire {
         var frames: [JSON] = []
         var connections = 0

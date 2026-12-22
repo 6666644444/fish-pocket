@@ -233,6 +233,7 @@ final class AppModel {
     @ObservationIgnored private var listSyncTask: Task<Void, Never>?
     /// Sessions a status event named that the list did not have: read once for each, not per event.
     @ObservationIgnored private var unknownAsked: Set<String> = []
+    @ObservationIgnored private var retryDelay: Task<Void, Never>?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var controlTask: Task<Void, Never>?
     @ObservationIgnored private var scheduleTask: Task<Void, Never>?
@@ -280,6 +281,7 @@ final class AppModel {
     func retire() {
         guard !isRetired else { return }
         isRetired = true
+        retryDelay?.cancel()
         heartbeatBindings.invalidate()
         fishBindings.invalidate()
         for task in [eventsTask, controlTask, workspaceTask, scheduleTask, jobsTask,
@@ -939,6 +941,11 @@ final class AppModel {
         }
     }
 
+    func resumeEngineConnection() {
+        retryDelay?.cancel()
+        mux.checkConnection()
+    }
+
     // MARK: Host → client interactions
 
     /// The engine asks connected clients to answer interactions (tool approval…)
@@ -956,7 +963,11 @@ final class AppModel {
                         await handleRemoteEvent(frame)
                     }
                 } catch {
-                    if Task.isCancelled { return }
+                    guard !Task.isCancelled, !isRetired else { return }
+                    if NodeEngine.needsListenerCheck(error, failures: attempt + 1),
+                       EngineConnection.shared.app === self {
+                        NodeEngine.shared.checkListener()
+                    }
                 }
                 guard !Task.isCancelled, !isRetired else { return }
                 eventsClientId = nil
@@ -970,7 +981,10 @@ final class AppModel {
                 // The web client's backoff: caps 0.5, 1, 2, 4, 8, 10 s, 50–100 % jitter.
                 let cap = min(10, 0.5 * pow(2, Double(attempt)))
                 attempt += 1
-                try? await Task.sleep(for: .seconds(cap * Double.random(in: 0.5...1)))
+                let delay = Task<Void, Never> { try? await Task.sleep(for: .seconds(cap * Double.random(in: 0.5...1))) }
+                retryDelay = delay
+                await delay.value
+                retryDelay = nil
             }
         }
     }

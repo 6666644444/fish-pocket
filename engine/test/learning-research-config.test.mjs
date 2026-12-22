@@ -1175,3 +1175,23 @@ test('research binding: Gemini v1 and Anthropic gateway paths allow both listing
     assert.deepEqual(calls.splice(0), [[host + list, 'GET', true], [host + generate, 'POST', true]]);
   }
 });
+
+test('runtime setup failure closes both the background job and the persisted research row', async (t) => {
+  const credentials = fakeCredentials();
+  const p = setupPlugin({ credentials, fetchImpl: async () => { throw Error('offline'); } });
+  t.after(p.dispose);
+  const saved = await p.post('research.config.set', {
+    upsertProfile: { id: 'test', name: 'Test', api: 'openai-completions', baseURL: 'https://example.org/v1', model: 'fixture' },
+    modelMode: 'custom',
+  });
+  assert.equal(saved.status, 200);
+  credentials.resolve = async () => { throw Error('private diagnostic'); };
+  const agent = { session: { id: 'sess-setup', header: {}, requestHeader: () => undefined }, options: {} };
+  const result = await p.research.tool.execute({ action: 'start', topic: 'Topic' }, { agent });
+  assert.equal((await p.started[0].hooks.done).status, 'failed');
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const job = store.getResearchJob({ id: result.job.id });
+  assert.equal(job.status, 'failed');
+  assert.ok(job.error && !job.error.includes('private diagnostic'));
+});

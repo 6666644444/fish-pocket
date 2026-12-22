@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import { planNative, parseBing, parseDuckDuckGo } from 'ds-bot/web-search';
 import { LearningError, RESEARCH_MODES } from './store.mjs';
+import { rankSources, webRows } from './research-sources.mjs';
 import { transientModelError } from './research.mjs';
 
 const META_KEY = 'research_config';
@@ -944,32 +945,8 @@ export async function listProfileModels({ store, credentials, params, signal, fe
 // ---------------------------------------------------------------------------
 // Deep Research Web Search Pipeline
 
-function queryTokens(query) {
-  const tokens = new Set();
-  for (const run of String(query ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
-    if (CJK_RE.test(run)) {
-      const han = run.replace(/[的之与和及了在是有为关于怎么什么如何多少哪些]/gu, '');
-      for (let i = 0; i + 1 < han.length; i += 1) tokens.add(han.slice(i, i + 2));
-      if (han.length === 1) tokens.add(han);
-    } else if (run.length >= 2) {
-      tokens.add(run);
-    }
-  }
-  return [...tokens];
-}
-
-/** Reject obvious anti-bot decoy pages whose results share zero keywords with the query. */
 export function filterRelevantSources(query, sources) {
-  if (!Array.isArray(sources) || !sources.length) return [];
-  const tokens = queryTokens(query);
-  if (!tokens.length) return sources;
-  const scored = sources.map((source) => {
-    const hay = `${source.title ?? ''} ${source.snippet ?? ''} ${source.url ?? ''}`.toLowerCase();
-    const hits = tokens.filter((t) => hay.includes(t)).length;
-    return { source, hits };
-  });
-  const matched = scored.filter((item) => item.hits > 0).sort((a, b) => b.hits - a.hits).map((item) => item.source);
-  return matched;
+  return rankSources(query, sources, true);
 }
 
 async function searchDedicatedApi(provider, apiKey, query, maxResults, signal, fetchImpl) {
@@ -1282,19 +1259,19 @@ export async function resolveResearchRuntime({ store, credentials, get, agent, j
   const search = async (query) => {
     if (selected) {
       signal?.throwIfAborted();
-      const rows = await searchDedicatedApi(selected, configuredSearchKeys[selected], query, 5, signal, fetchImpl);
-      return { results: rows };
+      const rows = await searchDedicatedApi(selected, configuredSearchKeys[selected], query, 10, signal, fetchImpl);
+      return webRows(query, rows);
     }
     if (cfg.searchMode === 'app-web') {
       if (!web) throw new Error('web search service is unavailable');
-      const result = await web.search({ query, maxResults: 5 }, signal);
-      return { results: (result?.sources ?? []).map((s) => ({ title: s.title ?? s.url, url: s.url, snippet: s.snippet ?? s.summary ?? '' })) };
+      const result = await web.search({ query, maxResults: 10 }, signal);
+      return webRows(query, result?.sources);
     }
     // `auto`: 1) any configured dedicated search APIs (multi-provider fallback: CJK prefers Bocha, Latin prefers Exa/Tavily)
     for (const provider of orderedDedicatedProviders(query)) {
       try {
-        const rows = await searchDedicatedApi(provider, configuredSearchKeys[provider], query, 5, signal, fetchImpl);
-        if (rows.length) return { results: rows };
+        const rows = await searchDedicatedApi(provider, configuredSearchKeys[provider], query, 10, signal, fetchImpl);
+        if (rows.length) return webRows(query, rows);
       } catch (err) {
         if (signal?.aborted) throw err;
       }
@@ -1304,27 +1281,27 @@ export async function resolveResearchRuntime({ store, credentials, get, agent, j
       const customKey = await savedProfileKey(credentials, customProfile);
       const native = await tryNativeSearchOnProfile(customProfile, customKey, query, 5, signal,
         profileFetch(fetchImpl, customProfile.baseURL), nativeCache);
-      if (native?.length) return { results: native };
+      if (native?.length) return webRows(query, native);
     }
     // 3) If global search provider is explicitly configured (not ds-bot's `auto`), prefer it
     let globalId;
     try { globalId = web?.selectSearchProvider?.()?.id; } catch { globalId = undefined; }
     if (web && globalId && globalId !== 'auto') {
-      const result = await web.search({ query, maxResults: 5 }, signal);
-      return { results: (result?.sources ?? []).map((s) => ({ title: s.title ?? s.url, url: s.url, snippet: s.snippet ?? s.summary ?? '' })) };
+      const result = await web.search({ query, maxResults: 10 }, signal);
+      return webRows(query, result?.sources);
     }
     // 4) If running with a live session (not custom profile), try global `auto` native search first,
     //    rejecting unrelated Bing decoy pages before falling through to our improved fallback.
     if (web && !customProfile) {
       try {
-        const result = await web.search({ query, maxResults: 5 }, signal);
-        const raw = (result?.sources ?? []).map((s) => ({ title: s.title ?? s.url, url: s.url, snippet: s.snippet ?? s.summary ?? '' }));
+        const result = await web.search({ query, maxResults: 10 }, signal);
+        const raw = result?.sources;
         const relevant = filterRelevantSources(query, raw);
-        if (relevant.length) return { results: relevant };
-      } catch { /* fall through to improved keyless fallback */ }
+        if (relevant.length) return webRows(query, relevant);
+      } catch { signal?.throwIfAborted(); }
     }
     // 5) Improved keyless fallback with localized headers + anti-decoy relevance check
-    return { results: await keylessFallbackSearch(query, 5, signal, fetchImpl) };
+    return webRows(query, await keylessFallbackSearch(query, 10, signal, fetchImpl));
   };
 
   return { target, llmCall, search, config: cfg };

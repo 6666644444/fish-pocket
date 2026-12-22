@@ -578,7 +578,7 @@ final class ComposerModel {
         if uploadsPending {
             let failed = attachments.contains { if case .failed = $0.upload { true } else { false } }
             let reading = attachments.contains { if case .reading = $0.kind { true } else { false } }
-            app.showToast(failed ? String(localized: "文件尚未上传成功，请重新添加后再试")
+            app.showToast(failed ? String(localized: "上传失败，轻点重试")
                 : reading ? String(localized: "视频还在读取，请稍候再发送")
                 : String(localized: "文件还在上传，请等待上传完成后发送"))
             return
@@ -721,13 +721,28 @@ final class ComposerModel {
                 }
                 retire(requestId)
                 restoreFailed(FailedDraft(requestId: requestId, seq: seq, text: draft, quotes: sentQuotes,
-                                           attachments: sent, references: sentReferences, assets: sentAssets),
+                                           attachments: Self.retryableAttachments(sent, after: error), references: sentReferences, assets: sentAssets),
                               automatically: authorize == nil && cleared == voiceDraftRevision && seq == sendSeq)
                 Haptics.error()
                 app.showToast(authorize != nil && error is CancellationError
                     ? String(localized: "语音未发送，可在原会话恢复未发送草稿")
                     : errorText(error))
             }
+        }
+    }
+
+    /// A worker restart invalidates its upload receipts, not the local copies.
+    /// Only an explicit rejection can invalidate a receipt. Transport errors
+    /// can arrive after acceptance, and must never trigger another submission.
+    static func retryableAttachments(_ sent: [DraftAttachment], after error: Error) -> [DraftAttachment] {
+        guard let refusal = error as? EngineError, refusal.code == "session/attachment-invalid",
+              refusal.detail["details"]["reason"].string == "FILE_NOT_STAGED" else { return sent }
+        return sent.map { original in
+            guard case .ready = original.upload else { return original }
+            var item = original
+            item.upload = .failed(String(localized: "上传失败，轻点重试"))
+            item.stored = nil
+            return item
         }
     }
 
@@ -787,6 +802,13 @@ final class ComposerModel {
                 attachments.removeAll { sentIds.contains($0.id) }
                 for attachment in sent { attachment.removeCopy() }
             } catch {
+                // Commands inline images. Only an unchanged, submitted file can have a stale receipt.
+                for item in Self.retryableAttachments(sent, after: error) where !item.isImage {
+                    guard case .failed = item.upload,
+                          let index = attachments.firstIndex(where: { $0.id == item.id }),
+                          attachments[index].upload == sent.first(where: { $0.id == item.id })?.upload else { continue }
+                    attachments[index] = item
+                }
                 Haptics.error()
                 app.showToast(errorText(error))
             }
@@ -910,7 +932,7 @@ final class ComposerModel {
         let limits = imageLimits
         switch reason {
         case "MODEL_DOES_NOT_SUPPORT_IMAGES": return String(localized: "当前模型不支持图片，请切换支持图片的模型")
-        case "FILE_NOT_STAGED": return String(localized: "文件尚未上传成功，请重新添加后再试")
+        case "FILE_NOT_STAGED": return String(localized: "上传失败，轻点重试")
         case "IMAGE_TOO_MANY_PIXELS": return String(localized: "图片分辨率过大，请压缩后重试")
         case "IMAGE_DIMENSION_TOO_LARGE": return String(localized: "图片宽高不能超过 \(limits.maxImageDimension)px，请缩小后重试")
         case "INVALID_IMAGE", "IMAGE_TYPE_MISMATCH": return String(localized: "仅支持 PNG、JPG、WebP、GIF 格式的图片")

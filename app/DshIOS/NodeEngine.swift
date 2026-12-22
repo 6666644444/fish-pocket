@@ -56,12 +56,26 @@ final class NodeEngine: ObservableObject {
     /// the engine will not come up. It is asked by file, since an engine that never came up
     /// answers no HTTP; `main.mjs` looks every second and says how the launch stands in
     /// another file, read here with the URL.
+    private static let listenerCheck = EnginePaths.real(EnginePaths.shared + "/recovery-listener")
     private static let recoveryRequest = EnginePaths.real(EnginePaths.shared + "/recovery-request.json")
     private static let recoveryStateFile = EnginePaths.real(EnginePaths.shared + "/recovery-state.json")
     private static let recoveryReport = EnginePaths.real(EnginePaths.shared + "/recovery-report.json")
 
     /// How the launch stands, as `main.mjs` last wrote it.
     @Published private(set) var recovery: RecoveryState?
+
+    nonisolated static func needsListenerCheck(_ error: Error, failures: Int) -> Bool {
+        guard failures >= 3, (failures - 3).isMultiple(of: 4) else { return false }
+        let failure = error as NSError
+        return (error as? URLError)?.code == .cannotConnectToHost
+            || (failure.domain == NSPOSIXErrorDomain && failure.code == Int(ECONNREFUSED))
+    }
+
+    func checkListener() {
+        guard case .running(let url, _) = phase, recovery?.state == .running,
+              let port = url.port else { return }
+        try? Data(String(port).utf8).write(to: Self.listenerCheck, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
 
     /// Ask for one recovery step. Returns its id, which comes back in `recovery.action` once done.
     @discardableResult
@@ -120,6 +134,7 @@ final class NodeEngine: ObservableObject {
         try? FileManager.default.removeItem(at: urlFile)
         // A request left from a launch that ended before the engine saw it: a new launch
         // has not been asked. The state is the last launch's until `main.mjs` writes its own.
+        try? FileManager.default.removeItem(at: Self.listenerCheck)
         try? FileManager.default.removeItem(at: Self.recoveryRequest)
         try? FileManager.default.removeItem(at: Self.recoveryStateFile)
         setenv("DSH_IOS_HOME", EnginePaths.home, 1)

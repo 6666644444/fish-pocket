@@ -332,7 +332,7 @@ final class ComposerContext {
 
     /// The session's choice, or the catalog default a fresh session will use.
     func selection(_ model: SessionModel) -> (provider: String, model: String, effort: String?)? {
-        model.modelSelection ?? catalogDefault.map { ($0.provider, $0.model, nil) }
+        model.modelSelection ?? catalogDefault
     }
 
     private func choice(_ provider: String, _ model: String) -> ModelChoice? {

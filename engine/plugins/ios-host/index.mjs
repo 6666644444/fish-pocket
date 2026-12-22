@@ -12,6 +12,7 @@
 // the one path the plugin page, the web UI and a plugin's own updater share.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { watchListener } from './listener.mjs';
 import { parentPort } from 'node:worker_threads';
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
 import { parseDocument } from 'yaml';
@@ -79,6 +80,9 @@ export default class IosHost {
   static inject = ['pluginManager', 'agents'];
 
   constructor(ctx) {
+    ctx.inject(['webServer'], (web) => {
+      web.effect(() => watchListener(parentPort, web.webServer), 'ios-host loopback listener');
+    });
     ctx.inject(['sessionProjections'], async (scope) => {
       await scope.sessionProjections.register(iosTurnOutcome);
     });

@@ -39,17 +39,30 @@ const VALUED = new Set(['-r', '--require', '--import', '--loader', '--experiment
  * Parse `node [options] [script | -e code | -p code] [args...]`.
  * `flags` keeps the options before the program: PTC's bootstrap passes
  * `--experimental-vm-modules` there, and its heap cap arrives the same way.
- * @returns {{ script?: string, code?: string, print?: boolean, args: string[], flags: string[], version?: boolean }}
+ * @returns {{ script?: string, code?: string, print?: boolean, check?: boolean, args: string[], flags: string[], version?: boolean }}
  */
 export function parseNodeArgv(args, cwd) {
   const flags = [];
+  let check = false;
+  const file = (name, rest) => ({
+    ...(name === undefined || name === '-' ? {} : { script: path.resolve(cwd, name) }),
+    ...(check ? { check } : {}), args: check ? [] : rest, flags,
+  });
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '-v' || arg === '--version') return { version: true, args: [], flags };
+    if (arg === '--check' || arg === '-c') { check = true; continue; }
     if (arg === '-e' || arg === '--eval' || arg === '-p' || arg === '--print') {
+      // Options after -e are still options up to the first positional argument.
+      for (let j = i + 2; j < args.length && args[j].startsWith('-') && args[j] !== '--'; j++) {
+        if (args[j] === '--check' || args[j] === '-c') check = true;
+        if (VALUED.has(args[j])) j++;
+      }
+      if (check) return { check, inputError: 'either --check or --eval can be used, not both', args: [], flags };
       return { code: args[i + 1] ?? '', print: arg === '-p' || arg === '--print', args: args.slice(i + 2), flags };
     }
-    if (arg === '--') return { script: path.resolve(cwd, args[i + 1]), args: args.slice(i + 2), flags };
+    if (arg === '--') return file(args[i + 1], args.slice(i + 2));
+    if (arg === '-') return file(arg, args.slice(i + 1));
     if (arg.startsWith('-')) {
       flags.push(arg);
       if (VALUED.has(arg)) {
@@ -59,9 +72,9 @@ export function parseNodeArgv(args, cwd) {
       }
       continue;
     }
-    return { script: path.resolve(cwd, arg), args: args.slice(i + 1), flags };
+    return file(arg, args.slice(i + 1));
   }
-  return { args: [], flags };
+  return file(undefined, []);
 }
 
 function inlineInputType(flags, { script, code, print }) {
@@ -142,7 +155,7 @@ function controlPipe(worker) {
  * @param {object} spec - { script | code (+print), args, flags, cwd, env, stdin: boolean, ipc: boolean, control: boolean }
  * @returns {{ worker: Worker, stdin?: import('node:stream').Writable, stdout, stderr, control?: import('node:stream').Duplex, exited: Promise<number>, signal: string | null }}
  */
-export function startNodeWorker({ script, code, print, args = [], flags = [], cwd, env, stdin = false, ipc = false, control = false }) {
+export function startNodeWorker({ script, code, print, check, inputError, args = [], flags = [], cwd, env, stdin = false, ipc = false, control = false }) {
   const workerEnv = { ...(env ?? process.env) };
   // The child entry reads this and opens fd 7; it is consumed, not inherited.
   if (control) workerEnv.DSH_SUBPROCESS_CONTROL = 'pipe';
@@ -152,13 +165,15 @@ export function startNodeWorker({ script, code, print, args = [], flags = [], cw
   let signal = null;
   const limits = workerLimits(flags);
   const worker = new Worker(MAIN, {
-    workerData: { script, code, print, cwd, ipc, stdin, control, ...inlineInputType(flags, { script, code, print }) },
+    workerData: { script, code, print, check, cwd, ipc, stdin, control,
+      ...inlineInputType(flags, { script, code: check ? '' : code, print }), ...(inputError ? { inputError } : {}) },
     // process.argv is [execPath, <worker entry>, ...argv]; worker-main puts the script at [1].
     argv: args,
     env: workerEnv,
     stdout: true,
     stderr: true,
-    execArgv: [...PRELOAD, ...flags.filter((flag) => WORKER_FLAGS.has(flag))],
+    execArgv: [...PRELOAD, ...(check ? ['--experimental-vm-modules', '--disable-warning=ExperimentalWarning']
+      : flags.filter((flag) => WORKER_FLAGS.has(flag)))],
     ...(limits ? { resourceLimits: limits } : {}),
     // Node's per-worker fd bookkeeping misreads module-loader fds on iOS and
     // floods stderr with "unmanaged mode" warnings; the worker owns no fds we close.
