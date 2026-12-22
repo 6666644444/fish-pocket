@@ -124,7 +124,7 @@ struct BotViewBody: View {
             return AnyView(IntelligentLayoutDiagram(node: node))
         case "text":
             let usesTone = node["tone"].string == "muted" || (inlineInputs != nil && !node["tone"].isNull)
-            return AnyView(Text(Self.display(node["text"], scope)).font(inlineInputs == nil ? .subheadline : .body)
+            return AnyView(displayText(node["text"], scope).font(inlineInputs == nil ? .subheadline : .body)
                 .foregroundStyle(usesTone ? Self.tone(node["tone"].string) : Palette.ink)
                 .textSelection(.enabled))
         case "metric":
@@ -138,7 +138,7 @@ struct BotViewBody: View {
         case "progress":
             return AnyView(progress(node, scope))
         case "callout":
-            return AnyView(Text(Self.display(node["text"], scope)).font(.subheadline)
+            return AnyView(displayText(node["text"], scope).font(.subheadline)
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Self.tone(node["tone"].string).opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous)))
         case "sources" where inlineInputs == nil:
@@ -599,6 +599,34 @@ struct BotViewBody: View {
     }
 
     // MARK: Values
+
+    /// Only emphasis is supported in an inline card. Never reinterpret model
+    /// text as a link, an image, a nested card, or a command.
+    static func emphasizedText(_ source: String) -> AttributedString {
+        guard source.contains("**") else { return AttributedString(source) }
+        var result = AttributedString()
+        var rest = source[...]
+        while let open = rest.range(of: "**"),
+              let close = rest[open.upperBound...].range(of: "**") {
+            let label = rest[open.upperBound..<close.lowerBound]
+            guard !label.isEmpty, !label.contains("*"), !label.contains(where: { $0.isNewline }),
+                  label.first?.isWhitespace == false, label.last?.isWhitespace == false,
+                  rest[..<open.lowerBound].last != "\\", rest[close.upperBound...].first != "*" else { break }
+            result.append(AttributedString(String(rest[..<open.lowerBound])))
+            var strong = AttributedString(String(label))
+            strong.inlinePresentationIntent = .stronglyEmphasized
+            result.append(strong)
+            rest = rest[close.upperBound...]
+        }
+        result.append(AttributedString(String(rest)))
+        return result
+    }
+
+    private func displayText(_ value: JSON, _ scope: ViewFormula.Scope) -> Text {
+        let string = Self.display(value, scope)
+        guard inlineInputs != nil, value.string != nil else { return Text(verbatim: string) }
+        return Text(Self.emphasizedText(string))
+    }
 
     /// A shown value: text, a number, or a formula worked out from the inputs (a dash when it cannot be).
     static func display(_ value: JSON, _ scope: ViewFormula.Scope) -> String {

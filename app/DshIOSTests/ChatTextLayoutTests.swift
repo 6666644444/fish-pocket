@@ -1,8 +1,114 @@
+import SwiftUI
 import UIKit
 import XCTest
 @testable import DshIOS
 
 final class ChatTextLayoutTests: XCTestCase {
+    @MainActor
+    func testInlineQuestionEmphasisAndSafePlainQuizFallback() {
+        let value = BotViewBody.emphasizedText("**问**：选出一个。\n**提示** [示例](https://example.org)")
+        XCTAssertEqual(String(value.characters), "问：选出一个。\n提示 [示例](https://example.org)")
+        XCTAssertEqual(value.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }.count, 2)
+        XCTAssertTrue(value.runs.allSatisfy { $0.link == nil })
+        for plain in ["**未完", "****", "3 ** 4 ** 2", "第一行**\n**第二行"] {
+            XCTAssertEqual(String(BotViewBody.emphasizedText(plain).characters), plain)
+        }
+        let quiz = "选择： A 甲； B 乙； C 丙； D 丁。答案：B。"
+        let formatted = MarkdownView.readableQuizSummary(quiz)
+        XCTAssertEqual(formatted, "选择：\nA 甲；\nB 乙；\nC 丙；\nD 丁。\n答案：B。")
+        for plain in ["选择： A 甲； C 丙； B 乙", "等级：A 或 B", "说明：ABCD", formatted] {
+            XCTAssertEqual(MarkdownView.readableQuizSummary(plain), plain)
+        }
+    }
+
+    @MainActor
+    func testTableReservesTallestCellAtItsFinalColumnWidth() {
+        let layout = MarkdownTableLayout(columns: 3, widthLimit: 180, columnGap: 10, rowInset: 8, rows: 3)
+        let widths: [CGFloat] = [40, 60, 32, 25, 80, 158, 35, 42, 150]
+        let metrics = layout.measure { i, width in
+            // Each long cell needs its own height after wrapping in column 3.
+            let height: CGFloat = width == 158 && i == 5 ? 115 : width == 158 && i == 8 ? 92 : 22
+            return CGSize(width: widths[i], height: height)
+        }
+        XCTAssertEqual(metrics.widths, [40, 80, 158])
+        XCTAssertEqual(metrics.heights, [22, 115, 92])
+        XCTAssertEqual(metrics.size, CGSize(width: 298, height: 263))
+    }
+
+    @MainActor
+    func testStreamingChineseTableGrowsPerRowAndKeepsItsHeightOnCompletion() throws {
+        let heading = "| 学科 | 时长 | 说明 |\n| --- | --- | --- |\n"
+        let details = "阅读理解与写作分开进行，每组材料先通读再整理要点，核对原文后再检查答案。[资料链接](https://example.org/guide)"
+        let short = "| 语文 | 90 分钟 | 略 |\n| 数学 | 90 分钟 | 略 |\n| 英语 | 90 分钟 | 略 |"
+        let long = short.replacingOccurrences(of: "略", with: details)
+        for scale in [DynamicTypeSize.large, .accessibility1] {
+            @MainActor func table(_ lines: String, live: Bool) -> some View {
+                MarkdownView(text: heading + lines, cached: !live, selectable: !live)
+                    .dynamicTypeSize(scale)
+                    .frame(width: 320, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            let host = UIHostingController(rootView: table(short, live: true))
+            host.safeAreaRegions = []
+            @MainActor func height(_ lines: String, live: Bool = true) -> CGFloat {
+                host.rootView = table(lines, live: live)
+                return host.sizeThatFits(in: CGSize(width: 320, height: 8000)).height
+            }
+            let compact = height(short)
+            let first = height(short.replacingOccurrences(of: "语文 | 90 分钟 | 略", with: "语文 | 90 分钟 | " + details))
+            let all = height(long)
+            XCTAssertGreaterThan(first, compact + 30)
+            XCTAssertGreaterThanOrEqual(all, first + 2 * (first - compact) - 3)
+            XCTAssertEqual(height(long, live: false), all, accuracy: 1)
+            XCTAssertEqual(height(short, live: false), compact, accuracy: 1)
+
+            let prefix = "| 语文 | 90 分钟 | "
+            let one = height(prefix + "阅读")
+            let expanded = height(prefix + details)
+            let closed = height(prefix + details + " |")
+            XCTAssertGreaterThan(expanded, one + 30)
+            XCTAssertEqual(closed, expanded, accuracy: 1)
+            let appended = height(prefix + details + " |\n| 数学 | 90 分钟 | " + details + " |")
+            XCTAssertGreaterThan(appended, closed + 30)
+        }
+    }
+
+    @MainActor
+    func testWrappedTableDrawsAllRowsInChat() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let container = UIViewController()
+        window.rootViewController = container
+        window.overrideUserInterfaceStyle = .light
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        let table = """
+        | 类别 | 用时 | 练习要点 |
+        | --- | --- | --- |
+        | 阅读 | 30 分 | 分清事实和观点，对照原文验证，标出关键句。[练习材料](https://example.org) |
+        | 写作 | 45 分 | 论点、举例、分析、回应问题 |
+        | 复查 | 10 分 | 检查遗漏、标点和段落之间的衔接。 |
+        """
+        let host = UIHostingController(rootView: MarkdownView(text: table).padding(12).background(Color.white))
+        host.safeAreaRegions = []
+        container.addChild(host)
+        container.view.addSubview(host.view)
+        host.didMove(toParent: container)
+        let size = host.sizeThatFits(in: CGSize(width: 390, height: 4000))
+        XCTAssertGreaterThan(size.height, 180)
+        guard size.height > 0, size.height < 4000 else { return XCTFail("Invalid table height") }
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.layoutIfNeeded()
+        let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+            XCTAssertTrue(host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true))
+        }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "chat-wrapped-table"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     @MainActor
     func testLongComposerRevealsTheCaretAndKeepsItsSelection() throws {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first

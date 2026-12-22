@@ -46,7 +46,8 @@ fi
         cp "build/xctest-bootstatus-$SIM_DEVICE.log" "$out/xctest-layout-baseline-boot.log"
         exit 1
     }
-    simulator_command 990 "$out/xctest-layout-baseline.log" xcodebuild -project DshIOS.xcodeproj -scheme DshIOS \
+    # Rebuilding the isolated reference app can take as long as the candidate.
+    simulator_command 1440 "$out/xctest-layout-baseline.log" xcodebuild -project DshIOS.xcodeproj -scheme DshIOS \
         -destination "platform=iOS Simulator,id=$SIM_DEVICE" \
         -derivedDataPath build/DerivedData -skipPackagePluginValidation \
         -resultBundlePath "$result" -parallel-testing-enabled NO \

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { apply as applyJobTools } from '@deepseek-ai/dsh-tool-jobs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,13 +33,14 @@ const web = {
   fetch: async ({ url }) => ({ url, statusCode: 200, body: { kind: 'html', content: '<p>Hello <b>world</b></p>' }, truncated: false }),
 };
 
-function plugin({ withJobs = true, webService = web, teamFile, fetchImpl } = {}) {
+function plugin({ withJobs = true, webService = web, teamFile, fetchImpl, services = {} } = {}) {
   const routes = new Map();
   const tools = [];
   const started = [];
   const disposers = [];
   const jobs = {
     start: (spec) => {
+      if (services.agents && !services.agents.has(spec.owner)) throw new Error('JOB_OWNER_NOT_LIVE');
       started.push(spec);
       const hooks = spec.run({ id: `research-${started.length}`, append: (text) => spec.appended = (spec.appended ?? '') + text, updateProgress: (line) => spec.progress = line });
       spec.hooks = hooks;
@@ -53,7 +55,7 @@ function plugin({ withJobs = true, webService = web, teamFile, fetchImpl } = {})
     tools: { register: (tool, options) => { tools.push({ tool, options }); return () => {}; } },
   };
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-learning-rtool-')), 'learning', 'learning.db');
-  const instance = new Learning(ctx, { file, teamFile, fetchImpl, embedder: null, callModel: cannedModel, services: { llm: {}, web: webService, jobs: withJobs ? jobs : undefined } });
+  const instance = new Learning(ctx, { file, teamFile, fetchImpl, embedder: null, callModel: cannedModel, services: { llm: {}, web: webService, jobs: withJobs ? jobs : undefined, ...services } });
   const post = async (method, body) => {
     const response = await routes.get(`${ROUTE}/${method}`).fetch(new Request(`http://x${ROUTE}/${method}`, { method: 'POST', body: JSON.stringify(body ?? {}) }));
     return { status: response.status, body: await response.json() };
@@ -200,6 +202,211 @@ test('an engine restart pauses a running job; the app resumes it with the model 
   assert.equal((await post('research.get', { id: job.id })).result.status, 'done');
   assert.equal((await post('research.resume', { id: job.id })).result.started, false, 'a finished job does not start again');
   assert.equal((await post('research.delete', { id: job.id })).result.deleted, true);
+});
+
+test('cold app research resume registers exactly one completion in the saved session', async (t) => {
+  const live = new Map();
+  const sessions = [];
+  const restored = { session: { ...agent.session, requestHeader: () => ({ config: { provider: 'other', model: 'other' } }) } };
+  const p = plugin({ services: { agents: live, sessionController: {
+    async resolveAgent(id) {
+      sessions.push(id);
+      await new Promise(resolve => setImmediate(resolve));
+      live.set(id, restored);
+      return { agent: restored };
+    },
+  } } });
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const { id } = store.createResearchJob({ topic: 'Resume after termination', sessionId: agent.session.id, depth: 'quick', sources: ['web'] });
+  store.setResearchTarget({ id, target: sessionTarget(agent) });
+  store.setResearchStatus({ id, status: 'running', phase: 'researching' });
+  assert.equal((await p.post('research.get', { id })).body.result.status, 'paused');
+  const responses = await Promise.all([p.post('research.resume', { id, sessionId: 'wrong' }), p.post('research.resume', { id })]);
+  await p.instance.research.running.get(id)?.settled;
+  assert.equal(responses.filter(res => res.body.result?.started).length, 1);
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0], agent.session.id);
+  assert.equal(p.started.length, 1);
+  const [job] = p.started;
+  assert.equal(job.owner, agent.session.id);
+  assert.equal((await job.hooks.done).status, 'completed');
+  assert.match(job.appended, new RegExp('Research #' + id + ' finished'));
+  assert.equal(store.getResearchJob({ id }).status, 'done');
+  assert.equal((await p.post('research.resume', { id })).body.result.started, false);
+  assert.equal(p.started.length, 1);
+});
+
+test('research resume never redirects the completion to another agent or runs after cancellation', async (t) => {
+  let cancel = false;
+  const live = new Map();
+  const p = plugin({ services: { agents: live, sessionController: {
+    async resolveAgent(id) {
+      if (!cancel) return { agent: { session: { id: 'another-session' } } };
+      await p.post('research.cancel', { id: job.id });
+      live.set(id, agent);
+      return { agent };
+    },
+  } } });
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const job = store.createResearchJob({ topic: 'No redirection', sessionId: agent.session.id, depth: 'quick' });
+  store.setResearchTarget({ id: job.id, target: sessionTarget(agent) });
+  store.setResearchStatus({ id: job.id, status: 'paused' });
+  for (cancel of [false, true]) {
+    const res = await p.post('research.resume', { id: job.id });
+    assert.equal(res.body.result?.started, false);
+    assert.equal(store.getResearchJob({ id: job.id }).status, cancel ? 'cancelled' : 'paused');
+    assert.equal(p.started.length, 0);
+  }
+});
+
+// Use the pinned job plugin to test its real delivery decision. Only the host
+// registry and model are synthetic, so this never sends a model request.
+for (const [step, status] of [['Outline', 'idle'], ['Clarification', 'running']]) {
+  test('cold research confirmation delivers the report notice once to its ' + status + ' owner: ' + step, async (t) => {
+    const live = new Map();
+    const received = [];
+    const owner = { ...agent, status,
+      followup: message => received.push(['followup', message]),
+      inject: message => received.push(['inject', message]),
+    };
+    const p = plugin({ services: { agents: live, sessionController: {
+      async resolveAgent(id) {
+        assert.equal(id, agent.session.id);
+        live.set(id, owner);
+        return { agent: owner };
+      },
+    } } });
+    t.after(p.dispose);
+    const store = new LearningStore(p.file);
+    t.after(() => store.close());
+    const { id } = store.createResearchJob({ topic: 'Resume a waiting step', sessionId: agent.session.id, depth: 'quick', sources: ['web'] });
+    store.setResearchTarget({ id, target: sessionTarget(agent) });
+    store.setResearchStatus({ id, status: 'paused' });
+    if (step === 'Outline') store.setResearchOutline({ id, outline: [{ title: 'Part one' }] });
+    else store.setResearchClarification({ id, questions: ['Which part?'] });
+    const response = await p.post('research.confirm' + step, { id, answers: 'Part one' });
+    assert.equal(response.body.result?.started, true);
+    assert.equal(p.started.length, 1);
+    const [spec] = p.started;
+    const outcome = await spec.hooks.done;
+    assert.equal(outcome.status, 'completed');
+    const job = { ...spec, ...outcome, id: 'research-1', output: { total: spec.appended.length } };
+    let settle;
+    applyJobTools({
+      on() {}, get: name => name === 'agents' ? live : undefined,
+      tools: { register() {} }, systemPrompt: { section() {}, getSectionOrder() { return 0; } },
+      jobs: {
+        attachController() {},
+        events: { subscribe(_scope, handler) { settle = handler; } },
+        read: () => ({ job, chunks: [{ text: spec.appended }] }),
+      },
+    }, {});
+    settle({ type: 'settled', job, cause: 'natural', awaited: false });
+    assert.equal(received.length, 1);
+    const [[method, message]] = received;
+    assert.equal(method, status === 'idle' ? 'followup' : 'inject');
+    assert.equal(message.source.kind, 'tool-jobs');
+    assert.match(message.content[0].text, new RegExp('action "report", id ' + id));
+    assert.equal(backgroundOnly([message]), true);
+  });
+}
+
+test('cancelling a failed job or toggling web off during resolution invalidates the app resume', async (t) => {
+  const live = new Map();
+  let invalidate;
+  const p = plugin({ services: { agents: live, sessionController: {
+    async resolveAgent(id) {
+      await invalidate();
+      live.set(id, agent);
+      return { agent };
+    },
+  } } });
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const job = store.createResearchJob({ topic: 'Failed job', sessionId: agent.session.id, sources: ['web'] });
+  const id = job.id;
+  store.setResearchTarget({ id, target: sessionTarget(agent) });
+  store.finishResearch({ id, status: 'failed', error: 'timeout' });
+  const before = store.getResearchJob({ id });
+  for (invalidate of [() => p.post('research.cancel', { id }), async () => {
+    await p.post('settings.update', { researchWeb: false });
+    await p.post('settings.update', { researchWeb: true });
+  }]) {
+    live.clear();
+    const res = await p.post('research.resume', { id });
+    assert.equal(res.body.result?.started, false);
+    assert.equal(p.started.length, 0);
+    assert.deepEqual(store.getResearchJob({ id }), before);
+  }
+});
+
+test('app never runs detached when the conversation host loses its jobs service or declines registration', async (t) => {
+  for (const jobs of [undefined, { start() {} }]) {
+    const p = plugin({ services: { agents: new Map([[agent.session.id, agent]]), jobs } });
+    t.after(p.dispose);
+    const store = new LearningStore(p.file);
+    t.after(() => store.close());
+    const { id } = store.createResearchJob({ topic: 'Missing registry', sessionId: agent.session.id });
+    store.setResearchTarget({ id, target: sessionTarget(agent) });
+    store.setResearchStatus({ id, status: 'paused' });
+    const res = await p.post('research.resume', { id });
+    await p.instance.research.running.get(id)?.settled;
+    assert.equal(res.body.result?.started, false);
+    assert.equal(store.getResearchJob({ id }).status, 'paused');
+  }
+});
+
+test('the original conversation cannot launch a second run during a pending app restore', async (t) => {
+  const live = new Map();
+  const p = plugin({ services: { agents: live, sessionController: {
+    async resolveAgent(sessionId) {
+      live.set(sessionId, agent);
+      const other = await p.research.tool.execute({ action: 'resume', id }, { agent });
+      assert.equal(other.started, false);
+      return { agent };
+    },
+  } } });
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  const { id } = store.createResearchJob({ topic: 'Shared restore', sessionId: agent.session.id, depth: 'quick' });
+  store.setResearchTarget({ id, target: sessionTarget(agent) });
+  store.setResearchStatus({ id, status: 'paused' });
+  const res = await p.post('research.resume', { id });
+  await p.instance.research.running.get(id)?.settled;
+  assert.equal(res.body.result?.started, true);
+  assert.equal(p.started.length, 1);
+  assert.equal(store.getResearchJob({ id }).status, 'done');
+});
+
+test('registry refusal leaves failed work and confirmations untouched and does not run detached', async (t) => {
+  const live = new Map([[agent.session.id, agent]]);
+  let requests = 0;
+  const p = plugin({ services: { agents: live, jobs: {
+    start() { requests++; throw new Error('JOB_LIMIT_REACHED'); },
+  } } });
+  t.after(p.dispose);
+  const store = new LearningStore(p.file);
+  t.after(() => store.close());
+  for (const method of ['resume', 'confirmOutline', 'confirmClarification']) {
+    const { id } = store.createResearchJob({ topic: 'Registry ' + method, sessionId: agent.session.id, sources: ['web'] });
+    store.setResearchTarget({ id, target: sessionTarget(agent) });
+    store.setResearchStatus({ id, status: 'paused' });
+    if (method === 'resume') store.finishResearch({ id, status: 'failed', error: 'timeout' });
+    if (method === 'confirmOutline') store.setResearchOutline({ id, outline: [{ title: 'Part one' }] });
+    if (method === 'confirmClarification') store.setResearchClarification({ id, questions: ['What?'] });
+    const before = store.getResearchJob({ id });
+    const res = await p.post('research.' + method, { id, answers: 'Part one' });
+    assert.equal(res.body.result?.started, false);
+    assert.deepEqual(store.getResearchJob({ id }), before);
+    assert.equal(p.instance.research.running.size, 0);
+  }
+  assert.equal(requests, 3);
 });
 
 test('app resumes a legacy failed 4-of-7 job with all 140 original citations intact', async (t) => {

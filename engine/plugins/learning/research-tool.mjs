@@ -372,6 +372,7 @@ export class ResearchRunner {
     this.call = call;
     this.fetchImpl = fetchImpl;
     this.running = new Map();
+    this.resolving = new Map();
     /** What groups Sessions for "one at a time": the plugin sets it to the Bot or group (dsbot.mjs). */
     this.keyOf = (sessionId) => sessionId;
     this.stopped = new AbortController();
@@ -386,26 +387,79 @@ export class ResearchRunner {
     if (typeof sessionId !== 'string' || !sessionId) return undefined;
     const key = this.keyOf(sessionId);
     if (!key) return undefined;
-    for (const [jobId, entry] of this.running) if (entry.sessionId && this.keyOf(entry.sessionId) === key) return jobId;
+    for (const map of [this.running, this.resolving]) {
+      for (const [jobId, entry] of map) if (entry.sessionId && this.keyOf(entry.sessionId) === key) return jobId;
+    }
     return undefined;
   }
 
-  /** Start or resume job `jobId` for a session's agent; returns at once. */
-  start(jobId, { agent, toolCall, confirmOutline = false, clarify } = {}) {
-    if (this.running.has(jobId)) return { started: false, reason: 'already running' };
+  /** The learning page can reopen a paused job before its conversation is mounted.
+   * Reattach the saved owner so dsh-jobs delivers its normal completion notice.
+   * Do not pass that Agent to model selection: an app resume uses the saved route. */
+  async continueFromApp(params, step, signal) {
+    this.stopped.signal.throwIfAborted();
+    signal?.throwIfAborted();
     const store = this.open();
-    const job = store.getResearchJob({ id: jobId, withReport: false });
+    const read = () => store.getResearchJob({ id: params.id, withReport: false });
+    const job = read();
+    const owner = job.sessionId;
+    const proceed = () => step
+      ? this.confirmStep(step, params)
+      : { ...this.start(job.id), job: read() };
+    const registry = this.get('agents');
+    const controller = this.get('sessionController');
+    if (!owner || (!registry && !controller)
+        || job.status === 'done' || job.status === 'cancelled' || job.cancelRequested
+        || (!step && (job.awaitingClarification || job.awaitingOutline))
+        || (includesWeb(job) && !webAllowed(store))) return proceed();
+
+    const key = this.keyOf(owner);
+    const unavailable = () => ({ started: false, reason: '原会话当前不可用', job: read() });
+    if (!key || !this.get('jobs')) return unavailable();
+    if (this.resolving.has(job.id) || this.running.has(job.id) || this.runningIn(owner) !== undefined) {
+      return { started: false, reason: 'a research job is already running in this conversation', job };
+    }
+    const waiting = new AbortController();
+    this.resolving.set(job.id, { controller: waiting, sessionId: owner });
+    const webPermission = this.paperQueries.signal;
+    try {
+      let agent = registry?.get(owner);
+      if (!agent) {
+        const resolved = await controller?.resolveAgent(owner);
+        // The owner, job or entire learning library may have changed while loading.
+        if (this.stopped.signal.aborted || this.open() !== store) {
+          throw new LearningError('conflict', 'the learning library changed; try the operation again');
+        }
+        agent = resolved?.agent;
+      }
+      if (waiting.signal.aborted) return { started: false, reason: 'cancelled', job: read() };
+      if (includesWeb(job) && webPermission.aborted) return { started: false, reason: WEB_REVOKED_MESSAGE, job: read() };
+      const current = read();
+      if (signal?.aborted || !agent || agent.session?.id !== owner || agent.session.header?.origin === 'subagent'
+          || (registry && registry.get(owner) !== agent) || this.keyOf(owner) !== key
+          || current.sessionId !== owner || current.createdAt !== job.createdAt) return unavailable();
+    } finally {
+      this.resolving.delete(job.id);
+    }
+    // Hand over the reservation synchronously. Never fall back to standalone
+    // mode if the conversation host disappeared while the session was loading.
+    return this.get('jobs') ? proceed() : unavailable();
+  }
+
+  /** Start or resume job `jobId` for a session's agent; returns at once. */
+  start(jobId, { agent, toolCall, confirmOutline = false, clarify, confirm } = {}) {
+    if (this.running.has(jobId) || this.resolving.has(jobId)) return { started: false, reason: 'already running' };
+    const store = this.open();
+    let job = store.getResearchJob({ id: jobId, withReport: false });
     if (job.status === 'done' || job.status === 'cancelled' || job.cancelRequested) return { started: false, reason: job.status };
     if (includesWeb(job) && !webAllowed(store)) return { started: false, reason: WEB_REVOKED_MESSAGE };
-    if (job.awaitingOutline || job.awaitingClarification) return { started: false, reason: 'confirm the pending research step before resuming' };
+    if (!confirm && (job.awaitingOutline || job.awaitingClarification)) return { started: false, reason: 'confirm the pending research step before resuming' };
     const owner = agent?.session?.id ?? job.sessionId ?? undefined;
     if (owner && !this.keyOf(owner)) return { started: false, reason: 'learning owner unavailable' };
     const other = this.runningIn(owner);
     if (other !== undefined) return { started: false, reason: `research #${other} is already running in this conversation; one runs at a time` };
     const cfg = readResearchConfig(store);
     const { target } = requireResearchSelection(cfg, { agent, job, get: this.get });
-    if (job.status === 'failed') store.reopenFailedResearch(jobId);
-    if (!job.target || job.target.provider !== target.provider || job.target.model !== target.model) store.setResearchTarget({ id: jobId, target });
     const shouldClarify = typeof clarify === 'boolean' ? clarify : Boolean(cfg.clarifyBeforeRun);
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, this.stopped.signal]);
@@ -470,9 +524,20 @@ export class ResearchRunner {
         onProgress: progress,
       });
     };
+    // The registry checks owner and capacity before synchronously calling run.
+    // Keep the saved error and any pending confirmation intact until it accepts.
+    const launch = (progress) => {
+      if (confirm) job = confirm();
+      if (job.status === 'failed') store.reopenFailedResearch(jobId);
+      if (!job.target || job.target.provider !== target.provider || job.target.model !== target.model) {
+        store.setResearchTarget({ id: jobId, target });
+      }
+      return run(progress);
+    };
     const jobs = this.get('jobs');
     let done;
     if (jobs && owner) {
+      let accepting = true;
       try {
         jobs.start({
           kind: 'research',
@@ -481,7 +546,9 @@ export class ResearchRunner {
           ...(toolCall ? { toolCall } : {}),
           outputLimitBytes: 4_000,
           run: (handle) => {
-            done = run((line) => { handle.updateProgress(line); }).then((final) => {
+            if (!accepting) throw new LearningError('conflict', 'research registration expired');
+            accepting = false;
+            done = launch((line) => { handle.updateProgress(line); }).then((final) => {
               handle.append(finalLine(jobId, final));
               return jobOutcome(final);
             }, (error) => ({ status: 'failed', detail: String(error?.message ?? error).slice(0, 300) }));
@@ -489,11 +556,17 @@ export class ResearchRunner {
           },
         });
       } catch (error) {
-        // The owner session has no live agent (resumed from the app): run without a job.
-        this.logger?.warn?.(`learning: research #${jobId} runs without a job: ${error?.message ?? error}`);
+        if (error instanceof LearningError) throw error;
+        // A failed registration must not launch an untracked, potentially billable run.
+        // If a service threw after invoking run(), keep tracking that single run.
+        this.logger?.warn?.(`learning: research #${jobId} registration failed: ${error?.message ?? error}`);
+      } finally {
+        accepting = false;
       }
+      if (!done) return { started: false, reason: '原会话当前不可用' };
+    } else {
+      done = launch(() => {});
     }
-    done ??= run(() => {});
     const settled = Promise.resolve(done).catch((error) => this.logger?.warn?.(`learning: research #${jobId}: ${error?.message ?? error}`))
       .finally(() => this.running.delete(jobId));
     this.running.set(jobId, { controller, settled, usesWeb: includesWeb(job), sessionId: typeof owner === 'string' ? owner : undefined });
@@ -515,14 +588,18 @@ export class ResearchRunner {
     if (this.running.has(job.id) || this.runningIn(owner) !== undefined) {
       return { started: false, reason: 'a research job is already running in this conversation', job };
     }
-    requireResearchSelection(readResearchConfig(store), { agent: options.agent, job, get: this.get });
-    const confirmed = kind === 'outline' ? store.confirmResearchOutline(params) : store.confirmResearchClarification(params);
-    return { ...this.start(confirmed.id, { ...options, clarify: false }), job: confirmed };
+    if (job.status !== 'paused' || job.cancelRequested || !(kind === 'outline' ? job.awaitingOutline : job.awaitingClarification)) {
+      throw new LearningError('conflict', 'this research is not awaiting ' + kind + ' confirmation');
+    }
+    const confirm = () => kind === 'outline' ? store.confirmResearchOutline(params) : store.confirmResearchClarification(params);
+    const result = this.start(job.id, { ...options, clarify: false, confirm });
+    return { ...result, job: store.getResearchJob({ id: job.id, withReport: false }) };
   }
 
   /** Mark a job cancelled: a running one stops after the step in progress (PLAN §10). */
   cancel(jobId) {
     const job = this.open().cancelResearch({ id: jobId });
+    this.resolving.get(job.id)?.controller.abort();
     this.running.get(job.id)?.controller.abort();
     return job;
   }

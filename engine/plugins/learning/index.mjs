@@ -286,9 +286,9 @@ export const METHODS = {
   'research.list': ({ store }, p) => store.listResearchJobs(p),
   'research.get': ({ store }, p) => researchResult(store, p.id),
   'research.claims': ({ store }, p) => store.listClaims({ jobId: store.getResearchJob({ id: p.id, withReport: false }).id }),
-  'research.resume': ({ store, runner }, p) => ({ ...runner.start(store.getResearchJob({ id: p.id, withReport: false }).id), job: store.getResearchJob({ id: p.id, withReport: false }) }),
-  'research.confirmClarification': ({ runner }, p) => runner.confirmStep('clarification', p),
-  'research.confirmOutline': ({ runner }, p) => runner.confirmStep('outline', p),
+  'research.resume': ({ runner, signal }, p) => runner.continueFromApp(p, undefined, signal),
+  'research.confirmClarification': ({ runner, signal }, p) => runner.continueFromApp(p, 'clarification', signal),
+  'research.confirmOutline': ({ runner, signal }, p) => runner.continueFromApp(p, 'outline', signal),
   'research.saveToNotebook': ({ store }, p) => {
     const job = store.getResearchJob({ id: p.id, withReport: true });
     if (!job.report) throw new LearningError('conflict', 'research report is not ready yet');

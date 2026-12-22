@@ -200,6 +200,26 @@ struct MarkdownView: View {
         return SecretMask.masked(fallback) ?? fallback
     }
 
+    /// A rejected quiz still has a plain-text fallback. Separate only a clear
+    /// sequence of option markers. Do not infer answers or reparse card data.
+    static func readableQuizSummary(_ source: String) -> String {
+        guard source.contains("A"), source.contains("B"), !source.contains(where: { $0.isNewline }),
+              let regex = try? NSRegularExpression(pattern: #"(?<=[：:；;。])[ \t]*([A-H](?=[ .、．\t\u4e00-\u9fff])|答案[：:])"#)
+        else { return source }
+        let matches = regex.matches(in: source, range: NSRange(source.startIndex..., in: source))
+        let text = source as NSString
+        let options = matches.filter { text.substring(with: $0.range(at: 1)).count == 1 }
+        guard options.count >= 3, options.count <= 8,
+              options.map({ text.substring(with: $0.range(at: 1)) }) == Array(["A","B","C","D","E","F","G","H"].prefix(options.count))
+        else { return source }
+        let result = NSMutableString(string: source)
+        for match in matches.reversed() {
+            let gap = NSRange(location: match.range.location, length: match.range(at: 1).location - match.range.location)
+            result.replaceCharacters(in: gap, with: "\n")
+        }
+        return result as String
+    }
+
     private func selectableLayoutSummary(_ summary: String) -> some View {
         var menu = menuContext
         if menu.fullText.isEmpty { menu.fullText = summary }
@@ -278,7 +298,7 @@ struct MarkdownView: View {
                             .font(.footnote).foregroundStyle(Palette.secondary)
                             .accessibilityIdentifier("firefly.layout.fallback." + reason.rawValue)
                         if let summary {
-                            let safe = SecretMask.masked(summary) ?? summary
+                            let safe = Self.readableQuizSummary(SecretMask.masked(summary) ?? summary)
                             if addCardMenu { selectableLayoutSummary(safe) }
                             else { Text(verbatim: safe).textSelection(.enabled) }
                         }
@@ -374,6 +394,83 @@ extension MarkdownView {
     }
 }
 
+/// A horizontal scroll view offers unbounded width. Resolve column widths
+/// first, then measure and place each cell with the very same width. Measuring
+/// a row at its single-line ideal height clips or overlaps wrapped link text.
+struct MarkdownTableLayout: Layout {
+    let columns: Int
+    let widthLimit: CGFloat
+    let columnGap: CGFloat
+    let rowInset: CGFloat
+
+    struct Metrics {
+        var widths: [CGFloat]
+        var heights: [CGFloat]
+        var size: CGSize
+    }
+
+    // The page bounds the cell count. Separators follow the row-major cells.
+    let rows: Int
+
+    func measure(_ fitting: (Int, CGFloat) -> CGSize) -> Metrics {
+        var widths = Array(repeating: CGFloat(1), count: columns)
+        for i in 0..<(rows * columns) {
+            // Let an indivisible run wider than the cap extend the scroller.
+            let w = ceil(fitting(i, widthLimit).width)
+            widths[i % columns] = max(widths[i % columns], w)
+        }
+        var heights = Array(repeating: CGFloat.zero, count: rows)
+        for i in 0..<(rows * columns) {
+            let h = ceil(fitting(i, widths[i % columns]).height)
+            heights[i / columns] = max(heights[i / columns], h)
+        }
+        return Metrics(widths: widths, heights: heights, size: CGSize(
+            width: widths.reduce(0, +) + columnGap * CGFloat(columns - 1),
+            height: heights.reduce(0, +) + (2 * rowInset + 1) * CGFloat(rows - 1)
+        ))
+    }
+
+    private func metrics(_ subviews: Subviews) -> Metrics? {
+        guard subviews.count == rows * columns + rows - 1 else { return nil }
+        return measure { i, width in subviews[i].sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+    }
+
+    func makeCache(subviews: Subviews) -> Metrics? { nil }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Metrics?) -> CGSize {
+        // Streaming can grow a cell without changing the number or IDs of views.
+        cache = metrics(subviews)
+        return cache?.size ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Metrics?) {
+        guard subviews.count == rows * columns + rows - 1 else { return }
+        if cache?.widths.count != columns || cache?.heights.count != rows { cache = metrics(subviews) }
+        guard let cache else { return }
+        var y = bounds.minY
+        for row in 0..<rows {
+            var x = bounds.minX
+            for column in 0..<columns {
+                let width = cache.widths[column]
+                subviews[row * columns + column].place(
+                    at: CGPoint(x: x, y: y), anchor: .topLeading,
+                    proposal: ProposedViewSize(width: width, height: nil)
+                )
+                x += width + columnGap
+            }
+            y += cache.heights[row]
+            if row + 1 < rows {
+                y += rowInset
+                subviews[rows * columns + row].place(
+                    at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading,
+                    proposal: ProposedViewSize(width: cache.size.width, height: 1)
+                )
+                y += 1 + rowInset
+            }
+        }
+    }
+}
+
 private struct MarkdownTable<Cell: View>: View {
     let rows: [[String]]
     let style: MarkdownReadingStyle
@@ -385,8 +482,13 @@ private struct MarkdownTable<Cell: View>: View {
         if let page = MarkdownBlock.TablePage(rows: rows, requested: requested),
            !picture || page.count == 1 {
             VStack(alignment: .leading, spacing: 4) {
-                SidewaysScroll {
+                if picture {
                     grid(page)
+                } else {
+                    SidewaysScroll {
+                        scrollingTable(page)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 if page.count > 1 {
                     navigation(page)
@@ -406,6 +508,29 @@ private struct MarkdownTable<Cell: View>: View {
         }
     }
 
+    private func scrollingTable(_ page: MarkdownBlock.TablePage) -> some View {
+        let count = page.rowIndices.count
+        return MarkdownTableLayout(columns: page.columns, widthLimit: style.tableCellWidth,
+                                   columnGap: style.tableCellPadding * 1.5, rowInset: style.space(8), rows: count) {
+            ForEach(0..<(count * page.columns), id: \.self) { i in
+                let index = page.rowIndices[i / page.columns]
+                let column = i % page.columns
+                let row = rows[index]
+                cell(column < row.count ? row[column] : "", index)
+                    .font(index == 0 ? .callout.weight(.semibold) : .callout)
+                    .lineSpacing(style.tableLineSpacing)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(index == 0 ? .isHeader : [])
+            }
+            ForEach(0..<(count - 1), id: \.self) { row in
+                Rectangle().fill(Color(uiColor: .separator)).opacity(row == 0 ? 1 : 0.55).frame(height: 1)
+            }
+        }
+        .padding(.vertical, style.space(3))
+        .padding(.horizontal, style.space(2))
+    }
+
     private func grid(_ page: MarkdownBlock.TablePage) -> some View {
         Grid(alignment: .leading, horizontalSpacing: style.tableCellPadding * 1.5,
              verticalSpacing: style.space(8)) {
@@ -416,7 +541,6 @@ private struct MarkdownTable<Cell: View>: View {
                         cell(column < row.count ? row[column] : "", index)
                             .font(index == 0 ? .callout.weight(.semibold) : .callout)
                             .lineSpacing(style.tableLineSpacing)
-                            .frame(maxWidth: picture ? nil : style.tableCellWidth, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(index == 0 ? .isHeader : [])
                     }

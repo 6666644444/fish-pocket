@@ -73,6 +73,10 @@ struct ResearchClaim: Codable, Hashable, Sendable {
 struct ResearchStarted: Codable, Sendable {
     let started: Bool
     let reason: String?
+
+    var displayReason: String? {
+        reason == "原会话当前不可用" ? String(localized: "原会话当前不可用") : reason
+    }
 }
 
 struct ResearchAppProvider: Codable, Hashable, Sendable {
@@ -545,7 +549,7 @@ struct ResearchJobPage: View {
         defer { confirmingClarification = false }
         do {
             let started = try await client.confirmResearchClarification(jobId, answers: clarificationAnswers.trimmingCharacters(in: .whitespacesAndNewlines))
-            if !started.started, let reason = started.reason { app.showToast(reason, tone: .warning) }
+            if !started.started, let reason = started.displayReason { app.showToast(reason, tone: .warning) }
             Haptics.select()
             await load()
         } catch {
@@ -620,7 +624,7 @@ struct ResearchJobPage: View {
         defer { confirmingOutline = false }
         do {
             let started = try await client.confirmResearchOutline(jobId, subtopics: cleaned)
-            if !started.started, let reason = started.reason { app.showToast(reason, tone: .warning) }
+            if !started.started, let reason = started.displayReason { app.showToast(reason, tone: .warning) }
             Haptics.select()
             await load()
         } catch {
@@ -643,7 +647,7 @@ struct ResearchJobPage: View {
     private func resume() async {
         do {
             let started = try await client.resumeResearch(jobId)
-            if !started.started, let reason = started.reason { app.showToast(reason, tone: .warning) }
+            if !started.started, let reason = started.displayReason { app.showToast(reason, tone: .warning) }
             await load()
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)

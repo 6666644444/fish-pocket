@@ -571,7 +571,7 @@ jobs:
           success() && runner.environment == 'github-hosted' && inputs.candidate_sha == '' &&
           (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
           startsWith(github.ref, 'refs/heads/sync/candidate-')
-        timeout-minutes: 20
+        timeout-minutes: 28
         env:
           SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
         run: bash scripts/test/run-layout-baseline.sh

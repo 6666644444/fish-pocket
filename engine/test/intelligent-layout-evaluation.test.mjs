@@ -122,6 +122,8 @@ test('ordinary DSH replay keeps each question intact, guide stable, tools scoped
   // Do not opt in before replay. This exercises the shipping default on an empty store.
   const enabled = await ask('private', mortgage);
   assert.equal(enabled.split(LAYOUT_GUIDE).length, 2);
+  assert.match(LAYOUT_GUIDE, /show_view.*标题与 view JSON.*8192.*UTF-8/);
+  assert.match(LAYOUT_GUIDE, /choice.*details.*单引号.*英文选项值/);
   for (const { id, question } of cases) assert.equal(await ask(id, question), enabled, id);
   const baseline = await ask('member', mortgage);
   assert.ok(baseline.includes('Retain the existing persona.'));
