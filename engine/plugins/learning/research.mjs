@@ -152,12 +152,15 @@ export function researchResult(store, id) {
   if (!['paused', 'failed'].includes(job.status) || !job.blocksDone) return job;
   const blocks = store.listResearchBlocks({ jobId: id }).filter((b) => b.status === 'done');
   const outline = parseJson(store.getResearchStep({ jobId: id, key: 'report:outline' })?.output);
+  const citations = new Map(store.listCitations({ jobId: id }).map(c => [c.citId, c]));
   const drafted = new Set();
   const sections = reportSections(store, id, outline, blocks).flatMap((section, i) => {
     const text = store.getResearchStep({ jobId: id, key: `report:section:${i + 1}` })?.output?.trim();
     if (!text) return [];
     for (const block of section.blocks) drafted.add(block);
-    return [text];
+    const own = blocks.filter(b => section.blocks.includes(`B${b.ordinal}`));
+    const allowed = new Set([...citations.values()].filter(c => own.some(b => b.id === c.blockId)).map(c => c.citId));
+    return [checkCitations(text, allowed).text];
   });
   for (const block of blocks) {
     if (!drafted.has(`B${block.ordinal}`) && block.summary?.trim()) {
@@ -165,7 +168,6 @@ export function researchResult(store, id) {
     }
   }
   if (!sections.length) return job;
-  const citations = new Map(store.listCitations({ jobId: id }).map((c) => [c.citId, c]));
   const { body, references } = numberCitations(sections.join('\n\n'), citations);
   return { ...job, partialReport: [body, references.join('\n')].filter(Boolean).join('\n\n') };
 }
@@ -717,7 +719,11 @@ export async function runResearch(store, jobId, deps) {
     const reply = parseJson(await llm(`${prefix}:claims`, PROMPTS.claims(job.topic, summaries, depth.verifyClaims)));
     const claims = (Array.isArray(reply?.claims) ? reply.claims : []).filter((c) => typeof c?.claim === 'string' && c.claim.trim()).slice(0, depth.verifyClaims);
     const mentioned = new Set(citationOrder(summaries));
-    const sourceMap = new Map(store.listCitations({ jobId }).filter(c => mentioned.has(c.citId)).map(c => [c.citId, c]));
+    const recorded = store.listCitations({ jobId });
+    const sourceMap = new Map(recorded.filter(c => mentioned.has(c.citId)).map(c => [c.citId, c]));
+    // The author of a claim has seen all summaries. It may omit an id or
+    // truncate its citations. Decide permission before limiting the evidence.
+    const privateContext = recorded.some(c => c.tool === 'kb' || c.tool === 'python');
     for (let n = 0; n < claims.length; n += 1) {
       const claim = claims[n];
       const key = `${prefix}:claim:${n + 1}`;
@@ -727,8 +733,7 @@ export async function runResearch(store, jobId, deps) {
       const original = cited.map(id => sourceMap.get(id));
       // Never submit a private library claim to a search provider. Nor can
       // a computation serve as independent evidence of a real-world fact.
-      const local = original.some(c => c.tool === 'kb' || c.tool === 'python');
-      const name = local ? 'kb' : 'search';
+      const name = privateContext ? 'kb' : 'search';
       const searchKey = `${key}:${name}`;
       const host = blocks.find(b => b.id === original[0].blockId);
       if (!host) continue;

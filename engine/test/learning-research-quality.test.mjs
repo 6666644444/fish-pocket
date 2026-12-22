@@ -54,7 +54,7 @@ async function fixture(t, { duplicate = false, invalid = false, mode = 'report',
     if (system.startsWith('Write section')) {
       prompts.push(user);
       if (stop && prompts.length === 2) { controller.abort(); throw Error('stopped'); }
-      return '## 内容\n保留原文 ' + user.match(/\[CIT-[\w-]+\]/)?.[0];
+      return '## 内容\n保留原文 ' + user.match(/\[CIT-[\w-]+\]/)?.[0] + (stop ? 'foreign[' + b2 + ']' : '');
     }
     if (system.startsWith('Write the opening summary')) return '摘要';
     if (system.startsWith('Revise the draft')) return 'unrelated'.repeat(100);
@@ -91,6 +91,7 @@ test('same document is single-source and an invalid rewrite cannot discard cited
 test('a broken outline is repaired once, without empty calls or shifted checkpoints', async (t) => {
   const { store, id, prompts, llm, tools } = await fixture(t, { invalid: true, stop: true });
   assert.match(researchResult(store, id).partialReport, /报名安排/);
+  assert.doesNotMatch(researchResult(store, id).partialReport, /foreign\[/);
   const result = await runResearch(store, id, { llm: p => {
     if (p.system.startsWith('Write section 2')) return '## 报名安排\n' + p.user.match(/\[CIT-[\w-]+\]/)?.[0];
     return llm(p);
@@ -151,4 +152,24 @@ test('checking a private document claim in a mixed job stays in the library', as
   assert.equal(result.status, 'done');
   assert.deepEqual(sent, []);
   assert.equal(store.listClaims({ jobId: id })[0].status, 'single-source');
+});
+
+test('an omitted or seventh library citation cannot turn a mixed verification into a remote query', async (t) => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const { id: jobId } = store.createResearchJob({ topic: 'Scope', depth: 'quick', sources: ['kb', 'web'] });
+  const [blockId] = store.addResearchBlocks({ jobId, origin: 'plan', blocks: [{ title: 'Examples' }] });
+  const add = (tool, items) => store.addCitations({ jobId, blockId, tool, items, query: 'fixture', stepKey: tool }).map(c => c.citId);
+  const webIds = add('search', Array.from({ length: 6 }, (_, i) => ({ title: 'Source ' + i, raw: 'Public' })));
+  const localIds = add('kb', [{ title: 'Notebook', raw: 'Local fact' }]);
+  const allIds = [...webIds, ...localIds];
+  store.setResearchBlock({ id: blockId, status: 'done', summary: 'Local fact ' + allIds.map(id => '[' + id + ']').join(' ') });
+  const sent = [];
+  const llm = async ({ system }) => system.startsWith('From the research summaries')
+    ? JSON.stringify({ claims: [allIds, webIds].map(citations => ({ claim: 'Local fact', citations })) }) : '{}';
+  const result = await runResearch(store, jobId, { llm, tools: {
+    search: async q => { sent.push(q); return { results: [] }; }, kb: async () => ({ results: [] }),
+  } });
+  assert.equal(result.status, 'done');
+  assert.deepEqual(sent, []);
 });

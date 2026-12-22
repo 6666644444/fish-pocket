@@ -392,6 +392,11 @@ test('node --check and -c never run checked code, including files, stdin and eva
       await assert.rejects(execFile('node', args, { cwd }), err => !err.stdout && /--check/.test(err.stderr));
     }
   }
+  for (const flag of ['--check=true', '--check=false', '--check=']) {
+    assert.equal((await execFile('node', [flag, 'check.cjs'], { cwd })).stdout, '');
+    await assert.rejects(execFile('node', ['-e', 'console.log(1)', flag], { cwd }), err => !err.stdout && /--check/.test(err.stderr));
+  }
+  await assert.rejects(execFile('node', ['-c=true', 'check.cjs'], { cwd }), err => !err.stdout);
   const check = (input) => {
     const child = execFile('node', ['--check'], { cwd });
     child.child.stdin.end(input);

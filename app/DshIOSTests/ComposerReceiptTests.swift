@@ -20,4 +20,19 @@ final class ComposerReceiptTests: XCTestCase {
         let unchanged = ComposerModel.retryableAttachments([file], after: unsupported)
         XCTAssertEqual(unchanged.first?.upload, file.upload)
     }
+
+    @MainActor
+    func testCommandErrorRequiresAnExactReceiptMatch() {
+        let file = DraftAttachment(name: "file", bytes: 1, kind: .file(url: URL(fileURLWithPath: "/tmp/file")),
+                                   upload: .ready(receiptId: "old"))
+        var newer = file
+        newer.upload = .ready(receiptId: "new")
+        let error: JSON = ["kind": "error", "text": "File upload receipt is unknown for this session."]
+        let stale = ComposerModel.commandAttachments([file], sent: [file], result: error)
+        guard case .failed = stale.first?.upload else { return XCTFail("Stale file was not marked for retry") }
+        let unchanged = ComposerModel.commandAttachments([newer], sent: [file], result: error)
+        XCTAssertEqual(unchanged.first?.upload, newer.upload)
+        let unrelated = ComposerModel.commandAttachments([file], sent: [file], result: ["kind": "error", "text": "Unsupported file"])
+        XCTAssertEqual(unrelated.first?.upload, file.upload)
+    }
 }

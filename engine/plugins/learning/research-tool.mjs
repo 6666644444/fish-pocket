@@ -544,6 +544,9 @@ export class ResearchRunner {
       if (!job.target || job.target.provider !== target.provider || job.target.model !== target.model) {
         store.setResearchTarget({ id: jobId, target });
       }
+      // An immediate refresh after Continue must keep polling while the
+      // credential service initializes. Only an accepted job can get here.
+      store.setResearchStatus({ id: jobId, status: 'running' });
       return run(progress).catch(() => {
         // Initialization can reject before runResearch takes over. Close the
         // persisted job too, without leaking provider diagnostics to chat.
@@ -584,7 +587,10 @@ export class ResearchRunner {
         accepting = false;
       }
       if (!done) {
-        if (job.status === 'planned') store.setResearchStatus({ id: jobId, status: 'paused', phase: 'paused' });
+        if (job.status === 'planned') {
+          if (!job.target) store.setResearchTarget({ id: jobId, target });
+          store.setResearchStatus({ id: jobId, status: 'paused', phase: 'paused' });
+        }
         return { started: false, reason: '原会话当前不可用' };
       }
     } else {

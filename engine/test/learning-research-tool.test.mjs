@@ -1159,9 +1159,11 @@ test('a declined new registration stays resumable with its approval choice, not 
   const first = await p.research.tool.execute({ action: 'start', topic: 'Study', confirmOutline: true }, { agent });
   assert.equal(first.started, false);
   assert.equal(first.job.status, 'paused');
+  assert.equal(first.job.target.model, 'deepseek-chat');
   declined = false;
   const id = first.job.id;
-  await p.research.tool.execute({ action: 'resume', id }, { agent });
+  const resumed = await p.research.tool.execute({ action: 'resume', id }, { agent });
+  assert.equal(resumed.job.status, 'running');
   await p.instance.research.running.get(id)?.settled;
   const store = new LearningStore(p.file);
   t.after(() => store.close());

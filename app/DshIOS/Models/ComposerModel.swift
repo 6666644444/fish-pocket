@@ -737,12 +737,27 @@ final class ComposerModel {
     static func retryableAttachments(_ sent: [DraftAttachment], after error: Error) -> [DraftAttachment] {
         guard let refusal = error as? EngineError, refusal.code == "session/attachment-invalid",
               refusal.detail["details"]["reason"].string == "FILE_NOT_STAGED" else { return sent }
-        return sent.map { original in
-            guard case .ready = original.upload else { return original }
-            var item = original
-            item.upload = .failed(String(localized: "上传失败，轻点重试"))
-            item.stored = nil
-            return item
+        return sent.map { invalidatingReceipt($0) }
+    }
+
+    private static func invalidatingReceipt(_ item: DraftAttachment) -> DraftAttachment {
+        guard case .ready = item.upload else { return item }
+        var copy = item
+        copy.upload = .failed(String(localized: "上传失败，轻点重试"))
+        copy.stored = nil
+        return copy
+    }
+
+    /// The pinned command runtime settles receipt errors as plain result text.
+    /// Images go inline for commands. A later file with a fresh receipt is untouched.
+    static func commandAttachments(_ current: [DraftAttachment], sent: [DraftAttachment],
+                                   result: JSON) -> [DraftAttachment] {
+        guard result["kind"].string == "error",
+              result["text"].string == "File upload receipt is unknown for this session." else { return current }
+        return current.map { item in
+            guard case .file = item.kind,
+                  sent.contains(where: { $0.id == item.id && $0.upload == item.upload }) else { return item }
+            return invalidatingReceipt(item)
         }
     }
 
@@ -789,6 +804,7 @@ final class ComposerModel {
                     return
                 }
                 if !sent.isEmpty, value["result"]["kind"].string == "error" {
+                    attachments = Self.commandAttachments(attachments, sent: sent, result: value["result"])
                     app.showToast(value["result"]["text"].string ?? String(localized: "指令执行失败"))
                     return
                 }

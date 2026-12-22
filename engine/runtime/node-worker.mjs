@@ -32,6 +32,9 @@ export const NODE_CLIS = {
   pnpx: () => pnpmBin('pnpx.mjs'),
 };
 
+// Node treats even --check=false as a check, never as permission to run.
+const checkFlag = arg => arg === '-c' || arg === '--check' || arg.startsWith('--check=');
+
 // Node options that take a value; everything else starting with '-' is a flag.
 const VALUED = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '--conditions', '-C', '--input-type', '--title', '--env-file', '--max-old-space-size']);
 
@@ -51,11 +54,12 @@ export function parseNodeArgv(args, cwd) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '-v' || arg === '--version') return { version: true, args: [], flags };
-    if (arg === '--check' || arg === '-c') { check = true; continue; }
+    if (checkFlag(arg)) { check = true; continue; }
+    if (arg.startsWith('-c=')) return { check: true, inputError: 'invalid -c value', args: [], flags };
     if (arg === '-e' || arg === '--eval' || arg === '-p' || arg === '--print') {
       // Options after -e are still options up to the first positional argument.
       for (let j = i + 2; j < args.length && args[j].startsWith('-') && args[j] !== '--'; j++) {
-        if (args[j] === '--check' || args[j] === '-c') check = true;
+        if (checkFlag(args[j]) || args[j].startsWith('-c=')) check = true;
         if (VALUED.has(args[j])) j++;
       }
       if (check) return { check, inputError: 'either --check or --eval can be used, not both', args: [], flags };
