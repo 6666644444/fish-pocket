@@ -9,6 +9,61 @@ final class VisualScreenTests: XCTestCase {
     @MainActor func testStudyDark() throws { try capture(question: false, dark: true) }
     @MainActor func testQuestionLight() throws { try capture(question: true, dark: false) }
 
+    /// Exercise UIKit's overflow presentation, not just the action closures.
+    @MainActor
+    func testExpandedSelectionMenuOpensTurnUsage() throws {
+        let app = XCUIApplication()
+        let nonce = UUID().uuidString
+        app.launchArguments = ["-dshOpen", "studylayout", "-dsh.lastPlace", "sessions",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchEnvironment["FIREFLY_VISUAL_RUN"] = nonce
+        app.launch()
+        var passed = false
+        defer {
+            if !passed {
+                keep(XCTAttachment(screenshot: XCUIScreen.main.screenshot()), "selection-diagnostic")
+                keep(XCTAttachment(string: app.debugDescription), "selection-hierarchy")
+            }
+            app.terminate()
+        }
+        let elements = app.descendants(matching: .any)
+        guard elements["Firefly.Fraction." + nonce].waitForExistence(timeout: 60) else {
+            throw Rejected("Missing offline study reply")
+        }
+        let reply = reading("没有实数根", in: app)
+        guard reply.isHittable else { throw Rejected("Reply is covered") }
+        reply.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.5)).press(forDuration: 1)
+        let copy = elements.matching(NSPredicate(format: "label == %@", "复制")).firstMatch
+        guard copy.waitForExistence(timeout: 8), copy.isHittable else { throw Rejected("No selection menu") }
+        let usage = elements.matching(NSPredicate(format: "label BEGINSWITH %@", "用量 ")).firstMatch
+        guard !usage.exists || !usage.isHittable else { throw Rejected("Usage already visible before expansion") }
+        let row = copy.frame
+        keep(XCTAttachment(screenshot: XCUIScreen.main.screenshot()), "selection-compact")
+        // Match the overflow control in the same row, never the navigation bar's More button.
+        let more = elements.matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS[c] %@",
+                                                 "更多", "more")).allElementsBoundByIndex.first {
+            $0.frame.midX > row.midX && abs($0.frame.midY - row.midY) < 12 && $0.isHittable
+        }
+        if let more {
+            more.tap()
+        } else {
+            // Some runtimes expose the chevron as an unlabelled end cap.
+            let labels = ["复制", "全选", "引用", "重新生成", "分享为图片", "从这里分叉"]
+            let buttons = elements.matching(NSPredicate(format: "label IN %@", labels as NSArray)).allElementsBoundByIndex
+            let right = buttons.map(\.frame).filter { abs($0.midY - row.midY) < 12 }.map(\.maxX).max() ?? 0
+            guard right > row.maxX, right + 17 < app.frame.maxX else { throw Rejected("Missing menu end cap") }
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: right + 17, dy: row.midY)).tap()
+        }
+        guard usage.waitForExistence(timeout: 6), usage.isHittable else { throw Rejected("Missing overflow usage action") }
+        keep(XCTAttachment(screenshot: XCUIScreen.main.screenshot()), "selection-expanded")
+        usage.tap()
+        guard app.staticTexts["本轮用量"].waitForExistence(timeout: 8) else {
+            throw Rejected("Expanded menu tap did not open the usage sheet")
+        }
+        keep(XCTAttachment(screenshot: XCUIScreen.main.screenshot()), "selection-usage")
+        passed = true
+    }
+
     @MainActor
     private func capture(question: Bool, dark: Bool) throws {
         let app = XCUIApplication()

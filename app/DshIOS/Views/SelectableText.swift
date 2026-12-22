@@ -36,6 +36,23 @@ extension EnvironmentValues {
     @Entry var messageMenuContext = MessageMenuContext()
 }
 
+private extension UITextView {
+    // Size/touch delivery belongs to the nearest scroller. Dismissal also needs
+    // taps on neighbouring rows outside a nested horizontal scroller.
+    func chatScrollAncestor(outermost: Bool) -> UIScrollView? {
+        var result: UIScrollView?
+        var parent = superview
+        while let current = parent {
+            if let scroll = current as? UIScrollView, scroll.isScrollEnabled {
+                if !outermost { return scroll }
+                result = scroll
+            }
+            parent = current.superview
+        }
+        return result
+    }
+}
+
 /// Tracks selection across the separate text views in the chat timeline.
 @MainActor
 final class ActiveTextSelectionCoordinator: NSObject, UIGestureRecognizerDelegate {
@@ -49,13 +66,17 @@ final class ActiveTextSelectionCoordinator: NSObject, UIGestureRecognizerDelegat
         activeView = view
         if let previous { reset(previous) }
         detachOutsideTap()
-        guard let window = view.window else { return }
+        guard view.window != nil else { return }
+        // UIKit can put the expanded edit menu in the same window as the reply.
+        // A window tap would dismiss it before its UIAction is delivered. Listen
+        // only within the timeline (or the text itself for standalone views).
+        let host = view.chatScrollAncestor(outermost: true) ?? view
         let tap = UITapGestureRecognizer(target: self, action: #selector(didTapToDismiss(_:)))
         tap.cancelsTouchesInView = false
         tap.delaysTouchesBegan = false
         tap.delaysTouchesEnded = false
         tap.delegate = self
-        window.addGestureRecognizer(tap)
+        host.addGestureRecognizer(tap)
         outsideTap = tap
     }
 
@@ -339,20 +360,9 @@ struct InlineSelectableTextView: UIViewRepresentable {
                 ActiveTextSelectionCoordinator.shared.clearSelection(in: self)
                 return
             }
-            configureEnclosingScrollView()
-        }
-
-        /// Deliver touches to the text immediately. UIKit owns the selection recognizers.
-        private func configureEnclosingScrollView() {
-            var current = superview
-            while let parent = current {
-                if let scrollView = parent as? UIScrollView, scrollView.isScrollEnabled {
-                    if scrollView.delaysContentTouches {
-                        scrollView.delaysContentTouches = false
-                    }
-                    break
-                }
-                current = parent.superview
+            // Deliver touches to the text immediately. UIKit owns the selection recognizers.
+            if let scroll = chatScrollAncestor(outermost: false), scroll.delaysContentTouches {
+                scroll.delaysContentTouches = false
             }
         }
 
@@ -397,6 +407,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var menuContext: MessageMenuContext
         var onOpenURL: ((URL) -> Void)?
+        var shareItems: @MainActor ([Any], UIView?) -> Void = presentShareSheet
         var lastSignature: String = ""
         var lastRenderInputs: SelectableMarkdownBuilder.RenderInputs?
         var writtenPrefix: NSAttributedString?
@@ -444,8 +455,9 @@ struct InlineSelectableTextView: UIViewRepresentable {
             let copyPayload = trimmedSelected.isEmpty
                 ? (menuContext.fullText.isEmpty ? (nsText as String) : menuContext.fullText)
                 : selected
+            let writeSelection = (textView as? SizingTextView)?.writeSelection ?? copyToPasteboard
             let copyAction = UIAction(title: String(localized: "复制"), image: UIImage(systemName: "doc.on.doc")) { _ in
-                copyToPasteboard(copyPayload)
+                writeSelection(copyPayload)
                 finishAction()
             }
             var editItems: [UIMenuElement] = [copyAction]
@@ -478,20 +490,20 @@ struct InlineSelectableTextView: UIViewRepresentable {
                 })
             }
             if let shareText = menuContext.shareText {
-                messageItems.append(UIAction(title: String(localized: "分享"), image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                messageItems.append(UIAction(title: String(localized: "分享"), image: UIImage(systemName: "square.and.arrow.up")) { [weak textView, shareItems] _ in
                     finishAction()
-                    presentShareSheet([shareText])
+                    shareItems([shareText], textView)
                 })
             }
             if let md = menuContext.saveMarkdown {
-                messageItems.append(UIAction(title: String(localized: "存为 Markdown 文件"), image: UIImage(systemName: "arrow.down.doc")) { _ in
+                messageItems.append(UIAction(title: String(localized: "存为 Markdown 文件"), image: UIImage(systemName: "arrow.down.doc")) { [weak textView, shareItems] _ in
                     finishAction()
                     let safe = md.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
                     let url = FileManager.default.temporaryDirectory
                         .appendingPathComponent(safe.isEmpty ? "reply" : safe)
                         .appendingPathExtension("md")
                     if (try? md.text.write(to: url, atomically: true, encoding: .utf8)) != nil {
-                        presentShareSheet([url])
+                        shareItems([url], textView)
                     }
                 })
             }

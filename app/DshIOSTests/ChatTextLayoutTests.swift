@@ -136,6 +136,84 @@ final class ChatTextLayoutTests: XCTestCase {
     }
 
     @MainActor
+    func testSelectionDismissalDoesNotObserveTheEditMenuOverlay() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        let timeline = UIScrollView(frame: window.bounds)
+        let overlay = UIView(frame: window.bounds)
+        let row = UIScrollView(frame: timeline.bounds)
+        let text = UITextView(frame: row.bounds)
+        window.addSubview(timeline)
+        timeline.addSubview(row)
+        row.addSubview(text)
+        // The expanded menu can be over the row in the same window without
+        // belonging to the conversation's scroll view.
+        window.addSubview(overlay)
+        text.text = "一段正文"
+        text.selectedRange = NSRange(location: 1, length: 1)
+        let selection = ActiveTextSelectionCoordinator()
+        selection.didSelect(in: text)
+        let taps = try XCTUnwrap(timeline.gestureRecognizers?.filter { $0.delegate === selection })
+        XCTAssertEqual(taps.count, 1)
+        let tap = try XCTUnwrap(taps.first as? UITapGestureRecognizer)
+        XCTAssertTrue(text.isDescendant(of: timeline))
+        XCTAssertFalse(overlay.isDescendant(of: timeline))
+        XCTAssertFalse(window.gestureRecognizers?.contains { $0.delegate === selection } == true)
+        XCTAssertFalse(tap.cancelsTouchesInView)
+        selection.clearSelection(in: text)
+        XCTAssertNil(tap.view)
+        XCTAssertEqual(text.selectedRange.length, 0)
+    }
+
+    @MainActor
+    func testExpandedBotMenuDeliversEachActionOnce() throws {
+        let reply = "前文、选中文字和后文"
+        let part = "选中文字"
+        let range = (reply as NSString).range(of: part)
+        let name = UUID().uuidString
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(name).appendingPathExtension("md")
+        defer { try? FileManager.default.removeItem(at: file) }
+        var copies: [String] = []
+        var quotes: [String] = []
+        var shares: [[Any]] = []
+        var usage = 0
+        let context = MessageMenuContext(
+            fullText: reply, allowSelectAll: false, quote: { quotes.append($0) },
+            shareText: reply, saveMarkdown: .init(name: name, text: "**正文**"),
+            usage: .init(timeLabel: "12:35", label: "Usage", open: { usage += 1 })
+        )
+        let message = InlineSelectableTextView(
+            attributedText: NSAttributedString(string: reply), signature: name, menuContext: context
+        )
+        let coordinator = message.makeCoordinator()
+        let view = message.makeTextView(coordinator: coordinator)
+        view.writeSelection = { copies.append($0) }
+        coordinator.shareItems = { [weak view] items, anchor in
+            XCTAssertTrue(anchor === view)
+            shares.append(items)
+        }
+        let selection = ActiveTextSelectionCoordinator.shared
+        defer { selection.clearSelection(in: view) }
+        for title in [String(localized: "复制"), String(localized: "引用"), String(localized: "分享"),
+                      String(localized: "存为 Markdown 文件"), "Usage"] {
+            view.selectedRange = range
+            selection.didSelect(in: view)
+            let menu = try XCTUnwrap(coordinator.textView(view, editMenuForTextIn: range, suggestedActions: []))
+            let actions = menu.children.compactMap { $0 as? UIMenu }.flatMap { $0.children }.compactMap { $0 as? UIAction }
+            let action = try XCTUnwrap(actions.first { $0.title == title })
+            XCTAssertFalse(action.attributes.contains(.disabled))
+            UIControl().sendAction(action)
+            XCTAssertEqual(view.selectedRange.length, 0)
+        }
+        XCTAssertEqual(copies, [part])
+        XCTAssertEqual(quotes, [part])
+        XCTAssertEqual(shares.count, 2)
+        XCTAssertEqual(shares.first?.first as? String, reply)
+        XCTAssertEqual(shares.last?.first as? URL, file)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "**正文**")
+        XCTAssertEqual(usage, 1)
+    }
+
+    @MainActor
     func testDismissalFromAnOldCellDoesNotStealTheCurrentSelection() {
         let selection = ActiveTextSelectionCoordinator()
         let first = UITextView()

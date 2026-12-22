@@ -528,7 +528,7 @@ jobs:
         run: |
           set -euo pipefail
           only=(-only-testing:DshIOSHistoryUITests/VisualScreenTests -only-testing:DshIOSHistoryUITests/HistoryScrollTests)
-          expected='["testPrependWhileReadingLiveHistory()", "testQuestionLight()", "testStudyDark()", "testStudyLight()"]'
+          expected='["testExpandedSelectionMenuOpensTurnUsage()", "testPrependWhileReadingLiveHistory()", "testQuestionLight()", "testStudyDark()", "testStudyLight()"]'
           if [[ "$NATIVE_OUTCOME" == success ]]; then
             test -n "$TESTED_DEVICE"
             SIM_DEVICE="$TESTED_DEVICE"
