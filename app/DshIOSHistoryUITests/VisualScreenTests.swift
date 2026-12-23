@@ -27,12 +27,20 @@ final class VisualScreenTests: XCTestCase {
             app.terminate()
         }
         let elements = app.descendants(matching: .any)
-        guard elements["Firefly.Fraction." + nonce].waitForExistence(timeout: 60) else {
-            throw Rejected("Missing offline study reply")
+        let reply = app.textViews["Firefly.Fraction." + nonce]
+        guard reply.waitForExistence(timeout: 60), reply.isHittable else {
+            throw Rejected("Missing or covered offline study reply")
         }
-        let reply = reading("没有实数根", in: app)
-        guard reply.isHittable else { throw Rejected("Reply is covered") }
-        reply.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.5)).press(forDuration: 1)
+        // The parent text view also contains a list and a fraction attachment.
+        // Press the actual prose line instead of the middle of the whole view.
+        let line = app.textViews.matching(NSPredicate(format: "label == %@", "如果判别式小于零，方程没有实数根。")).firstMatch
+        guard line.waitForExistence(timeout: 8) else { throw Rejected("Missing selectable prose line") }
+        let frame = line.frame
+        let target = CGPoint(x: frame.minX + frame.width * 0.74, y: frame.midY)
+        guard !frame.isEmpty, reply.frame.contains(target), app.frame.contains(target) else {
+            throw Rejected("Selection point outside the study reply")
+        }
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.x, dy: target.y)).press(forDuration: 1.5)
         let copy = elements.matching(NSPredicate(format: "label == %@", "复制")).firstMatch
         guard copy.waitForExistence(timeout: 8), copy.isHittable else { throw Rejected("No selection menu") }
         let usage = elements.matching(NSPredicate(format: "label BEGINSWITH %@", "用量 ")).firstMatch
