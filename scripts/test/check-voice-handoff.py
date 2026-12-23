@@ -95,15 +95,20 @@ __PROVIDERS__
 }
 
 struct Attachment: Equatable { let attachmentId: String }
+struct EngineError: Error { let code: String; let message: String; let detail: JSON }
 struct DraftAttachment {
     enum Kind { case image(String, URL, String), file }
-    enum Upload { case ready, failed }
+    enum Upload { case ready, failed(String) }
     let id = UUID()
     var name = "A.pdf", kind = Kind.file, upload: Upload? = .ready, stored: Attachment?
     func removeCopy() {}
 }
 __PENDING__
-enum Haptics { static func tap() {}; static func error() {}; static func firm() {} }
+enum Haptics {
+    static func tap() {}
+    static func error() {}
+    static func firm() {}
+}
 enum SentAnimations { static func keep(_ file: URL, for id: String) {} }
 enum MessageQuotes { static func compose(quotes: [String], text: String) -> String { (quotes + [text]).joined(separator:"|") } }
 enum PetDefaults { static let isEnabled = false }
@@ -406,6 +411,8 @@ draft = "\n".join([
     section(model, "    private(set) var quotes:", "    /// The library photo"),
     section(model, "    private struct FailedDraft", "    @ObservationIgnored private var uploadTasks"),
     section(model, "    var uploadsPending:", "    /// Nothing the main"),
+    "    static " + method(model, "retryableAttachments"),
+    "    private static " + method(model, "invalidatingReceipt"),
     *(method(model, name) for name in ("submitVoice", "send", "sendMessage", "restoreFailed", "restoreNextFailedDraft", "retire")),
 ])
 sources = [

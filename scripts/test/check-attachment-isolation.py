@@ -23,12 +23,13 @@ extension String { init(localized value: String) { self = value } }
 struct Attachment: Equatable { let attachmentId: String }
 struct DraftAttachment {
     enum Kind { case image(String, URL, String), file, reading }
-    enum Upload { case ready(String), failed }
+    enum Upload { case ready(String), failed(String) }
     let id = UUID()
     let name: String
     var kind = Kind.file
-    var upload: Upload? { .ready(name) }
-    var stored: Attachment? { nil }
+    var upload: Upload?
+    var stored: Attachment?
+    init(name: String) { self.name = name; upload = .ready(name) }
     func removeCopy() {}
 }
 __PENDING__
@@ -117,7 +118,10 @@ struct ComposerContext {
     var file:CheckedContinuation<URL?,Never>?
     func hasItemConformingToTypeIdentifier(_ type:String)->Bool { false }
 }
-enum UTType { struct Kind { let identifier="folder" }; static let folder=Kind() }
+enum UTType {
+    struct Kind { let identifier = "folder" }
+    static let folder = Kind()
+}
 @MainActor final class FileManager {
     static let `default`=FileManager()
     var cleaned=[URL]()
@@ -487,7 +491,8 @@ draft = "\n".join([
     section(model,"    private struct FailedDraft", "    @ObservationIgnored private var uploadTasks"),
     section(model,"    var queueRows:", "    /// Local echoes still waiting"),
     section(model,"    var uploadsPending:", "    /// Nothing the main"),
-    *(method(model,name) for name in ("submit","sendMessage","restoreFailed","restoreNextFailedDraft","content","retire","withdrawQueued")),
+    *(method(model,name) for name in ("submit","sendMessage","retryableAttachments","invalidatingReceipt",
+                                      "restoreFailed","restoreNextFailedDraft","content","retire","withdrawQueued")),
 ])
 presenter = section(view,"    private func attachmentPresenter(", "    private var composerContent:")
 for required in ("attachmentPresenter(for: origin).id(ObjectIdentifier(origin))",
