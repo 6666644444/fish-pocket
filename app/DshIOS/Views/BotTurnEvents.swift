@@ -36,6 +36,17 @@ struct BotTurnEvents: View {
         }
     }
 
+    /// Only the host's receipt for a display-only view authorizes an early preview.
+    /// Forms, streamed arguments and similarly named MCP tools are not receipts.
+    static func publishedViews(in blocks: ArraySlice<AssistantBlock>) -> [AssistantBlock] {
+        blocks.filter { block in
+            guard case .tool(let call) = block, call.name == "show_view", !call.isError,
+                  call.result == "The view is on screen.", call.arguments["view"]["type"].string != nil
+            else { return false }
+            return true
+        }
+    }
+
     /// The calls a Bot ends a turn on: a card for the user, after what it said.
     static let cards: Set<String> = ["ask_user", "show_view", "request_secret", "request_connector", "mail_send"]
 

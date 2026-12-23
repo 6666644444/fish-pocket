@@ -2264,9 +2264,8 @@ struct AssistantTurnView: View {
         let layoutSummaryOnly = finished && !layoutComplete
         let showWork = choice ?? stayOpen
         let ownChat = if case .bot? = botChat { true } else { false }
-        // A Bot's own chat at work shows nothing of the turn: the Bot's line below says what it is
-        // doing, and its reply arrives whole when the turn ends. Words it ends on a card with show
-        // at once, since the card waits on the user.
+        // Hold drafts until the Bot finishes. A card waiting for input still gets
+        // its introduction, and a published display-only view need not wait for prose.
         let quiet = inProgress && ownChat
         // A Bot's reply held back while it was written comes in as a whole: it fades and rises into
         // place. Decided from when the turn ended, so the first pass that shows it already knows.
@@ -2274,6 +2273,13 @@ struct AssistantTurnView: View {
         let tailShown = !quiet || blocks.dropFirst(finalStart).contains { block in
             if case .tool(let call) = block { BotTurnEvents.cards.contains(call.displayName) } else { false }
         }
+        let visibleStart = tailShown ? finalStart : blocks.count
+        // Keep one presenter as a view moves between the tail and earlier steps.
+        // Never promote a streamed call, a draft, or content from another session.
+        let published: [AssistantBlock] = if quiet, let bot, !bot.room, let linkScope,
+                                            !linkScope.isRemote, bot.sessionId == linkScope.sessionId {
+            BotTurnEvents.publishedViews(in: blocks.dropLast(liveCount).prefix(visibleStart))
+        } else { [] }
         // With nothing of the turn to show (a Bot at work in its own chat) there is no view at all. An
         // empty stack would still be a row of the timeline: the spacing around it pushed the message
         // above it up a little as the turn's first step came in.
@@ -2289,7 +2295,7 @@ struct AssistantTurnView: View {
         // their own like the pictures, or in order with a Bot's words. None in a group chat.
         let cardsInline = !botReply && !quiet && showWork
         let cardsApart = bot?.room != true && !cardsInline && !quiet
-        if tailShown {
+        if tailShown || !published.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 if botReply {
                     // With 「显示思考过程」 on, its reasoning shows on its own, as ds-bot's thinking row does.
@@ -2348,7 +2354,7 @@ struct AssistantTurnView: View {
                 }
                 // In a Bot's chat: what it did while working, above its words; a card it ended on, below them.
                 if bot != nil && !quiet && !botWords, BotTurnEvents.hasDrawnTools(in: blocks.prefix(finalStart)) { BotTurnEvents(blocks: Array(blocks.prefix(finalStart))) }
-                if tailShown {
+                if tailShown || !published.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         if botWords {
                             // Its words before the last ones, each step's followed by what it did, and the
@@ -2366,7 +2372,7 @@ struct AssistantTurnView: View {
                                 }
                             }
                         }
-                        ForEach(Array(blocks.enumerated().dropFirst(finalStart)), id: \.element.id) { index, block in
+                        ForEach(Array(blocks.enumerated().dropFirst(visibleStart)), id: \.element.id) { index, block in
                             if case .tool(let call) = block {
                                 if VoiceMessageBubble.handles(call) { VoiceMessageBubble(call: call, live: isLive(index)) }
                             } else {
@@ -2375,8 +2381,8 @@ struct AssistantTurnView: View {
                                     .environment(\.fileMentions, finished ? mentions : [:])
                             }
                         }
-                        if hasTools, bot != nil, BotTurnEvents.hasDrawnTools(in: blocks.dropFirst(finalStart)) {
-                            BotTurnEvents(blocks: Array(blocks.dropFirst(finalStart)))
+                        if hasTools, bot != nil, !published.isEmpty || BotTurnEvents.hasDrawnTools(in: blocks.dropFirst(visibleStart)) {
+                            BotTurnEvents(blocks: published + Array(blocks.dropFirst(visibleStart)))
                         }
                     }
                     .opacity(arrives && !landed ? 0 : 1)

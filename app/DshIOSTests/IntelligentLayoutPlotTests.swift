@@ -29,6 +29,30 @@ final class IntelligentLayoutPlotTests: XCTestCase {
         XCTAssertNil(ViewFormula.parse("pmt(1000000,0.03/12,360)"), "Do not change show_view's grammar")
     }
 
+    func testSingleInlineCardCanPlotCountIntersectionsAndOfferPractice() throws {
+        let source = #"""
+        {"version":1,"fallback":"a=0.5 时水平线与曲线有四个交点。","root":{"type":"stack","children":[
+          {"type":"slider","id":"a","label":"a","min":-1,"max":2,"step":0.05,"value":0.5},
+          {"type":"plot","min":0,"max":4,"series":[{"name":"曲线","y":{"=":"abs(x*x-4*x+3)"}},{"name":"水平线","y":{"=":"a"}}]},
+          {"type":"metric","label":"交点数","value":{"=":"a<0?0:a==0?2:a<1?4:a==1?3:2"}},
+          {"type":"details","id":"tips","title":"提示","children":[{"type":"text","text":"看水平线与中间顶点的位置。"}]},
+          {"type":"choice","id":"guess","label":"a=1 时有几个交点？","options":[{"label":"三个","value":"three"},{"label":"四个","value":"four"}]}
+        ]}}
+        """#
+        XCTAssertLessThan(source.utf8.count, 1024)
+        let layout = try XCTUnwrap(IntelligentLayout.decode(source))
+        XCTAssertNil(layout.rejection)
+        let nodes = try XCTUnwrap(layout.root)["children"]
+        let count = try XCTUnwrap(nodes[2]["value"]["="].string)
+        let cases: [(Double, Double)] = [(-0.5, 0), (0, 2), (0.5, 4), (1, 3), (1.5, 2)]
+        for (height, expected) in cases {
+            let scope = ViewFormula.Scope(inputs: ["a": .number(height)], lets: .null, inlineMath: true)
+            XCTAssertEqual(scope.value(of: count), .number(expected))
+            let plot = IntelligentLayoutPlotData(node: nodes[1], scope: scope)
+            XCTAssertEqual(plot.samples.count, 162)
+        }
+    }
+
     func testPlotCannotStealAnInputNamedXOrUseUnknownNames() {
         let hasX = card(#"""
         {"type":"stack","children":[

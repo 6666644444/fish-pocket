@@ -59,8 +59,10 @@ final class ActiveTextSelectionCoordinator: NSObject, UIGestureRecognizerDelegat
     static let shared = ActiveTextSelectionCoordinator()
     private weak var activeView: UITextView?
     private var outsideTap: UITapGestureRecognizer?
+    private(set) var revision: UInt64 = 0
 
     func didSelect(in view: UITextView) {
+        revision &+= 1
         guard activeView !== view else { return }
         let previous = activeView
         activeView = view
@@ -124,13 +126,16 @@ final class ActiveTextSelectionCoordinator: NSObject, UIGestureRecognizerDelegat
     }
 
     private func reset(_ view: UITextView) {
-        view.selectedTextRange = nil
-        for interaction in view.interactions {
-            (interaction as? UIEditMenuInteraction)?.dismissMenu()
-        }
-        if view.isFirstResponder {
-            view.resignFirstResponder()
-        }
+        // UIKit owns edit-menu dismissal. Do not dismiss the same interaction
+        // a second time or invalidate its selection while it dispatches a command.
+        if view.isFirstResponder { view.resignFirstResponder() }
+        collapse(view)
+    }
+
+    func collapse(_ view: UITextView) {
+        let range = view.selectedRange
+        guard range.length > 0, range.location != NSNotFound else { return }
+        view.selectedRange = NSRange(location: min(max(range.location, 0), view.textStorage.length), length: 0)
     }
 }
 
@@ -369,8 +374,8 @@ struct InlineSelectableTextView: UIViewRepresentable {
         override func resignFirstResponder() -> Bool {
             let result = super.resignFirstResponder()
             if result {
-                selectedTextRange = nil
                 ActiveTextSelectionCoordinator.shared.didClear(in: self)
+                ActiveTextSelectionCoordinator.shared.collapse(self)
             }
             return result
         }
@@ -381,8 +386,8 @@ struct InlineSelectableTextView: UIViewRepresentable {
             // Hardware shortcuts bypass the edit-menu delegate. Keep UIKit's
             // rich copy for ordinary selections and decode formula runs only.
             let range = selectedRange
-            guard isSelectable, range.length > 0, range.location != NSNotFound,
-                  NSMaxRange(range) <= textStorage.length else { return }
+            guard isSelectable, range.length > 0, range.location >= 0,
+                  range.location <= textStorage.length, range.length <= textStorage.length - range.location else { return }
             var hasFormula = false
             textStorage.enumerateAttribute(SelectableMarkdownBuilder.formulaAttribute, in: range) { value, _, stop in
                 if value is String { hasFormula = true; stop.pointee = true }
@@ -441,14 +446,29 @@ struct InlineSelectableTextView: UIViewRepresentable {
 
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
             let nsText = (textView.attributedText?.string ?? textView.text ?? "") as NSString
-            let safeRange = NSIntersectionRange(range, NSRange(location: 0, length: nsText.length))
+            guard range.location != NSNotFound, range.location >= 0, range.location <= nsText.length,
+                  range.length >= 0, range.length <= nsText.length - range.location else { return nil }
+            let safeRange = range
             let selected = safeRange.length > 0
                 ? SelectableMarkdownBuilder.readableSelection(in: textView.attributedText, range: safeRange)
                 : ""
             let trimmedSelected = selected.trimmingCharacters(in: .whitespacesAndNewlines)
 
-            let finishAction: () -> Void = { [weak textView] in
-                if let textView { ActiveTextSelectionCoordinator.shared.clearSelection(in: textView) }
+            // Freeze the payload in the menu, then let UIKit return from UIAction before
+            // changing focus, writing the pasteboard or presenting another controller.
+            // A new selection on the very same view must survive the queued cleanup.
+            let selection = ActiveTextSelectionCoordinator.shared
+            let revision = selection.revision
+            func messageAction(_ title: String, _ icon: String,
+                               perform: @escaping @MainActor (UITextView?) -> Void) -> UIAction {
+                UIAction(title: title, image: UIImage(systemName: icon)) { [weak textView] _ in
+                    DispatchQueue.main.async { [weak textView] in
+                        if let textView, selection.revision == revision, textView.selectedRange == safeRange {
+                            selection.clearSelection(in: textView)
+                        }
+                        perform(textView)
+                    }
+                }
             }
 
             // 1. 「复制」 (replaces system 「拷贝」) + 「全选」
@@ -456,9 +476,8 @@ struct InlineSelectableTextView: UIViewRepresentable {
                 ? (menuContext.fullText.isEmpty ? (nsText as String) : menuContext.fullText)
                 : selected
             let writeSelection = (textView as? SizingTextView)?.writeSelection ?? copyToPasteboard
-            let copyAction = UIAction(title: String(localized: "复制"), image: UIImage(systemName: "doc.on.doc")) { _ in
+            let copyAction = messageAction(String(localized: "复制"), "doc.on.doc") { _ in
                 writeSelection(copyPayload)
-                finishAction()
             }
             var editItems: [UIMenuElement] = [copyAction]
             if menuContext.allowSelectAll {
@@ -477,51 +496,44 @@ struct InlineSelectableTextView: UIViewRepresentable {
             if let quote = menuContext.quote {
                 let quotePayload = trimmedSelected.isEmpty ? menuContext.fullText : selected
                 if !quotePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    messageItems.append(UIAction(title: String(localized: "引用"), image: UIImage(systemName: "quote.opening")) { _ in
-                        finishAction()
+                    messageItems.append(messageAction(String(localized: "引用"), "quote.opening") { _ in
                         quote(quotePayload)
                     })
                 }
             }
             if let regenerate = menuContext.regenerate {
-                messageItems.append(UIAction(title: String(localized: "重新生成"), image: UIImage(systemName: "arrow.clockwise")) { _ in
-                    finishAction()
+                messageItems.append(messageAction(String(localized: "重新生成"), "arrow.clockwise") { _ in
                     regenerate()
                 })
             }
             if let shareText = menuContext.shareText {
-                messageItems.append(UIAction(title: String(localized: "分享"), image: UIImage(systemName: "square.and.arrow.up")) { [weak textView, shareItems] _ in
-                    finishAction()
-                    shareItems([shareText], textView)
+                messageItems.append(messageAction(String(localized: "分享"), "square.and.arrow.up") { [shareItems] anchor in
+                    shareItems([shareText], anchor)
                 })
             }
             if let md = menuContext.saveMarkdown {
-                messageItems.append(UIAction(title: String(localized: "存为 Markdown 文件"), image: UIImage(systemName: "arrow.down.doc")) { [weak textView, shareItems] _ in
-                    finishAction()
+                messageItems.append(messageAction(String(localized: "存为 Markdown 文件"), "arrow.down.doc") { [shareItems] anchor in
                     let safe = md.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
                     let url = FileManager.default.temporaryDirectory
                         .appendingPathComponent(safe.isEmpty ? "reply" : safe)
                         .appendingPathExtension("md")
                     if (try? md.text.write(to: url, atomically: true, encoding: .utf8)) != nil {
-                        shareItems([url], textView)
+                        shareItems([url], anchor)
                     }
                 })
             }
             if let shareImage = menuContext.shareImage {
-                messageItems.append(UIAction(title: String(localized: "分享为图片"), image: UIImage(systemName: "photo.on.rectangle")) { _ in
-                    finishAction()
+                messageItems.append(messageAction(String(localized: "分享为图片"), "photo.on.rectangle") { _ in
                     shareImage()
                 })
             }
             if let fork = menuContext.fork {
-                messageItems.append(UIAction(title: String(localized: "从这里分叉"), image: UIImage(systemName: "arrow.triangle.branch")) { _ in
-                    finishAction()
+                messageItems.append(messageAction(String(localized: "从这里分叉"), "arrow.triangle.branch") { _ in
                     fork()
                 })
             }
             if let openBot = menuContext.openBotDM {
-                messageItems.append(UIAction(title: openBot.title, image: UIImage(systemName: "bubble.left")) { _ in
-                    finishAction()
+                messageItems.append(messageAction(openBot.title, "bubble.left") { _ in
                     openBot.action()
                 })
             }
@@ -531,8 +543,7 @@ struct InlineSelectableTextView: UIViewRepresentable {
                 sections.append(UIMenu(title: "", options: .displayInline, children: messageItems))
             }
             if let usage = menuContext.usage {
-                let usageAction = UIAction(title: usage.label, image: UIImage(systemName: "chart.bar")) { _ in
-                    finishAction()
+                let usageAction = messageAction(usage.label, "chart.bar") { _ in
                     usage.open()
                 }
                 sections.append(UIMenu(title: usage.timeLabel, options: .displayInline, children: [usageAction]))

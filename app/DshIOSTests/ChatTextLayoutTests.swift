@@ -271,7 +271,90 @@ final class ChatTextLayoutTests: XCTestCase {
     }
 
     @MainActor
-    func testExpandedBotMenuDeliversEachActionOnce() throws {
+    func testOnlyPublishedDisplayCardsCanAppearWhileBotKeepsWorking() {
+        let view: JSON = ["type": "text", "text": "Preview"]
+        let ready = ToolCall(id: "shown", name: "show_view", arguments: ["view": view],
+                             rawArguments: "", result: "The view is on screen.")
+        var pending = ready
+        pending.result = nil
+        var failed = ready
+        failed.isError = true
+        var form = ready
+        form.result = "The view is on screen; the user's answer arrives as their next message."
+        var other = ready
+        other.name = "mcp__server__show_view"
+        var missing = ready
+        missing.arguments = .null
+        let mixed: [AssistantBlock] = [.text(id: "draft", text: "not published"), .tool(pending),
+            .tool(failed), .tool(form), .tool(other), .tool(missing), .tool(ready),
+            .reasoning(id: "next", text: "private"), .tool(pending)]
+        XCTAssertEqual(BotTurnEvents.publishedViews(in: mixed[...]), [.tool(ready)])
+        XCTAssertTrue(BotTurnEvents.publishedViews(in: mixed.prefix(6)).isEmpty)
+        XCTAssertEqual(BotTurnEvents.publishedViews(in: mixed[6...6]), [.tool(ready)])
+    }
+
+    @MainActor
+    func testCompactBotCopyDefersCleanupAndKeepsANewerSelection() async throws {
+        let text = "坐标图📈，代码量和总结。"
+        let range = (text as NSString).range(of: "代码")
+        let next = (text as NSString).range(of: "总结")
+        let context = MessageMenuContext(fullText: text, allowSelectAll: false, quote: { _ in },
+                                         shareText: text, saveMarkdown: .init(name: "text", text: text))
+        let message = InlineSelectableTextView(attributedText: NSAttributedString(string: text),
+                                               signature: "compact", menuContext: context)
+        let coordinator = message.makeCoordinator()
+        let view = message.makeTextView(coordinator: coordinator)
+        let selection = ActiveTextSelectionCoordinator.shared
+        var copies: [String] = []
+        view.writeSelection = { copies.append($0) }
+        defer { selection.clearSelection(in: view) }
+        view.selectedRange = range
+        selection.didSelect(in: view)
+        let menu = try XCTUnwrap(coordinator.textView(view, editMenuForTextIn: range, suggestedActions: []))
+        let actions = menu.children.compactMap { $0 as? UIMenu }.flatMap { $0.children }.compactMap { $0 as? UIAction }
+        XCTAssertEqual(actions.count, 4)
+        let copy = try XCTUnwrap(actions.first { $0.title == String(localized: "复制") })
+        UIControl().sendAction(copy)
+        XCTAssertEqual(view.selectedRange, range, "Do not tear down UIKit selection inside the action")
+        view.selectedRange = next
+        coordinator.textViewDidChangeSelection(view)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { done.resume() }
+        }
+        XCTAssertEqual(view.selectedRange, next)
+        XCTAssertEqual(copies, ["代码"])
+
+        // A stale action can arrive even after the same characters are reselected.
+        view.selectedRange = range
+        selection.didSelect(in: view)
+        UIControl().sendAction(copy)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { done.resume() }
+        }
+        XCTAssertEqual(view.selectedRange, range)
+        XCTAssertEqual(copies, ["代码", "代码"])
+        XCTAssertNil(coordinator.textView(view, editMenuForTextIn: NSRange(location: NSNotFound, length: 1), suggestedActions: []))
+        XCTAssertNil(coordinator.textView(view, editMenuForTextIn: NSRange(location: 1, length: Int.max), suggestedActions: []))
+
+        #if targetEnvironment(simulator)
+        // Exercise the real clipboard writer too. Read only after our own write.
+        view.writeSelection = copyToPasteboard
+        let fresh = try XCTUnwrap(coordinator.textView(view, editMenuForTextIn: range, suggestedActions: []))
+        let edit = try XCTUnwrap(fresh.children.first as? UIMenu)
+        let direct = try XCTUnwrap(edit.children.first as? UIAction)
+        let before = UIPasteboard.general.changeCount
+        UIControl().sendAction(direct)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { done.resume() }
+        }
+        guard UIPasteboard.general.changeCount != before else { return XCTFail("Copy did not write") }
+        XCTAssertTrue(UIPasteboard.general.string == "代码")
+        XCTAssertEqual(view.selectedRange.length, 0)
+        #endif
+    }
+
+    @MainActor
+    func testExpandedBotMenuDeliversEachActionOnce() async throws {
         let reply = "前文、选中文字和后文"
         let part = "选中文字"
         let range = (reply as NSString).range(of: part)
@@ -308,6 +391,9 @@ final class ChatTextLayoutTests: XCTestCase {
             let action = try XCTUnwrap(actions.first { $0.title == title })
             XCTAssertFalse(action.attributes.contains(.disabled))
             UIControl().sendAction(action)
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { done.resume() }
+            }
             XCTAssertEqual(view.selectedRange.length, 0)
         }
         XCTAssertEqual(copies, [part])

@@ -40,9 +40,17 @@ final class VisualScreenTests: XCTestCase {
         guard !frame.isEmpty, reply.frame.contains(target), app.frame.contains(target) else {
             throw Rejected("Selection point outside the study reply")
         }
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.x, dy: target.y)).press(forDuration: 1.5)
+        let selectionPoint = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.x, dy: target.y))
+        selectionPoint.press(forDuration: 1.5)
         let copy = elements.matching(NSPredicate(format: "label == %@", "复制")).firstMatch
         guard copy.waitForExistence(timeout: 8), copy.isHittable else { throw Rejected("No selection menu") }
+        // Tap the compact action through UIKit, with the production pasteboard writer.
+        // Reopening on the same text also catches a stuck responder after menu dismissal.
+        copy.tap()
+        guard copy.waitForNonExistence(timeout: 6), app.state == .runningForeground,
+              reply.exists, reply.isHittable else { throw Rejected("Compact copy did not return to the reply") }
+        selectionPoint.press(forDuration: 1.5)
+        guard copy.waitForExistence(timeout: 8), copy.isHittable else { throw Rejected("Cannot reselect after copying") }
         let usage = elements.matching(NSPredicate(format: "label BEGINSWITH %@", "用量 ")).firstMatch
         guard !usage.exists || !usage.isHittable else { throw Rejected("Usage already visible before expansion") }
         let row = copy.frame
