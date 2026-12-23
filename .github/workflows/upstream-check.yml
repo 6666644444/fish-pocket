@@ -1,152 +1,107 @@
-name: Upstream merge check
-
+# Dedicated to the trial branch. Dispatch only, no app releases or branch writes.
+name: Fish isolated upstream trial
+run-name: Fish trial 868990e8 / ${{ inputs.tip }}
 on:
-  schedule:
-    - cron: "17 3 * * 1"
   workflow_dispatch:
     inputs:
-      branch:
-        description: "Firefly base branch (overrides FIREFLY_STABLE_BRANCH)"
+      prior:
+        description: Previous observation for a separate last-batch test if the backlog conflicts
+        required: true
         type: string
-      report_only:
-        description: "Analyze without creating a test branch"
-        type: boolean
-        default: true
+      tip:
+        description: Exact observed upstream main SHA
+        required: true
+        type: string
 
-permissions:
-  contents: read
-
+permissions: {}
 concurrency:
-  group: firefly-upstream-sync
+  group: fish-trial-868990e8-${{ inputs.tip }}
   cancel-in-progress: false
 
 jobs:
-  analyze:
+  trial:
+    if: >-
+      github.repository == '6666644444/fish-pocket' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/trial/fish-upstream-watch-868990e8'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      decision: ${{ steps.plan.outputs.decision }}
-      candidate: ${{ steps.plan.outputs.candidate }}
-      artifact: ${{ steps.plan.outputs.artifact }}
-      branch: ${{ steps.plan.outputs.branch }}
-      base: ${{ steps.plan.outputs.base }}
-      upstream: ${{ steps.plan.outputs.upstream }}
+    timeout-minutes: 25
+    env:
+      FISH_BASE: '868990e8aa0902e5de19c55080df647fe69b3413'
+      OBSERVED: 'a39c58b8ca46a98058518cb2dd801b78625b8098'
+      PRIOR: ${{ inputs.prior }}
+      TIP: ${{ inputs.tip }}
+      GIT_TERMINAL_PROMPT: '0'
     steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v5
+      - name: Verify trusted planner and construct temporary branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TIP" =~ ^[0-9a-f]{40}$ && "$PRIOR" =~ ^[0-9a-f]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --no-recurse-submodules https://github.com/6666644444/fish-pocket.git "$GITHUB_SHA" "$FISH_BASE"
+          git fetch -q --no-tags --no-recurse-submodules https://github.com/imsai-sh/fish-pocket.git refs/heads/main:refs/remotes/public/main
+          for file in fish_trial.py test_fish_trial.py; do
+            git show "$GITHUB_SHA:scripts/$file" > "$RUNNER_TEMP/$file"
+          done
+          python3 -B "$RUNNER_TEMP/test_fish_trial.py"
+          python3 -B "$RUNNER_TEMP/fish_trial.py"
+
+      - uses: actions/setup-node@v6
         with:
           node-version: '24.20'
-      - name: Plan the pinned three-way merge
-        id: plan
-        env:
-          STABLE_BRANCH: ${{ inputs.branch || vars.FIREFLY_STABLE_BRANCH || 'feat/sync-upstream-1127' }}
-          REPORT_ONLY: ${{ inputs.report_only }}
-          CANDIDATE_ARTIFACT: upstream-candidate-${{ github.run_attempt }}
+          package-manager-cache: false
+
+      - name: Contracts and translations
+        shell: bash
         run: |
           set -euo pipefail
-          git check-ref-format "refs/heads/$STABLE_BRANCH"
-          git fetch --no-tags origin "refs/heads/$STABLE_BRANCH"
-          fork="$(git rev-parse FETCH_HEAD)"
-          git fetch --no-tags https://github.com/imsai-sh/fish-pocket.git refs/heads/main
-          upstream="$(git rev-parse FETCH_HEAD)"
-          decision="$(node scripts/upstream-plan.mjs "$fork" "$upstream" upstream-report)"
-          echo "decision=$decision" >> "$GITHUB_OUTPUT"
-          { echo '~~~text'; head -c 55000 upstream-report/plan.md; printf '\n~~~\n'; } >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$decision" != low-risk || "$REPORT_ONLY" == true ]]; then
-            exit 0
-          fi
-          tree="$(jq -er .tree upstream-report/plan.json)"
-          candidate="$(git -c user.name=firefly-upstream-sync -c user.email=firefly-upstream-sync@users.noreply.github.com \
-            commit-tree "$tree" -p "$fork" -p "$upstream" -m "Merge Fish Pocket upstream $upstream")"
-          git update-ref refs/heads/firefly-upstream-candidate "$candidate"
-          git bundle create upstream-report/candidate.bundle refs/heads/firefly-upstream-candidate "^$fork"
-          {
-            echo "candidate=$candidate"
-            echo "base=$fork"
-            echo "upstream=$upstream"
-            echo "branch=$STABLE_BRANCH"
-            echo "artifact=$CANDIDATE_ARTIFACT"
-          } >> "$GITHUB_OUTPUT"
-      - name: Upload analysis
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: upstream-analysis-${{ github.run_attempt }}
-          path: |
-            upstream-report/plan.json
-            upstream-report/plan.md
-          if-no-files-found: warn
-          retention-days: 30
-      - name: Upload pinned candidate
-        if: steps.plan.outputs.candidate != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.plan.outputs.artifact }}
-          path: upstream-report/candidate.bundle
-          if-no-files-found: error
-          retention-days: 14
+          node --test scripts/test/upstream-plan.test.mjs
+          for lang in en es ja ko zh-Hant; do node scripts/strings-coverage.mjs "$lang"; done
+          python3 -B scripts/test/test_ipa_acceptance.py
+          python3 -B scripts/test/test_layout_visual_gate.py
+          python3 -B scripts/test/test_layout_export.py
+          bash scripts/test/test-simulator-ci.sh
+          bash scripts/test/intelligent-layout-portable.sh
+          bash scripts/test/review-layout-outputs.sh --self-test
 
-  validate:
-    needs: analyze
-    if: needs.analyze.outputs.candidate != ''
-    uses: ./.github/workflows/ios-ci.yml
-    with:
-      candidate_sha: ${{ needs.analyze.outputs.candidate }}
-      candidate_artifact: ${{ needs.analyze.outputs.artifact }}
-      candidate_branch: ${{ needs.analyze.outputs.branch }}
-    permissions:
-      contents: read
-
-  publish-test:
-    needs: [analyze, validate]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - uses: actions/download-artifact@v4
-        with:
-          name: ${{ needs.analyze.outputs.artifact }}
-          path: ${{ runner.temp }}/firefly-upstream
-      - name: Push the validated commit to its own test branch
-        env:
-          STABLE_BRANCH: ${{ needs.analyze.outputs.branch }}
-          STABLE_SHA: ${{ needs.analyze.outputs.base }}
-          UPSTREAM_SHA: ${{ needs.analyze.outputs.upstream }}
-          CANDIDATE_SHA: ${{ needs.analyze.outputs.candidate }}
-          CANDIDATE_BUNDLE: ${{ runner.temp }}/firefly-upstream/candidate.bundle
+      - name: Spreadsheet and file publication contracts
+        shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags --no-recurse-submodules origin "refs/heads/$STABLE_BRANCH"
-          test "$(git rev-parse FETCH_HEAD)" = "$STABLE_SHA" || {
-            echo "Firefly advanced during validation. Re-run upstream sync against the new base."
-            exit 1
-          }
-          git fetch --no-tags --no-recurse-submodules "$CANDIDATE_BUNDLE" refs/heads/firefly-upstream-candidate
-          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE_SHA"
-          test "$(git rev-list --parents -n 1 FETCH_HEAD)" = "$CANDIDATE_SHA $STABLE_SHA $UPSTREAM_SHA"
-          branch="sync/validated-${STABLE_SHA:0:12}-${UPSTREAM_SHA:0:12}"
-          existing="$(git ls-remote --refs origin "refs/heads/$branch" | cut -f1)"
-          if [[ -n "$existing" ]]; then
-            # A repeated run may mint a different commit with the same parents and tree.
-            git fetch --no-tags --no-recurse-submodules origin "refs/heads/$branch"
-            test "$(git show -s --format='%T %P' FETCH_HEAD)" = "$(git show -s --format='%T %P' "$CANDIDATE_SHA")"
-          else
-            git push origin "$CANDIDATE_SHA:refs/heads/$branch"
-          fi
-          echo "Validated test branch: $branch" >> "$GITHUB_STEP_SUMMARY"
+          python3 -m venv "$RUNNER_TEMP/contract-env"
+          py="$RUNNER_TEMP/contract-env/bin/python"
+          "$py" -m pip install --only-binary=:all: --require-hashes --no-deps -r scripts/test/workbook-requirements.txt
+          "$py" -B scripts/test/run-workbook-contract.py
 
-  review-required:
-    needs: analyze
-    if: needs.analyze.outputs.decision == 'review'
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          echo "::error::Upstream needs manual review. Download the upstream-analysis artifact."
-          exit 1
+      - name: Install locked engine and check advisories
+        working-directory: engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm audit --audit-level=high --omit=dev
+
+      - name: Exercise bundled and offline plugins
+        shell: bash
+        run: |
+          set -euo pipefail
+          export FIREFLY_ARCHIVE_CACHE="$RUNNER_TEMP/archives"
+          bundle="$(mktemp -d)"
+          python3 scripts/bundle-chat-plugins.py "$bundle"
+          node scripts/test-bundled-chat-plugins.mjs "$bundle"
+          FIREFLY_NO_BUNDLE=1 node scripts/test-companion-wire.mjs .
+          ln -sT "$bundle" engine/chat-plugins
+          trap 'unlink engine/chat-plugins' EXIT
+          FIREFLY_NO_BIND=1 node scripts/test-companion-wire.mjs .
+          FIREFLY_STRESS=1 node scripts/test-companion-wire.mjs .
+
+      - name: All engine tests
+        shell: bash
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          node --test test/*.test.mjs | tee "$RUNNER_TEMP/engine-trial.log"
+          grep -Eq 'tests [1-9][0-9]{3,}$' "$RUNNER_TEMP/engine-trial.log"
+          grep -Eq 'pass [1-9][0-9]{3,}$' "$RUNNER_TEMP/engine-trial.log"
+          grep -Eq 'fail 0$' "$RUNNER_TEMP/engine-trial.log"
