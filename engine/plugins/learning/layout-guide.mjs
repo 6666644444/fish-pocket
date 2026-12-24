@@ -1,4 +1,32 @@
-// Static, cacheable and shared by ordinary, private Bot and learning turns.
+// Only opt out for whole, clearly conversational messages. A greeting
+// inside a task, quoted material, data, an attachment or a continuation
+// like "继续" leaves the full range of presentation choices to the model.
+// No text is saved and no model, tool or template is selected here.
+const conversationalClauses = [
+  /^(?:早[安哇]?|早上好|午安|晚安|晚上好|你好|嗨+|哈[啰喽囉]|你?(?:在吗|在嗎|在幹嘛|在干嘛|在做什么|睡了吗)|明天见|再见|拜拜|谢谢你?|辛苦了|爱你|愛你|想你|我想你|我爱你|我愛你|抱抱|哈+|嗯+|[呜嗚]+)[啦了哦啊呀呢嘛吧哇噢喔~]*$/u,
+  /^(?:我|今天|最近|现在|現在|今晚|心里|心裡|感觉|覺得|觉得|真的|有点|有点儿|有點|好|很|太|特别|不太){0,6}(?:累|难过|難過|难受|難受|委屈|孤单|孤單|孤独|寂寞|伤心|傷心|想哭|想你|想睡|困|开心|開心|紧张|焦虑|害怕|烦|煩|不开心|不開心|睡不着|睡不著)[了啊呀呢啦哦哎]*$/u,
+  /^(?:你|我|可以|能不能|能|只想|想要|想|请|請|和你|跟你|来|來|陪我|陪陪我|一起){0,5}(?:陪陪我|陪我|聊聊天|聊聊|聊天|说说话|说会儿?话|說說話|抱抱我?|安慰我|哄哄我|听我说|聽我說|待|坐|待着)(?:一?会儿?|一?會兒?|一下|一阵子)?(?:好吗|好嗎|好不好|可以吗|吗|嗎|嘛|吧|呀|啊)?$/u,
+  /^(?:一起|请|帮我|给我|再|把|将|这个|这段|這個|這段|一个|个|接着|继续|讲|写|说|續寫|续写){0,6}(?:故事|睡前故事|小说|小說|童话|诗)(?:接着|继续|讲|说|写|下去|吧|呀|吗){0,5}$/u,
+  /^(?:hi|hello|hey|good ?(?:morning|night|evening)|see you(?: tomorrow)?|thank(?:s| you)|i (?:miss|love) you|i(?:'m| am| feel) (?:so |a bit )?(?:sad|lonely|tired|upset)|(?:can (?:we|you) |please )?(?:chat|talk|keep me company|tell me a story)|おはよう|こんばんは|おやすみ(?:なさい)?|こんにちは|ありがとう|안녕(?:하세요)?|잘 자|hola|buenas noches|buenos días|gracias)$/iu,
+];
+
+export function conversationOnly(message, addressedToBot) {
+  const parts = message.content;
+  if (!Array.isArray(parts) || parts.length !== 1 || parts[0]?.type !== 'text') return false;
+  const text = parts[0].text;
+  if (typeof text !== 'string' || text.length > 256 || !text.trim() || /\p{N}/u.test(text)) return false;
+  const clauses = text.normalize('NFKC')
+    .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f]/gu, ' ')
+    .split(/[,.!?。;、…\n]+/u).map(s => s.trim()).filter(Boolean);
+  // Check the rest first. Resolve a potential salutation only for an
+  // otherwise social message, never discard an arbitrary leading task.
+  const social = s => conversationalClauses.some(pattern => pattern.test(s));
+  if (!clauses.length) return true; // Emoji or punctuation only.
+  if (!clauses.slice(1).every(social)) return false;
+  return social(clauses[0]) || (clauses.length > 1 && addressedToBot?.(clauses[0]) === true);
+}
+
+// Static, cacheable and shared by ordinary, private Bot and learning tasks.
 // No provider switch, second inference, tool registration or reader state.
 // scripts/test/intelligent-layout-portable.sh decodes this exact example with Swift.
 export const LAYOUT_EXAMPLE = {

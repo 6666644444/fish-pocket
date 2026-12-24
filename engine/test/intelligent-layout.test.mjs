@@ -43,7 +43,7 @@ async function fixture(t, withLoop = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'layout-'));
   const file = path.join(dir, 'state.json');
   fs.writeFileSync(file, JSON.stringify({
-    bots: { bird: { sessionId: 'private', segments: ['old'], tasks: [{ sessionId: 'background' }] } },
+    bots: { bird: { name: '小鸟', sessionId: 'private', segments: ['old'], tasks: [{ sessionId: 'background' }] } },
     rooms: { group: { sessions: { bird: 'member' } } },
   }));
   const team = new TeamIndex(() => file);
@@ -72,6 +72,10 @@ async function fixture(t, withLoop = false) {
       execute: () => 'ok',
     }));
     scope.llm.registerAdapter(['fixture'], new class extends LlmAdapter {
+      async resolveModel(provider, model, signal) {
+        const info = await super.resolveModel(provider, model, signal);
+        return model === 'history' ? { ...info, systemPromptUpdate: 'in-history' } : info;
+      }
       async *stream(request) {
         calls.push(request);
         yield { type: 'text-delta', index: 0, text: 'A reply' };
@@ -152,7 +156,7 @@ test('layout on/off preserves private Bot voice, flavor, memory and one-shot moo
     pending = false;
     return 'Original mood';
   } });
-  async function admit(enabled, text) {
+  async function admit(enabled, text, expectLayout = false) {
     flag(store, enabled);
     pending = true;
     const message = createUserMessage({ source: { kind: 'user', rpcId: randomUUID() }, content: [{ type: 'text', text }] });
@@ -163,9 +167,12 @@ test('layout on/off preserves private Bot voice, flavor, memory and one-shot moo
       const context = { agent, scope: agent, toolSet, signal };
       const prompt = ctx.systemPrompt.refreshContext(await ctx.systemPrompt.assemble(context), context);
       const layout = prompt.sections.filter(s => s.name === layoutName);
-      assert.deepEqual(layout.map(s => s.text), enabled ? [LAYOUT_GUIDE] : []);
+      assert.deepEqual(layout.map(s => s.text), expectLayout ? [LAYOUT_GUIDE] : [], text);
+      // Compare the complete rendered prompt on conversational turns. Only
+      // remove the separately verified schema on an actual layout request.
+      if (!expectLayout) return { text: renderPrompt(prompt), sections: prompt.sections, contexts: prompt.contexts, pending };
       const sections = prompt.sections.filter(s => s.name !== layoutName);
-      if (enabled && sections.some(s => s.name === 'fish-tone:voice')) {
+      if (sections.some(s => s.name === 'fish-tone:voice')) {
         assert.ok(prompt.sections.indexOf(layout[0]) < prompt.sections.findIndex(s => s.name === 'fish-tone:voice'),
           'the presentation schema must not follow the Bot voice priority');
       }
@@ -182,16 +189,72 @@ test('layout on/off preserves private Bot voice, flavor, memory and one-shot moo
     setTonePreference(store, { ...bot, enabled });
     setChatPluginPreference(store, { key: 'toneOriginal', enabled: original });
     store.setOwnerMode({ ...bot, mode: learning ? 'qa' : null });
-    for (const text of ['今天心里有点难受，陪我一会儿', '把这个故事接着写下去', '画出函数和水平线的交点，加个滑块']) {
+    for (const [text, visual] of [
+      ['晚安呀 🌙', false], ['今天心里有点难受，陪我一会儿', false], ['把这个故事接着写下去', false],
+      ['小鸟，晚安', false], ['你在干嘛呀', false], ['陪我说会儿话吧', false], ['你能陪我聊聊吗', false],
+      ['小鸟，今晚的潮汐曲线能做成时间轴吗？', true], ['画个表格，晚安', true],
+      ['画出函数和水平线的交点，加个滑块', true], ['晚安之前，帮我画一下今天的心率变化', true],
+    ]) {
       const baseline = await admit(false, text);
       assert.equal(baseline.sections.some(s => s.name === 'fish-tone:flavor'), enabled && !learning);
       assert.equal(baseline.sections.some(s => s.text === 'Original voice'), enabled && original && !learning);
       assert.equal(baseline.pending, learning);
       assert.equal(baseline.contexts.some(c => c.text === 'Original mood'), !learning);
       assert.ok(baseline.contexts.some(c => c.text === 'Original memory'));
-      assert.deepEqual(await admit(true, text), baseline);
+      assert.deepEqual(await admit(true, text, visual), baseline);
     }
   }
+});
+
+test('social turns use the unmodified DSH prompt even between two structured requests', async (t) => {
+  const { ctx, store, calls } = await fixture(t, true);
+  for (const id of ['ordinary', 'private']) {
+    const agent = await ctx.get('agentLoop').create(id, { provider: 'fixture', model: 'fixture-model', maxTokens: 256 }, { cwd: process.cwd() });
+    const ask = async (text) => {
+      const before = calls.length;
+      agent.followup(createUserMessage({ source: { kind: 'user', rpcId: randomUUID() }, content: [{ type: 'text', text }] }));
+      await agent.whenIdle();
+      assert.equal(calls.length, before + 1);
+      const { messages } = calls.at(-1);
+      assert.equal(messages.filter(m => m.role === 'user').at(-1).content[0].text, text);
+      return messages.filter(m => m.role === 'system').map(m => m.content);
+    };
+    flag(store, false);
+    const off = await ask('晚安');
+    flag(store, true);
+    const on = await ask('画出 y=x² 和 y=a 的交点，给我滑块');
+    assert.ok(JSON.stringify(on).includes('firefly-view'));
+    for (const text of ['晚安', '我想你了', '好累啊…想抱抱', '能陪我聊聊天吗？', 'Good night!', '🥺🫂']) {
+      assert.deepEqual(await ask(text), off, text);
+    }
+    for (const text of ['晚安，明天的日程画成时间线吧', '对比一下', '把“我想你了”做成一张交互卡', '继续', '画图，晚安']) {
+      assert.deepEqual(await ask(text), on, text);
+    }
+  }
+});
+
+test('in-history routes restore the effective persona without erasing previous messages', async (t) => {
+  const { ctx, calls } = await fixture(t, true);
+  const agent = await ctx.get('agentLoop').create('private', { provider: 'fixture', model: 'history' }, { cwd: process.cwd() });
+  const sent = [];
+  const ask = async (text) => {
+    sent.push(text);
+    agent.followup(createUserMessage({ source: { kind: 'user', rpcId: randomUUID() }, content: [{ type: 'text', text }] }));
+    await agent.whenIdle();
+    assert.equal(calls.length, sent.length);
+    const { messages } = calls.at(-1);
+    assert.deepEqual(messages.filter(m => m.role === 'user').map(m => m.content[0].text), sent);
+    return messages.filter(m => m.role === 'system').map(m => m.content[0].text);
+  };
+  const [original] = await ask('晚上好');
+  assert.match(original, /Original persona/);
+  assert.doesNotMatch(original, /firefly-view/);
+  const task = await ask('画图比较 A 和 B');
+  assert.equal(task.at(-1), original + '\n\n' + LAYOUT_GUIDE);
+  const chat = await ask('我今天很累，想和你聊聊');
+  assert.equal(chat.at(-1), original);
+  assert.deepEqual(await ask('晚安'), chat);
+  assert.equal((await ask('继续画图')).at(-1), task.at(-1));
 });
 
 test('layout provenance fails closed; aborted, mixed and background turns never inherit private UI', async (t) => {
@@ -211,6 +274,22 @@ test('layout provenance fails closed; aborted, mixed and background turns never 
     } finally { toolSet.dispose(); }
   };
   const direct = owner('private');
+  for (const [turn, inputs] of [['晚安', '画图'], ['画图', '晚安'], ['晚安', '抱抱']].entries()) {
+    const coalesced = owner('private');
+    for (const text of inputs) {
+      const message = createUserMessage({ source: { kind: 'user', rpcId: randomUUID() }, content: [{ type: 'text', text }] });
+      ctx.emit('agent/inbox/claimed', { agent: coalesced, turn, message });
+    }
+    assert.equal(await hasGuide(coalesced), inputs.includes('画图'));
+    ctx.emit('agent/turn-stopping', { agent: coalesced, turn });
+  }
+  const attached = owner('private');
+  ctx.emit('agent/inbox/claimed', { agent: attached, turn: 1, message: {
+    role: 'user', source: { kind: 'user', rpcId: randomUUID() },
+    content: [{ type: 'text', text: '晚安' }, { type: 'image', data: 'AA==', mimeType: 'image/png' }],
+  } });
+  assert.equal(await hasGuide(attached), true);
+  ctx.emit('agent/turn-stopping', { agent: attached, turn: 1 });
   assert.equal(await hasGuide(direct), false);
   claim(direct);
   assert.equal(await hasGuide(direct), true);

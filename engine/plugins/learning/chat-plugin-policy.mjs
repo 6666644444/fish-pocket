@@ -1,4 +1,4 @@
-import { LAYOUT_GUIDE } from './layout-guide.mjs';
+import { conversationOnly, LAYOUT_GUIDE } from './layout-guide.mjs';
 import { learningOwner } from './dsbot.mjs';
 import { LearningError } from './store.mjs';
 import { onCall } from '../ios-call/index.mjs';
@@ -145,7 +145,7 @@ export function installChatPluginPolicies(ctx, open, team, companion = null, pro
   };
 
   // DSH claims input before assembly and appends user/message afterwards.
-  // Track only provenance, never the text. A mixed delivery is not a private
+  // Retain only routing flags, never the text. A mixed delivery is not a private
   // composer turn, even if one of the messages came from the local user.
   const layoutTurns = new WeakMap();
   const clearLayout = (session, turn) => {
@@ -154,7 +154,7 @@ export function installChatPluginPolicies(ctx, open, team, companion = null, pro
   const layoutAllowed = (agent) => {
     const session = agent?.session;
     const claim = layoutTurns.get(session);
-    if (!claim?.direct || !claim.enabled || claim.agent !== agent || delegated(agent)) return false;
+    if (!claim?.direct || !claim.enabled || claim.conversational || claim.agent !== agent || delegated(agent)) return false;
     try {
       const { id, header } = session;
       if (!header?.cwd || /^\/home\/dsh\/apps(?:\/|$)/.test(header.cwd)
@@ -180,7 +180,16 @@ export function installChatPluginPolicies(ctx, open, team, companion = null, pro
     // Preference changes take effect on the next direct turn, not between successive
     // requests in the same tool chain. Other routing/ownership checks stay live.
     const enabled = direct && (previous?.turn === turn ? previous.enabled : option('intelligentLayout'));
-    layoutTurns.set(session, { turn, agent, direct, enabled });
+    // Coalesced messages may include both a social turn and a task. Suppress
+    // the guide only if every admitted user message is conversational.
+    const conversational = direct && enabled && (previous?.turn !== turn || previous.conversational)
+      && conversationOnly(message, name => {
+        try {
+          const owner = team.ownerOf(session.id);
+          return owner?.kind === 'bot' && team.bot(owner.botId)?.name?.normalize('NFKC') === name;
+        } catch { return false; }
+      });
+    layoutTurns.set(session, { turn, agent, direct, enabled, conversational });
   });
   ctx.on('agent/turn-stopping', ({ agent, turn } = {}) => {
     clearClaimedTurnMessage(agent?.session?.id ?? agent?.id, turn);

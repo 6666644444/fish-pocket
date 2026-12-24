@@ -904,6 +904,28 @@ for (const [packageName, pattern] of [
   });
 }
 
+test('personal conversation omits the entire layout guide on the Responses wire, including after resume', async (t) => {
+  const { withSession, follow, requests } = await persistedFixture(t, { learning: true, directReply: '我在。' });
+  const id = 'layout-conversation';
+  async function ask(resume, input, layout) {
+    const before = requests.length;
+    await withSession(resume, agent => follow(agent, input, { kind: 'user', rpcId: randomUUID() }), id);
+    assert.equal(requests.length, before + 1);
+    const { body } = requests.at(-1);
+    assert.equal(body.model, original.model);
+    assert.equal(body.reasoning.effort, original.reasoningEffort);
+    assert.deepEqual(body.tools, requests[0].body.tools);
+    const wire = JSON.stringify(body);
+    assert.ok(wire.includes(input));
+    assert.equal(wire.includes('firefly-view'), layout, input);
+    assert.equal(wire.includes('可选排版'), layout, input);
+  }
+  await ask(false, '我有点难过，想和你说说话', false);
+  await ask(true, '帮我比较年利率 3% 和 4% 的贷款月供', true);
+  await ask(true, '晚安', false);
+  await ask(true, '能把刚才的月供做成滑块吗？', true);
+});
+
 // Real middleware, SQLite preferences, DSH agent, Responses wire, streaming and
 // JSONL replay. Only the transport is replaced. This never scores a live model.
 test('layout reaches ordinary and all five learning modes once and survives Responses history', async (t) => {
