@@ -93,7 +93,6 @@ required.update({
         "testReportOnlyContainsTypedCountersAndDropsUnreportedTotals",
     ),
     "IntelligentLayoutPlotTests": (
-        "testHorizontalLineSharesOnlyItsOwnSliderAndKeepsYAxisStable",
         "testSingleInlineCardCanPlotCountIntersectionsAndOfferPractice",
         "testFunctionPlotAndMortgageFormulaValidateInOneCard",
         "testPlotCannotStealAnInputNamedXOrUseUnknownNames",
@@ -111,6 +110,7 @@ required.update({
         "testPlotReactsToBoundInputAndRestores",
     ),
     "IntelligentLayoutInteractionTests": (
+        "testHorizontalLineSharesOnlyItsOwnSliderAndKeepsYAxisStable",
         "testStreamUpdatesOnlyVerifiedAttributedTailsAndRebuildsChangedPrefixes",
         "testDisclosureAndTabRestoreIsolatedByMessageAndConversation",
         "testPendingAndRejectedLayoutsNeverBecomeActiveByCacheReuse",

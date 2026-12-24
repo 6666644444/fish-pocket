@@ -14,6 +14,48 @@ final class IntelligentLayoutInteractionTests: XCTestCase {
     """#
 
     @MainActor
+    func testHorizontalLineSharesOnlyItsOwnSliderAndKeepsYAxisStable() throws {
+        let source = #"""
+        {"version":1,"fallback":"可读说明","root":
+        {"type":"stack","children":[
+          {"type":"slider","id":"a","label":"a","min":-2,"max":3,"step":0.25,"value":0.5},
+          {"type":"plot","min":-1,"max":1,"series":[{"name":"square","y":{"=":"x*x"}},{"name":"level","y":{"=":"a"}}]},
+          {"type":"metric","label":"offset","value":{"=":"a+2"}}
+        ]}
+        }
+        """#
+        let root = try XCTUnwrap(IntelligentLayout.decode(source)?.root)
+        let node = root["children"][1]
+        let model = IntelligentLayoutState(root: root, stateKey: nil)
+        let control = try XCTUnwrap(PlotLineControl(node: node, root: root, inputs: model.inputs))
+        XCTAssertEqual(control.id, "a")
+        let origin = PlotLineControl.DragStart(value: control.value, pointsPerUnit: 40)
+        XCTAssertEqual(control.moved(from: origin, by: -21), 1)
+        XCTAssertEqual(control.moved(from: origin, by: 1000), -2)
+        XCTAssertEqual(control.moved(from: origin, by: -1000), 3)
+        XCTAssertEqual(control.moved(from: origin, by: .nan), 0.5)
+        XCTAssertEqual(control.moved(from: .init(value: 0.5, pointsPerUnit: 0), by: 30), 0.5)
+        let initial = IntelligentLayoutPlotData(node: node, scope: ViewFormula.Scope(inputs: model.inputs, lets: .null, inlineMath: true), sliderRange: control.range)
+        model.edit([control.id: .number(control.moved(from: origin, by: -80))])
+        let scope = ViewFormula.Scope(inputs: model.inputs, lets: .null, inlineMath: true)
+        let moved = IntelligentLayoutPlotData(node: node, scope: scope, sliderRange: control.range)
+        XCTAssertEqual(initial.yDomain, moved.yDomain)
+        XCTAssertEqual(moved.readings(at: 0).map(\.y), [0, 2.5])
+        XCTAssertEqual(scope.value(of: "a+2"), .number(4.5))
+        let linked = try XCTUnwrap(IntelligentLayout.decode(source.replacingOccurrences(of: "x*x", with: "10*a*x"))?.root)
+        let updated = try XCTUnwrap(PlotLineControl(node: linked["children"][1], root: linked, inputs: model.inputs))
+        XCTAssertEqual(updated.value, 2.5)
+        XCTAssertEqual(updated.moved(from: origin, by: -80), 2.5)
+        XCTAssertEqual(updated.moved(from: origin, by: 0), 0.5)
+        model.reset()
+        XCTAssertEqual(model.inputs["a"]?.double, 0.5)
+        XCTAssertNil(PlotLineControl(node: node, root: .null, inputs: model.inputs))
+        XCTAssertNil(PlotLineControl(node: node, root: root, inputs: [:]))
+        let curve = try XCTUnwrap(IntelligentLayout.decode(source.replacingOccurrences(of: #""=":"a""#, with: #""=":"a*x""#))?.root)
+        XCTAssertNil(PlotLineControl(node: curve["children"][1], root: curve, inputs: model.inputs))
+    }
+
+    @MainActor
     func testDisclosureAndTabRestoreIsolatedByMessageAndConversation() throws {
         let root = try XCTUnwrap(IntelligentLayout.decode(card)?.root)
         let suite = "layout-navigation-" + UUID().uuidString
