@@ -208,8 +208,7 @@ export function installChatPluginPolicies(ctx, open, team, companion = null, pro
     const moodContext = accepted.contexts.some((entry) => entry.name === 'feiyu-mood');
     const prefetch = accepted.contexts.some((entry) => entry.name === 'memewiki:prefetch');
     const meme = ctx.tools.get(MEME_LOOKUP, agent, context.toolSet);
-    const layout = !context.signal?.aborted && layoutAllowed(agent);
-    if (!voice && !flavor && !botParticipant && !moodContext && !prefetch && !meme && !layout) return accepted;
+    if (!voice && !flavor && !botParticipant && !moodContext && !prefetch && !meme) return accepted;
     const allowTone = (voice || flavor) && tone(agent);
     const inLearning = learning(agent?.session?.id);
     const toneSections = [];
@@ -230,7 +229,6 @@ export function installChatPluginPolicies(ctx, open, team, companion = null, pro
       sections.push(...toneSections, { name: 'firefly:chat-voice-priority', text: VOICE_PRIORITY_PROMPT, interpolate: false });
     }
     if (meme && !inLearning && !delegated(agent) && !isHeartbeatEngine(agent)) sections.push({ name: 'firefly:memewiki', text: MEME_PROMPT, interpolate: false });
-    if (layout) sections.push({ name: 'firefly:intelligent-layout', text: LAYOUT_GUIDE, interpolate: false });
     const sessionId = agent?.session?.id;
     const liveMoodOwner = moodContext && sessionId ? moodOwner(sessionId) : undefined;
     const pauseMood = moodContext && (!liveMoodOwner || moodBlocked(sessionId, agent));
@@ -241,6 +239,15 @@ export function installChatPluginPolicies(ctx, open, team, companion = null, pro
       moodScopes.set(mood, { agent, sessionId, recipient: liveMoodOwner, scope: context.scope, signal: context.signal });
     }
     return { ...accepted, sections, contexts };
+  });
+
+  // Inner waterfall hook: publish the optional format before the outer hook
+  // finalizes voice/flavor. Layout never reads or rewrites persona or mood.
+  ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+    const accepted = await next();
+    if (context.signal?.aborted || !layoutAllowed(context.agent)) return accepted;
+    const layout = { name: 'firefly:intelligent-layout', text: LAYOUT_GUIDE, interpolate: false };
+    return { ...accepted, sections: [...accepted.sections, layout] };
   });
 
   ctx.effect(() => registerMoodLearningGate((sessionId) => moodBlocked(sessionId)), 'Firefly mood judgement gate');

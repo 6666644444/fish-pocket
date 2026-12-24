@@ -16,7 +16,8 @@ import { LlmAdapter, LlmRuntime, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { checkShownView, hasInputs, resolve, viewScope } from 'deep-view/core';
 import { setCall } from '../plugins/ios-call/index.mjs';
 import { TeamIndex } from '../plugins/learning/dsbot.mjs';
-import { chatPluginPreferences, installChatPluginPolicies, setChatPluginPreference } from '../plugins/learning/chat-plugin-policy.mjs';
+import { chatPluginPreferences, installChatPluginPolicies, setChatPluginPreference, setTonePreference } from '../plugins/learning/chat-plugin-policy.mjs';
+import { LAYOUT_GUIDE } from '../plugins/learning/layout-guide.mjs';
 import { LearningStore } from '../plugins/learning/store.mjs';
 
 const input = (overrides) => createUserMessage({
@@ -128,6 +129,69 @@ test('real DSH loop: the default adds only the static layout section; single inf
   assert.equal(await ask(ordinary, { rpcId: 'im:qq:1' }), original);
   assert.equal(flag(store, false).intelligentLayout, false);
   assert.equal(await ask(ordinary), original);
+});
+
+test('optional layout describes presentation only, never a prose style or answer order', () => {
+  assert.doesNotMatch(LAYOUT_GUIDE, /简问直答|先给要点|先给结论|结论先行|长文用|比较用表格|时序用时间线|趋势或占比用图/);
+  assert.match(LAYOUT_GUIDE, /可选.*排版/);
+  assert.match(LAYOUT_GUIDE, /闲聊.*陪伴.*创作.*不适用/);
+  assert.match(LAYOUT_GUIDE, /不改变.*语气.*详略.*顺序/);
+  assert.ok(Buffer.byteLength(LAYOUT_GUIDE) <= 2876, 'do not grow the cached guide');
+});
+
+test('layout on/off preserves private Bot voice, flavor, memory and one-shot mood through admission', async (t) => {
+  const { ctx, store } = await fixture(t);
+  const agent = { session: { id: 'private', header: { cwd: '/home/dsh/work' } } };
+  const bot = { kind: 'bot', id: 'bird' };
+  ctx.systemPrompt.section({ name: 'fish-tone:voice', order: 920, text: 'Original voice' });
+  ctx.systemPrompt.section({ name: 'fish-tone:flavor', order: 930, text: 'Original flavor' });
+  ctx.systemPrompt.context({ name: 'memory', order: 850, text: () => 'Original memory' });
+  let pending = false, turn = 0;
+  ctx.systemPrompt.context({ name: 'feiyu-mood', order: 900, text: () => {
+    if (!pending) return '';
+    pending = false;
+    return 'Original mood';
+  } });
+  async function admit(enabled, text) {
+    flag(store, enabled);
+    pending = true;
+    const message = createUserMessage({ source: { kind: 'user', rpcId: randomUUID() }, content: [{ type: 'text', text }] });
+    ctx.emit('agent/inbox/claimed', { agent, turn: ++turn, message });
+    const signal = new AbortController().signal;
+    const toolSet = await ctx.tools.resolve({ agent, signal });
+    try {
+      const context = { agent, scope: agent, toolSet, signal };
+      const prompt = ctx.systemPrompt.refreshContext(await ctx.systemPrompt.assemble(context), context);
+      const layout = prompt.sections.filter(s => s.name === layoutName);
+      assert.deepEqual(layout.map(s => s.text), enabled ? [LAYOUT_GUIDE] : []);
+      const sections = prompt.sections.filter(s => s.name !== layoutName);
+      if (enabled && sections.some(s => s.name === 'fish-tone:voice')) {
+        assert.ok(prompt.sections.indexOf(layout[0]) < prompt.sections.findIndex(s => s.name === 'fish-tone:voice'),
+          'the presentation schema must not follow the Bot voice priority');
+      }
+      return { text: renderPrompt({ ...prompt, sections }), sections, contexts: prompt.contexts, pending };
+    } finally {
+      toolSet.dispose();
+      ctx.emit('agent/turn-stopping', { agent, turn });
+    }
+  }
+  for (const [enabled, original, learning] of [
+    [true, true, false], [true, false, false], [false, true, false],
+    [true, true, true], [true, true, false], // resume the same Bot after learning
+  ]) {
+    setTonePreference(store, { ...bot, enabled });
+    setChatPluginPreference(store, { key: 'toneOriginal', enabled: original });
+    store.setOwnerMode({ ...bot, mode: learning ? 'qa' : null });
+    for (const text of ['今天心里有点难受，陪我一会儿', '把这个故事接着写下去', '画出函数和水平线的交点，加个滑块']) {
+      const baseline = await admit(false, text);
+      assert.equal(baseline.sections.some(s => s.name === 'fish-tone:flavor'), enabled && !learning);
+      assert.equal(baseline.sections.some(s => s.text === 'Original voice'), enabled && original && !learning);
+      assert.equal(baseline.pending, learning);
+      assert.equal(baseline.contexts.some(c => c.text === 'Original mood'), !learning);
+      assert.ok(baseline.contexts.some(c => c.text === 'Original memory'));
+      assert.deepEqual(await admit(true, text), baseline);
+    }
+  }
 });
 
 test('layout provenance fails closed; aborted, mixed and background turns never inherit private UI', async (t) => {
