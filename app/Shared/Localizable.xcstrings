@@ -51058,6 +51058,78 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "Bot 私聊" } }
       }
     },
+    "大部分时间在等待模型请求完成，包含网络和生成时间。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Model requests took most of the time, including network and generation time." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Las solicitudes al modelo ocuparon la mayor parte del tiempo, incluida la transmisión por la red y la generación." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "大半の時間はモデルの応答待ちで、通信と生成の時間を含みます。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "모델 요청에 가장 많은 시간이 걸렸습니다. 네트워크와 생성 시간이 포함됩니다." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "大部分時間在等待模型請求完成，包含網路傳輸和生成時間。" } }
+      }
+    },
+    "大部分时间在工具步骤，可能包含等待输入的时间。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Tool steps took most of the time, which may include waiting for input." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Los pasos con herramientas ocuparon la mayor parte del tiempo y pueden incluir la espera de una respuesta." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "大半の時間はツールの処理にかかっています。入力待ちの時間も含まれる場合があります。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "도구 단계에 가장 많은 시간이 걸렸습니다. 입력 대기 시간이 포함될 수 있습니다." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "大部分時間花在工具步驟，可能包含等待輸入的時間。" } }
+      }
+    },
+    "仅凭这次计时无法判断主要耗时环节。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "These timings do not show which step took most of the time." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Estos datos no permiten determinar qué paso ocupó la mayor parte del tiempo." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "今回の計測だけでは、主にどの処理に時間がかかったか判断できません。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "이번 측정만으로는 어느 단계에 시간이 가장 많이 걸렸는지 알 수 없습니다." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "僅憑這次計時無法判斷主要耗時環節。" } }
+      }
+    },
+    "整轮引擎耗时" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Engine time for the turn" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Tiempo del motor en este turno" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "このターンのエンジン処理時間" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "이번 턴의 엔진 처리 시간" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "整輪引擎耗時" } }
+      }
+    },
+    "工具步骤耗时" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Time in tool steps" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Tiempo en pasos con herramientas" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ツール処理の時間" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "도구 단계 소요 시간" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "工具步驟耗時" } }
+      }
+    },
+    "请求使用工具的次数" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Tool calls requested" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Llamadas a herramientas solicitadas" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ツール呼び出しの要求数" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "요청한 도구 호출 횟수" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "請求使用工具的次數" } }
+      }
+    },
+    "同一步重复请求次数" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Repeated requests in the same step" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Solicitudes repetidas en el mismo paso" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "同じステップでの再リクエスト数" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "같은 단계에서 반복한 요청 수" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "同一步驟重複請求次數" } }
+      }
+    },
+    "仅含本轮引擎统计，不含聊天内容、模型名称、屏幕渲染或账单。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Only engine statistics for this turn are included. Chat content, model names, screen rendering and billing are excluded." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Solo incluye estadísticas del motor de este turno. Se excluyen el chat, los nombres de modelos, el renderizado en pantalla y la facturación." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "このターンのエンジン統計のみです。会話内容、モデル名、画面描画、請求情報は含みません。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "이번 턴의 엔진 통계만 포함합니다. 대화 내용, 모델 이름, 화면 렌더링, 청구 내역은 제외됩니다." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "僅含本輪引擎統計，不含聊天內容、模型名稱、畫面算繪或帳單。" } }
+      }
+    },
     "最近一轮观测" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Latest observed turn" } },

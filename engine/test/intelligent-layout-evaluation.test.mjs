@@ -123,6 +123,10 @@ test('ordinary DSH replay keeps each question intact, guide stable, tools scoped
   const enabled = await ask('private', mortgage);
   assert.equal(enabled.split(LAYOUT_GUIDE).length, 2);
   assert.match(LAYOUT_GUIDE, /优先.*firefly-view.*plot.*slider.*metric/);
+  assert.ok(LAYOUT_GUIDE.includes('y:{"=":"a"}'));
+  assert.match(LAYOUT_GUIDE, /水平线.*拖动/);
+  assert.match(LAYOUT_GUIDE, /无需.*写文件.*命令/);
+  assert.match(LAYOUT_GUIDE, /不为制卡重载技能、切模式或查库.*指定资料、保存作品、定制动画/);
   assert.match(LAYOUT_GUIDE, /无需.*show_view.*脚本.*字节.*语法/);
   assert.match(LAYOUT_GUIDE, /show_view.*标题与 view JSON.*8192.*UTF-8/);
   assert.match(LAYOUT_GUIDE, /choice.*details.*单引号.*英文选项值/);
@@ -138,6 +142,7 @@ test('ordinary DSH replay keeps each question intact, guide stable, tools scoped
   ]) assert.equal(await ask(id, mortgage, routing), baseline, id);
   setChatPluginPreference(store, { key: 'intelligentLayout', enabled: false });
   assert.equal(await ask('opt-out', mortgage), baseline);
+  assert.equal(await ask('disabled-plot', '用图像和可拖动的水平线解释交点，附一个小测。'), baseline);
 });
 
 function capture(id, changes = {}) {

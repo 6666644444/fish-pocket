@@ -32,6 +32,21 @@ function readPreference(file) {
   return { enabled: false, includeBots: false, excludedSessions: new Set(), excludedRoutes: new Map() };
 }
 
+// Fixed aggregate fields only. Never export requests, tool names, route
+// labels, error bodies, timings of individual actions or user identifiers.
+function timingReport(meter) {
+  const tokens = field => {
+    const value = meter.usage[field];
+    return value.reportedAttempts === meter.attempts && Number.isSafeInteger(value.observed) ? value.observed : null;
+  };
+  return {
+    turnMs: meter.elapsedMs, modelMs: meter.modelElapsedMs, toolMs: meter.toolBatchElapsedMs,
+    attempts: meter.attempts, repeated: meter.retries, failed: meter.failed,
+    batches: meter.toolBatches, toolsRequested: meter.toolCallsRequested,
+    inputTokens: tokens('inputTokens'), outputTokens: tokens('outputTokens'),
+  };
+}
+
 export function createObservation(file, supported, ordinarySession) {
   let preference = readPreference(file);
   let latest = null;
@@ -83,7 +98,7 @@ export function createObservation(file, supported, ordinarySession) {
         digests: admission.digests,
         unknown: admission.unknown,
         route: admission.route && { id: randomUUID(), ...admission.route },
-        sample: { kind, attempts: meter.attempts, elapsedMs: meter.modelElapsedMs,
+        sample: { kind, attempts: meter.attempts, elapsedMs: meter.modelElapsedMs, timing: timingReport(meter),
           promptTokens: meter.lastObservedPromptTokens, cacheReadTokens: meter.lastCacheReadTokens,
           ...(meter.lastObservedPromptTokens > 0 && meter.lastCacheReadTokens != null
             && meter.lastCacheReadTokens <= meter.lastObservedPromptTokens

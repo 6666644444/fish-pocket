@@ -18,7 +18,7 @@ struct IntelligentLayoutPlotData {
     let hasGaps: Bool
     let isolated: Set<Int>
 
-    init(node: JSON, scope: ViewFormula.Scope) {
+    init(node: JSON, scope: ViewFormula.Scope, sliderRange: ClosedRange<Double>? = nil) {
         let low = node["min"].double ?? 0
         let high = node["max"].double ?? 1
         let span = high - low
@@ -50,7 +50,12 @@ struct IntelligentLayoutPlotData {
         samples = points
         hasGaps = missing || !valid
         isolated = Set(segments.compactMap { $0.value == 1 ? $0.key : nil })
-        let ys = points.map(\.y)
+        var ys = points.map(\.y)
+        // Keep the vertical axis steady while a horizontal line moves.
+        if let sliderRange, !ys.isEmpty {
+            ys.append(sliderRange.lowerBound)
+            ys.append(sliderRange.upperBound)
+        }
         if let minimum = ys.min(), let maximum = ys.max() {
             // Pad by the visible variation. A large vertical offset should not
             // flatten a trend. A constant function still needs a nonempty domain.

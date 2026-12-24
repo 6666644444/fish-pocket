@@ -134,7 +134,7 @@ struct BotViewBody: View {
         case "chart":
             return AnyView(chart(node, scope, path: path))
         case "plot" where inlineInputs != nil:
-            return AnyView(IntelligentLayoutPlot(node: node, scope: scope))
+            return AnyView(IntelligentLayoutPlot(node: node, scope: scope, root: root, inputs: inlineInputs))
         case "progress":
             return AnyView(progress(node, scope))
         case "callout":

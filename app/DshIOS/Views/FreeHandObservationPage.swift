@@ -1,4 +1,38 @@
 import SwiftUI
+import UIKit
+
+/// A single opted-in engine turn. This type deliberately cannot encode a
+/// conversation, tool argument, model name, route or error string.
+struct FishTurnTiming: Codable, Equatable {
+    let turnMs, modelMs, toolMs, attempts, repeated, failed, batches, toolsRequested: Int
+    let inputTokens, outputTokens: Int?
+
+    enum Dominant { case model, tools, unknown }
+    var dominant: Dominant {
+        // Only attribute a clear majority. Tool batches can include waiting
+        // for user input and model time includes provider/network latency.
+        guard turnMs > 0, modelMs >= 0, toolMs >= 0, modelMs <= turnMs, toolMs <= turnMs else { return .unknown }
+        let threshold = Double(turnMs) * 2 / 3
+        if Double(modelMs) >= threshold && Double(toolMs) < threshold { return .model }
+        if Double(toolMs) >= threshold && Double(modelMs) < threshold { return .tools }
+        return .unknown
+    }
+
+    var summary: String {
+        switch dominant {
+        case .model: String(localized: "大部分时间在等待模型请求完成，包含网络和生成时间。")
+        case .tools: String(localized: "大部分时间在工具步骤，可能包含等待输入的时间。")
+        case .unknown: String(localized: "仅凭这次计时无法判断主要耗时环节。")
+        }
+    }
+
+    var report: String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(self) else { return nil }
+        return "Fish timing v1\n" + summary + "\n" + String(decoding: data, as: UTF8.self)
+    }
+}
 
 struct FreeHandObservationPage: View {
     var sessionId: String? = nil
@@ -23,6 +57,7 @@ struct FreeHandObservationPage: View {
             let cacheReadTokens: Int?
             let cacheHitPercent: Int?
             let route: Route?
+            let timing: FishTurnTiming?
         }
         let available: Bool
         let enabled: Bool
@@ -75,6 +110,26 @@ struct FreeHandObservationPage: View {
                     LabeledContent("最后一次请求的缓存读取 Token", value: latest.cacheReadTokens?.formatted() ?? String(localized: "未知"))
                     if let percent = latest.cacheHitPercent {
                         LabeledContent("缓存读取占输入比例", value: "\(percent)%")
+                    }
+                    if let timing = latest.timing, let report = timing.report {
+                        LabeledContent("整轮引擎耗时", value: Duration.milliseconds(timing.turnMs).formatted(.units(allowed: [.seconds, .milliseconds], maximumUnitCount: 2)))
+                        LabeledContent("工具步骤耗时", value: Duration.milliseconds(timing.toolMs).formatted(.units(allowed: [.seconds, .milliseconds], maximumUnitCount: 2)))
+                        LabeledContent("请求使用工具的次数", value: timing.toolsRequested.formatted())
+                        LabeledContent("同一步重复请求次数", value: timing.repeated.formatted())
+                        Text(verbatim: timing.summary)
+                        Text("仅含本轮引擎统计，不含聊天内容、模型名称、屏幕渲染或账单。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Button("复制诊断报告") {
+                            Task {
+                                guard !busy else { return }
+                                await update()
+                                guard !Task.isCancelled, snapshot?.enabled == true, snapshot?.latest?.timing == timing else { return }
+                                UIPasteboard.general.setItems([["public.utf8-plain-text": report]],
+                                    options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
+                                app.showToast(String(localized: "已复制"), tone: .success)
+                            }
+                        }
+                        .disabled(busy)
                     }
                     if let route = latest.route {
                         LabeledContent("模型", value: "\(route.model) · \(route.provider)")

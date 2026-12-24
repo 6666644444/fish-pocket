@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import FreehandContext from '../plugins/freehand-context/index.mjs';
 import { teamFile } from '../runtime/bot-compatibility.mjs';
-import { dispatchContextRequest, markContextDispatchAvailable } from '../runtime/freehand-context.mjs';
+import { dispatchContextRequest, markContextDispatchAvailable, measureContextToolBatch } from '../runtime/freehand-context.mjs';
 import { OBSERVATION_ROUTE } from '../runtime/freehand-observation.mjs';
 import { bindFreehandRoute, preparedFreehandRoute } from '../runtime/freehand-route.mjs';
 
@@ -84,7 +84,10 @@ test('local observation is opt-in, preserves model input, and discards revoked s
   await toggle(true);
   await run(2, begin(2));
   const { latest } = await status();
-  assert.deepEqual(latest, { kind: 'conversation', attempts: 1, elapsedMs: latest.elapsedMs, promptTokens: 42, cacheReadTokens: 0, cacheHitPercent: 0 });
+  assert.deepEqual(latest, { kind: 'conversation', attempts: 1, elapsedMs: latest.elapsedMs, promptTokens: 42, cacheReadTokens: 0, cacheHitPercent: 0, timing: latest.timing });
+  assert.equal(latest.timing.modelMs, latest.elapsedMs);
+  assert.equal(latest.timing.outputTokens, 3);
+  assert.equal(latest.timing.inputTokens, 42);
   assert.equal(typeof latest.elapsedMs, 'number');
   await attempt(21, begin(21), session, 10, null, 30);
   end(21, session);
@@ -102,6 +105,23 @@ test('local observation is opt-in, preserves model input, and discards revoked s
   assert.equal((await status()).latest, null);
   await run(3, begin(3, bot), bot);
   assert.equal((await status()).latest.kind, 'bot');
+  const multi = begin(31, bot);
+  await attempt(31, multi, bot);
+  await measureContextToolBatch(bot, multi, 2, async () => 'private tool result');
+  const send = async function* () {
+    yield { type: 'finish', reason: { kind: 'error', failure: { code: 'TRANSPORT', message: 'private relay detail' } } };
+  };
+  for (let i = 0; i < 2; i++) {
+    for await (const _ of dispatchContextRequest(bot, { signal: multi, provider: 'synthetic', model: 'synthetic' }, send, { turn: 31, step: 2 })) {}
+  }
+  hooks.get('session/event')(bot, { type: 'turn/end', data: { turn: 31, reason: { kind: 'error' } } });
+  const { timing } = (await status()).latest;
+  assert.deepEqual(timing, { turnMs: timing.turnMs, modelMs: timing.modelMs, toolMs: timing.toolMs,
+    attempts: 3, repeated: 1, failed: 2, batches: 1, toolsRequested: 2,
+    inputTokens: null, outputTokens: null });
+  assert.ok([timing.turnMs, timing.modelMs, timing.toolMs].every(n => Number.isSafeInteger(n) && n >= 0));
+  assert.doesNotMatch(JSON.stringify(timing), /private|synthetic|relay|tokenKey|session|route/);
+  await run(32, begin(32, bot), bot);
   const moved = begin(4, bot);
   writeTeam('other-bot');
   await run(4, moved, bot, 99);

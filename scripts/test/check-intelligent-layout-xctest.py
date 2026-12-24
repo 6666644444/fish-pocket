@@ -88,7 +88,12 @@ required.update({
         "testDismissalFromAnOldCellDoesNotStealTheCurrentSelection",
         "testCompletedChineseReplyLaysOutItsFirstLineAndReflowsAtNarrowWidth",
     ),
+    "FishTurnTimingTests": (
+        "testOnlyReportsADominantPhaseWhenSupported",
+        "testReportOnlyContainsTypedCountersAndDropsUnreportedTotals",
+    ),
     "IntelligentLayoutPlotTests": (
+        "testHorizontalLineSharesOnlyItsOwnSliderAndKeepsYAxisStable",
         "testSingleInlineCardCanPlotCountIntersectionsAndOfferPractice",
         "testFunctionPlotAndMortgageFormulaValidateInOneCard",
         "testPlotCannotStealAnInputNamedXOrUseUnknownNames",

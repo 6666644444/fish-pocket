@@ -1,6 +1,48 @@
 import Charts
 import SwiftUI
 
+/// An existing inline slider can control a horizontal line. No expression
+/// inversion, cross-card state or tool dispatch is involved.
+struct PlotLineControl {
+    let id: String
+    let range: ClosedRange<Double>
+    let step: Double
+    let value: Double
+
+    // Translation is cumulative. A second curve may change the Y scale
+    // while dragging, so keep both coordinates from the initial touch.
+    struct DragStart {
+        let value: Double
+        let pointsPerUnit: CGFloat
+    }
+
+    init?(node: JSON, root: JSON, inputs: [String: JSON]) {
+        guard root["type"].string == "stack", node["type"].string == "plot" else { return nil }
+        let siblings = root["children"].array
+        guard siblings.contains(node) else { return nil }
+        let ids = Set(node["series"].array.compactMap { $0["y"]["="].string?.trimmingCharacters(in: .whitespacesAndNewlines) })
+        let matches = siblings.filter { item in
+            item["type"].string == "slider" && ids.contains(item["id"].string ?? "")
+        }
+        guard matches.count == 1, let item = matches.first, let id = item["id"].string, id != "x",
+              let low = item["min"].double, let high = item["max"].double, low < high,
+              (high - low).isFinite, let step = item["step"].double, step > 0, step <= high - low,
+              let value = inputs[id]?.double, (low...high).contains(value) else { return nil }
+        self.id = id
+        self.range = low...high
+        self.step = step
+        self.value = value
+    }
+
+    @MainActor
+    func moved(from start: DragStart, by distance: CGFloat) -> Double {
+        guard start.value.isFinite, distance.isFinite, start.pointsPerUnit.isFinite, start.pointsPerUnit > 0 else { return value }
+        let next = start.value - Double(distance / start.pointsPerUnit)
+        guard next.isFinite else { return value }
+        return BotViewBody.steppedValue(next, low: range.lowerBound, high: range.upperBound, step: step)
+    }
+}
+
 /// Uses the system chart selection gesture; a zero-distance drag on an overlay would
 /// also consume vertical swipes intended for the conversation.
 struct IntelligentLayoutPlot: View {
@@ -8,14 +50,20 @@ struct IntelligentLayoutPlot: View {
     private let xLabel: String
     private let yLabel: String
     private let plot: IntelligentLayoutPlotData
+    private let inputs: Binding<[String: JSON]>?
+    private let line: PlotLineControl?
+    @GestureState private var origin: PlotLineControl.DragStart? = nil
     @State private var selectedX: Double?
     @ScaledMetric(relativeTo: .body) private var preferredHeight: CGFloat = 204
 
-    init(node: JSON, scope: ViewFormula.Scope) {
+    init(node: JSON, scope: ViewFormula.Scope, root: JSON = .null, inputs: Binding<[String: JSON]>? = nil) {
         title = node["title"].string
         xLabel = node["xLabel"].string ?? "x"
         yLabel = node["yLabel"].string ?? "y"
-        plot = IntelligentLayoutPlotData(node: node, scope: scope)
+        self.inputs = inputs
+        let control = inputs.flatMap { PlotLineControl(node: node, root: root, inputs: $0.wrappedValue) }
+        line = control
+        plot = IntelligentLayoutPlotData(node: node, scope: scope, sliderRange: control?.range)
     }
 
     var body: some View {
@@ -74,6 +122,36 @@ struct IntelligentLayoutPlot: View {
         .chartYAxisLabel(yLabel)
         .chartLegend(position: .bottom, alignment: .leading, spacing: 8)
         .chartXSelection(value: $selectedX)
+        .chartOverlay { proxy in
+            if let line, let inputs, let anchor = proxy.plotFrame,
+               let y = proxy.position(forY: line.value), let bottom = proxy.position(forY: line.range.lowerBound),
+               let top = proxy.position(forY: line.range.upperBound), bottom > top {
+                GeometryReader { geometry in
+                    let frame = geometry[anchor]
+                    let scale = (bottom - top) / CGFloat(line.range.upperBound - line.range.lowerBound)
+                    // Only the handle takes a drag. The rest of the chart retains
+                    // X selection and the transcript's vertical scroll gesture.
+                    Image(systemName: "arrow.up.and.down.circle.fill")
+                        .font(.system(size: 22, weight: .medium))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(Color.white, Color.accentColor)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                        .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                            .updating($origin) { _, start, _ in
+                                if start == nil { start = .init(value: line.value, pointsPerUnit: scale) }
+                            }
+                            .onChanged { gesture in
+                                guard let origin, gesture.translation.height != 0 || origin.value != line.value else { return }
+                                let next = line.moved(from: origin, by: gesture.translation.height)
+                                guard next != inputs.wrappedValue[line.id]?.double else { return }
+                                inputs.wrappedValue[line.id] = .number(next)
+                            })
+                        .position(x: frame.minX + frame.width * 0.86, y: frame.minY + y)
+                        .accessibilityHidden(true) // The existing native slider remains accessible.
+                }
+            }
+        }
         .accessibilityLabel(Text(verbatim: title ?? String(localized: "函数图")))
     }
 
