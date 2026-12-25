@@ -63,7 +63,7 @@ struct IntelligentLayoutPlot: View {
         self.inputs = inputs
         let control = inputs.flatMap { PlotLineControl(node: node, root: root, inputs: $0.wrappedValue) }
         line = control
-        plot = IntelligentLayoutPlotData(node: node, scope: scope, sliderRange: control?.range)
+        plot = IntelligentLayoutPlotData(node: node, scope: scope, sliderRange: control?.range, draggableID: control?.id)
     }
 
     var body: some View {
@@ -105,6 +105,11 @@ struct IntelligentLayoutPlot: View {
                         .interpolationMethod(.linear)
                         .foregroundStyle(by: .value("Series", point.series))
                 }
+            }
+            ForEach(plot.crossings) { point in
+                PointMark(x: .value(xLabel, point.x), y: .value(yLabel, point.y))
+                    .foregroundStyle(Color.primary)
+                    .symbolSize(54)
             }
             if let first = selected.first {
                 RuleMark(x: .value(xLabel, first.x))

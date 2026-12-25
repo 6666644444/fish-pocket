@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
+import { renderSkillContent } from '@deepseek-ai/dsh-skill';
 import { parseSkill } from './skills.mjs';
 
 /** mode id → the bundled skill that holds its instructions. */
@@ -142,11 +143,14 @@ export function noteSections({ mode, announce, instructions, memories = [] }) {
   const spec = MODES[mode];
   const sections = [];
   if (announce) {
+    // DSH's skill catalog treats a full skill_content block as already loaded.
+    // Only the bundled mode body belongs inside it, never memories or learner text.
+    const loaded = renderSkillContent({ name: spec.skill, provider: 'learning', content: instructions });
     sections.push({
       name: 'learning-mode',
       text: `This is a learning session in the mode "${spec.title}" (skill ${spec.skill}). Follow these instructions `
         + `for the rest of the session, until the user changes the mode; any learning mode given earlier in this `
-        + `session no longer applies:\n\n${instructions}`,
+        + `session no longer applies:\n\n${loaded}`,
     });
   } else {
     sections.push({

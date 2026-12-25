@@ -48,9 +48,55 @@ final class IntelligentLayoutPlotTests: XCTestCase {
         for (height, expected) in cases {
             let scope = ViewFormula.Scope(inputs: ["a": .number(height)], lets: .null, inlineMath: true)
             XCTAssertEqual(scope.value(of: count), .number(expected))
-            let plot = IntelligentLayoutPlotData(node: nodes[1], scope: scope)
+            let plot = IntelligentLayoutPlotData(node: nodes[1], scope: scope, sliderRange: -1...2, draggableID: "a")
             XCTAssertEqual(plot.samples.count, 162)
+            XCTAssertEqual(plot.crossings.count, Int(expected), "a=\(height)")
+            XCTAssertEqual(Set(plot.crossings.map(\.id)).count, plot.crossings.count)
+            for point in plot.crossings {
+                XCTAssertEqual(point.y, height)
+                XCTAssertEqual(abs(point.x * point.x - 4 * point.x + 3), height, accuracy: 0.001)
+            }
+            if height == 1 {
+                XCTAssertEqual(plot.crossings.filter { $0.x == 2 }.count, 1)
+            }
         }
+        // The sample grid need not hit the vertex or either folded corner.
+        for domain in [(-1.0, 5.0), (0.0, 5.1)] {
+            let shifted = source.replacingOccurrences(of: #""min":0,"max":4"#,
+                with: #""min":\#(domain.0),"max":\#(domain.1)"#)
+            let graph = try XCTUnwrap(IntelligentLayout.decode(shifted)?.root)["children"][1]
+            for (height, expected) in cases + [(0.05, 4)] {
+                let scope = ViewFormula.Scope(inputs: ["a": .number(height)], lets: .null, inlineMath: true)
+                let plot = IntelligentLayoutPlotData(node: graph, scope: scope, sliderRange: -1...2, draggableID: "a")
+                XCTAssertEqual(plot.samples.count, 162)
+                XCTAssertEqual(plot.crossings.count, Int(expected), "a=\(height) on \(domain)")
+                XCTAssertEqual(plot.readings(at: 1).first?.y, 0)
+                XCTAssertEqual(plot.readings(at: 2).first?.y, 1)
+            }
+        }
+    }
+
+    func testPlotMarkersRequireADragHandleAndDoNotBridgeGapsOrOverlaps() throws {
+        func graph(_ expression: String, drag: Bool = true) throws -> IntelligentLayoutPlotData {
+            let source = card(#"""
+            {"type":"stack","children":[
+              {"type":"slider","id":"h","label":"h","min":-1,"max":1,"step":0.1},
+              {"type":"plot","min":-1,"max":1,"series":[{"name":"line","y":{"=":"h"}},{"name":"curve","y":{"=":"\#(expression)"}}]}
+            ]}
+            """#)
+            let node = try XCTUnwrap(IntelligentLayout.decode(source)?.root)["children"][1]
+            let scope = ViewFormula.Scope(inputs: ["h": .number(0)], lets: .null, inlineMath: true)
+            return IntelligentLayoutPlotData(node: node, scope: scope, sliderRange: -1...1, draggableID: drag ? "h" : nil)
+        }
+        XCTAssertEqual(try graph("x").crossings.map(\.x), [0])
+        XCTAssertTrue(try graph("x", drag: false).crossings.isEmpty)
+        XCTAssertTrue(try graph("1/x").crossings.isEmpty)
+        XCTAssertTrue(try graph("1/(x-0.01)").crossings.isEmpty)
+        XCTAssertTrue(try graph("x<0?-1:1").crossings.isEmpty)
+        XCTAssertTrue(try graph("x<0?x-1:2").crossings.isEmpty)
+        XCTAssertEqual(try graph("pow(x-0.21,2)").crossings.count, 1)
+        XCTAssertTrue(try graph("0").crossings.isEmpty)
+        XCTAssertTrue(try graph("h").crossings.isEmpty)
     }
 
     func testPlotCannotStealAnInputNamedXOrUseUnknownNames() {

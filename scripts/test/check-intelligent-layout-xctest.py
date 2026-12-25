@@ -96,6 +96,7 @@ required.update({
     ),
     "IntelligentLayoutPlotTests": (
         "testSingleInlineCardCanPlotCountIntersectionsAndOfferPractice",
+        "testPlotMarkersRequireADragHandleAndDoNotBridgeGapsOrOverlaps",
         "testFunctionPlotAndMortgageFormulaValidateInOneCard",
         "testPlotCannotStealAnInputNamedXOrUseUnknownNames",
         "testPlotBudgetAndFormulaFunctionsStayBounded",

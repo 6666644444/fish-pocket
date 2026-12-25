@@ -58,6 +58,8 @@ test('each mode ships as a bundled skill DSH can load: valid frontmatter, a name
     assert.ok(meta.description.length > 40);
     // dsh-tool-skill caps catalog descriptions at 500 characters.
     assert.ok(meta.description.length <= 500);
+    if (mode === 'qa') assert.match(meta.description, /inline self-check/);
+    if (mode === 'quiz') assert.match(meta.description, /Exclude.*inline self-check/);
     assert.ok(modeInstructions(mode).length > 200);
     assert.doesNotMatch(modeInstructions(mode), /^---/);
   }
@@ -131,11 +133,14 @@ test('the note: full instructions when announcing, a reminder otherwise, memorie
   const full = noteSections({ mode: 'socratic', announce: true, instructions: 'INSTRUCTIONS', memories: [{ id: 1, text: 'likes maths' }] });
   assert.deepEqual(full.map((s) => s.name), ['learning-mode', 'learning-memory']);
   assert.match(full[0].text, /INSTRUCTIONS/);
+  assert.match(full[0].text, /<skill_content name="learning-socratic">[\s\S]*<skill_instructions>\nINSTRUCTIONS\n<\/skill_instructions>\n<\/skill_content>/);
+  assert.doesNotMatch(full[0].text, /likes maths/);
   assert.match(full[1].text, /^What you know about this learner/);
   assert.match(full[1].text, /- likes maths/);
   const reminder = noteSections({ mode: 'quiz', announce: false });
   assert.equal(reminder.length, 1);
   assert.match(reminder[0].text, /keep following the learning-quiz instructions/);
+  assert.doesNotMatch(reminder[0].text, /<skill_content/);
 });
 
 // The library: schema 3, settings, session modes

@@ -125,6 +125,8 @@ test('ordinary DSH replay keeps each question intact, guide stable, tools scoped
   assert.match(LAYOUT_GUIDE, /优先.*firefly-view.*plot.*slider.*metric/);
   assert.ok(LAYOUT_GUIDE.includes('y:{"=":"a"}'));
   assert.match(LAYOUT_GUIDE, /水平线.*拖动/);
+  assert.match(LAYOUT_GUIDE, /水平线.*根stack.*二次式含abs标交点/);
+  assert.match(LAYOUT_GUIDE, /同卡tabs首项出题.*反馈/);
   assert.match(LAYOUT_GUIDE, /无需.*写文件.*命令/);
   assert.match(LAYOUT_GUIDE, /不为制卡重载技能、切模式或查库.*指定资料照查/);
   assert.match(LAYOUT_GUIDE, /无需.*show_view.*脚本.*字节.*语法/);

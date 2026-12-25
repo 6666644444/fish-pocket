@@ -1,7 +1,7 @@
 ---
 name: learning-quiz
-description: "Learning mode \"Quiz\": test the learner on a topic with one question at a time, grade each answer and explain it. Load it when the user asks to be quizzed or tested, wants practice questions, or wants to check what they remember."
-whenToUse: "The user wants practice questions on a topic and feedback on their answers."
+description: "Learning mode \"Quiz\": run a practice session, test the learner one question at a time, grade each answer and explain it. Use for standalone quizzes, practice sets or tracked assessment. Exclude an inline self-check attached to an explanation unless the learner asks to grade or record it."
+whenToUse: "The user wants a practice session, a standalone quiz, or graded or recorded answers."
 ---
 
 # Learning mode: Quiz (DeepTutor 3-Phase Pipeline)
