@@ -51121,13 +51121,40 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "同一步驟重複請求次數" } }
       }
     },
-    "仅含本轮引擎统计，不含聊天内容、模型名称、屏幕渲染或账单。" : {
+    "报告仅含本轮计时与计数。私聊卡片可附界面加载时间，不含聊天内容、模型名称或账单。" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Only engine statistics for this turn are included. Chat content, model names, screen rendering and billing are excluded." } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Solo incluye estadísticas del motor de este turno. Se excluyen el chat, los nombres de modelos, el renderizado en pantalla y la facturación." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "このターンのエンジン統計のみです。会話内容、モデル名、画面描画、請求情報は含みません。" } },
-        "ko" : { "stringUnit" : { "state" : "translated", "value" : "이번 턴의 엔진 통계만 포함합니다. 대화 내용, 모델 이름, 화면 렌더링, 청구 내역은 제외됩니다." } },
-        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "僅含本輪引擎統計，不含聊天內容、模型名稱、畫面算繪或帳單。" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Only timings and counts from this turn are included. Private chat cards may include display loading times. Chat content, model names and billing are excluded." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "El informe solo incluye tiempos y recuentos de este turno. Las tarjetas de chats privados pueden incluir tiempos de carga de la interfaz. No incluye el contenido del chat, nombres de modelos ni datos de facturación." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "レポートには今回の処理時間と回数のみが含まれます。個別チャットのカードでは画面の読み込み時間も含まれる場合があります。会話内容、モデル名、請求情報は含まれません。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "보고서에는 이번 턴의 소요 시간과 횟수만 포함됩니다. 개인 채팅 카드에는 화면 로딩 시간이 포함될 수 있습니다. 대화 내용, 모델 이름, 청구 정보는 포함되지 않습니다." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "報告僅含本輪計時與計數。私聊卡片可附介面載入時間，不含聊天內容、模型名稱或帳單。" } }
+      }
+    },
+    "重启或重连后，先打开此页再测试。设有排除的会话或线路时，不记录卡片界面耗时。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "After restarting or reconnecting, open this page before testing. Card display times are not recorded if any chat or route is excluded." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Después de reiniciar o volver a conectarte, abre esta página antes de hacer la prueba. Si hay algún chat o ruta excluidos, no se registran los tiempos de visualización de las tarjetas." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "再起動や再接続の後は、テストの前にこのページを開いてください。除外したチャットまたは経路がある場合、カードの表示時間は記録されません。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "다시 시작하거나 재연결한 후 테스트하기 전에 이 페이지를 여세요. 제외된 대화나 경로가 있으면 카드 표시 시간을 기록하지 않습니다." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "重新啟動或重新連線後，請先開啟此頁再測試。若有排除的對話或線路，便不記錄卡片介面顯示時間。" } }
+      }
+    },
+    "卡片超出大小限制的次数" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Times a card exceeded the size limit" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Veces que una tarjeta superó el límite de tamaño" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "カードのサイズ上限を超えた回数" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "카드 크기 제한 초과 횟수" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "卡片超出大小限制的次數" } }
+      }
+    },
+    "正在生成卡片" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Generating a card" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Generando la tarjeta" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "カードを生成中" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "카드 생성 중" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "正在產生卡片" } }
       }
     },
     "最近一轮观测" : {

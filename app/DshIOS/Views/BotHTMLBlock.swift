@@ -10,10 +10,11 @@ struct BotHTMLBlock: View {
     let height: Double?
     @State private var measured: CGFloat = 0
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.fishCardWitness) private var witness
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Sandbox(document: Self.document(html, dark: scheme == .dark), height: $measured)
+            Sandbox(document: Self.document(html, dark: scheme == .dark), height: $measured, witness: witness)
                 .frame(height: max(24, min(height.map { CGFloat($0) } ?? measured, 480)))
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .accessibilityLabel(summary)
@@ -44,6 +45,7 @@ struct BotHTMLBlock: View {
     private struct Sandbox: UIViewRepresentable {
         let document: String
         @Binding var height: CGFloat
+        let witness: FishCardWitness?
 
         func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
 
@@ -63,18 +65,31 @@ struct BotHTMLBlock: View {
         func updateUIView(_ view: WKWebView, context: Context) {
             guard context.coordinator.loaded != document else { return }
             context.coordinator.loaded = document
-            view.loadHTMLString(document, baseURL: nil)
+            context.coordinator.witness = witness
+            context.coordinator.navigation = view.loadHTMLString(document, baseURL: nil)
         }
 
         static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+            coordinator.witness = nil
+            coordinator.navigation = nil
             view.configuration.userContentController.removeScriptMessageHandler(forName: "height")
         }
 
         final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             var loaded: String?
+            var witness: FishCardWitness?
+            var navigation: WKNavigation?
             private let height: Binding<CGFloat>
 
             init(height: Binding<CGFloat>) { self.height = height }
+
+            // Trust the main-frame navigation we started, never messages from the page.
+            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+                guard let navigation, navigation === self.navigation else { return }
+                witness?(.webLoaded)
+                witness = nil
+                self.navigation = nil
+            }
 
             func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
                 guard let value = message.body as? Double, value.isFinite else { return }

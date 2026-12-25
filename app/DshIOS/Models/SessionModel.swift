@@ -108,7 +108,34 @@ final class SessionModel {
     @ObservationIgnored private var liveAttempt: String?
     /// The turn and step of the live attempt, from its `start` frame: they name its thinking.
     @ObservationIgnored private var liveStep: (turn: Int?, step: Int?) = (nil, nil)
-    @ObservationIgnored private var livePartials: [Int: (kind: String, text: String, toolId: String?, toolName: String?)] = [:]
+    @ObservationIgnored private var firstCardText: (turn: Int, witness: FishCardWitness)?
+    struct LivePartial {
+        let kind: String
+        var text = ""
+        var toolId: String?
+        var toolName: String?
+        var cardPending = false
+
+        // The private Bot presenter only accepts durable show_view receipts.
+        // While the model writes the card, publish its status once instead
+        // of copying, decoding and redrawing an unfinished document per delta.
+        mutating func appendTool(_ chunk: JSON, privateChat: @autoclosure () -> Bool) -> Bool {
+            let oldId = toolId
+            let oldName = toolName
+            toolId = chunk["id"].string ?? toolId
+            toolName = chunk["name"].string ?? toolName
+            if oldName != toolName {
+                cardPending = toolName == "show_view" && privateChat()
+            }
+            if cardPending {
+                text = ""
+                return oldName != toolName || oldId != toolId
+            }
+            text += chunk["argumentsDelta"].string ?? ""
+            return true
+        }
+    }
+    @ObservationIgnored private var livePartials: [Int: LivePartial] = [:]
     /// Pending publish of `live`: chunks arrive per token, the view redraws at most this often.
     @ObservationIgnored private var livePublish: Task<Void, Never>?
     @ObservationIgnored private var waitClaims: [String: Task<Void, Never>] = [:]
@@ -251,6 +278,10 @@ final class SessionModel {
     func apply(_ frame: JSON) {
         switch frame["type"].string {
         case "snapshot":
+            if app.cardClock.enabled, subagentAddress == nil, app.botTeam.visibleSession == sessionId {
+                app.cardClock.stopWatching()
+            }
+            firstCardText = nil
             invalidateHistoryRequests()
             events = frame["records"].array.map { $0["event"] }
             // A message sent as the stream dropped comes back in the snapshot, not as an event:
@@ -276,8 +307,18 @@ final class SessionModel {
             let event = frame["event"]
             guard let seq = event["seq"].int, seq > cursor else { return }
             cursor = seq
-            if event["type"].string == "turn/start" { observedTurn = seq }
-            if event["type"].string == "turn/end" { observedTurn = nil }
+            if event["type"].string == "turn/start" {
+                observedTurn = seq
+                firstCardText = nil
+                if app.cardClock.enabled, subagentAddress == nil, UIApplication.shared.applicationState == .active,
+                   app.botTeam.visibleSession == sessionId,
+                   app.botTeam.botOwning(sessionId)?.sessionId == sessionId,
+                   let turn = event["data"]["turn"].int,
+                   let witness = app.cardClock.start(session: sessionId, turn: turn) {
+                    firstCardText = (turn, witness)
+                }
+            }
+            if event["type"].string == "turn/end" { observedTurn = nil; firstCardText = nil }
             composer.observe(event)
             events.append(event)
             if timeline.apply(event) { publishTimeline() } else { publishTimelineState() }
@@ -347,16 +388,18 @@ final class SessionModel {
             switch chunk["type"].string {
             case "text-delta", "reasoning-delta":
                 let kind = chunk["type"].string == "text-delta" ? "text" : "reasoning"
-                var partial = livePartials[index] ?? (kind, "", nil, nil)
-                partial.text += chunk["text"].string ?? ""
-                livePartials[index] = partial
-                if kind == "text", let text = chunk["text"].string, !text.isEmpty { callListener?(.text(text)) }
+                livePartials[index, default: LivePartial(kind: kind)].text += chunk["text"].string ?? ""
+                if kind == "text", let text = chunk["text"].string, !text.isEmpty {
+                    if let trace = firstCardText, trace.turn == liveStep.turn {
+                        trace.witness(.text)
+                        firstCardText = nil
+                    }
+                    callListener?(.text(text))
+                }
             case "tool-call-delta":
-                var partial = livePartials[index] ?? ("tool", "", nil, nil)
-                partial.toolId = chunk["id"].string ?? partial.toolId
-                partial.toolName = chunk["name"].string ?? partial.toolName
-                partial.text += chunk["argumentsDelta"].string ?? ""
-                livePartials[index] = partial
+                let changed = livePartials[index, default: LivePartial(kind: "tool")].appendTool(
+                    chunk, privateChat: subagentAddress == nil && app.botTeam.botOwning(sessionId)?.sessionId == sessionId)
+                guard changed else { return }
             default:
                 return
             }
@@ -403,7 +446,7 @@ final class SessionModel {
                 let id = AssistantBlock.reasoningId(turn: liveStep.turn, step: liveStep.step, index: index)
                 return .reasoning(id: id ?? "live-\(index)", text: partial.text)
             default:
-                let args = (try? JSONDecoder().decode(JSON.self, from: Data(partial.text.utf8))) ?? .null
+                let args: JSON = partial.cardPending ? .null : ((try? JSONDecoder().decode(JSON.self, from: Data(partial.text.utf8))) ?? .null)
                 return .tool(ToolCall(id: partial.toolId ?? "live-\(index)", name: partial.toolName ?? "…", arguments: args, rawArguments: partial.text))
             }
         }

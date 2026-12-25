@@ -1,11 +1,111 @@
 import SwiftUI
 import UIKit
+import CryptoKit
+
+/// This timeline starts when a visible local Bot chat receives turn/start.
+/// It has a different origin from the engine's pre-step timeline. A mount is
+/// not a pixel presentation, and navigation finishing is not JS completion.
+struct FishDisplayTimes: Encodable, Equatable {
+    var nativeTextMs: Int?
+    var nativeMountMs: Int?
+    var webLoadMs: Int?
+}
+
+enum FishCardStage { case text, mounted, webLoaded }
+typealias FishCardWitness = @MainActor @Sendable (FishCardStage) -> Void
+
+private enum FishCardWitnessKey: EnvironmentKey {
+    static let defaultValue: FishCardWitness? = nil
+}
+
+extension EnvironmentValues {
+    var fishCardWitness: FishCardWitness? {
+        get { self[FishCardWitnessKey.self] }
+        set { self[FishCardWitnessKey.self] = newValue }
+    }
+}
+
+@MainActor
+final class FishCardClock {
+    private let now: () -> TimeInterval
+    private var window: String?
+    private var match: String?
+    private var witness: FishCardWitness?
+    private var values = FishDisplayTimes()
+    private var cycle = UUID()
+    var enabled: Bool { window != nil }
+
+    init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.now = now
+    }
+
+    func configure(window: String?) {
+        guard window != self.window else { return }
+        self.window = window
+        match = nil
+        witness = nil
+        cycle = UUID()
+        values = FishDisplayTimes()
+    }
+
+    // A late callback after the user left the conversation must not make a
+    // later visit look like a slow mount. Preserve completed counters only.
+    func stopWatching() {
+        guard witness != nil else { return }
+        witness = nil
+        cycle = UUID()
+        if values.nativeMountMs == nil {
+            match = nil
+            values = FishDisplayTimes()
+        }
+    }
+
+    private func key(_ session: String, _ turn: Int) -> String? {
+        guard let window, turn >= 0 else { return nil }
+        let input = [window, session, String(turn)].joined(separator: "\0")
+        return Data(SHA256.hash(data: Data(input.utf8))).base64EncodedString()
+    }
+
+    func start(session: String, turn: Int) -> FishCardWitness? {
+        guard let key = key(session, turn) else { return nil }
+        let started = now()
+        let token = UUID()
+        cycle = token
+        match = key
+        values = FishDisplayTimes()
+        witness = { [weak self] stage in
+            guard let self, self.cycle == token else { return }
+            let elapsed = self.now() - started
+            guard elapsed.isFinite, elapsed >= 0, elapsed <= 3600 else { return }
+            let ms = Int((elapsed * 1000).rounded())
+            switch stage {
+            case .text: if self.values.nativeTextMs == nil { self.values.nativeTextMs = ms }
+            case .mounted: if self.values.nativeMountMs == nil { self.values.nativeMountMs = ms }
+            case .webLoaded: if self.values.webLoadMs == nil { self.values.webLoadMs = ms }
+            }
+        }
+        return witness
+    }
+
+    func witness(session: String, turn: Int) -> FishCardWitness? {
+        guard let match, match == key(session, turn) else { return nil }
+        return witness
+    }
+
+    func sample(matching value: String?) -> FishDisplayTimes? {
+        guard let match, match == value, values.nativeMountMs != nil else { return nil }
+        return values
+    }
+}
 
 /// A single opted-in engine turn. This type deliberately cannot encode a
 /// conversation, tool argument, model name, route or error string.
 struct FishTurnTiming: Codable, Equatable {
     let turnMs, modelMs, toolMs, attempts, repeated, failed, batches, toolsRequested: Int
     let inputTokens, outputTokens: Int?
+    var requestStartMs, firstOutputMs, firstTextMs, firstToolMs: Int?
+    var viewStreamMs, viewCallMs, acceptedViewCallMs, viewReceiptMs, inlineMarkerMs: Int?
+    var viewCalls, viewsAccepted, viewOverLimit: Int?
 
     enum Dominant { case model, tools, unknown }
     var dominant: Dominant {
@@ -26,11 +126,17 @@ struct FishTurnTiming: Codable, Equatable {
         }
     }
 
-    var report: String? {
+    var report: String? { report(display: nil) }
+
+    func report(display: FishDisplayTimes?) -> String? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(self) else { return nil }
-        return "Fish timing v1\n" + summary + "\n" + String(decoding: data, as: UTF8.self)
+        var result = "Fish timing v2\n" + summary + "\nEngine (first events from pre-step, per turn)\n" + String(decoding: data, as: UTF8.self)
+        if let display, let ui = try? encoder.encode(display) {
+            result += "\niOS (first events from turn/start, may span multiple cards)\n" + String(decoding: ui, as: UTF8.self)
+        }
+        return result
     }
 }
 
@@ -60,6 +166,8 @@ struct FreeHandObservationPage: View {
             let timing: FishTurnTiming?
         }
         let available: Bool
+        let displayWindow: String?
+        let displayMatch: String?
         let enabled: Bool
         let includeBots: Bool?
         let latest: Sample?
@@ -99,6 +207,9 @@ struct FreeHandObservationPage: View {
                     Text("排除后，不再记录此会话的用量。此设置不会影响其他会话。")
                 } else {
                     Text("在本机记录你发起的对话轮次的模型用量和耗时。更改开关会清除最近一轮的统计。")
+                    if snapshot?.enabled == true, snapshot?.includeBots == true {
+                        Text("重启或重连后，先打开此页再测试。设有排除的会话或线路时，不记录卡片界面耗时。")
+                    }
                 }
             }
             if let latest = snapshot?.latest {
@@ -111,19 +222,25 @@ struct FreeHandObservationPage: View {
                     if let percent = latest.cacheHitPercent {
                         LabeledContent("缓存读取占输入比例", value: "\(percent)%")
                     }
-                    if let timing = latest.timing, let report = timing.report {
+                    if let timing = latest.timing {
+                        let previousMatch = snapshot?.displayMatch
                         LabeledContent("整轮引擎耗时", value: Duration.milliseconds(timing.turnMs).formatted(.units(allowed: [.seconds, .milliseconds], maximumUnitCount: 2)))
                         LabeledContent("工具步骤耗时", value: Duration.milliseconds(timing.toolMs).formatted(.units(allowed: [.seconds, .milliseconds], maximumUnitCount: 2)))
                         LabeledContent("请求使用工具的次数", value: timing.toolsRequested.formatted())
                         LabeledContent("同一步重复请求次数", value: timing.repeated.formatted())
                         Text(verbatim: timing.summary)
-                        Text("仅含本轮引擎统计，不含聊天内容、模型名称、屏幕渲染或账单。")
+                        if let count = timing.viewOverLimit, count > 0 {
+                            LabeledContent("卡片超出大小限制的次数", value: count.formatted())
+                        }
+                        Text("报告仅含本轮计时与计数。私聊卡片可附界面加载时间，不含聊天内容、模型名称或账单。")
                             .font(.footnote).foregroundStyle(.secondary)
                         Button("复制诊断报告") {
                             Task {
                                 guard !busy else { return }
                                 await update()
-                                guard !Task.isCancelled, snapshot?.enabled == true, snapshot?.latest?.timing == timing else { return }
+                                guard !Task.isCancelled, let current = self.snapshot, current.enabled,
+                                      current.latest?.timing == timing, current.displayMatch == previousMatch,
+                                      let report = timing.report(display: app.cardClock.sample(matching: current.displayMatch)) else { return }
                                 UIPasteboard.general.setItems([["public.utf8-plain-text": report]],
                                     options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
                                 app.showToast(String(localized: "已复制"), tone: .success)
@@ -174,9 +291,17 @@ struct FreeHandObservationPage: View {
             let query = sessionId.map { [URLQueryItem(name: "session", value: $0)] } ?? []
             let result = try await app.client.chatPluginRequest("api/firefly/observation", query: query, body: patch.map { .object($0) })
             guard app.generation == generation, !Task.isCancelled else { return }
-            loaded = (generation, try result.decode(Snapshot.self))
+            let state = try result.decode(Snapshot.self)
+            if sessionId == nil || patch != nil {
+                app.cardClock.configure(window: state.enabled && state.includeBots == true ? state.displayWindow : nil)
+            }
+            loaded = (generation, state)
         } catch {
-            if app.generation == generation, !Task.isCancelled { failed = true; loaded = nil }
+            if app.generation == generation, !Task.isCancelled {
+                app.cardClock.configure(window: nil)
+                failed = true
+                loaded = nil
+            }
         }
     }
 }

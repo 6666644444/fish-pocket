@@ -39,15 +39,14 @@ export const LAYOUT_EXAMPLE = {
 
 export const LAYOUT_GUIDE = [
   '可选排版。闲聊、陪伴、创作无此需求时不适用。不改变角色、语气、详略和顺序。遵守指定格式和学习模式，折叠区也不泄题。',
-  '缺数据询问或标假设。',
-  '图表、函数交点、试算优先正文 firefly-view 围栏（plot+slider+metric），无需 show_view、HTML、写文件、执行命令或脚本量字节查语法。题干完整时不为制卡重载技能、切模式或查库。指定资料、保存作品、定制动画按需用工具。',
-  '交互当次绑定。严格 JSON，fallback 写初值及独立说明。例：',
+  '图表、交点、试算优先正文 firefly-view 围栏（plot+slider+metric），无需 show_view、HTML、写文件、执行命令或脚本量字节查语法。题干完整时不为制卡重载技能、切模式或查库。指定资料照查。',
+  '缺数据询问或标假设。严格 JSON，绑定交互，fallback 写初值及独立说明：',
   '```firefly-view', JSON.stringify(LAYOUT_EXAMPLE), '```',
   '必填 type，限以下字段。stack(children≤12，根可加 title)，row(children≤4)，text/callout(text)，metric(label,value,caption?)，progress(percent 数字0–100,label?)，table(columns:[{label}]≤6,rows:[[值]]≤12)，timeline(items:[{label?,title,detail?}]≤12)。',
   'chart(kind:bar/line/area/hbar/donut,categories:[唯一名称]≤20,series:[{name,values:[等长数值]}]≤4)，donut 单组非负常数且和>0。plot(min,max,xLabel?,yLabel?,series:[{name,y:{"=":"sin(x)"}}]≤2)，x 为横坐标。水平线 y:{"=":"a"} 与 slider a 并列放根 stack 可拖动。diagram(summary,shapes:[{kind,x,y,…}]≤48)，坐标0–1，line 加 x2,y2，rect 加 width,height，circle 加 radius。',
-  'slider/number(id,label,min,max,step,value,unit?)，toggle(id,label,value:布尔)，choice(id,label,options:[{label,value}]2–8)，details(id,title,children,value?:布尔)，tabs(id,options:[{label,value,children}]2–4)。id 唯一、选项值不重复，均用英文标识符，避开 x/true/false。',
+  'slider/number(id,label,min,max,step,value,unit?)，toggle(id,label,value:布尔)，choice(id,label,options:[{label,value}]2–8)，details(id,title,children,value?:布尔)，tabs(id,options:[{label,value,children}]2–4)。id和选项值用唯一英文标识符，避开 x/true/false。',
   '题及fallback选项分行，自测用choice和details。公式只引用本卡输入，单引号内只写英文选项值，中文用text。',
-  '显示值可用 {"=":"mode==\'sale\'?8:10"} 引用本卡输入。可用四则、比较、?:、min/max/abs/floor/ceil/sqrt/pow/round/clamp/fixed/format/percent/sin/cos/exp/log、pmt(本金,每期小数利率,正整数期数)，月供如 format(pmt(p,r/1200,y*12),2)，r 为年利率百分数。',
-  '每段最多4卡，每卡≤12 KiB、32节点、深6、12输入（含折叠与标签），每组 children≤12，单公式≤120字节，fallback≤768字节。每卡≤6个重组件，表格格数(含表头)、图表点、时间线条目和图形合计≤256，plot 每条曲线计81点。仅本机计算，不回传；禁止 HTML、脚本、网络、文件访问、敏感输入和发送操作。需要提交时仅在已授权且可用时用 show_view，否则直接提问。',
-  'show_view 标题与 view JSON 合计≤8192 UTF-8字节。超限换组件或正文，勿反复重试。',
+  '值如 {"=":"mode==\'sale\'?8:10"}。四则、比较、?:、min/max/abs/floor/ceil/sqrt/pow/round/clamp/fixed/format/percent/sin/cos/exp/log、pmt(本金,期利率,正整数期数)，月供 format(pmt(p,r/1200,y*12),2)，r 为年利率百分数。',
+  '每段≤4卡，每卡≤12 KiB、32节点、深6、12输入（含折叠与标签），children≤12，公式≤120字节，fallback≤768字节，重组件≤6，表格格数(含表头)、图表点、时间线条目和图形合计≤256，plot 每条曲线计81点。本机计算，不回传；禁止 HTML、脚本、网络、文件访问、敏感输入和发送。提交仅用已授权的 show_view，否则提问。',
+  '聊天定制交互：仅组件不足且show_view 可用时直接一次调用，用离线html片段和summary，复用主题，不先写文件或跑脚本检查。保存作品才用learning_visualize。show_view 标题与 view JSON≤8192 UTF-8字节，超限换组件或正文，勿反复重试。',
 ].join('\n');

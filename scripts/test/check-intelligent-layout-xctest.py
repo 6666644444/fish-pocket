@@ -89,6 +89,8 @@ required.update({
         "testCompletedChineseReplyLaysOutItsFirstLineAndReflowsAtNarrowWidth",
     ),
     "FishTurnTimingTests": (
+        "testPrivateCardStreamOnlyPublishesIdentityChanges",
+        "testCardClockSeparatesTurnsAndDropsStaleOrRevokedCallbacks",
         "testOnlyReportsADominantPhaseWhenSupported",
         "testReportOnlyContainsTypedCountersAndDropsUnreportedTotals",
     ),

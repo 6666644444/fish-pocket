@@ -2253,6 +2253,12 @@ struct AssistantTurnView: View {
         return "\(linkScope.sessionId.utf8.count):\(linkScope.sessionId):\(turn ?? -1):\(block.id.utf8.count):\(block.id)"
     }
 
+    private var cardWitness: FishCardWitness? {
+        guard app.cardClock.enabled, let turn, case .bot? = botChat, let bot, !bot.room,
+              let linkScope, !linkScope.isRemote, bot.sessionId == linkScope.sessionId else { return nil }
+        return app.cardClock.witness(session: bot.sessionId, turn: turn)
+    }
+
     private var stayOpen: Bool {
         inProgress || info?.steered == true || ["aborted", "interrupted", "error"].contains(info?.closedKind ?? "")
     }
@@ -2411,6 +2417,7 @@ struct AssistantTurnView: View {
                 }
             }
             .environment(\.messageMenuContext, turnMenuContext(finished: finished))
+            .environment(\.fishCardWitness, cardWitness)
             .environment(\.hiddenDeviceCards, deviceCalls.isEmpty ? [] : DeviceCards.hidden(in: deviceCalls))
         }
     }

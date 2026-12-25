@@ -54,12 +54,14 @@ struct BotViewCard: View {
 struct BotShownView: View {
     let title: String
     let root: JSON
+    @Environment(\.fishCardWitness) private var witness
 
     var body: some View {
         BotCard {
             if !title.isEmpty { Text(title).font(.subheadline.weight(.semibold)) }
             BotViewBody(root: root, send: nil).frame(maxWidth: .infinity, alignment: .leading)
         }
+        .onAppear { witness?(.mounted) }
     }
 }
 

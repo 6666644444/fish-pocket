@@ -8,7 +8,7 @@ import { observeWorkspaceChanges, previewWorkspaceChanges } from '../../runtime/
 import {
   activeContextTurnSignal, admitContextTurn, contextCandidates, contextTaskMeter, forgetContextTurn, hasContextDispatch,
   limitContextToolDispatch, measureContextToolDispatch, ownsLiveWorkspaceTurn, recheckContextTurnOwner, revokeContextOwnership,
-  settleContextTurn, stageContextEdit, suggestContextToolTimeout,
+  observeCardEvent, settleContextTurn, stageContextEdit, suggestContextToolTimeout,
 } from '../../runtime/freehand-context.mjs';
 
 const editContext = (ordinary) => defineTool({
@@ -84,6 +84,9 @@ export default class FreehandContext {
           observation.finish(active.admission);
           return;
         }
+        if (active.turn === event.data?.turn && ['assistant/message', 'tool/call', 'tool/result'].includes(event.type)) {
+          observeCardEvent(session, event);
+        }
         if (event.type === 'turn/end' && active.turn === event.data?.turn) {
           observationTurns.delete(session);
           observation.finish(active.admission, active.kind, settleContextTurn(session, event.data));
@@ -115,7 +118,7 @@ export default class FreehandContext {
           const { known, owner } = team.resolveOwner(agent.session.id);
           const mode = known && freehandTurnMode(agent.session, owner, messages, { contextEdits: false, measureBot: true });
           if (mode === 'meter') {
-            const admission = observation.admission(agent.session.id);
+            const admission = observation.admission(agent.session.id, owner?.kind === 'bot' ? turn : undefined);
             if (!admission) return next();
             if (owner && !admission.includeBots) {
               observation.finish(admission);

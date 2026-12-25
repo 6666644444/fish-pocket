@@ -39,8 +39,14 @@ function timingReport(meter) {
     const value = meter.usage[field];
     return value.reportedAttempts === meter.attempts && Number.isSafeInteger(value.observed) ? value.observed : null;
   };
+  const stages = {};
+  for (const key of ['requestStartMs', 'firstOutputMs', 'firstTextMs', 'firstToolMs', 'viewStreamMs',
+    'viewCallMs', 'acceptedViewCallMs', 'viewReceiptMs', 'inlineMarkerMs', 'viewCalls', 'viewsAccepted', 'viewOverLimit']) {
+    const value = meter.stages?.[key];
+    if (Number.isSafeInteger(value) && value >= 0 && (!key.endsWith('Ms') || value <= meter.elapsedMs)) stages[key] = value;
+  }
   return {
-    turnMs: meter.elapsedMs, modelMs: meter.modelElapsedMs, toolMs: meter.toolBatchElapsedMs,
+    ...stages, turnMs: meter.elapsedMs, modelMs: meter.modelElapsedMs, toolMs: meter.toolBatchElapsedMs,
     attempts: meter.attempts, repeated: meter.retries, failed: meter.failed,
     batches: meter.toolBatches, toolsRequested: meter.toolCallsRequested,
     inputTokens: tokens('inputTokens'), outputTokens: tokens('outputTokens'),
@@ -49,6 +55,11 @@ function timingReport(meter) {
 
 export function createObservation(file, supported, ordinarySession) {
   let preference = readPreference(file);
+  // Ephemeral join for native presentation timing. Never put a session ID,
+  // a turn number, or the join itself in a copied report or persisted file.
+  let window = randomUUID();
+  const canJoin = () => preference.enabled && preference.includeBots
+    && !preference.excludedSessions.size && !preference.excludedRoutes.size;
   let latest = null;
   let pendingWrite = Promise.resolve();
   const active = new Map();
@@ -56,13 +67,17 @@ export function createObservation(file, supported, ordinarySession) {
   const valid = (admission) => active.get(admission.key) === admission && supported();
   return {
     enabled() { return preference.enabled && supported(); },
-    admission(id) {
+    admission(id, botTurn) {
       if (!preference.enabled || !supported()) return null;
       const key = sessionKey(id);
       active.delete(key);
       if (preference.excludedSessions.has(key)) return null;
       if (active.size === MAX_ACTIVE) active.delete(active.keys().next().value);
       const admission = { key, includeBots: preference.includeBots, digests: new Set(), unknown: false, route: null };
+      if (canJoin() && Number.isSafeInteger(botTurn) && botTurn >= 0) {
+        admission.window = window;
+        admission.join = createHash('sha256').update([window, id, String(botTurn)].join('\0')).digest('base64');
+      }
       active.set(key, admission);
       return admission;
     },
@@ -95,6 +110,8 @@ export function createObservation(file, supported, ordinarySession) {
       if (!meter) return;
       latest = {
         key: admission.key,
+        join: kind === 'bot' && admission.window === window && (meter.stages?.viewReceiptMs != null
+          || meter.stages?.inlineMarkerMs != null) ? admission.join : undefined,
         digests: admission.digests,
         unknown: admission.unknown,
         route: admission.route && { id: randomUUID(), ...admission.route },
@@ -157,6 +174,8 @@ export function createObservation(file, supported, ordinarySession) {
           await writeFileAtomic(file, JSON.stringify({ version: 1, ...next, excludedSessions: [...next.excludedSessions],
             excludedRoutes: [...next.excludedRoutes.values()] }) + '\n', { mode: 0o600 });
           preference = next;
+          window = randomUUID();
+          if (latest) latest.join = undefined;
           if (key) {
             active.delete(key);
             if (latest?.key === key) latest = null;
@@ -180,6 +199,7 @@ export function createObservation(file, supported, ordinarySession) {
       const enabled = available && preference.enabled;
       if (key) return reply({ ok: true, available, enabled, excluded: preference.excludedSessions.has(key) });
       return reply({ ok: true, available, enabled,
+        ...(available && canJoin() ? { displayWindow: window, displayMatch: latest?.join } : {}),
         includeBots: available && preference.includeBots,
         latest: enabled && latest ? { ...latest.sample, ...(latest.route && { route: publicRoute(latest.route) }) } : null,
         ...(available && preference.excludedRoutes.size && { excludedRoutes: [...preference.excludedRoutes.values()].map(publicRoute) }) });

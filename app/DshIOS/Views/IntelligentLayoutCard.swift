@@ -4,6 +4,7 @@ import SwiftUI
 struct IntelligentLayoutCard: View {
     let root: JSON
     let stateKey: String?
+    @Environment(\.fishCardWitness) private var witness
 
     private struct Identity: Hashable {
         let scope: String?
@@ -13,6 +14,7 @@ struct IntelligentLayoutCard: View {
     var body: some View {
         Content(root: root, stateKey: stateKey)
             .id(Identity(scope: stateKey, root: root))
+            .onAppear { witness?(.mounted) }
     }
 
     private struct Content: View {

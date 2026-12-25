@@ -110,6 +110,7 @@ struct RenameRequest: Identifiable {
 final class AppModel {
     let client: EngineClient
     let mux: StreamMux
+    let cardClock = FishCardClock()
     let account: AccountModel
     /// The Fish Pocket account and credits (the `fish-pocket` model route).
     let fishPocket: FishPocketAccount
@@ -997,6 +998,7 @@ final class AppModel {
             LaunchTrace.log("engine connected\(reconnect ? " again" : "")")
             connected = true
             generation += 1
+            cardClock.configure(window: nil)
             // Read before any page asks: a conversation opened now names its model in its first frame.
             Task { await ModelCatalog.shared.load(app: self) }
             if reconnect { await refreshSessions() }

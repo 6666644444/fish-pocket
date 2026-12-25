@@ -43,6 +43,8 @@ export function admitContextTurn(session, signal, turn, mode = 'edit', rates, st
   metersBySession.set(session, { signal, turn, mode, rates, stillOwned, capabilities,
     experimentalRoutes: controls.experimentalRoutes, cost: new Map(), pricedAttempts: 0,
     observeRoute: controls.observeRoute,
+    // Only a consented native observation gets a turn-relative timeline.
+    stages: controls.observeRoute ? {} : undefined,
     started: performance.now(), attempts: 0, retries: 0,
     finished: 0, failed: 0, cancelled: 0, modelElapsedMs: 0, lastPosition: undefined,
     toolBatches: 0, toolCallsRequested: 0, toolBatchElapsedMs: 0,
@@ -97,6 +99,7 @@ function meterView(meter) {
   const { attempts, retries, finished, failed, cancelled, modelElapsedMs, usage,
     toolBatches, toolCallsRequested, toolBatchElapsedMs } = meter;
   return { attempts, retries, finished, failed, cancelled, modelElapsedMs: Math.round(modelElapsedMs),
+    ...(meter.stages ? { stages: { ...meter.stages } } : {}),
     toolBatches, toolCallsRequested, toolBatchElapsedMs: Math.round(toolBatchElapsedMs),
     toolDispatches: meter.toolDispatches, toolDispatchElapsedMs: Math.round(meter.toolDispatchElapsedMs),
     toolTimeoutSignals: meter.toolTimeoutSignals ?? 0,
@@ -163,10 +166,54 @@ export function contextTaskMeter(session, action = 'inspect') {
       totals: Object.fromEntries(totals) } : null };
 }
 
+// Trusted session events distinguish a streamed suggestion from a completed
+// tool. IDs are used for in-flight matching only, never in the sample.
+export function observeCardEvent(session, { type, data }) {
+  const meter = metersBySession.get(session);
+  const stages = meter?.stages;
+  if (!stages || meter.turn !== data?.turn || meter.ended !== undefined || meter.signal.aborted) return;
+  const offset = () => Math.round(performance.now() - meter.started);
+  if (type === 'assistant/message' && stages.inlineMarkerMs === undefined) {
+    const content = data.message?.content;
+    if (Array.isArray(content) && content.some(block => block?.type === 'text' && typeof block.text === 'string'
+      && /(?:^|\n)[ \t]*(?:`{3,}|~{3,})[ \t]*firefly-view[ \t]*\r?(?:\n|$)/.test(block.text))) {
+      // Presence of a marker, not an assertion of successful rendering.
+      stages.inlineMarkerMs = offset();
+    }
+  } else if (type === 'tool/call' && data.name === 'show_view') {
+    if (!Number.isSafeInteger(data.step) || data.step < 0) return;
+    stages.viewCallMs ??= offset();
+    stages.viewCalls = (stages.viewCalls ?? 0) + 1;
+    const pending = meter.pendingViews ??= new Map();
+    if (pending.size < 32 && typeof data.callId === 'string' && data.callId.length > 0 && data.callId.length <= 256) {
+      pending.set(data.callId, { step: data.step, start: offset() });
+    }
+  } else if (type === 'tool/result') {
+    const call = meter.pendingViews?.get(data.message?.toolCallId);
+    if (!call || call.step !== data.step) return;
+    meter.pendingViews.delete(data.message.toolCallId);
+    const { content, isError } = data.message;
+    const result = Array.isArray(content) && content.length === 1 && content[0]?.type === 'text' ? content[0].text : null;
+    if (!isError && !data.error && result === 'The view is on screen.') {
+      // The first streamed call may have failed. Only this pair refers to
+      // the same view; count later receipts without moving either endpoint.
+      stages.viewsAccepted = (stages.viewsAccepted ?? 0) + 1;
+      if (stages.viewReceiptMs === undefined) {
+        stages.acceptedViewCallMs = call.start;
+        stages.viewReceiptMs = offset();
+      }
+    }
+    if (!isError && !data.error && typeof result === 'string' && /^The view is \d+ bytes; the limit is 8192\.$/.test(result)) {
+      stages.viewOverLimit = (stages.viewOverLimit ?? 0) + 1;
+    }
+  }
+}
+
 export function settleContextTurn(session, { turn, reason }) {
   const meter = metersBySession.get(session);
   if (meter && meter.turn === turn && meter.ended === undefined && ownsContextMeter(session, meter)) {
     meter.ended = performance.now();
+    meter.pendingViews = undefined;
     meter.outcome = reason?.kind ?? null;
     if (eligibleTurns.get(session) === meter.signal) eligibleTurns.delete(session);
     discardPendingEdit(session, meter.signal);
@@ -566,11 +613,20 @@ async function* streamContextRequest(session, request, stream, position, meter) 
   let firstOutputMs = null;
   let truncated = false;
   const started = performance.now();
+  const stages = count && meter.stages;
+  if (stages) stages.requestStartMs ??= Math.round(started - meter.started);
   try {
     for await (const chunk of stream(edit?.request ?? request)) {
       if (firstOutputMs === null && ((chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') && chunk.text?.length
         || chunk.type === 'tool-call-delta' && (chunk.name?.length || chunk.argumentsDelta?.length))) {
         firstOutputMs = Math.round(performance.now() - started);
+        if (stages) stages.firstOutputMs ??= Math.round(performance.now() - meter.started);
+      }
+      if (stages && chunk.type === 'text-delta' && chunk.text?.length) {
+        stages.firstTextMs ??= Math.round(performance.now() - meter.started);
+      } else if (stages && chunk.type === 'tool-call-delta' && (chunk.name || chunk.argumentsDelta)) {
+        stages.firstToolMs ??= Math.round(performance.now() - meter.started);
+        if (chunk.name === 'show_view') stages.viewStreamMs ??= Math.round(performance.now() - meter.started);
       }
       if (chunk.type === 'finish') {
         terminalFrames++;

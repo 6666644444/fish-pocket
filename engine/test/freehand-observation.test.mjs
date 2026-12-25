@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -101,10 +102,98 @@ test('local observation is opt-in, preserves model input, and discards revoked s
   await run(1, begin(1, bot), bot);
   assert.deepEqual((await status()).latest, prior, 'Bot observation requires its own switch');
   assert.equal((await visit({ includeBots: true })).status, 200);
+  const window = (await status()).displayWindow;
+  assert.equal(typeof window, 'string');
   await run(2, begin(2, bot, { kind: 'heartbeat' }), bot);
   assert.equal((await status()).latest, null);
   await run(3, begin(3, bot), bot);
   assert.equal((await status()).latest.kind, 'bot');
+  // Simulate a slow card without a live model, clock sleeps or real messages.
+  const signal = begin(30, bot);
+  const turnFrame = (type, data) => hooks.get('session/event')(bot, { type, data: { turn: 30, step: 1, ...data } });
+  const chunks = [
+    { type: 'reasoning-delta', index: 0, text: 'private-thought' },
+    { type: 'tool-call-delta', index: 1, name: 'show_view', argumentsDelta: 'private-markup' },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ];
+  const stream = async (step, frames) => {
+    let index = 0;
+    for await (const item of dispatchContextRequest(bot, { signal, provider: 'synthetic', model: 'synthetic' },
+      async function* () { yield* frames; }, { turn: 30, step })) assert.equal(item, frames[index++]);
+    assert.equal(index, frames.length);
+  };
+  await stream(1, chunks);
+  const call = (id, name) => turnFrame('tool/call', { callId: id, name, arguments: 'private-args' });
+  const result = (id, text, turn = 30) => turnFrame('tool/result', { turn, message: {
+    toolCallId: id, content: [{ type: 'text', text }], isError: false,
+  } });
+  const receipt = 'The view is on screen.';
+  for (const step of [undefined, -1, '1']) {
+    turnFrame('tool/call', { callId: 'bad-step', name: 'show_view', step });
+    turnFrame('tool/result', { step, message: { toolCallId: 'bad-step', content: [{ type: 'text', text: receipt }] } });
+  }
+  call('private-first', 'show_view');
+  result('private-first', receipt, 29);
+  result('private-first', 'The view is 9500 bytes; the limit is 8192.');
+  call('private-other', 'mcp__other__show_view');
+  result('private-other', receipt);
+  end(30, bot);
+  const before = (await status()).latest;
+  assert.equal(before.timing.viewCalls, 1);
+  assert.equal(before.timing.viewOverLimit, 1);
+  assert.equal(before.timing.firstTextMs, undefined);
+  assert.equal(before.timing.viewReceiptMs, undefined);
+  assert.equal((await status()).displayMatch, undefined, 'no successful view');
+  assert.ok(before.timing.requestStartMs <= before.timing.firstOutputMs);
+  assert.ok(before.timing.firstOutputMs <= before.timing.viewStreamMs);
+  assert.ok(before.timing.viewStreamMs <= before.timing.viewCallMs);
+  assert.doesNotMatch(JSON.stringify(before), /private-|synthetic-bot-chat|9500/);
+  const next = begin(301, bot);
+  await attempt(301, next, bot);
+  const event = (type, data) => turnFrame(type, { ...data, turn: 301 });
+  event('tool/call', { callId: 'private-ok', name: 'show_view' });
+  event('tool/result', { step: 2, message: { toolCallId: 'private-ok', content: [{ type: 'text', text: 'The view is 9222 bytes; the limit is 8192.' }] } });
+  result('private-ok', receipt, 301);
+  event('assistant/message', { message: { content: [{ type: 'text', text: 'private-answer' }] } });
+  end(301, bot);
+  const after = (await status()).latest;
+  assert.ok(after.timing.viewCallMs <= after.timing.acceptedViewCallMs);
+  assert.ok(after.timing.acceptedViewCallMs <= after.timing.viewReceiptMs);
+  assert.ok(after.timing.viewReceiptMs <= after.timing.turnMs);
+  assert.equal(after.timing.viewOverLimit, undefined);
+  assert.equal(after.timing.viewStreamMs, undefined);
+  assert.equal(after.timing.firstTextMs, undefined);
+  assert.doesNotMatch(JSON.stringify(after), /private-|synthetic-bot-chat/);
+  const match = turn => createHash('sha256').update([window, bot.id, String(turn)].join('\0')).digest('base64');
+  assert.equal((await status()).displayMatch, match(301));
+  assert.doesNotMatch(JSON.stringify(after.timing), /displayMatch|displayWindow/);
+  const retry = begin(303, bot);
+  await attempt(303, retry, bot);
+  for (const [step, text] of [[1, 'The view is 9222 bytes; the limit is 8192.'], [2, receipt], [3, receipt]]) {
+    const callId = 'private-' + step;
+    turnFrame('tool/call', { turn: 303, step, name: 'show_view', callId });
+    turnFrame('tool/result', { turn: 303, step, message: { toolCallId: callId, content: [{ type: 'text', text }] } });
+  }
+  end(303, bot);
+  const mixed = (await status()).latest.timing;
+  assert.equal(mixed.viewCalls, 3);
+  assert.equal(mixed.viewOverLimit, 1);
+  assert.equal(mixed.viewsAccepted, 2);
+  assert.ok(mixed.viewCallMs <= mixed.acceptedViewCallMs && mixed.acceptedViewCallMs <= mixed.viewReceiptMs);
+  assert.doesNotMatch(JSON.stringify(mixed), /private-|The view|9222/);
+  const inline = begin(302, bot);
+  const text = 'intro\n```firefly-view\n{}\n```';
+  const intro = [{ type: 'text-delta', index: 0, text }, { type: 'finish', reason: { kind: 'stop' } }];
+  for await (const _ of dispatchContextRequest(bot, { signal: inline, provider: 'synthetic', model: 'synthetic' },
+    async function* () { yield* intro; }, { turn: 302, step: 1 })) {}
+  turnFrame('assistant/message', { turn: 302, message: { content: [{ type: 'text', text }] } });
+  end(302, bot);
+  const card = await status();
+  assert.equal(card.displayMatch, match(302));
+  assert.ok(card.latest.timing.firstTextMs <= card.latest.timing.inlineMarkerMs);
+  assert.ok(card.latest.timing.inlineMarkerMs <= card.latest.timing.turnMs);
+  assert.doesNotMatch(JSON.stringify(card), /firefly-view|intro|synthetic-bot-chat/);
+  assert.ok(!fs.readFileSync(file, 'utf8').includes(window));
   const multi = begin(31, bot);
   await attempt(31, multi, bot);
   await measureContextToolBatch(bot, multi, 2, async () => 'private tool result');
@@ -116,7 +205,7 @@ test('local observation is opt-in, preserves model input, and discards revoked s
   }
   hooks.get('session/event')(bot, { type: 'turn/end', data: { turn: 31, reason: { kind: 'error' } } });
   const { timing } = (await status()).latest;
-  assert.deepEqual(timing, { turnMs: timing.turnMs, modelMs: timing.modelMs, toolMs: timing.toolMs,
+  assert.deepEqual(timing, { turnMs: timing.turnMs, modelMs: timing.modelMs, toolMs: timing.toolMs, requestStartMs: timing.requestStartMs,
     attempts: 3, repeated: 1, failed: 2, batches: 1, toolsRequested: 2,
     inputTokens: null, outputTokens: null });
   assert.ok([timing.turnMs, timing.modelMs, timing.toolMs].every(n => Number.isSafeInteger(n) && n >= 0));
@@ -136,7 +225,10 @@ test('local observation is opt-in, preserves model input, and discards revoked s
   assert.equal((await status()).latest.promptTokens, 42, 'an observed ownership change invalidates the sample even if the owner returns');
   const revoked = begin(3);
   await toggle(false);
+  assert.equal((await status()).displayWindow, undefined);
+  assert.equal((await status()).displayMatch, undefined);
   await toggle(true);
+  assert.notEqual((await status()).displayWindow, window);
   await run(3, revoked);
   assert.equal((await status()).latest, null);
   assert.equal((await visit({ excluded: true })).status, 400);
@@ -147,6 +239,7 @@ test('local observation is opt-in, preserves model input, and discards revoked s
   const peer = begin(4, other);
   const inFlight = begin(4);
   assert.equal((await visit({ excluded: true }, session.id)).status, 200);
+  assert.equal((await status()).displayWindow, undefined, 'disable the display join when any exclusion exists');
   await run(4, inFlight, session, 78);
   assert.equal((await status()).latest, null);
   await run(4, peer, other, 43);

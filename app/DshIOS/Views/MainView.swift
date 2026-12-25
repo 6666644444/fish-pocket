@@ -453,6 +453,7 @@ struct MainView: View {
         }
         // Windows take turns: what is read is the one in front.
         .onChange(of: scenePhase) { _, phase in
+            if phase != .active { app.cardClock.stopWatching() }
             if phase == .active {
                 // Folded or opened while away: that one counts.
                 settle(sizeClass)
@@ -474,7 +475,10 @@ struct MainView: View {
             try? await Task.sleep(for: .seconds(3))
             await LearningReviewSync.refresh(LearningClient(engine: app.client))
         }
-        .onChange(of: shownBotChat, initial: true) { _, chat in app.botTeam.visibleChat = chat }
+        .onChange(of: shownBotChat, initial: true) { _, chat in
+            if app.botTeam.visibleChat != chat { app.cardClock.stopWatching() }
+            app.botTeam.visibleChat = chat
+        }
         .onChange(of: selection) { _, id in
             navigationMark += 1
             app.currentSession = shownSession

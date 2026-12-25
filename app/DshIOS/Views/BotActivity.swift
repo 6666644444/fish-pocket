@@ -121,6 +121,7 @@ struct BotActivityLine: View {
             let doing = Self.toolPhrase(name)
             // What it works on: the search, the page, the file.
             guard case .tool(let call)? = workingBlocks.last else { return doing }
+            if call.name == "show_view", !call.finished { return String(localized: "正在生成卡片") }
             return [doing, call.summary].filter { !$0.isEmpty }.joined(separator: " · ")
         }
     }

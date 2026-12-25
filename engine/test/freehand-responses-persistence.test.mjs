@@ -62,7 +62,7 @@ function response(issued, model, { compact, switchTo, editOutput, editEvents, di
     JSON.stringify({ ...event, sequence_number: event.sequence_number ?? sequence_number }) + '\n\n').join(''), { headers: { 'content-type': 'text/event-stream' } });
 }
 
-async function persistedFixture(t, { learning = false, compaction = false, switchTo, onLookup, editOutput, editEvents, directReply } = {}) {
+async function persistedFixture(t, { learning = false, compaction = false, switchTo, onLookup, editOutput, editEvents, directReply, cardTool, privateBot } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'firefly-responses-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   if (learning) {
@@ -70,7 +70,7 @@ async function persistedFixture(t, { learning = false, compaction = false, switc
     process.env.DSH_HOME = root;
     t.after(() => { if (home === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = home; });
   }
-  if (switchTo) {
+  if (switchTo || privateBot || cardTool) {
     const { teamFile } = await import('../runtime/bot-compatibility.mjs');
     await mkdir(join(root, 'bot'));
     await writeFile(teamFile(root), JSON.stringify({ version: 9, bots: {
@@ -140,6 +140,7 @@ async function persistedFixture(t, { learning = false, compaction = false, switc
         output: { schema: { type: 'string' }, render: (_args, value) => [text(value)] },
         async execute() { calls++; await onLookup?.(post); return '查得的资料'; },
       }));
+      if (cardTool) ctx.get('tools').register(cardTool);
       const loop = ctx.get('agentLoop');
       const agent = resume ? (await loop.resume(ctx, { resumeSessionId: id, agentOptions: original })).agent
         : await loop.create(id, original, { cwd: root });
@@ -154,8 +155,100 @@ async function persistedFixture(t, { learning = false, compaction = false, switc
     assert.equal(last.data.reason.kind, 'completed');
   };
 
-  return { withSession, follow, requests, issued, kinds, post, get calls() { return calls; } };
+  return { withSession, follow, requests, issued, kinds, post, routes, get calls() { return calls; } };
 }
+
+test('private Bot can persist a draggable plot and quiz in one QA response without a tool round trip', async t => {
+  const { OBSERVATION_ROUTE } = await import('../runtime/freehand-observation.mjs');
+  const card = { version: 1, fallback: '初始时水平线与曲线有四个交点。', root: { type: 'stack', children: [
+    { type: 'slider', id: 'h', label: '高度', min: 0, max: 2, step: 0.1, value: 0.5 },
+    { type: 'plot', min: -2, max: 2, series: [
+      { name: '曲线', y: { '=': 'abs(x*x-1)' } }, { name: '直线', y: { '=': 'h' } },
+    ] },
+    { type: 'metric', label: '交点数', value: { '=': 'h==0?2:h<1?4:h==1?3:2' } },
+    { type: 'choice', id: 'guess', label: '高度为 1 时有几个交点？', options: [
+      { label: '三个', value: 'three' }, { label: '四个', value: 'four' },
+    ] },
+  ] } };
+  const directReply = '拖动直线观察。\n\n```firefly-view\n' + JSON.stringify(card) + '\n```';
+  const fixture = await persistedFixture(t, { learning: true, privateBot: true, directReply });
+  await fixture.withSession(false, async agent => {
+    await fixture.post('sessions.setMode', { sessionId, mode: 'qa' });
+    const observe = body => fixture.routes.get(OBSERVATION_ROUTE).fetch(new Request('http://localhost' + OBSERVATION_ROUTE,
+      body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}));
+    assert.equal((await observe({ enabled: true, includeBots: true })).status, 200);
+    await fixture.follow(agent, '画出绝对值函数与可拖动水平线的交点，配一道选择题。', { kind: 'user', rpcId: randomUUID() });
+    const snapshot = await (await observe()).json();
+    const m = snapshot.latest.timing;
+    assert.equal(snapshot.latest.kind, 'bot');
+    assert.equal(fixture.requests.length, 1);
+    assert.equal(m.attempts, 1);
+    assert.equal(m.toolsRequested, 0);
+    assert.ok(m.firstTextMs <= m.inlineMarkerMs && m.inlineMarkerMs <= m.turnMs);
+    assert.ok(snapshot.displayMatch);
+    assert.equal(m.viewReceiptMs, undefined);
+    assert.equal(JSON.stringify(fixture.requests[0].body).split(JSON.stringify(LAYOUT_GUIDE).slice(1, -1)).length, 2);
+  });
+  await fixture.withSession(true, async agent => {
+    const assistant = agent.session.deriveMessages().filter(m => m.role === 'assistant');
+    assert.equal(assistant.length, 1);
+    assert.equal(assistant[0].content.filter(p => p.type === 'text').map(p => p.text).join(''), directReply);
+  });
+});
+
+test('shipping web card limit counts serialized UTF-8 bytes, including the title', async () => {
+  const { checkShownView } = await import('deep-view/core');
+  const title = '示意图';
+  const view = { type: 'html', summary: '可拖动', html: '<input type="range">' };
+  view.html += ' '.repeat(8192 - Buffer.byteLength(JSON.stringify(view) + title));
+  assert.deepEqual(checkShownView(title, view).view, view);
+  assert.equal(checkShownView(title + 'a', view).error, 'The view is 8193 bytes; the limit is 8192.');
+});
+
+test('private Bot reports a custom web card across the Responses stream, tool and final prose', async t => {
+  const { checkShownView, showViewParameters } = await import('deep-view/core');
+  const { OBSERVATION_ROUTE } = await import('../runtime/freehand-observation.mjs');
+  const view = { type: 'html', summary: '示意', html: '<input type="range" oninput="n.value=this.value"><output id="n">50</output>' };
+  let calls = 0;
+  const fixture = await persistedFixture(t, {
+    learning: true,
+    editOutput(items) {
+      items.shift(); // no visible words before the card
+      Object.assign(items[0], { name: 'show_view', arguments: JSON.stringify({ view }) });
+    },
+    // Reuse the shipping tool schema and validator. The model and the UI
+    // receipt are fixtures; DSH executes the tool and persists its result.
+    cardTool: defineTool({
+      name: 'show_view', description: 'Offline card replay', parameters: showViewParameters,
+      output: { schema: { type: 'string' }, render: (_args, value) => [text(value)] },
+      execute(args) {
+        calls++;
+        const checked = checkShownView(args.title, args.view);
+        assert.deepEqual(checked.view, view);
+        assert.equal(checked.interactive, false);
+        return 'The view is on screen.';
+      },
+    }),
+  });
+  await fixture.withSession(false, async agent => {
+    const observe = body => fixture.routes.get(OBSERVATION_ROUTE).fetch(new Request('http://localhost' + OBSERVATION_ROUTE,
+      body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}));
+    assert.equal((await observe({ enabled: true, includeBots: true })).status, 200);
+    await fixture.follow(agent, '请在聊天里画一个可拖动的交互卡片', { kind: 'user', rpcId: randomUUID() });
+    const snapshot = await (await observe()).json();
+    assert.equal(snapshot.latest?.kind, 'bot');
+    const m = snapshot.latest.timing;
+    assert.equal(m.attempts, 2);
+    assert.equal(m.viewCalls, 1);
+    assert.equal(m.toolsRequested, 1);
+    assert.equal(calls, 1);
+    assert.equal(fixture.requests.length, 2);
+    assert.ok(m.firstOutputMs <= m.viewStreamMs && m.viewStreamMs <= m.viewCallMs);
+    assert.ok(m.viewCallMs <= m.viewReceiptMs && m.viewReceiptMs <= m.firstTextMs && m.firstTextMs <= m.turnMs);
+    assert.ok(snapshot.displayMatch);
+    assert.doesNotMatch(JSON.stringify(m), /oninput|示意|fixture|show_view|private|session|drag|call_lookup/);
+  });
+});
 
 for (const [name, editEvents, editOutput] of [
   ['call id contains the adapter separator', null, output => { output[1].call_id = 'call_lookup|foreign'; }],
