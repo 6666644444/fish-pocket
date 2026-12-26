@@ -1,0 +1,52 @@
+workflows:
+  ios-toolchain-check:
+    name: Check Xcode 27.2 and iPhone Simulator
+    instance_type: mac_mini_m2
+    max_build_duration: 10
+    environment:
+      xcode: "27.2"
+    scripts:
+      - name: Verify toolchain, SDK and a disposable simulator
+        script: |
+          set -eu
+          uname -m
+          sw_vers -productVersion
+          df -h .
+          xcodebuild -version
+          test "$(uname -m)" = arm64
+          test "$(xcodebuild -version | head -1)" = 'Xcode 27.2'
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = '27.2'
+          test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = '27.2'
+          echo 'iPhoneOS and Simulator SDK 27.2 confirmed'
+          python3 - <<'PY'
+          import json, subprocess, pathlib, tempfile
+          def run(*args, timeout=45):
+              return subprocess.check_output(args, text=True, timeout=timeout).strip()
+          def sim(*args, timeout=45):
+              return run('xcrun', 'simctl', *args, timeout=timeout)
+          key = 'com.apple.CoreSimulator.SimRuntime.iOS-27-2'
+          available = json.loads(sim('list','devices','available','--json'))['devices'].get(key,[])
+          phones = [d for d in available if d['name'].startswith('iPhone') and d.get('isAvailable')]
+          print('iOS 27.2 iPhones:', [d['name'] for d in phones], flush=True)
+          if not phones:
+              raise SystemExit('No usable iOS 27.2 iPhone')
+          phone = min(phones, key=lambda d: (d['state'] != 'Booted', d['name'] != 'iPhone 18 Pro'))
+          device = phone['udid']
+          boot = phone['state'] == 'Shutdown'
+          with tempfile.TemporaryDirectory() as td:
+              src = pathlib.Path(td) / 'main.swift'
+              exe = pathlib.Path(td) / 'probe'
+              src.write_text('import Foundation\nprint("SIMULATOR_OK", ProcessInfo.processInfo.operatingSystemVersionString)\n')
+              sdk = run('xcrun','--sdk','iphonesimulator','--show-sdk-path')
+              run('xcrun','--sdk','iphonesimulator','swiftc','-sdk',sdk,'-target','arm64-apple-ios27.2-simulator',str(src),'-o',str(exe),timeout=95)
+              try:
+                  print('Booting',phone['name'], flush=True)
+                  sim('bootstatus',device,'-b',timeout=210)
+                  proof=sim('spawn',device,str(exe),timeout=40)
+                  print(proof,flush=True)
+                  if 'SIMULATOR_OK' not in proof:
+                      raise SystemExit('No simulator output')
+              finally:
+                  if boot:
+                      sim('shutdown',device,timeout=60)
+          PY
