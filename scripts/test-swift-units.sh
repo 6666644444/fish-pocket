@@ -27,12 +27,14 @@ python3 scripts/test/check-reference-model.py
 python3 scripts/test/check-command-draft-ack.py
 python3 scripts/test/check-regeneration-source.py
 python3 scripts/test/check-candidate-identity.py
+run ImageGenFailureTests app/DshIOS/Models/ImageGenFailure.swift
 run StreamMuxTests app/DshIOS/Core/JSON.swift app/DshIOS/Core/EngineClient.swift app/DshIOS/Core/StreamMux.swift
 run SessionMentionDraftTests app/DshIOS/Models/SessionMentionDraft.swift
 run DraftEditorCaptureTests app/DshIOS/Models/SessionMentionDraft.swift app/DshIOS/Models/DraftEditorCapture.swift
 run DraftQuoteRestoreTests app/DshIOS/Core/JSON.swift app/DshIOS/Models/MessageQuotes.swift
 run DraftReferenceRecordTests app/DshIOS/Core/JSON.swift app/DshIOS/Models/MessageQuotes.swift app/DshIOS/Models/SessionMentionDraft.swift app/DshIOS/Models/DraftReferenceRecord.swift
 run BrowserOwnershipTests app/DshIOS/Browser/BrowserOwnership.swift
+run BrowserUploadSourceTests app/DshIOS/Browser/BrowserUploadSource.swift
 run FishPocketBillingTests app/DshIOS/Core/JSON.swift app/DshIOS/Models/FishPocketBilling.swift
 run BrowserPreviewSettingTests app/DshIOS/Browser/BrowserPreviewSetting.swift
 run GroupMembersTests app/DshIOS/Browser/GroupMembers.swift

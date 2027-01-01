@@ -17,6 +17,55 @@ const read = (name) => JSON.parse(fs.readFileSync(file(name), 'utf8'));
 const team = { workspaceId: 'team', ownerOf: (id) => /^[AB]/.test(id) ? { kind: 'bot', botId: id[0] } : undefined };
 const create = () => createCompanionBridge({}, { team });
 
+test('foreground invalidates same-second cached identities without leaking an old private session', (t) => {
+  isolate(t);
+  t.mock.method(Date, 'now', () => 4_000);
+  write(home, { boundBotId: 'A', sessionId: 'A1' });
+  write(FISH_BINDING_FILE, { botId: 'A', sessionId: 'A1' });
+  const bridge = create();
+  t.after(() => bridge.dispose());
+  assert.equal(bridge.isFishSession('A1'), true);
+  bridge.setLifecycle({ state: 'background' });
+  write(home, { boundBotId: 'B', sessionId: 'B1' });
+  write(FISH_BINDING_FILE, { botId: 'B', sessionId: 'B1' });
+  bridge.setLifecycle({ state: 'foreground' });
+  assert.equal(bridge.fishBinding().botId, 'B');
+  assert.equal(bridge.isFishSession('A1'), false);
+  assert.equal(bridge.isFishSession('B1'), true);
+});
+
+test('legacy bound home restores only a verified identity, never the first visible Bot', (t) => {
+  isolate(t);
+  write(home, { boundBotId: 'B', sessionId: 'B1', boundBotName: 'same name' });
+  const bridge = create();
+  t.after(() => bridge.dispose());
+  assert.equal(bridge.fishBinding().botId, 'B');
+  assert.equal(bridge.fishBinding().sessionId, 'B1');
+  assert.equal(bridge.fishBinding().persisted, true);
+  assert.equal(fs.existsSync(file(FISH_BINDING_FILE)), false, 'inspection must not write a binding');
+  write(home, { boundBotId: 'B', sessionId: 'A1', boundBotName: 'same name' });
+  bridge.setLifecycle({ state: 'foreground' });
+  assert.equal(bridge.fishBinding().unreadable, true);
+  assert.equal(bridge.isFishSession('A1'), false);
+});
+
+test('damaged and partial bindings do not trigger automatic rebinding or a silent unbind', async (t) => {
+  isolate(t);
+  write(home, { boundBotId: 'A', sessionId: 'A1' });
+  const bridge = create();
+  t.after(() => bridge.dispose());
+  for (const invalid of ['broken', '[]', '{"botId":"A"}', '{"sessionId":"A1"}', '{"botId":{},"sessionId":null}']) {
+    fs.writeFileSync(file(FISH_BINDING_FILE), invalid);
+    bridge.setLifecycle({ state: 'foreground' });
+    assert.equal(bridge.fishBinding().unreadable, true);
+    assert.equal(bridge.fishBinding().bound, false);
+    assert.equal(bridge.isFishSession('A1'), false);
+    await assert.rejects(bridge.bindFishBot({ botId: 'B', sessionId: 'B1' }), /Cannot bind fish/);
+    assert.equal(fs.readFileSync(file(FISH_BINDING_FILE), 'utf8'), invalid);
+    assert.equal(read(home).sessionId, 'A1');
+  }
+});
+
 function isolate(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-recovery-'));
   const previous = { ...process.env };

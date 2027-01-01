@@ -5,8 +5,8 @@ import Observation
 /// live configuration in sync with the private chat parts and renames of each Bot chosen in Firefly.
 @MainActor @Observable
 final class MoodBotBindings {
-    private static let storageKey = "dsh.chat.mood.botBindings"
-    private static let namesStorageKey = "dsh.chat.mood.botNames"
+    private static let storageKey = RecoveryProfile.localKey("dsh.chat.mood.botBindings")
+    private static let namesStorageKey = RecoveryProfile.localKey("dsh.chat.mood.botNames")
     private static let route = "dsh-feiyu-mood/config"
 
     private struct SyncSnapshot: Equatable {
@@ -14,11 +14,22 @@ final class MoodBotBindings {
         var botName: String
     }
 
-    private(set) var bots = UserDefaults.standard.dictionary(forKey: MoodBotBindings.storageKey) as? [String: String] ?? [:]
+    private(set) var bots = UserDefaults.standard.dictionary(forKey: MoodBotBindings.storageKey) as? [String: String]
+        ?? RecoveryProfile.live?.moods ?? [:]
     private(set) var botNames = UserDefaults.standard.dictionary(forKey: MoodBotBindings.namesStorageKey) as? [String: String] ?? [:]
     @ObservationIgnored private var lastSynced: [String: SyncSnapshot]?
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var saving = false
+    @ObservationIgnored private var retired = false
+
+    func invalidate() {
+        retired = true
+        pending?.cancel()
+    }
+
+    private func checkActive() throws {
+        guard !retired, !Task.isCancelled else { throw CancellationError() }
+    }
 
     nonisolated static func sessionKey(_ value: String) -> String {
         let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -41,13 +52,14 @@ final class MoodBotBindings {
     }
 
     func synchronize(_ team: [BotInfo], engine: EngineClient) {
-        guard !bots.isEmpty, pending == nil, !saving else { return }
+        guard !retired, !bots.isEmpty, pending == nil, !saving else { return }
         let snapshot = Self.snapshot(for: bots, in: team)
         guard !snapshot.isEmpty, snapshot != lastSynced else { return }
         pending = Task {
             defer { pending = nil }
             do {
                 _ = try await write([:], following: bots, team: team, engine: engine)
+                try checkActive()
                 lastSynced = snapshot
                 recordBotNames(for: bots, in: team)
             } catch {
@@ -59,7 +71,7 @@ final class MoodBotBindings {
     /// On a fresh bundled install, give the first private chat the unused default
     /// slot. Saving any binding (including an empty choice) finishes setup.
     func bindFirstBotIfNeeded(_ bot: BotInfo, engine: EngineClient) async {
-        guard !saving, pending == nil, !bot.chatSessions.isEmpty,
+        guard !retired, RecoveryProfile.live == nil, !saving, pending == nil, !bot.chatSessions.isEmpty,
               UserDefaults.standard.object(forKey: Self.storageKey) == nil,
               !FileManager.default.fileExists(atPath: EnginePaths.dshHome.appendingPathComponent("feiyu-mood/config.json").path)
         else { return }
@@ -75,6 +87,7 @@ final class MoodBotBindings {
             let following = [id: bot.id]
             let snapshot = Self.snapshot(for: following, in: [bot])
             _ = try await write([:], following: following, team: [bot], engine: engine, current: current)
+            try checkActive()
             bots = following
             lastSynced = snapshot
             recordBotNames(for: following, in: [bot])
@@ -85,14 +98,17 @@ final class MoodBotBindings {
     }
 
     func apply(_ patch: [String: JSON], following: [String: String], bots team: [BotInfo], engine: EngineClient) async throws -> JSON {
+        try checkActive()
         guard !saving else {
             throw EngineError(code: nil, message: String(localized: "心情设置正在保存"), detail: .null)
         }
         saving = true
         defer { saving = false }
         await pending?.value
+        try checkActive()
         let snapshot = Self.snapshot(for: following, in: team)
         let config = try await write(patch, following: following, team: team, engine: engine)
+        try checkActive()
         bots = following
         UserDefaults.standard.set(following, forKey: Self.storageKey)
         lastSynced = snapshot
@@ -133,6 +149,7 @@ final class MoodBotBindings {
         let current: JSON
         if let initial { current = initial }
         else { current = try await engine.chatPluginRequest(Self.route)["config"] }
+        try checkActive()
         var changes = patch
         let slots = changes["slots"] ?? current["slots"]
         let mode = changes["模式"] ?? current["模式"]

@@ -41,6 +41,7 @@ function timingReport(meter) {
   };
   const stages = {};
   for (const key of ['requestStartMs', 'firstOutputMs', 'firstTextMs', 'firstToolMs', 'viewStreamMs',
+    'firstOutputWaitMs', 'acceptedViewStreamMs', 'acceptedViewLastDeltaMs',
     'viewCallMs', 'acceptedViewCallMs', 'viewReceiptMs', 'inlineMarkerMs', 'viewCalls', 'viewsAccepted', 'viewOverLimit']) {
     const value = meter.stages?.[key];
     if (Number.isSafeInteger(value) && value >= 0 && (!key.endsWith('Ms') || value <= meter.elapsedMs)) stages[key] = value;

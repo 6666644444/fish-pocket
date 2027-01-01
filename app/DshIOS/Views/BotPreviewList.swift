@@ -8,7 +8,7 @@ import SwiftUI
 /// The last team read, trimmed to what the list shows.
 enum BotTeamPreview {
     private static var url: URL? {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appending(path: "bot-team-preview.json")
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appending(path: RecoveryProfile.localKey("bot-team-preview") + ".json")
     }
 
     static func read() -> JSON {

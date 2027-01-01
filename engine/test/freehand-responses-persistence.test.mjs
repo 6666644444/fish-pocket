@@ -320,6 +320,9 @@ test('private Bot reports a custom web card across the Responses stream, tool an
     assert.equal(calls, 1);
     assert.equal(fixture.requests.length, 2);
     assert.ok(m.firstOutputMs <= m.viewStreamMs && m.viewStreamMs <= m.viewCallMs);
+    assert.ok(m.firstOutputWaitMs >= 0 && m.firstOutputWaitMs <= m.firstOutputMs);
+    assert.equal(m.acceptedViewStreamMs, m.viewStreamMs);
+    assert.ok(m.acceptedViewStreamMs <= m.acceptedViewLastDeltaMs && m.acceptedViewLastDeltaMs <= m.acceptedViewCallMs);
     assert.ok(m.viewCallMs <= m.viewReceiptMs && m.viewReceiptMs <= m.firstTextMs && m.firstTextMs <= m.turnMs);
     assert.ok(snapshot.displayMatch);
     assert.doesNotMatch(JSON.stringify(m), /oninput|示意|fixture|show_view|private|session|drag|call_lookup/);

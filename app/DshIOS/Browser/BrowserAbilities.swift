@@ -489,7 +489,8 @@ extension BrowserModel {
 extension BrowserPage {
     func agentUpload(index: Int, paths: [String], caller: String) async throws -> [String: Any] {
         attachIfDetached()
-        guard webView.url != nil else {
+        let generation = documentID
+        guard let origin = webView.url else {
             throw BrowserAgentError("No page is open in this tab yet. Use `open` with a URL first.")
         }
         guard !paths.isEmpty else { throw BrowserAgentError("upload needs at least one path in `paths`") }
@@ -498,26 +499,154 @@ extension BrowserPage {
             throw BrowserAgentError("This page has not been read since it loaded, so its element numbers are unknown. Call `read` first and use the numbers it shows.")
         }
         let cwd = EnginePath.workingDirectory(of: caller)
-        var files: [[String: Any]] = []
-        var total = 0
-        for path in paths {
-            let absolute = EnginePath.absolute(path, cwd: cwd)
-            guard let data = FileManager.default.contents(atPath: try EnginePath.real(absolute)) else {
+        let sources = try paths.map { path in
+            let url = URL(fileURLWithPath: try EnginePath.real(EnginePath.absolute(path, cwd: cwd))).resolvingSymlinksInPath()
+            guard let source = BrowserUploadSource(url) else {
                 throw BrowserAgentError("'\(path)' could not be read; is it a file?")
             }
-            total += data.count
-            guard total <= 30_000_000 else { throw BrowserAgentError("The files come to more than 30 MB; upload fewer at a time.") }
-            let name = (absolute as NSString).lastPathComponent
-            let type = UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-            files.append(["name": name, "type": type, "data": data.base64EncodedString()])
+            return source
         }
-        let result = try await run("return await __dshBrowser.upload(index, files)", arguments: ["index": index, "files": files], timeout: 30) as? [String: Any]
-        let message = result?["message"] as? String ?? "upload done."
-        if result?["success"] as? Bool == false { throw BrowserAgentError(message) }
+        // The name the agent gave, which a link's target may not have.
+        let names = paths.map { (EnginePath.absolute($0, cwd: cwd) as NSString).lastPathComponent }
+        let ticket = UUID().uuidString
+        try Task.checkCancellation()
+        guard documentID == generation, webView.url == origin, !webView.isLoading,
+              try await run("return __dshBrowser.beginUpload(index, ticket, count)",
+                            arguments: ["index": index, "ticket": ticket, "count": sources.count], timeout: 5) as? Bool == true
+        else { throw BrowserAgentError("Read the page again and choose an enabled file input that accepts these files.") }
+        do {
+            var result: [String: Any]?
+            try Task.checkCancellation()
+            guard documentID == generation, webView.url == origin else { throw Self.uploadChanged }
+            if #available(iOS 18.4, *), names == sources.map(\.url.lastPathComponent) {
+                result = try await handOver(sources, ticket: ticket, generation: generation, origin: origin)
+            }
+            if result == nil {
+                result = try await putIn(sources, names: names, ticket: ticket, generation: generation, origin: origin)
+            }
+            guard result?["success"] as? Bool == true else {
+                throw BrowserAgentError(result?["message"] as? String ?? "WebKit did not confirm the upload.")
+            }
+        } catch {
+            // Drop the blobs on every error, including cancellation and an
+            // interrupted load. This cannot consume a newer transfer.
+            if documentID == generation {
+                _ = try? await run("__dshBrowser.dropUpload(ticket)", arguments: ["ticket": ticket], timeout: 2)
+            }
+            throw error
+        }
+        let message = "Put " + names.joined(separator: ", ") + " into the file field."
         await settle(navigating: false)
         var state = try await agentRead()
         state["action"] = message
         return state
+    }
+
+    private static var uploadChanged: BrowserAgentError {
+        BrowserAgentError("The page or the file changed during upload. Read the page again.")
+    }
+
+    @available(iOS 18.4, *)
+    private func handOver(_ sources: [BrowserUploadSource], ticket: String, generation: UUID, origin: URL) async throws -> [String: Any]? {
+        try Task.checkCancellation()
+        let permit = BrowserUploadPermit()
+        let panel = UploadPanel(sources, permit: permit, page: self, generation: generation, origin: origin)
+        webView.uiDelegate = panel
+        defer {
+            permit.cancel()
+            if webView.uiDelegate === panel { webView.uiDelegate = self }
+            withExtendedLifetime(panel) {}
+        }
+        let files: [[String: Any]] = sources.map { ["name": $0.url.lastPathComponent, "size": $0.size] }
+        let result = try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await run(
+                "return await __dshBrowser.upload(ticket, files, true)",
+                arguments: ["ticket": ticket, "files": files], timeout: 30) as? [String: Any]
+        } onCancel: { permit.cancel() }
+        try Task.checkCancellation()
+        // Only fall back when no files were handed over. A slow site can
+        // consume the event without acknowledging it before the timeout.
+        if result?["unpicked"] as? Bool == true, !panel.delivered { return nil }
+        guard panel.delivered, let result else { throw Self.uploadChanged }
+        return result
+    }
+
+    /// Older systems and aliased filenames use bounded chunks. Keep the
+    /// native peak independent of file size and verify the final byte counts.
+    private func putIn(_ sources: [BrowserUploadSource], names: [String], ticket: String, generation: UUID, origin: URL) async throws -> [String: Any]? {
+        var remaining = 100_000_000
+        var files = [[String: Any]]()
+        for (n, source) in sources.enumerated() {
+            let size = source.size
+            guard size <= remaining else {
+                throw BrowserAgentError("The files come to more than 100 MB. Upload fewer or smaller files at a time.")
+            }
+            remaining -= size
+            let name = names[n]
+            let type = UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            files.append(["name": name, "type": type, "size": size])
+        }
+        for (n, source) in sources.enumerated() {
+            try Task.checkCancellation()
+            guard documentID == generation, webView.url == origin, !webView.isLoading else { throw Self.uploadChanged }
+            let reader = BrowserUploadReader(source)
+            do {
+                while let data = try await reader.next() {
+                    try Task.checkCancellation()
+                    guard documentID == generation, webView.url == origin, !webView.isLoading,
+                          try await run("return __dshBrowser.stage(ticket, n, data)",
+                                        arguments: ["ticket": ticket, "n": n, "data": data],
+                                        timeout: 30) as? Bool == true else { throw Self.uploadChanged }
+                }
+            } catch is BrowserUploadReader.Failure { throw Self.uploadChanged }
+        }
+        try Task.checkCancellation()
+        guard documentID == generation, webView.url == origin, !webView.isLoading,
+              sources.allSatisfy(\.unchanged) else { throw Self.uploadChanged }
+        return try await run("return await __dshBrowser.upload(ticket, files, false)",
+                             arguments: ["ticket": ticket, "files": files], timeout: 30) as? [String: Any]
+    }
+}
+
+/// A one-shot picker delegate. A permanent delegate would suppress the
+/// system picker when the user taps an input themselves.
+@available(iOS 18.4, *)
+private final class UploadPanel: NSObject, WKUIDelegate {
+    private let sources: [BrowserUploadSource]
+    private let permit: BrowserUploadPermit
+    private weak var page: BrowserPage?
+    private let generation: UUID
+    private let origin: URL
+    private(set) var delivered = false
+
+    init(_ sources: [BrowserUploadSource], permit: BrowserUploadPermit, page: BrowserPage, generation: UUID, origin: URL) {
+        self.sources = sources
+        self.permit = permit
+        self.page = page
+        self.generation = generation
+        self.origin = origin
+    }
+
+    override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || page?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? { page }
+
+    func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor ([URL]?) -> Void
+    ) {
+        guard !delivered, frame.isMainFrame, page?.webView === webView, page?.documentID == generation,
+              webView.uiDelegate === self, webView.url == origin, !webView.isLoading,
+              sources.count == 1 || parameters.allowsMultipleSelection,
+              sources.allSatisfy(\.unchanged), permit.claim()
+        else { completionHandler(nil); return }
+        delivered = true
+        completionHandler(sources.map(\.url))
     }
 }
 

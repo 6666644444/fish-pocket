@@ -188,7 +188,7 @@ struct CallScreen: View {
                 header
                 if let failure = call.failure {
                     Spacer(minLength: 0)
-                    CallFailure(message: failure, settings: { settingsOpen = true }, close: call.dismiss)
+                    CallFailure(message: failure, needsSettings: call.failureNeedsSettings, settings: { settingsOpen = true }, close: call.dismiss)
                     Spacer(minLength: 0)
                 } else {
                     // The face is the call: it carries both voices and the thinking. A little
@@ -600,6 +600,7 @@ private struct CallNoticeCapsule: View {
 /// The call could not start, or had to stop: why, and the way to fix it.
 private struct CallFailure: View {
     let message: String
+    let needsSettings: Bool
     let settings: () -> Void
     let close: () -> Void
 
@@ -613,10 +614,12 @@ private struct CallFailure: View {
                 .foregroundStyle(Palette.secondary)
                 .multilineTextAlignment(.center)
             VStack(spacing: 10) {
-                Button(action: settings) {
-                    Text("语音通话设置")
+                if needsSettings {
+                    Button(action: settings) {
+                        Text("语音通话设置")
+                    }
+                    .buttonStyle(.capsule(height: 50))
                 }
-                .buttonStyle(.capsule(height: 50))
                 Button(action: close) {
                     Text("关闭")
                         .font(.body.weight(.semibold))

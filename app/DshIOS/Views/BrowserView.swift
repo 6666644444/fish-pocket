@@ -34,6 +34,8 @@ final class BrowserPage: NSObject {
     /// The browser this page is a tab of: its kept scripts run here too, and its downloads are
     /// listed there and go to the working directory of its conversation.
     @ObservationIgnored weak var browser: BrowserModel?
+    /// Reloading the same URL is also a different upload target.
+    @ObservationIgnored private(set) var documentID = UUID()
     /// What the pages wrote to the console, and the requests their scripts made (`logs`).
     @ObservationIgnored var consoleLog: [[String: Any]] = []
     @ObservationIgnored var networkLog: [[String: Any]] = []
@@ -188,6 +190,7 @@ final class BrowserPage: NSObject {
     }
 
     func close() {
+        documentID = UUID()
         abortCapture?("The browser tab closed during capture.")
         changed = nil
         presence.finish()
@@ -413,6 +416,7 @@ extension BrowserPage: WKNavigationDelegate, WKUIDelegate {
         #if DEBUG && targetEnvironment(simulator)
         testNavigationMilestone?("commit", navigation)
         #endif
+        documentID = UUID()
         clearFailure()
         desktop = navigation.effectiveContentMode == .desktop
         recordPageLoad(webView.url)
@@ -459,11 +463,17 @@ extension BrowserPage: WKNavigationDelegate, WKUIDelegate {
         #if DEBUG && targetEnvironment(simulator)
         testNavigationMilestone?("start", navigation)
         #endif
+        documentID = UUID()
         abortCapture?("The page navigated during capture. Wait for it to load and retry.")
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        documentID = UUID()
         abortCapture?("WebKit stopped the page process. Reload the tab before retrying.")
+        loading = false
+        loadFailure = NSError(domain: WKError.errorDomain, code: WKError.Code.webContentProcessTerminated.rawValue)
+        // Never replay an upload or a form submission on process loss.
+        failure = String(localized: "网页进程已停止，请重新加载页面。")
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

@@ -238,6 +238,7 @@ final class VoiceCall {
     private(set) var notice: Notice?
     /// Why the call could not start or had to stop; the screen offers the settings.
     private(set) var failure: String?
+    private(set) var failureNeedsSettings = true
     private(set) var ended = false
     /// Why the call ended by itself, for the screen that says it ended.
     private(set) var endReason: String?
@@ -355,7 +356,7 @@ final class VoiceCall {
         do {
             try await audio.start()
         } catch {
-            fail(CallError.microphone(error.localizedDescription).localizedDescription)
+            fail(SpeechFailure(CallError.microphone("")).message, settings: false)
             return
         }
         guard !ended else { return }
@@ -400,10 +401,11 @@ final class VoiceCall {
         hangUp()
     }
 
-    private func fail(_ message: String) {
+    private func fail(_ message: String, settings: Bool = true) {
         guard !ended else { return }
         log("failed: \(message)")
         failure = message
+        failureNeedsSettings = settings
         Haptics.error()
         teardown()
         ended = true
@@ -687,7 +689,8 @@ final class VoiceCall {
             reconnectNotice?.cancel()
             if notice == .reconnecting { notice = nil }
         case .failed(let error):
-            fail(error.localizedDescription)
+            let issue = SpeechFailure(error)
+            fail(issue.message, settings: issue.action == .settings)
         }
     }
 
@@ -825,13 +828,14 @@ final class VoiceCall {
             replyMade = true
             if unheard.values.allSatisfy({ $0 == 0 }) { doneSpeaking() }
         case .failed(let id, let error):
-            log("synthesis failed (\(String(describing: id))): \(error.localizedDescription)")
+            let issue = SpeechFailure(error)
+            log("synthesis failed (\(String(describing: id)))")
             // Refusals: every reply of the call would fail the same way.
             if let refusal = error as? CallError, [.synthesisRefused, .synthesis3Refused, .customVoiceRefused, .customVoiceMismatch, .customVoiceNeedsOwnKey].contains(refusal) {
-                fail(error.localizedDescription)
+                fail(issue.message)
                 return
             }
-            show(.problem(String(localized: "语音合成出错：\(error.localizedDescription)")))
+            show(.problem(issue.message))
             if id == nil || id == reply {
                 reply = nil
                 // Nothing more of the goodbye will be heard.

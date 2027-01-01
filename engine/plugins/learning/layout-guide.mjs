@@ -38,15 +38,15 @@ export const LAYOUT_EXAMPLE = {
 };
 
 export const LAYOUT_GUIDE = [
-  '可选排版。闲聊、陪伴、创作无此需求时不适用。不改变角色、语气、详略和顺序。遵守指定格式和学习模式，折叠区也不泄题。',
-  '图表、交点、试算优先正文 firefly-view 围栏（plot+slider+metric），无需 show_view、HTML、写文件、命令或脚本测字节查语法。题干完整不为制卡重载技能、切模式或查库。指定资料照查。',
-  '缺数据询问或标假设。严格JSON，交互绑定，fallback含初值和独立说明：',
+  '可选排版。无需求的闲聊、陪伴、创作不适用。不改变角色、语气、详略和顺序。遵守格式与学习模式，折叠也不泄题。',
+  '图表/交点/试算优先简短的 firefly-view 围栏(plot+slider+metric)，无需show_view、HTML、写文件、命令或脚本测字节查语法。题干完整时不为制卡重载技能、切模式或查库，指定资料照查。',
+  '缺数据先问或标假设。严格JSON，交互须绑定，fallback独立说明初值。',
   '```firefly-view', JSON.stringify(LAYOUT_EXAMPLE), '```',
-  'type必填，仅限：stack(children≤12，根可加title)，row(children≤4)，text/callout(text)，metric(label,value,caption?)，progress(percent 数字0–100,label?)，table(columns:[{label}]≤6,rows:[[值]]≤12)，timeline(items:[{label?,title,detail?}]≤12)。',
-  'chart(kind:bar/line/area/hbar/donut,categories:[唯一名称]≤20,series:[{name,values:[等长数值]}]≤4)，donut 单组非负常数且和>0。plot(min,max,xLabel?,yLabel?,series:[{name,y:{"=":"sin(x)"}}]≤2)，横轴x。水平线y:{"=":"a"}与slider a同放根stack可拖动，二次式含abs标交点。diagram(summary,shapes:[{kind,x,y,…}]≤48)，坐标0–1，line加x2,y2，rect加width,height，circle加radius。',
-  'slider/number(id,label,min,max,step,value,unit?)，toggle(id,label,value:布尔)，choice(id,label,options:[{label,value}]2–8)，details(id,title,children,value?:布尔)，tabs(id,options:[{label,value,children}]2–4)。id和选项值用唯一英文标识符，避开 x/true/false。',
-  '题及fallback选项分行。自测用choice和details，或同卡tabs首项出题、点选看反馈。公式限本卡输入，单引号限英文选项值，中文用text。',
-  '值如 {"=":"mode==\'sale\'?8:10"}。四则、比较、?:、min/max/abs/floor/ceil/sqrt/pow/round/clamp/fixed/format/percent/sin/cos/exp/log、pmt(本金,期利率,正整数期数)，月供 format(pmt(p,r/1200,y*12),2)，r 为年利率百分数。',
-  '每段≤4卡，每卡≤12KiB、32节点、深6、12输入(含折叠与标签)，children≤12，公式≤120字节，fallback≤768字节，重组件≤6，表格格数(含表头)、图点、时间线条目和图形合计≤256，plot每条曲线计81点。本机计算，不回传；禁止HTML、脚本、网络、文件访问、敏感输入和发送。提交仅用已授权show_view，否则提问。',
-  '聊天定制交互：仅组件不足且show_view 可用时直接一次调用，离线html片段和summary，复用主题，不先写文件或跑脚本。保存作品才用learning_visualize。show_view 标题与 view JSON≤8192 UTF-8字节，超限换组件或正文，勿反复重试。',
+  'type必填，仅限 stack(children≤12,根可加title),row(children≤4),text/callout(text),metric(label,value,caption?),progress(percent:0–100,label?),table(columns:[{label}]≤6,rows:[[值]]≤12),timeline(items:[{label?,title,detail?}]≤12)。',
+  'chart(kind:bar/line/area/hbar/donut,categories:[唯一名]≤20,series:[{name,values:[等长数值]}]≤4),donut单组非负常量和>0。plot(min,max,xLabel?,yLabel?,series:[{name,y:{"=":"sin(x)"}}]≤2)，横轴x，水平线y:{"=":"a"}与slider a同放根stack可拖动，二次式含abs标交点。diagram(summary,shapes:[{kind,x,y,…}]≤48),坐标0–1,line加x2,y2,rect加width,height,circle加radius。',
+  'slider/number(id,label,min,max,step,value,unit?),toggle(id,label,value:布尔),choice(id,label,options:[{label,value}]2–8),details(id,title,children,value?:布尔),tabs(id,options:[{label,value,children}]2–4)。id和选项值用唯一英文标识符，避开x/true/false。',
+  '题及fallback选项分行。自测用choice+details或同卡tabs首项出题、点选看反馈。公式限本卡输入，单引号限英文选项值，中文用text。',
+  '值如{"=":"mode==\'sale\'?8:10"}。四则、比较、?:、min/max/abs/floor/ceil/sqrt/pow/round/clamp/fixed/format/percent/sin/cos/exp/log、pmt(本金,期利率,正整数期数)，月供format(pmt(p,r/1200,y*12),2)，r为年利率%。',
+  '每段≤4卡，每卡≤12KiB/32节点/深6/12输入(含折叠与标签),children≤12,重组件≤6,公式≤120字节,fallback≤768字节。含表头的格数、图点、时间线条目、图形合计≤256，plot每条曲线计81点。本机计算，不回传，禁HTML/脚本/网络/文件/敏感输入/发送。提交仅用已授权show_view，否则提问。',
+  '聊天定制交互仅组件不足且show_view 可用时直接一次调用，精简离线html片段和summary，复用主题，省去重复样式和动效，不先写文件或跑脚本。保存作品才用learning_visualize。show_view 标题与 view JSON≤8192 UTF-8字节，超限改组件或正文，勿反复重试。',
 ].join('\n');

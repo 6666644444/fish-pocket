@@ -18,6 +18,7 @@
 import { PageController } from 'page-controller';
 import { cleanUpHighlights } from 'page-controller-dom';
 import { Panel } from 'page-agent-ui';
+import { createUploads } from './uploads.mjs';
 
 // The controller numbers elements by drawing labelled boxes over them. The
 // numbers are what the agent needs; the boxes would stay on the user's page, so
@@ -56,7 +57,7 @@ class Agent extends EventTarget {
   execute() { return Promise.resolve(); }
   async stop() { post({ kind: 'stop' }); }
   // ✕ once the agent is done: the panel goes, the page stays.
-  dispose() { panel.hide(); }
+  dispose() { panel?.hide(); }
 
   set(status) {
     if (this.status === status) return;
@@ -75,7 +76,7 @@ class Agent extends EventTarget {
 
 const agent = new Agent();
 const zh = (navigator.language || '').toLowerCase().startsWith('zh');
-const panel = new Panel(agent, { language: zh ? 'zh-CN' : 'en-US', promptForNextTask: false });
+let panel;
 let hiding = null;
 
 /**
@@ -86,6 +87,7 @@ let hiding = null;
 async function presence({ shown, action, done }) {
   clearTimeout(hiding);
   if (shown) {
+    panel ??= new Panel(agent, { language: zh ? 'zh-CN' : 'en-US', promptForNextTask: false });
     agent.set('running');
     panel.show();
     // Allocate the glow only when the agent is first visible, not on ordinary page loads.
@@ -96,6 +98,7 @@ async function presence({ shown, action, done }) {
     else if (!tools[action]) agent.activity({ type: 'executing', tool: action, input: {} });
     return;
   }
+  if (!panel) return;
   await controller.hideMask();
   if (done && agent.status === 'running') {
     agent.set('completed');
@@ -109,7 +112,7 @@ async function presence({ shown, action, done }) {
 // A finger on the page (not on the panel) is the user taking over.
 addEventListener('pointerdown', (event) => {
   if (!event.isTrusted || agent.status !== 'running') return;
-  if (panel.wrapper.contains(event.target)) return;
+  if (panel?.wrapper.contains(event.target)) return;
   post({ kind: 'takeover' });
 }, true);
 
@@ -192,28 +195,6 @@ function fileField(index) {
   return all.length === 1 ? all[0] : null;
 }
 
-function bytes(base64) {
-  const text = atob(base64);
-  const out = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
-  return out;
-}
-
-/** Files into a file field, as if the user had picked them: the page sees its usual input and change events. */
-function upload(index, files) {
-  return act('upload', { index }, async () => {
-    const field = fileField(index);
-    if (!field) return { success: false, message: `Element ${index} is not a file field, and no file field goes with it.` };
-    if (!field.multiple && files.length > 1) return { success: false, message: 'This file field takes one file at a time.' };
-    const transfer = new DataTransfer();
-    for (const file of files) transfer.items.add(new File([bytes(file.data)], file.name, { type: file.type }));
-    field.files = transfer.files;
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-    field.dispatchEvent(new Event('change', { bubbles: true }));
-    return { success: true, message: `Put ${files.map((file) => file.name).join(', ')} into the file field.` };
-  });
-}
-
 /** Focus a numbered element, so the system keyboard's text goes there. */
 function focus(index) {
   const target = element(index);
@@ -227,13 +208,13 @@ function focus(index) {
     : { success: false, message: `Element ${index} cannot take the keyboard's focus.` };
 }
 
-globalThis.__dshBrowser = Object.freeze({
+globalThis.__dshBrowserImplementation = Object.freeze({
   read,
   click: (index) => act('click', { index }, () => controller.clickElement(index)),
   type: (index, text) => act('type', { index, text }, () => controller.inputText(index, text)),
   select,
   scroll,
-  upload,
+  ...createUploads(fileField, act),
   focus,
   presence,
   /** Whether this page has been read since it loaded: numbers mean nothing before that. */

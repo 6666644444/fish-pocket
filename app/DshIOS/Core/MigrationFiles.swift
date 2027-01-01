@@ -19,6 +19,7 @@ enum MigrationFiles {
 
     static func include(_ path: String, directory: Bool, importing: Bool) -> Bool {
         let p = path.lowercased()
+        guard p != RecoveryProfile.filename, !p.hasPrefix(RecoveryProfile.filename + "/") else { return false }
         let parts = p.components(separatedBy: "/")
         let name = parts.last ?? ""
         if parts.contains(where: { [".ictrl", ".ssh", ".gnupg", ".aws", ".git-credentials", ".netrc", ".npmrc",

@@ -98,26 +98,7 @@ final class FishCardClock {
     }
 }
 
-/// A single opted-in engine turn. This type deliberately cannot encode a
-/// conversation, tool argument, model name, route or error string.
-struct FishTurnTiming: Codable, Equatable {
-    let turnMs, modelMs, toolMs, attempts, repeated, failed, batches, toolsRequested: Int
-    let inputTokens, outputTokens: Int?
-    var requestStartMs, firstOutputMs, firstTextMs, firstToolMs: Int?
-    var viewStreamMs, viewCallMs, acceptedViewCallMs, viewReceiptMs, inlineMarkerMs: Int?
-    var viewCalls, viewsAccepted, viewOverLimit: Int?
-
-    enum Dominant { case model, tools, unknown }
-    var dominant: Dominant {
-        // Only attribute a clear majority. Tool batches can include waiting
-        // for user input and model time includes provider/network latency.
-        guard turnMs > 0, modelMs >= 0, toolMs >= 0, modelMs <= turnMs, toolMs <= turnMs else { return .unknown }
-        let threshold = Double(turnMs) * 2 / 3
-        if Double(modelMs) >= threshold && Double(toolMs) < threshold { return .model }
-        if Double(toolMs) >= threshold && Double(modelMs) < threshold { return .tools }
-        return .unknown
-    }
-
+extension FishTurnTiming {
     var summary: String {
         switch dominant {
         case .model: String(localized: "大部分时间在等待模型请求完成，包含网络和生成时间。")
@@ -229,6 +210,7 @@ struct FreeHandObservationPage: View {
                         LabeledContent("请求使用工具的次数", value: timing.toolsRequested.formatted())
                         LabeledContent("同一步重复请求次数", value: timing.repeated.formatted())
                         Text(verbatim: timing.summary)
+                        CardPhaseRows(phases: timing.phases, display: app.cardClock.sample(matching: previousMatch))
                         if let count = timing.viewOverLimit, count > 0 {
                             LabeledContent("卡片超出大小限制的次数", value: count.formatted())
                         }
@@ -302,6 +284,34 @@ struct FreeHandObservationPage: View {
                 failed = true
                 loaded = nil
             }
+        }
+    }
+}
+
+/// The display offsets are from a separate, matched window in a visible chat.
+/// A page finishing navigation is not a measure of JavaScript execution.
+private struct CardPhaseRows: View {
+    let phases: CardLoadPhases
+    let display: FishDisplayTimes?
+
+    var body: some View {
+        row("请求至首个输出", phases.outputWait)
+        row("卡片参数流式输出", phases.streaming)
+        row("参数结束至工具调用", phases.dispatchWait)
+        row("卡片调用至工具回执", phases.receiptWait)
+        row("回执至本轮结束", phases.remaining)
+        row("首段正文至内联卡片记录", phases.inlineRecorded)
+        if let display {
+            row("界面计时起点至首次挂载", display.nativeMountMs)
+            row("界面计时起点至网页加载完成", display.webLoadMs)
+            Text("界面与引擎分别计时。多张卡片只记录各项第一次发生的时间，不能相加。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private func row(_ title: LocalizedStringKey, _ ms: Int?) -> some View {
+        if let ms, ms >= 0 {
+            LabeledContent(title, value: Duration.milliseconds(ms).formatted(.units(allowed: [.seconds, .milliseconds], maximumUnitCount: 2)))
         }
     }
 }

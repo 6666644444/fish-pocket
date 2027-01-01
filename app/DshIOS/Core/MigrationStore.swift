@@ -6,6 +6,8 @@ struct MigrationStore {
     let data: URL
     private var parent: URL { data.deletingLastPathComponent() }
     var backup: URL { parent.appendingPathComponent("dsh-ios.before-restore", isDirectory: true) }
+    var safetyZip: URL { parent.appendingPathComponent("Fish-before-restore.zip") }
+    func preview(_ id: UUID) -> URL { parent.appendingPathComponent("dsh-ios.preview-" + id.uuidString, isDirectory: true) }
     var marker: URL { parent.appendingPathComponent("dsh-ios.restore.json") }
     func staging(_ id: UUID) -> URL { parent.appendingPathComponent("dsh-ios.pending-" + id.uuidString, isDirectory: true) }
     private func previous(_ id: UUID) -> URL { parent.appendingPathComponent("dsh-ios.previous-" + id.uuidString, isDirectory: true) }
@@ -16,6 +18,7 @@ struct MigrationStore {
         let original: UInt64
         let staged: UInt64
         let previous: UInt64?
+        var undo: Bool? = nil // Missing in markers written by older builds.
     }
 
     enum Outcome { case normal, restored, rolledBack, blocked }
@@ -24,11 +27,12 @@ struct MigrationStore {
         let outcome = live.coldStart()
         // A force quit before writing the marker can strand a partial extraction.
         // Capture names before admitting any new import and unlink off the main thread.
-        if outcome == .normal, let leaves = try? live.fm.contentsOfDirectory(atPath: live.parent.path) {
-            let prefix = "dsh-ios.pending-"
-            for leaf in leaves where leaf.hasPrefix(prefix) {
-                if let id = UUID(uuidString: String(leaf.dropFirst(prefix.count))), leaf == prefix + id.uuidString {
-                    live.discard(live.staging(id))
+        if outcome != .blocked, let leaves = try? live.fm.contentsOfDirectory(atPath: live.parent.path) {
+            for prefix in ["dsh-ios.pending-", "dsh-ios.preview-"] {
+                for leaf in leaves where leaf.hasPrefix(prefix) {
+                    if let id = UUID(uuidString: String(leaf.dropFirst(prefix.count))), leaf == prefix + id.uuidString {
+                        live.discard(live.parent.appendingPathComponent(leaf))
+                    }
                 }
             }
         }
@@ -54,6 +58,34 @@ struct MigrationStore {
         try JSONEncoder().encode(intent).write(to: marker, options: .atomic)
     }
 
+    var canUndo: Bool {
+        !fm.fileExists(atPath: marker.path) && (try? directoryID(backup)) != nil &&
+            (try? directoryID(backup.appendingPathComponent(FishArchive.home))) != nil
+    }
+
+    /// Only the intent is written while the engine is alive. The old directory
+    /// stays in place until the next boot. Undo is itself reversible.
+    @discardableResult func scheduleUndo() throws -> UUID {
+        guard canUndo, let original = try directoryID(data), let other = try directoryID(backup),
+              original != other else { throw FishArchive.Failure.invalid }
+        let plan = Intent(id: UUID(), original: original, staged: other, previous: nil, undo: true)
+        try JSONEncoder().encode(plan).write(to: marker, options: .atomic)
+        return plan.id
+    }
+
+    func cancel(_ id: UUID) throws {
+        let plan = try JSONDecoder().decode(Intent.self, from: Data(contentsOf: marker))
+        guard id == plan.id, try directoryID(data) == plan.original else { throw FishArchive.Failure.invalid }
+        if plan.undo == true {
+            guard try directoryID(backup) == plan.staged else { throw FishArchive.Failure.invalid }
+        } else {
+            guard try directoryID(staging(id)) == plan.staged,
+                  try directoryID(backup) == plan.previous else { throw FishArchive.Failure.invalid }
+        }
+        try fm.removeItem(at: marker)
+        if plan.undo != true { discard(staging(id)) }
+    }
+
     /// Both a failed move and a process death between moves follow this path.
     /// An unrecognized directory is never overwritten, even if the marker is stale.
     private func rollback(_ plan: Intent) throws {
@@ -71,8 +103,16 @@ struct MigrationStore {
             guard try directoryID(backup) == nil else { throw FishArchive.Failure.invalid }
             try fm.moveItem(at: prior, to: backup)
         }
+        if plan.undo == true {
+            // On a crash the saved copy may still be in its original location.
+            if try directoryID(stage) == plan.staged {
+                guard try directoryID(backup) == nil else { throw FishArchive.Failure.invalid }
+                try fm.moveItem(at: stage, to: backup)
+            }
+            guard try directoryID(backup) == plan.staged else { throw FishArchive.Failure.invalid }
+        }
         try fm.removeItem(at: marker)
-        if try directoryID(stage) == plan.staged { discard(stage) }
+        if plan.undo != true, try directoryID(stage) == plan.staged { discard(stage) }
     }
 
     private func discard(_ url: URL) {
@@ -87,6 +127,15 @@ struct MigrationStore {
         guard let plan = try? JSONDecoder().decode(Intent.self, from: raw) else { return .blocked }
         let stage = staging(plan.id), prior = previous(plan.id)
         do {
+            if plan.undo == true {
+                guard plan.previous == nil, try directoryID(data) == plan.original,
+                      try directoryID(backup) == plan.staged, try directoryID(stage) == nil,
+                      try directoryID(backup.appendingPathComponent(FishArchive.home)) != nil else {
+                    throw FishArchive.Failure.invalid
+                }
+                try fm.moveItem(at: backup, to: stage)
+                try afterMove(3)
+            }
             guard try directoryID(data) == plan.original, try directoryID(backup) == plan.previous,
                   try directoryID(stage) == plan.staged, try directoryID(prior) == nil,
                   try directoryID(stage.appendingPathComponent(FishArchive.home)) != nil

@@ -9,15 +9,27 @@ struct BotHTMLBlock: View {
     let summary: String
     let height: Double?
     @State private var measured: CGFloat = 0
+    @State private var failedDocument: String?
+    @State private var attempt = UUID()
+    @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
     @Environment(\.fishCardWitness) private var witness
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Sandbox(document: Self.document(html, dark: scheme == .dark), height: $measured, witness: witness)
+            let document = Self.document(html, dark: scheme == .dark)
+            Sandbox(document: document, height: $measured, failed: $failedDocument, active: phase == .active, witness: witness)
+                .id(attempt)
                 .frame(height: max(24, min(height.map { CGFloat($0) } ?? measured, 480)))
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .accessibilityLabel(summary)
+            if failedDocument == document {
+                Button("重新加载", systemImage: "arrow.clockwise") {
+                    failedDocument = nil
+                    attempt = UUID()
+                }
+                .buttonStyle(.bordered)
+            }
             if !summary.isEmpty { Text(summary).font(.caption2).foregroundStyle(Palette.faint) }
         }
     }
@@ -45,9 +57,11 @@ struct BotHTMLBlock: View {
     private struct Sandbox: UIViewRepresentable {
         let document: String
         @Binding var height: CGFloat
+        @Binding var failed: String?
+        let active: Bool
         let witness: FishCardWitness?
 
-        func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
+        func makeCoordinator() -> Coordinator { Coordinator(height: $height, failed: $failed) }
 
         func makeUIView(context: Context) -> WKWebView {
             let configuration = WKWebViewConfiguration()
@@ -63,15 +77,24 @@ struct BotHTMLBlock: View {
         }
 
         func updateUIView(_ view: WKWebView, context: Context) {
-            guard context.coordinator.loaded != document else { return }
-            context.coordinator.loaded = document
-            context.coordinator.witness = witness
-            context.coordinator.navigation = view.loadHTMLString(document, baseURL: nil)
+            let coordinator = context.coordinator
+            if coordinator.loaded != document {
+                coordinator.loaded = document
+                coordinator.witness = witness
+                coordinator.retried = false
+                coordinator.needsReload = false
+                coordinator.navigation = view.loadHTMLString(document, baseURL: nil)
+            } else if active {
+                coordinator.recoverIfNeeded(view)
+            }
         }
 
         static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
             coordinator.witness = nil
             coordinator.navigation = nil
+            coordinator.loaded = nil
+            view.navigationDelegate = nil
+            view.stopLoading()
             view.configuration.userContentController.removeScriptMessageHandler(forName: "height")
         }
 
@@ -80,8 +103,45 @@ struct BotHTMLBlock: View {
             var witness: FishCardWitness?
             var navigation: WKNavigation?
             private let height: Binding<CGFloat>
+            private let failed: Binding<String?>
+            var retried = false
+            var needsReload = false
 
-            init(height: Binding<CGFloat>) { self.height = height }
+            init(height: Binding<CGFloat>, failed: Binding<String?>) {
+                self.height = height
+                self.failed = failed
+            }
+
+            // Only retry our offline HTML. Don't reload an external tab or
+            // report a recovery navigation as the original load's timing.
+            func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+                guard let loaded else { return }
+                navigation = nil
+                witness = nil
+                guard !retried else { failed.wrappedValue = loaded; return }
+                needsReload = true
+                if webView.window?.windowScene?.activationState == .foregroundActive {
+                    recoverIfNeeded(webView)
+                }
+            }
+
+            func recoverIfNeeded(_ webView: WKWebView) {
+                guard needsReload, !retried, let loaded else { return }
+                needsReload = false
+                retried = true
+                navigation = webView.loadHTMLString(loaded, baseURL: nil)
+            }
+
+            func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+                guard let navigation, navigation === self.navigation else { return }
+                self.navigation = nil
+                witness = nil
+                failed.wrappedValue = loaded
+            }
+
+            func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+                self.webView(webView, didFail: navigation, withError: error)
+            }
 
             // Trust the main-frame navigation we started, never messages from the page.
             func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -92,7 +152,7 @@ struct BotHTMLBlock: View {
             }
 
             func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-                guard let value = message.body as? Double, value.isFinite else { return }
+                guard loaded != nil, message.frameInfo.isMainFrame, let value = message.body as? Double, value.isFinite else { return }
                 let next = CGFloat(max(24, min(value, 4000)))
                 if abs(next - height.wrappedValue) > 0.5 { height.wrappedValue = next }
             }

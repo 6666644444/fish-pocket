@@ -47,16 +47,21 @@ enum BackupFolder {
         try output.close()
     }
 
-    static func read(_ source: URL, to local: URL) throws {
+    @discardableResult
+    static func read(_ source: URL, to local: URL) throws -> Date? {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         var error: NSError?
-        var result: Result<Void, Error>?
+        var result: Result<Date?, Error>?
         NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &error) { file in
-            result = Result { try copy(file, to: local) }
+            result = Result {
+                let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                try copy(file, to: local)
+                return modified
+            }
         }
         guard error == nil, let result else { throw Failure.access }
-        try result.get()
+        return try result.get()
     }
 
     static func save(_ zip: URL, bookmark: Data, automatic: Bool, history: [String]) throws -> [String] {

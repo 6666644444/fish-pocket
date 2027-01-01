@@ -123,7 +123,12 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
   }
 
   function decodeFishBinding(raw) {
-    if (!raw || typeof raw !== 'object') return null;
+    if (!raw) return null;
+    const absent = raw.botId === null && raw.sessionId === null;
+    if (!absent && !(typeof raw.botId === 'string' && raw.botId.trim()
+        && typeof raw.sessionId === 'string' && raw.sessionId.trim())) {
+      throw new TypeError('Cannot bind fish: incomplete Bot identity.');
+    }
     return {
       botId: typeof raw.botId === 'string' && raw.botId ? raw.botId : null,
       botName: typeof raw.botName === 'string' ? raw.botName : '',
@@ -135,25 +140,38 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     };
   }
 
-  function readFishBinding() {
-    return decodeFishBinding(readJsonSafe(path.join(fishRootDir(), FISH_BINDING_FILE)));
+  // Older exports contain only home.json. The name is display text, never
+  // identity. A broken binding must not look like a fresh install on iOS.
+  function readFishBinding(root, home) {
+    const binding = decodeFishBinding(readBindingInput(path.join(root, FISH_BINDING_FILE)));
+    if (binding || !home?.boundBotId) return binding;
+    const owner = team?.ownerOf?.(home.sessionId);
+    if (team?.readable === false || owner?.kind !== 'bot' || owner.botId !== home.boundBotId) {
+      throw new Error('Cannot bind fish: unknown legacy Bot owner.');
+    }
+    return decodeFishBinding({ botId: home.boundBotId, sessionId: home.sessionId, botName: home.boundBotName });
   }
 
   function loadFishSessions() {
     const now = Date.now();
-    if (now - fishCache.at < 1_000) return fishCache;
+    if (fishCache.at > 0 && now >= fishCache.at && now - fishCache.at < 1_000) return fishCache;
     const root = fishRootDir();
     const ids = new Set();
     if (live.reason === 'recovery-failed') return { at: now, homeId: '', wsId: '', ids, binding: null };
     let homeId = '';
     let wsId = '';
-    const home = readJsonSafe(path.join(root, 'home.json'));
+    let home, binding;
+    try {
+      home = readBindingInput(path.join(root, 'home.json'));
+      binding = readFishBinding(root, home);
+    } catch {
+      return { at: now, homeId, wsId, ids, binding: null, unreadable: true };
+    }
     if (home?.sessionId) {
       homeId = String(home.sessionId);
       ids.add(homeId);
     }
     if (home?.wsId) wsId = String(home.wsId);
-    const binding = readFishBinding();
     if (binding?.sessionId) ids.add(binding.sessionId);
     const channels = readJsonSafe(path.join(root, 'channels.json'));
     if (channels && typeof channels === 'object') {
@@ -336,7 +354,12 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
   }
 
   function fishBinding() {
-    const binding = loadFishSessions().binding;
+    const { binding, unreadable } = loadFishSessions();
+    if (unreadable || live.reason === 'recovery-failed') {
+      return { bound: false, botId: null, botName: '', sessionId: null, persisted: false, unreadable: true,
+        runtimeState: 'degraded', liveLoaded: false, liveEquipped: false, reason: live.reason === 'recovery-failed'
+          ? live.reason : 'unreadable-binding' };
+    }
     if (!binding?.botId || !binding?.sessionId) {
       return { bound: false, botId: null, botName: '', sessionId: null, persisted: Boolean(binding), ...live };
     }
@@ -549,6 +572,7 @@ export function createCompanionBridge(ctx, { team, logger } = {}) {
     bindFishBot,
     fishBinding,
     setLifecycle({ state } = {}) {
+      if (state === 'foreground') invalidateFishCache();
       if (state === 'foreground' || state === 'background') appState = state;
       return { state: appState };
     },

@@ -73,6 +73,9 @@ struct DrawerView: View {
     @State private var searching = false
     @State private var phoneControl = PhoneControlService()
     @State private var miniApps = MiniAppStore.shared
+    @State private var allMiniApps = false
+    @State private var allBots = false
+    @AppStorage("dsh.drawer.showRecent") private var showRecent = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var removingWorkspace: Workspace?
     @State private var showNewWorkspace = false
@@ -137,6 +140,7 @@ struct DrawerView: View {
                 webRow
                 shortcutsRow
                 remoteControlRow
+                recentRows
                 sessionsHeader
                 if app.remote.expired { remoteExpiredRow }
                 if grouping == .time { timeList } else { groupList }
@@ -170,6 +174,7 @@ struct DrawerView: View {
             if !search.trimmingCharacters(in: .whitespaces).isEmpty {
                 searchResults
             } else {
+                if showRecent { recentRows }
                 if let engineStatus {
                     Text(engineStatus).font(.footnote).foregroundStyle(Palette.secondary).padding(.horizontal, 12).plainRow()
                 }
@@ -180,6 +185,12 @@ struct DrawerView: View {
         .sessionList()
         .background(Palette.background)
         .tabEdgesSoftened()
+        .task(id: showRecent) {
+            if showRecent && !miniApps.loaded { miniApps.refresh() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if showRecent && phase == .active { miniApps.refresh() }
+        }
         .navigationTitle(Self.sessionsTitle)
         // A small title, as every tab's: a large one only takes room.
         .navigationBarTitleDisplayMode(.inline)
@@ -585,17 +596,120 @@ struct DrawerView: View {
         return online > 0 ? String(localized: "\(online) 台在线") : String(localized: "电脑离线")
     }
 
-    /// What the list under it is, and how it is grouped: the view menu sits with the sessions it arranges.
-    private var sessionsHeader: some View {
-        HStack(spacing: 8) {
-            Text("会话").font(.footnote).foregroundStyle(Palette.secondary).accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            viewMenu()
+    /// Keep the original sidebar entry points. The phone's Sessions tab can
+    /// opt into the same shortcuts without moving search or archived rows.
+    @ViewBuilder
+    private var recentRows: some View {
+        let examples = MiniAppExamples.ids
+        let mine = miniApps.apps.filter { !examples.contains($0.id) }
+        let entries = botEntries
+        if !entries.isEmpty {
+            zoneHeader(Text("Bot")) { zoneToggle($allBots, count: entries.count) }
+            ForEach(entries.prefix(allBots ? entries.count : Self.baseRows)) { recentBotRow($0) }
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 4)
+        if !mine.isEmpty {
+            zoneHeader(Text("Mini Apps")) { zoneToggle($allMiniApps, count: mine.count) }
+            ForEach(mine.prefix(allMiniApps ? mine.count : Self.baseRows)) { item in
+                Button { Haptics.tap(); MiniAppPresenter.open(item.id) } label: {
+                    HStack(spacing: 12) {
+                        MiniAppIcon(item, size: 24)
+                        Text(verbatim: item.name).lineLimit(1)
+                        Spacer(minLength: 4)
+                    }
+                    .font(.subheadline).foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 12).frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).plainRow()
+            }
+        }
+        if style == .sessions && (!entries.isEmpty || !mine.isEmpty) {
+            zoneHeader(Text("会话")) { EmptyView() }
+        }
+    }
+
+    @ViewBuilder
+    private func zoneToggle(_ expanded: Binding<Bool>, count: Int) -> some View {
+        if count > Self.baseRows {
+            Button {
+                Haptics.tap()
+                withAnimation(.snappy(duration: 0.2)) { expanded.wrappedValue.toggle() }
+            } label: {
+                HStack(spacing: 5) {
+                    if expanded.wrappedValue { Text("收起") } else { Text("显示全部 \(count) 个") }
+                    Image(systemName: expanded.wrappedValue ? "chevron.up" : "chevron.down")
+                }
+                .font(.footnote).foregroundStyle(Palette.secondary)
+                .padding(.horizontal, 8).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(expanded.wrappedValue ? Text("已展开") : Text("已收起"))
+        }
+    }
+
+    private func zoneHeader<Accessory: View>(_ title: Text, @ViewBuilder action: () -> Accessory) -> some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(Palette.stroke).frame(height: 1).padding(.horizontal, 12).accessibilityHidden(true)
+            HStack(spacing: 8) {
+                title.font(.footnote.weight(.semibold)).foregroundStyle(Palette.secondary).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                action()
+            }
+            .padding(.leading, 14).padding(.trailing, 4).frame(minHeight: 36)
+        }
         .padding(.top, 6)
         .plainRow()
+    }
+
+    /// The Bots and groups, the one that moved last first, hidden ones left out; any that never
+    /// moved come after those that did, in the team's order.
+    private var botEntries: [BotListEntry] {
+        let team = app.botTeam
+        guard team.status == .ready else { return [] }
+        let entries = team.bots.filter { !$0.hidden }.map(BotListEntry.bot) + team.rooms.filter { !$0.hidden }.map(BotListEntry.room)
+        let dated = entries.enumerated().map { (at: team.activeAt($0.element) ?? .distantPast, order: -$0.offset, entry: $0.element) }
+        return dated.sorted { ($0.at, $0.order) > ($1.at, $1.order) }.map(\.entry)
+    }
+
+    /// A Bot's chat or a group, opened by the existing Bot route: its face where the rows above have their
+    /// icon, and on the right what it waits for, that it has news, or when it last moved.
+    private func recentBotRow(_ entry: BotListEntry) -> some View {
+        let team = app.botTeam
+        let route: BotRoute, name: String, waiting: Bool
+        switch entry {
+        case .bot(let bot): (route, name, waiting) = (.bot(bot.id), bot.name, team.pendingCount(of: bot) > 0)
+        case .room(let room): (route, name, waiting) = (.room(room.id), team.name(of: room), team.roomPaused(room))
+        }
+        return Button { Haptics.tap(); team.openRequest = BotOpenRequest(route: route) } label: {
+            HStack(spacing: 12) {
+                Group {
+                    switch entry {
+                    case .bot(let bot): BotAvatar(bot: bot, size: 24)
+                    case .room(let room): RoomAvatar(room: room, size: 24)
+                    }
+                }
+                .frame(width: 22)
+                Text(name).font(.subheadline).foregroundStyle(Palette.ink).lineLimit(1)
+                Spacer(minLength: 4)
+                if waiting {
+                    Text("等你处理").font(.caption.weight(.medium)).foregroundStyle(Palette.waiting)
+                } else {
+                    if app.completionUnread.contains(entry.sessionId) {
+                        Circle().fill(Palette.ink).frame(width: 7, height: 7).accessibilityLabel("有新消息")
+                    }
+                    if let at = team.activeAt(entry) { Text(Self.relative(at)).font(.caption).foregroundStyle(Palette.faint) }
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .plainRow()
+    }
+
+    private var sessionsHeader: some View {
+        zoneHeader(Text("会话")) { viewMenu() }
     }
 
     /// `compact`: an icon alone, for the 会话 tab's bar.
@@ -607,6 +721,9 @@ struct DrawerView: View {
                 if app.remote.signedIn { Label("按设备", systemImage: "laptopcomputer.and.iphone").tag(GroupBy.device) }
             }
             .pickerStyle(.inline)
+            if compact {
+                Toggle("显示常用 Bot 和 Mini Apps", isOn: $showRecent)
+            }
             Button { showNewWorkspace = true } label: { Label("添加工作区", systemImage: "folder.badge.plus") }
             if app.remote.signedIn {
                 Button { app.remoteSessionRequest = RemoteSessionTarget() } label: { Label("在电脑上新建会话", systemImage: "laptopcomputer") }

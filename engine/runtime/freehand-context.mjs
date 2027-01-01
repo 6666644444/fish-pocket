@@ -186,7 +186,9 @@ export function observeCardEvent(session, { type, data }) {
     stages.viewCalls = (stages.viewCalls ?? 0) + 1;
     const pending = meter.pendingViews ??= new Map();
     if (pending.size < 32 && typeof data.callId === 'string' && data.callId.length > 0 && data.callId.length <= 256) {
-      pending.set(data.callId, { step: data.step, start: offset() });
+      const streamed = meter.cardStreams?.step === data.step ? meter.cardStreams.byId.get(data.callId) : undefined;
+      meter.cardStreams?.byId.delete(data.callId);
+      pending.set(data.callId, { step: data.step, start: offset(), streamed });
     }
   } else if (type === 'tool/result') {
     const call = meter.pendingViews?.get(data.message?.toolCallId);
@@ -199,6 +201,10 @@ export function observeCardEvent(session, { type, data }) {
       // the same view; count later receipts without moving either endpoint.
       stages.viewsAccepted = (stages.viewsAccepted ?? 0) + 1;
       if (stages.viewReceiptMs === undefined) {
+        if (call.streamed) {
+          stages.acceptedViewStreamMs = call.streamed.first;
+          stages.acceptedViewLastDeltaMs = call.streamed.last;
+        }
         stages.acceptedViewCallMs = call.start;
         stages.viewReceiptMs = offset();
       }
@@ -614,19 +620,45 @@ async function* streamContextRequest(session, request, stream, position, meter) 
   let truncated = false;
   const started = performance.now();
   const stages = count && meter.stages;
-  if (stages) stages.requestStartMs ??= Math.round(started - meter.started);
+  // Scope stream identifiers to the latest request of this step. Never
+  // retain arguments, text, or export IDs. Bound both indexes like pendingViews.
+  let cards;
+  if (stages) {
+    stages.requestStartMs ??= Math.round(started - meter.started);
+    meter.cardStreams = undefined;
+    if (Number.isSafeInteger(position?.step) && position.step >= 0) {
+      cards = { step: position.step, byIndex: new Map(), byId: new Map() };
+    }
+  }
   try {
     for await (const chunk of stream(edit?.request ?? request)) {
       if (firstOutputMs === null && ((chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') && chunk.text?.length
         || chunk.type === 'tool-call-delta' && (chunk.name?.length || chunk.argumentsDelta?.length))) {
-        firstOutputMs = Math.round(performance.now() - started);
-        if (stages) stages.firstOutputMs ??= Math.round(performance.now() - meter.started);
+        const output = performance.now();
+        firstOutputMs = Math.round(output - started);
+        if (stages && stages.firstOutputMs === undefined) {
+          stages.firstOutputMs = Math.round(output - meter.started);
+          stages.firstOutputWaitMs = firstOutputMs;
+        }
       }
       if (stages && chunk.type === 'text-delta' && chunk.text?.length) {
         stages.firstTextMs ??= Math.round(performance.now() - meter.started);
       } else if (stages && chunk.type === 'tool-call-delta' && (chunk.name || chunk.argumentsDelta)) {
-        stages.firstToolMs ??= Math.round(performance.now() - meter.started);
-        if (chunk.name === 'show_view') stages.viewStreamMs ??= Math.round(performance.now() - meter.started);
+        const now = Math.round(performance.now() - meter.started);
+        stages.firstToolMs ??= now;
+        if (chunk.name === 'show_view') stages.viewStreamMs ??= now;
+        if (cards && Number.isSafeInteger(chunk.index) && chunk.index >= 0) {
+          const prior = cards.byIndex.get(chunk.index);
+          if (prior) {
+            if ((chunk.id && chunk.id !== prior.id) || (chunk.name && chunk.name !== 'show_view')) prior.ambiguous = true;
+            prior.last = now;
+          } else if (chunk.name === 'show_view' && typeof chunk.id === 'string' && chunk.id.length > 0
+            && chunk.id.length <= 256 && cards.byIndex.size < 32) {
+            const record = { id: chunk.id, first: now, last: now };
+            cards.byIndex.set(chunk.index, record);
+            cards.byId.set(chunk.id, cards.byId.has(chunk.id) ? null : record);
+          }
+        }
       }
       if (chunk.type === 'finish') {
         terminalFrames++;
@@ -646,6 +678,12 @@ async function* streamContextRequest(session, request, stream, position, meter) 
     drained = true;
     const stillOwned = matchesContextPosition(meter, position)
       && (meter ? ownsContextMeter(session, meter) : metersBySession.get(session) === undefined);
+    if (cards && accepted && !truncated && stillOwned && !request.signal?.aborted && meter.lastPosition === position) {
+      for (const [id, entry] of cards.byId) {
+        if (!entry || entry.ambiguous) cards.byId.delete(id);
+      }
+      meter.cardStreams = { step: cards.step, byId: cards.byId };
+    }
     edit?.settle(accepted && !truncated && stillOwned && !request.signal?.aborted);
   } finally {
     edit?.settle(false);

@@ -110,11 +110,8 @@ struct BotActivityLine: View {
         switch stage {
         case .typing: return String(localized: "正在输入")
         case .thinking:
-            // The headline of the reasoning being written, so the line moves on with it.
-            if case .reasoning(_, let text)? = model.live.last {
-                let summary = ReasoningSummary.make(text, live: true)
-                if !summary.isEmpty { return summary }
-            }
+            // Reasoning is private when disabled. When enabled its own row
+            // already carries it, with the Bot timeline's visibility rules.
             return String(localized: "正在琢磨")
         case .held: return team.doingText(botId) ?? String(localized: "正在处理")
         case .tool(let name):

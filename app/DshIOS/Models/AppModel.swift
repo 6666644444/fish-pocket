@@ -285,6 +285,7 @@ final class AppModel {
         retryDelay?.cancel()
         heartbeatBindings.invalidate()
         fishBindings.invalidate()
+        moodBindings.invalidate()
         for task in [eventsTask, controlTask, workspaceTask, scheduleTask, jobsTask,
                      refreshTask, listSyncTask, listRead] { task?.cancel() }
         if eventsTask != nil { BackgroundKeeper.shared.invalidateTurnOutcomes() }
@@ -359,9 +360,11 @@ final class AppModel {
         // sessions) live on the Bot pages.
         let team = botTeam.teamSessionIds
         let hiddenEngines = heartbeatBindings.hiddenEngineSessionIds.union(heartbeatBindings.hiddenFishSessionIds)
+            .union(RecoveryRoster.internalAtBoot)
         return members
             .filter { includeArchived || !archived.contains($0.id) }
             .filter { !$0.isSubagent && !$0.blank && !team.contains($0.id) && !hiddenEngines.contains($0.id) }
+            .filter { $0.projections["agentPreset"]["presetId"].string != "heartbeat" && presetId(of: $0.id) != "heartbeat" }
             .sorted { lhs, rhs in
                 let lp = pinned.firstIndex(of: lhs.id), rp = pinned.firstIndex(of: rhs.id)
                 if (lp != nil) != (rp != nil) { return lp != nil }
@@ -943,6 +946,7 @@ final class AppModel {
     }
 
     func resumeEngineConnection() {
+        guard !isRetired else { return }
         retryDelay?.cancel()
         mux.checkConnection()
     }

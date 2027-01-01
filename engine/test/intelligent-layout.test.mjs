@@ -141,6 +141,8 @@ test('optional layout describes presentation only, never a prose style or answer
   assert.match(LAYOUT_GUIDE, /闲聊.*陪伴.*创作.*不适用/);
   assert.match(LAYOUT_GUIDE, /不改变.*语气.*详略.*顺序/);
   assert.ok(Buffer.byteLength(LAYOUT_GUIDE) <= 2876, 'do not grow the cached guide');
+  assert.ok(Buffer.byteLength(LAYOUT_GUIDE) <= 2800, 'keep room for the existing persona');
+  assert.match(LAYOUT_GUIDE, /精简离线html.*省去重复样式和动效/);
 });
 
 test('layout on/off preserves private Bot voice, flavor, memory and one-shot mood through admission', async (t) => {

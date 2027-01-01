@@ -183,6 +183,8 @@ enum MicrophoneAccess {
     var visibleCandidateComposer: ObjectIdentifier?
     private var voiceAttempt: VoiceAttempt?
     func voiceInFront() -> Bool { front }
+    private(set) var notices = 0
+    func voiceFailed(_ error: Error) { notices += 1 }
     init() {
         composer.session = model; model.modelCatalog = context
         visibleCandidateComposer = ObjectIdentifier(composer)
@@ -401,6 +403,7 @@ __CALL_SIGNAL__
             _ = await result.result
         }
         expect(!early.voice.holding && slow.voice.holding && slow.voice.transcript.isEmpty, "late start and early lift")
+        expect(slow.notices == 0, "stale recognizer does not show an error on a new hold")
         expect(DeepSeekSpeech.uploads == 0 && VolcStream.opens == 0 && VolcStream.sends == 0, "no new I/O after cancellation")
         print("voice handoff: \(count) checks passed (synthetic; no audio, provider or UIKit)")
     }

@@ -308,6 +308,8 @@ private struct EngineTrouble: View {
     var repair: NodeEngine?
 
     @State private var log = ""
+    @State private var confirmingUndo = false
+    @State private var recovery = MigrationManager.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -338,6 +340,20 @@ private struct EngineTrouble: View {
 
             if let repair {
                 EngineRepair(engine: repair)
+            } else if recovery.canUndo || recovery.pending {
+                if recovery.pending {
+                    Text("完全退出 Fish 并重新打开以完成恢复。重启前的新更改不会合并。")
+                    Button("取消本次切换") { recovery.cancelPending() }
+                } else {
+                    if let status = recovery.status { Text(verbatim: status).font(.footnote) }
+                    Button("切回上一次的数据") { confirmingUndo = true }
+                        .alert("切回上一次的数据？", isPresented: $confirmingUndo) {
+                            Button("切回上一次的数据", role: .destructive) { recovery.undoAfterExit() }
+                            Button("取消", role: .cancel) {}
+                        } message: {
+                            Text("下次启动时交换两份数据。当前目录会保留，之后仍能切回来。")
+                        }
+                }
             }
 
             LogPrivacyNote()

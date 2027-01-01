@@ -16,7 +16,7 @@ const license = await readFile(join(packages, '..', 'LICENSE'), 'utf8');
 const motionLicense = await readFile(join(modules, 'ai-motion', 'LICENSE'), 'utf8').catch(() => 'MIT License');
 
 // The CSS the mask and panel import comes out beside the script; it goes into
-// the page as a style element when the script runs.
+// the page as a style element on first use.
 const scratch = join(dirname(out), '.page-controller-build');
 const result = await build({
   entryPoints: [join(here, 'entry.js')],
@@ -42,7 +42,9 @@ const result = await build({
 });
 await rm(scratch, { recursive: true, force: true });
 
-const js = result.outputFiles.find((file) => file.path.endsWith('.js')).text;
+// Strip the trailing space after the upstream textarea's class attribute.
+const js = result.outputFiles.find((file) => file.path.endsWith('.js')).text
+  .replace(/(\.taskInput\}") +$/gm, '$1');
 const css = result.outputFiles.find((file) => file.path.endsWith('.css'))?.text ?? '';
 const style = `(()=>{const s=document.createElement("style");s.setAttribute("data-page-agent-ignore","true");`
   + `s.textContent=${JSON.stringify(css)};(document.head||document.documentElement).appendChild(s)})();`;
@@ -56,4 +58,23 @@ const banner = `/*! Built by scripts/build-page-controller.sh — do not edit.\n
   + ` * ${motionLicense.trim().split('\n').join('\n * ')}\n */`;
 
 const { writeFile } = await import('node:fs/promises');
-await writeFile(out, `${banner}\n${style}\n${js}`);
+// WKWebView injects this at document end. Keep the stylesheet, controller,
+// panel imports and their listeners off the critical path until an operation
+// needs them. The facade must remain valid for callers that keep a reference.
+const lazy = `(() => {
+  let active;
+  function ensure() {
+    if (active) return active;
+    ${style}
+    ${js}
+    active = globalThis.__dshBrowserImplementation;
+    delete globalThis.__dshBrowserImplementation;
+    return active;
+  }
+  const methods = ['read', 'click', 'type', 'select', 'scroll', 'stage', 'upload', 'beginUpload', 'dropUpload', 'focus'];
+  const api = Object.fromEntries(methods.map(name => [name, (...args) => ensure()[name](...args)]));
+  api.indexed = () => active?.indexed() ?? false;
+  api.presence = state => (active || state?.shown) ? ensure().presence(state) : undefined;
+  globalThis.__dshBrowser = Object.freeze(api);
+})();`;
+await writeFile(out, `${banner}\n${lazy}\n`);

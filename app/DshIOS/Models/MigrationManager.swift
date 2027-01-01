@@ -9,7 +9,12 @@ final class MigrationManager {
     @ObservationIgnored private var running: Task<Void, Never>?
     @ObservationIgnored private var timer: Task<Void, Never>?
     private(set) var busy = false
-    private(set) var pending = false
+    private(set) var preview: MigrationRestore?
+    private(set) var sourceName = ""
+    private(set) var pendingID: UUID?
+    private(set) var hasSnapshot = false
+    var pending: Bool { pendingID != nil }
+    var canUndo: Bool { !locked && store.canUndo }
     private(set) var status: String?
     private(set) var folder = UserDefaults.standard.string(forKey: "fish.backup.folder")
     private(set) var needsFolder = UserDefaults.standard.bool(forKey: "fish.backup.reselect")
@@ -27,9 +32,10 @@ final class MigrationManager {
         let url: URL
     }
     private(set) var export: Export?
-    var locked: Bool { busy || pending || export != nil }
+    var locked: Bool { busy || pending || export != nil || preview != nil }
 
     private init() {
+        hasSnapshot = FileManager.default.fileExists(atPath: store.safetyZip.path)
         switch MigrationStore.boot {
         case .restored: status = String(localized: "已恢复备份，请重新配置凭据。")
         case .rolledBack: status = String(localized: "恢复未完成，已保留原数据。")
@@ -127,22 +133,99 @@ final class MigrationManager {
         Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: dir) }
     }
 
-    enum Action { case restore(URL), export, save, automatic }
+    enum Action {
+        case inspect(URL), apply(MigrationRestore.Mode), undo, export, save, automatic
+    }
+
+    private var inspecting = false
+
+    func leavePreview() {
+        if inspecting { interrupt() }
+        else { dismissPreview() }
+    }
+
+    func dismissPreview() {
+        guard !busy, let plan = preview else { return }
+        preview = nil
+        sourceName = ""
+        status = nil
+        let store = self.store
+        Task.detached(priority: .utility) { plan.discard(store: store) }
+    }
+
+    func cancelPending() {
+        guard !busy, let id = pendingID else { return }
+        do {
+            try store.cancel(id)
+            pendingID = nil
+            status = String(localized: "已取消切换，当前数据保持不变。")
+            resumeTimer()
+        } catch { status = String(localized: "无法安全取消切换，请完全退出并重新打开 Fish。") }
+    }
+
+    private func staged(_ id: UUID) -> String {
+        pendingID = id
+        timer?.cancel()
+        return String(localized: "完全退出 Fish 并重新打开以完成恢复。重启前的新更改不会合并。")
+    }
+
+    /// Available on the startup trouble screen when Node has exited. Only
+    /// writes an intent for the next boot, never touches a running directory.
+    func undoAfterExit() {
+        guard canUndo, case .exited = NodeEngine.shared.phase else { return }
+        do { status = staged(try store.scheduleUndo()) }
+        catch { status = message(error, restoring: true) }
+    }
+
+    func shareSnapshot() {
+        guard !busy, preview == nil, export == nil, hasSnapshot else { return }
+        busy = true
+        let snapshot = store.safetyZip
+        running = Task {
+            defer { busy = false; running = nil }
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            do {
+                let file = dir.appendingPathComponent(snapshot.lastPathComponent)
+                try await utility {
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+                    try FileManager.default.copyItem(at: snapshot, to: file)
+                    try FishArchive.unpack(file)
+                }
+                try Task.checkCancellation()
+                export = Export(url: file)
+            } catch {
+                Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: dir) }
+                status = message(error, restoring: false)
+            }
+        }
+    }
 
     func start(_ action: Action) {
-        guard !locked else { return }
+        guard !busy, !pending, export == nil else { return }
+        if case .apply = action {
+            guard preview != nil else { return }
+        } else if preview != nil { return }
         let automatic: Bool
         if case .automatic = action { automatic = true } else { automatic = false }
         let restoring: Bool
-        if case .restore = action { restoring = true } else { restoring = false }
+        switch action {
+        case .inspect, .apply, .undo: restoring = true
+        default: restoring = false
+        }
         guard let app = EngineConnection.shared.app, idle(app) else {
             if !automatic { status = String(localized: "请先暂停会话、通话或后台任务，等待引擎空闲后再试。") }
             return
         }
         busy = true
+        if case .inspect = action { inspecting = true }
         status = restoring ? String(localized: "恢复准备中") : String(localized: "正在备份")
         running = Task {
-            defer { busy = false; running = nil }
+            defer {
+                inspecting = false
+                hasSnapshot = FileManager.default.fileExists(atPath: store.safetyZip.path)
+                busy = false
+                running = nil
+            }
             var ok = false
             do {
                 try await verify(app)
@@ -172,22 +255,37 @@ final class MigrationManager {
         }
         let zip = dir.appendingPathComponent(BackupFolder.name(automatic: automatic))
         let store = self.store
-        if case .restore(let source) = action {
-            let id = UUID(), stage = store.staging(id)
+        switch action {
+        case .inspect(let source):
+            let plan = try await utility {
+                let modified = try BackupFolder.read(source, to: zip)
+                return try MigrationRestore.prepare(store: store, zip: zip, sourceModified: modified)
+            }
             do {
-                try await utility {
-                    try BackupFolder.read(source, to: zip)
-                    try FishArchive.unpack(zip, into: stage)
-                }
                 try await verify(app)
-                try store.schedule(id)
-                pending = true
-                timer?.cancel()
-                return String(localized: "完全退出 Fish 并重新打开以完成恢复。重启前的新更改不会合并。")
+                try Task.checkCancellation()
             } catch {
-                Task.detached(priority: .utility) { try? fm.removeItem(at: stage) }
+                Task.detached(priority: .utility) { plan.discard(store: store) }
                 throw error
             }
+            sourceName = source.lastPathComponent
+            preview = plan
+            return nil
+        case .apply(let mode):
+            guard let plan = preview, plan.supports(mode) else { throw MigrationRestore.Issue.incompatible }
+            preview = nil
+            sourceName = ""
+            do {
+                try await utility { try plan.stage(store: store, mode: mode) }
+                try await verify(app)
+                try await utility { try plan.schedule(store: store) }
+                return staged(plan.id)
+            } catch {
+                Task.detached(priority: .utility) { plan.discard(store: store) }
+                throw error
+            }
+        case .undo: return staged(try store.scheduleUndo())
+        default: break
         }
         try await utility { try FishArchive.pack(store.data, to: zip) }
         try await verify(app)
@@ -210,6 +308,13 @@ final class MigrationManager {
 
     private func message(_ error: Error, restoring: Bool) -> String {
         if Task.isCancelled || error is CancellationError { return String(localized: "备份已取消，请在前台空闲时重试。") }
+        if let issue = error as? MigrationRestore.Issue {
+            switch issue {
+            case .changed: return String(localized: "预览后本机数据有变化，请重新选择备份。")
+            case .conflict, .incompatible:
+                return String(localized: "无法安全合并，已保留两边的数据。请先单独导出本机备份。")
+            }
+        }
         switch error as? Failure {
         case .invalid: return String(localized: "备份包无效、损坏或包含不安全路径。")
         case .limit: return String(localized: "备份超出大小或文件数量限制，或可用空间不足。")

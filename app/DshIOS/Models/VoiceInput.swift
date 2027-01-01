@@ -31,12 +31,14 @@ final class VoiceInput {
         case finishing
     }
 
+    struct NotConfigured: Error {}
+
     enum Outcome {
         case text(String)
         case cancelled
         case tooShort
         case empty
-        case failed(String)
+        case failed(Error)
     }
 
     /// The bar shows 按住说话 in place of the text field.
@@ -87,9 +89,9 @@ final class VoiceInput {
 
     /// The finger went down. `reachedLimit` runs if the recording runs out of time while held,
     /// `failed` if recognition fails while held (the hold is then over).
-    func begin(id: UUID = UUID(), reachedLimit: @escaping @MainActor () -> Void, failed: @escaping @MainActor (String) -> Void) async -> String? {
+    func begin(id: UUID = UUID(), reachedLimit: @escaping @MainActor () -> Void, failed: @escaping @MainActor (Error) -> Void) async -> Error? {
         guard phase == .idle else { return nil }
-        guard let transcriber = makeTranscriber() else { return String(localized: "语音输入还没有设置") }
+        guard let transcriber = makeTranscriber() else { return NotConfigured() }
         // The microphone and a reply being read do not share the audio session.
         ReadAloud.shared.stop()
         recordingID = id
@@ -113,13 +115,13 @@ final class VoiceInput {
                 failed: { [weak self, weak transcriber] error in
                     guard let self, self.recordingID == id, self.transcriber === transcriber, self.phase == .listening else { return }
                     self.cancel()
-                    failed(error.localizedDescription)
+                    failed(error)
                 }
             )
         } catch {
             guard recordingID == id else { return nil }
             cancel()
-            return error.localizedDescription
+            return error
         }
         guard recordingID == id, phase == .listening else { return nil }
         limit = Task { [weak self, weak transcriber] in
@@ -157,7 +159,7 @@ final class VoiceInput {
         } catch {
             guard recordingID == id, phase == .finishing else { return .cancelled }
             reset()
-            return .failed(error.localizedDescription)
+            return .failed(error)
         }
     }
 

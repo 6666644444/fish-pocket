@@ -677,6 +677,23 @@ struct ComposerView: View {
         .buttonStyle(.plain)
     }
 
+    private func voiceFailed(_ error: Error) {
+        guard !(error is CancellationError), !app.isRetired else { return }
+        let failure = SpeechFailure(error)
+        switch failure.action {
+        case .microphone: microphoneOff = true
+        case .settings:
+            let generation = app.generation
+            let session = model.sessionId
+            app.showToast(failure.message, action: String(localized: "语音输入")) {
+                guard !app.isRetired, app.generation == generation, voiceRoute != nil,
+                      model.sessionId == session, voice.phase == .idle else { return }
+                voiceSetup = true
+            }
+        case .retry: app.showToast(failure.message)
+        }
+    }
+
     /// Into voice mode at once; the key and the microphone are asked for when the bar is first used.
     private func openVoice() {
         Haptics.select()
@@ -783,11 +800,12 @@ struct ComposerView: View {
         Haptics.firm()
         Task {
             guard currentHold(attempt), composer.voiceDraftRevision == attempt.revision else { return }
-            let failure = await voice.begin(id: press.id, reachedLimit: { self.releaseHold(press, false) }) { message in
+            let failure = await voice.begin(id: press.id, reachedLimit: { self.releaseHold(press, false) }) { error in
+                guard self.currentHold(attempt) else { return }
                 Haptics.error()
-                self.app.showToast(message)
+                self.voiceFailed(error)
             }
-            if let failure { app.showToast(failure) }
+            if let failure, currentHold(attempt) { voiceFailed(failure) }
         }
     }
 
@@ -810,7 +828,7 @@ struct ComposerView: View {
             case .cancelled: break
             case .tooShort: app.showToast(String(localized: "说话时间太短"))
             case .empty: app.showToast(String(localized: "没有听清，请再说一次"))
-            case .failed(let message): app.showToast(message)
+            case .failed(let error): if currentHold(attempt) { voiceFailed(error) }
             }
         }
     }

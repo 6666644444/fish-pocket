@@ -181,6 +181,36 @@ test('local observation is opt-in, preserves model input, and discards revoked s
   assert.equal(mixed.viewsAccepted, 2);
   assert.ok(mixed.viewCallMs <= mixed.acceptedViewCallMs && mixed.acceptedViewCallMs <= mixed.viewReceiptMs);
   assert.doesNotMatch(JSON.stringify(mixed), /private-|The view|9222/);
+  assert.equal(mixed.acceptedViewStreamMs, undefined);
+  const retries = begin(304, bot);
+  // Unrelated streams, a retried step, a failed oversize view and a second
+  // accepted card must never move the bounds of the first accepted pair.
+  const replay = async (step, ids) => {
+    const frames = ids.flatMap((id, index) => [
+      { type: 'tool-call-delta', index, id, name: 'show_view', argumentsDelta: '' },
+      { type: 'tool-call-delta', index, argumentsDelta: 'private-markup' },
+    ]);
+    frames.push({ type: 'finish', reason: { kind: 'tool-calls' } });
+    for await (const _ of dispatchContextRequest(bot, { signal: retries, provider: 'synthetic', model: 'synthetic' },
+      async function* () { yield* frames; }, { turn: 304, step })) {}
+  };
+  const show = (step, id, text) => {
+    turnFrame('tool/call', { turn: 304, step, name: 'show_view', callId: id });
+    turnFrame('tool/result', { turn: 304, step, message: { toolCallId: id, content: [{ type: 'text', text }] } });
+  };
+  await replay(1, ['private-slow']);
+  show(1, 'private-slow', 'The view is 9222 bytes; the limit is 8192.');
+  await replay(2, ['private-ignored']);
+  await replay(2, ['private-paired', 'private-later']);
+  show(2, 'private-paired', receipt);
+  show(2, 'private-later', receipt);
+  end(304, bot);
+  const paired = (await status()).latest.timing;
+  assert.equal(paired.viewsAccepted, 2);
+  assert.ok(paired.viewCallMs <= paired.acceptedViewStreamMs);
+  assert.ok(paired.acceptedViewStreamMs <= paired.acceptedViewLastDeltaMs);
+  assert.ok(paired.acceptedViewLastDeltaMs <= paired.acceptedViewCallMs);
+  assert.doesNotMatch(JSON.stringify(paired), /private|markup|9222/);
   const inline = begin(302, bot);
   const text = 'intro\n```firefly-view\n{}\n```';
   const intro = [{ type: 'text-delta', index: 0, text }, { type: 'finish', reason: { kind: 'stop' } }];

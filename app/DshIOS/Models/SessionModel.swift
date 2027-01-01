@@ -105,37 +105,13 @@ final class SessionModel {
     #endif
     @ObservationIgnored private var followTask: Task<Void, Never>?
     @ObservationIgnored private var projectionTask: Task<Void, Never>?
-    @ObservationIgnored private var liveAttempt: String?
-    /// The turn and step of the live attempt, from its `start` frame: they name its thinking.
-    @ObservationIgnored private var liveStep: (turn: Int?, step: Int?) = (nil, nil)
+    @ObservationIgnored private var stream = StreamRecovery()
     @ObservationIgnored private var firstCardText: (turn: Int, witness: FishCardWitness)?
-    struct LivePartial {
-        let kind: String
-        var text = ""
-        var toolId: String?
-        var toolName: String?
-        var cardPending = false
-
-        // The private Bot presenter only accepts durable show_view receipts.
-        // While the model writes the card, publish its status once instead
-        // of copying, decoding and redrawing an unfinished document per delta.
-        mutating func appendTool(_ chunk: JSON, privateChat: @autoclosure () -> Bool) -> Bool {
-            let oldId = toolId
-            let oldName = toolName
-            toolId = chunk["id"].string ?? toolId
-            toolName = chunk["name"].string ?? toolName
-            if oldName != toolName {
-                cardPending = toolName == "show_view" && privateChat()
-            }
-            if cardPending {
-                text = ""
-                return oldName != toolName || oldId != toolId
-            }
-            text += chunk["argumentsDelta"].string ?? ""
-            return true
-        }
+    typealias LivePartial = StreamRecovery.Partial
+    private(set) var liveTurn: Int?
+    private var isPrivateBot: Bool {
+        subagentAddress == nil && app.botTeam.botOwning(sessionId)?.sessionId == sessionId
     }
-    @ObservationIgnored private var livePartials: [Int: LivePartial] = [:]
     /// Pending publish of `live`: chunks arrive per token, the view redraws at most this often.
     @ObservationIgnored private var livePublish: Task<Void, Never>?
     @ObservationIgnored private var waitClaims: [String: Task<Void, Never>] = [:]
@@ -168,10 +144,10 @@ final class SessionModel {
     // MARK: Following
 
     func start() {
-        guard followTask == nil else { return }
+        guard followTask == nil, !app.isRetired else { return }
         noteBlankOrigin()
         followTask = Task { [weak self] in
-            while let self, !Task.isCancelled {
+            while let self, !Task.isCancelled, !self.app.isRetired {
                 do {
                     let stream = self.app.mux.open("session/follow", [
                         "request": [
@@ -185,11 +161,11 @@ final class SessionModel {
                     ])
                     for try await frame in stream {
                         await self.app.arrivalLanded()
-                        guard !Task.isCancelled else { return }
+                        guard !Task.isCancelled, !self.app.isRetired else { return }
                         self.apply(frame)
                     }
                 } catch {
-                    if Task.isCancelled { return }
+                    if Task.isCancelled || self.app.isRetired { return }
                     if (error as? EngineError)?.code == "session/not-found" {
                         if self.subagentAddress == nil, self.app.botTeam.teamSessionIds.contains(self.sessionId) {
                             // The Bot team's: ds-bot knows its Bots and groups by these ids, so another
@@ -197,12 +173,14 @@ final class SessionModel {
                             // made again under its own id (BotModel.restoreChat).
                             if await self.app.botTeam.restoreChat(self.sessionId) { continue }
                         } else if await self.replaceLostBlank() {
+                            guard !Task.isCancelled, !self.app.isRetired else { return }
                             // A blank conversation the engine lost while it was on screen (the engine
                             // restarted as it was being made: the first launch of an update installs its
                             // plugins and restarts twice) gives way to a new one, and nothing shows.
                             self.followTask = nil
                             return
                         }
+                        guard !Task.isCancelled, !self.app.isRetired else { return }
                         // Gone for good: said once. Asking again every second brought the alert back
                         // each time it was closed.
                         self.error = error.localizedDescription
@@ -241,9 +219,10 @@ final class SessionModel {
               !items.contains(where: { if case .user = $0 { true } else { false } }) else { return false }
         blankOrigin = nil
         await app.refreshSessions()
-        guard let workspace = app.workspaces.first(where: { $0.id == origin.workspaceId }),
+        guard !Task.isCancelled, !app.isRetired,
+              let workspace = app.workspaces.first(where: { $0.id == origin.workspaceId }),
               let made = try? await app.createSession(in: workspace, agentPreset: origin.agentPreset),
-              !made.isEmpty, made != sessionId else { return false }
+              !Task.isCancelled, !app.isRetired, !made.isEmpty, made != sessionId else { return false }
         if let draft = DraftStore.shared.read(sessionId) { DraftStore.shared.write(draft, for: made) }
         NotificationCenter.default.post(name: .blankConversationReplaced, object: nil, userInfo: ["lost": sessionId, "made": made])
         return true
@@ -253,6 +232,11 @@ final class SessionModel {
         invalidateHistoryRequests()
         followTask?.cancel()
         followTask = nil
+        projectionTask?.cancel()
+        projectionTask = nil
+        firstCardText = nil
+        stream = StreamRecovery()
+        clearLiveDisplay()
         waitClaims.values.forEach { $0.cancel() }
         waitClaims = [:]
         waitTimers.values.forEach { $0.cancel() }
@@ -276,12 +260,15 @@ final class SessionModel {
     }
 
     func apply(_ frame: JSON) {
+        guard !app.isRetired else { return }
         switch frame["type"].string {
         case "snapshot":
             if app.cardClock.enabled, subagentAddress == nil, app.botTeam.visibleSession == sessionId {
                 app.cardClock.stopWatching()
             }
             firstCardText = nil
+            projectionTask?.cancel()
+            projectionTask = nil
             invalidateHistoryRequests()
             events = frame["records"].array.map { $0["event"] }
             // A message sent as the stream dropped comes back in the snapshot, not as an event:
@@ -298,9 +285,15 @@ final class SessionModel {
             deskPetLiveAfter = cursor
             if PetDefaults.isEnabled { clearDeskPetCompletion() }
             applyProjections(frame["projections"]["values"])
-            resetLive()
+            stream = StreamRecovery()
+            clearLiveDisplay()
             snapshotThrough = timeline.items.reduce(0) { last, item in if case .user(let seq, _, _, _) = item { max(last, seq) } else { last } }
             publishTimeline()
+            if stream.restore(frame["assistantStream"], cursor: cursor, privateChat: isPrivateBot) {
+                liveTurn = stream.turn
+                running = true
+                publishLive()
+            }
             loaded = true
             error = nil
         case "event":
@@ -318,7 +311,12 @@ final class SessionModel {
                     firstCardText = (turn, witness)
                 }
             }
-            if event["type"].string == "turn/end" { observedTurn = nil; firstCardText = nil }
+            if event["type"].string == "turn/end" {
+                observedTurn = nil
+                firstCardText = nil
+                stream = StreamRecovery()
+                clearLiveDisplay()
+            }
             composer.observe(event)
             events.append(event)
             if timeline.apply(event) { publishTimeline() } else { publishTimelineState() }
@@ -374,40 +372,22 @@ final class SessionModel {
 
     /// Live assistant output between attempt start and its durable `assistant/message`.
     private func applyStream(_ frame: JSON) {
-        switch frame["type"].string {
-        case "start":
+        switch stream.accept(frame, privateChat: isPrivateBot) {
+        case .start:
             if PetDefaults.isEnabled { clearDeskPetCompletion() }
-            resetLive()
-            liveAttempt = frame["attemptId"].string
-            liveStep = (frame["turn"].int, frame["step"].int)
+            clearLiveDisplay()
+            liveTurn = stream.turn
             running = true
-        case "chunk":
-            guard frame["attemptId"].string == liveAttempt else { return }
-            let chunk = frame["chunk"]
-            let index = chunk["index"].int ?? 0
-            switch chunk["type"].string {
-            case "text-delta", "reasoning-delta":
-                let kind = chunk["type"].string == "text-delta" ? "text" : "reasoning"
-                livePartials[index, default: LivePartial(kind: kind)].text += chunk["text"].string ?? ""
-                if kind == "text", let text = chunk["text"].string, !text.isEmpty {
-                    if let trace = firstCardText, trace.turn == liveStep.turn {
-                        trace.witness(.text)
-                        firstCardText = nil
-                    }
-                    callListener?(.text(text))
-                }
-            case "tool-call-delta":
-                let changed = livePartials[index, default: LivePartial(kind: "tool")].appendTool(
-                    chunk, privateChat: subagentAddress == nil && app.botTeam.botOwning(sessionId)?.sessionId == sessionId)
-                guard changed else { return }
-            default:
-                return
+        case .text(let text):
+            if let trace = firstCardText, trace.turn == stream.turn {
+                trace.witness(.text)
+                firstCardText = nil
             }
+            callListener?(.text(text))
             scheduleLivePublish()
-        case "end":
-            if frame["attemptId"].string == liveAttempt { resetLive() }
-        default:
-            break
+        case .changed: scheduleLivePublish()
+        case .end: clearLiveDisplay()
+        case .none: break
         }
     }
 
@@ -415,13 +395,15 @@ final class SessionModel {
         guard livePublish == nil else { return }
         livePublish = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(80))
-            guard let self, !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled, !self.app.isRetired else { return }
             self.livePublish = nil
             self.publishLive()
         }
     }
 
     private func publishLive() {
+        stream.prepareArguments()
+        let livePartials = stream.partials
         let indices = livePartials.keys.sorted()
         var projection: [Int: String] = [:]
         var start = 0
@@ -443,21 +425,19 @@ final class SessionModel {
                 let text = projection[index] ?? partial.text
                 return text.isEmpty ? nil : .text(id: "live-\(index)", text: text)
             case "reasoning":
-                let id = AssistantBlock.reasoningId(turn: liveStep.turn, step: liveStep.step, index: index)
+                let id = AssistantBlock.reasoningId(turn: stream.turn, step: stream.step, index: index)
                 return .reasoning(id: id ?? "live-\(index)", text: partial.text)
             default:
-                let args: JSON = partial.cardPending ? .null : ((try? JSONDecoder().decode(JSON.self, from: Data(partial.text.utf8))) ?? .null)
+                let args = partial.arguments
                 return .tool(ToolCall(id: partial.toolId ?? "live-\(index)", name: partial.toolName ?? "…", arguments: args, rawArguments: partial.text))
             }
         }
     }
 
-    private func resetLive() {
+    private func clearLiveDisplay() {
+        liveTurn = nil
         livePublish?.cancel()
         livePublish = nil
-        liveAttempt = nil
-        liveStep = (nil, nil)
-        livePartials = [:]
         if !live.isEmpty { live = [] }
     }
 
@@ -488,7 +468,7 @@ final class SessionModel {
 
     private func publishTimelineState() {
         if let value = timeline.title, value != title { title = value }
-        if liveAttempt == nil, running != timeline.running { running = timeline.running }
+        if stream.id == nil, running != timeline.running { running = timeline.running }
         if runningSince != timeline.runningSince { runningSince = timeline.runningSince }
     }
 
@@ -663,8 +643,9 @@ final class SessionModel {
         projectionTask?.cancel()
         projectionTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(150))
-            guard let self, !Task.isCancelled else { return }
-            if let value = try? await self.client.call("session/projections", ["request": ["sessionId": .string(self.sessionId)]]) {
+            guard let self, !Task.isCancelled, !self.app.isRetired else { return }
+            if let value = try? await self.client.call("session/projections", ["request": ["sessionId": .string(self.sessionId)]]),
+               !Task.isCancelled, !self.app.isRetired {
                 self.applyProjections(value["values"])
             }
         }

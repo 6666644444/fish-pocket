@@ -107,7 +107,8 @@ struct ImageGenCard: View {
         guard batch, let text = call.result else { return [] }
         return text.split(separator: "\n").map(String.init).compactMap { line in
             guard let range = line.range(of: " — failed: ") else { return nil }
-            return String(localized: "「\(String(line[..<range.lowerBound]))」没有生成：\(String(line[range.upperBound...]))")
+            let reason = ImageGenFailure(message: String(line[range.upperBound...])).guidance
+            return String(localized: "「\(String(line[..<range.lowerBound]))」没有生成：\(reason)")
         }
     }
 
@@ -128,21 +129,50 @@ struct ImageGenCard: View {
     // MARK: Failed
 
     private func failure(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let reason = ImageGenFailure(message: message)
+        return VStack(alignment: .leading, spacing: 10) {
             Label(call.displayName == "edit_image" ? "图片没有编辑成功" : "图片没有生成成功", systemImage: "exclamationmark.triangle")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Palette.ink)
-            if !message.isEmpty {
-                Text(message.trimmingCharacters(in: .whitespacesAndNewlines))
-                    .font(.footnote)
-                    .foregroundStyle(Palette.secondary)
-                    .lineLimit(4)
+            Text(verbatim: reason.guidance)
+                .font(.footnote)
+                .foregroundStyle(Palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if reason.offersSettings {
+                Button("生图设置") { app.requestCredentials(.imageGen) }
+                    .buttonStyle(.capsule(.outline, height: 36, fill: false))
             }
-            Button("生图设置") { app.requestCredentials(.imageGen) }
-                .buttonStyle(.capsule(.outline, height: 36, fill: false))
         }
         .padding(14)
         .frame(maxWidth: 320, alignment: .leading)
         .background(Palette.field, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+private extension ImageGenFailure {
+    var guidance: String {
+        switch self {
+        case .phone: String(localized: "当前生图服务要求先绑定手机号。")
+        case .signedOut: String(localized: "Fish Pocket 的登录已失效，请重新登录。")
+        case .moderation: String(localized: "描述或图片未通过生图服务的内容审核。")
+        case .balance: String(localized: "生图服务提示余额或额度已用完。")
+        case .noKey: String(localized: "现在选的生图服务还没有填 API Key 或登录。")
+        case .key: String(localized: "生图服务未接受当前密钥，请检查密钥和生图权限。")
+        case .setup: String(localized: "生图配置不完整，请检查服务地址、模型和工作流。")
+        case .model: String(localized: "当前生图模型不可用，请检查模型名称和权限。")
+        case .stopped: String(localized: "生图已停止。")
+        case .timeout: String(localized: "生图等待超时，请先确认服务端是否已完成。")
+        case .network: String(localized: "无法连接生图服务，请检查网络和服务地址。")
+        case .input, .request: String(localized: "请检查描述、参考图和所选尺寸是否符合模型要求。")
+        case .busy, .server: String(localized: "生图服务暂时繁忙，请稍后再试。")
+        case .other: String(localized: "请打开调用详情查看失败原因。")
+        }
+    }
+
+    var offersSettings: Bool {
+        switch self {
+        case .phone, .signedOut, .balance, .noKey, .key, .setup, .model, .network: true
+        default: false
+        }
     }
 }

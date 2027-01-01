@@ -81,12 +81,12 @@ final class HeartbeatBotBindings {
         var observe: Bool
     }
 
-    private static let storageKey = "dsh.chat.heartbeat.botBindings.v1"
-    private static let seededKey = "dsh.chat.heartbeat.autoBoundMain.v1"
+    private static var storageKey: String { RecoveryProfile.localKey("dsh.chat.heartbeat.botBindings.v1") }
+    private static var seededKey: String { RecoveryProfile.localKey("dsh.chat.heartbeat.autoBoundMain.v1") }
 
     // Keep v1 as the source of enabled permissions for older builds. The ledger remembers
     // explicit OFF and sessions we might have enabled, even across a lost response or rotation.
-    private static let ledgerKey = "dsh.chat.heartbeat.bindingLedger.v2"
+    private static var ledgerKey: String { RecoveryProfile.localKey("dsh.chat.heartbeat.bindingLedger.v2") }
     private struct Record: Codable, Equatable {
         var disabled = false
         var verifiedOff = false
@@ -203,7 +203,7 @@ final class HeartbeatBotBindings {
     }
 
     private var canSeed: Bool {
-        rules.isEmpty && records.isEmpty && !UserDefaults.standard.bool(forKey: Self.seededKey)
+        RecoveryProfile.live == nil && rules.isEmpty && records.isEmpty && !UserDefaults.standard.bool(forKey: Self.seededKey)
             && UserDefaults.standard.object(forKey: Self.storageKey) == nil
     }
 
@@ -488,8 +488,8 @@ final class HeartbeatBotBindings {
 @MainActor
 @Observable
 final class FishBotBindings {
-    private static let storageKey = "dsh.chat.fish.boundBotId.v1"
-    private static let configuredKey = "dsh.chat.fish.configured.v1"
+    private static let storageKey = RecoveryProfile.localKey("dsh.chat.fish.boundBotId.v1")
+    private static let configuredKey = RecoveryProfile.localKey("dsh.chat.fish.configured.v1")
 
     private struct SyncSnapshot: Equatable {
         var botId: String
@@ -593,10 +593,13 @@ final class FishBotBindings {
                     if !manual && !inspectedBinding {
                         let current: JSON = try await client.call("companion.fishBinding")
                         guard token == revision else { throw CancellationError() }
+                        guard current["unreadable"].bool != true else {
+                            throw URLError(.cannotDecodeContentData)
+                        }
                         if current["persisted"].bool == true {
                             target = current["botId"].string
                             boundBotId = target
-                        } else if !UserDefaults.standard.bool(forKey: Self.configuredKey), target == nil {
+                        } else if RecoveryProfile.live == nil, !UserDefaults.standard.bool(forKey: Self.configuredKey), target == nil {
                             guard let first = latestBots.first(where: { !$0.hidden && !$0.sessionId.isEmpty }) else {
                                 state = .pending
                                 return

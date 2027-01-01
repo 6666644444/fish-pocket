@@ -17,6 +17,10 @@ fixture = r"""
 import Foundation
 import Observation
 
+@MainActor enum RecoveryProfile {
+    static var live: String?
+    static func localKey(_ key: String) -> String { live.map { key + "." + $0 } ?? key }
+}
 @MainActor enum Suite {
     static let key = "Firefly.Heartbeat.Test.\(UUID())"
     static let defaults = UserDefaults(suiteName: key)!
@@ -117,6 +121,19 @@ extension HeartbeatBotBindings {
     static func pair() -> (H, EngineClient) { Suite.reset(); return (H(), EngineClient()) }
     static func main() async {
         defer { Suite.reset() }
+        do {
+            let (current, engine) = pair()
+            _ = await write(current, engine, all)
+            RecoveryProfile.live = "imported"
+            let imported = H(), fresh = EngineClient()
+            imported.synchronize([a, b], engine: fresh)
+            await imported.drain()
+            expect(imported.rules.isEmpty && fresh.adds.isEmpty, "import never assumes a device grant")
+            _ = await write(imported, fresh, .init(deliver: true, observe: false))
+            expect(H().rules["a"]?.observe == false, "new permission belongs to its restored profile")
+            RecoveryProfile.live = nil
+            expect(H().rules["a"] == all, "undo preserves the device permission")
+        }
         do {
             let (h, rpc) = pair()
             h.synchronize([a, b], engine: rpc); await h.drain()

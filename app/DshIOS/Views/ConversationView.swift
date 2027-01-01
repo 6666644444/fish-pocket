@@ -1740,7 +1740,9 @@ private struct TimelineList: View {
                 Group {
                     if case .bot(let id)? = botChat {
                         // Made again as it shows: its mark grows out of a point then, not while unseen.
-                        BotActivityLine(botId: id, model: model).id(sending)
+                        if !hidesActivity(model, bot: bot) {
+                            BotActivityLine(botId: id, model: model).id(sending)
+                        }
                     } else {
                         RunningIndicator(since: model.runningSince)
                     }
@@ -1926,18 +1928,37 @@ private struct ActiveTurn: View {
     let blocks: [AssistantBlock]
     let startedAt: Date?
     @Environment(\.botComposer) private var botChat
+    @Environment(\.botTimeline) private var bot
 
     var body: some View {
-        let live = shownLive(model.live, botChat: botChat)
+        let live = shownLive(model, botChat: botChat, bot: bot, turn: turn)
         AssistantTurnView(blocks: blocks + live, turn: turn, inProgress: true, liveCount: live.count, startedAt: startedAt, endedAt: nil, info: model.turnInfo[turn])
     }
 }
 
 /// What of the streamed attempt shows. A Bot's own chat reads like a message from a person: its words
 /// arrive whole, once written, and until then the Bot's line below says it is typing.
-private func shownLive(_ live: [AssistantBlock], botChat: BotComposer?) -> [AssistantBlock] {
+@MainActor
+private func hidesActivity(_ model: SessionModel, bot: BotTimeline?) -> Bool {
+    if let current = model.liveTurn, bot?.hiddenTurns.contains(current) == true { return true }
+    guard let last = model.items.last else { return false }
+    if case .trigger(let trigger) = last, trigger.handoff { return true }
+    if case .assistant(let turn, _, _, _) = last, model.liveTurn == nil || model.liveTurn == turn {
+        return bot?.hides(last) == true
+    }
+    return false
+}
+
+@MainActor
+private func shownLive(_ model: SessionModel, botChat: BotComposer?, bot: BotTimeline?, turn: Int?) -> [AssistantBlock] {
+    let live = model.live
+    if let turn, let current = model.liveTurn, turn != current { return [] }
     guard case .bot? = botChat else { return live }
-    return live.filter { if case .text = $0 { false } else { true } }
+    if hidesActivity(model, bot: bot) { return [] }
+    // Show only the opted-in thinking row. Draft text, tool arguments and
+    // uncommitted cards stay out of the private conversation.
+    guard bot?.showsThinking == true else { return [] }
+    return live.filter { if case .reasoning = $0 { true } else { false } }
 }
 
 /// A running session before its turn has a durable message: the streamed attempt,
@@ -1945,9 +1966,10 @@ private func shownLive(_ live: [AssistantBlock], botChat: BotComposer?) -> [Assi
 private struct LiveSection: View {
     let model: SessionModel
     @Environment(\.botComposer) private var botChat
+    @Environment(\.botTimeline) private var bot
 
     var body: some View {
-        let live = shownLive(model.live, botChat: botChat)
+        let live = shownLive(model, botChat: botChat, bot: bot, turn: nil)
         // In a Bot's own chat the Bot's mark below is the loading line.
         if case .bot? = botChat, live.isEmpty {} else {
             AssistantTurnView(blocks: live, turn: nil, inProgress: true, liveCount: live.count, startedAt: nil, endedAt: nil)
@@ -2301,18 +2323,17 @@ struct AssistantTurnView: View {
         // their own like the pictures, or in order with a Bot's words. None in a group chat.
         let cardsInline = !botReply && !quiet && showWork
         let cardsApart = bot?.room != true && !cardsInline && !quiet
-        if tailShown || !published.isEmpty {
+        let thoughts = (botReply || quiet) && bot?.showsThinking == true
+            ? blocks.prefix(finalStart).enumerated().filter { if case .reasoning = $0.element { true } else { false } }
+            : []
+        if tailShown || !published.isEmpty || !thoughts.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                if botReply {
-                    // With 「显示思考过程」 on, its reasoning shows on its own, as ds-bot's thinking row does.
-                    if let bot, bot.showsThinking {
-                        let reasoning = Array(blocks.prefix(finalStart).filter { if case .reasoning = $0 { true } else { false } })
-                        if !reasoning.isEmpty {
-                            VStack(alignment: .leading, spacing: 0) {
-                                ForEach(reasoning, id: \.id) { block in BlockView(block: block, live: false).equatable() }
-                                if let turn, finished { BotThinkingTime(turn: turn) }
-                            }
+                if !thoughts.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(thoughts, id: \.element.id) { index, block in
+                            BlockView(block: block, live: isLive(index)).equatable()
                         }
+                        if let turn, finished { BotThinkingTime(turn: turn) }
                     }
                 }
                 // While working the step line always shows (the one loading indicator of the turn);
