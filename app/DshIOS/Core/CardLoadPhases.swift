@@ -9,6 +9,8 @@ struct FishTurnTiming: Codable, Equatable {
     var viewStreamMs, viewCallMs, acceptedViewCallMs, viewReceiptMs, inlineMarkerMs: Int?
     var viewCalls, viewsAccepted, viewOverLimit: Int?
     var firstOutputWaitMs, acceptedViewStreamMs, acceptedViewLastDeltaMs: Int?
+    var acceptedViewRequestMs, acceptedViewReasoningMs, limitedViewRequestMs, limitedViewReasoningMs: Int?
+    var limitedViewStreamMs, limitedViewLastDeltaMs, limitedViewResultMs, callsAfterLimit: Int?
 
     enum Dominant { case model, tools, unknown }
     var dominant: Dominant {
@@ -28,6 +30,7 @@ struct FishTurnTiming: Codable, Equatable {
 /// first attempted card and the first accepted card need not be the same one.
 struct CardLoadPhases: Equatable {
     var outputWait, streaming, dispatchWait, receiptWait, remaining, inlineRecorded: Int?
+    var beforeCardRequest, reasoning, limitAt, limitReasoning, limitStreaming, afterLimit, laterCalls: Int?
 
     init(_ timing: FishTurnTiming) {
         let total = timing.turnMs
@@ -44,6 +47,21 @@ struct CardLoadPhases: Equatable {
         if timing.attempts == 1 {
             inlineRecorded = span(timing.firstTextMs, timing.inlineMarkerMs)
         }
+        // A rejected card may be the only card of a long turn. Show its
+        // wait even when the provider later produces a different, valid card.
+        if let count = timing.viewOverLimit, count > 0, let result = span(0, timing.limitedViewResultMs) {
+            limitAt = result
+            afterLimit = span(result, total)
+            if let calls = timing.callsAfterLimit, calls >= 0 { laterCalls = calls }
+            if let generation = span(timing.limitedViewStreamMs, timing.limitedViewLastDeltaMs),
+               span(timing.limitedViewLastDeltaMs, result) != nil {
+                limitStreaming = generation
+                if let lead = span(timing.limitedViewRequestMs, timing.limitedViewStreamMs),
+                   let duration = timing.limitedViewReasoningMs, duration >= 0, duration <= lead {
+                    limitReasoning = duration
+                }
+            }
+        }
         guard let count = timing.viewsAccepted, count > 0,
               let receipt = span(timing.acceptedViewCallMs, timing.viewReceiptMs) else { return }
         receiptWait = receipt
@@ -52,5 +70,11 @@ struct CardLoadPhases: Equatable {
               let dispatch = span(timing.acceptedViewLastDeltaMs, timing.acceptedViewCallMs) else { return }
         streaming = generation
         dispatchWait = dispatch
+        if let lead = span(timing.acceptedViewRequestMs, timing.acceptedViewStreamMs) {
+            beforeCardRequest = timing.acceptedViewRequestMs
+            if let duration = timing.acceptedViewReasoningMs, duration >= 0, duration <= lead {
+                reasoning = duration
+            }
+        }
     }
 }

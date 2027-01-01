@@ -61,7 +61,32 @@ function patchBotMemory(source) {
     + '        ownWatermark:');
 }
 
+// Fish's local show_view has no aggregate byte quota. Keep the public
+// viewBytes() utility, JSON and title checks, normalization, component limits,
+// formulas and answer validation. Avoid allocating a second, UTF-8 copy of a
+// large card just to discard its length. The two prebuilt clients inline the
+// same check; their exact release files are verified during assembly.
+function patchViewChecks(source) {
+  source = replace(source, 'VIEW_BYTE_LIMIT = 8192', 'VIEW_BYTE_LIMIT = Infinity');
+  const head = 'function checkShownView(title, sent) {\n';
+  const start = source.indexOf(head) + head.length;
+  const end = source.indexOf('  if (title ', start);
+  const quota = source.slice(start, end);
+  if (start < head.length || end <= start || !quota.includes('viewBytes(title, sent)') ||
+      !quota.includes('if (bytes > VIEW_BYTE_LIMIT)')) throw new Error('unexpected show_view validation');
+  return replace(source, quota,
+    '  try { JSON.stringify(sent) } catch { return { error: "The view is not JSON data." } }\n');
+}
+
+function patchViewTool(source) {
+  source = replace(source, 'columns: [{ key, label }]', 'columns: [{ key: non-empty string, label: string }]');
+  return replace(source, 'Keep the view under 8 KB.',
+    'Send one complete, concise view. Do not run commands to measure its size.');
+}
+
 function patchBotPrompt(source) {
+  source = replace(source, 'The view argument is limited to 8 KB.',
+    'Send the complete view directly. Do not count its bytes or use shell commands to build it.');
   // Adjust the compiled-in rules before DS Bot joins them with user instructions.
   source = replace(source, '## You are the Main Bot (Chief of Staff)', '## You are the Main Bot');
   source = replace(source, "You run the user\\'s Bot team: you decide who does what, create new Bots, and report back.",
@@ -654,6 +679,10 @@ function patchQueueController(source) {
 // Match the exact upstream files or the bytes produced by chat-plugin-repairs.mjs.
 // The load hook only modifies the in-memory source and skips other versions.
 const patches = {
+  'deep-view/src/core/views.js': [['bebb9462e2d01e7cf9e960e9dfc4d55c60bb2acfd80e8ad7e3c7b96bc60b1394'], patchViewChecks],
+  'deep-view/src/core/tool-schema.js': [['c9a15d84c46d95ddd2d7d24255e86046288a67f37b19945a5ee75cff7fcd9435'], patchViewTool],
+  'deep-view/client.js': [['25f7b26768015cf57310a256a6987cbce37146202950576fecf62807517d42a6'], patchViewChecks],
+  'ds-bot/client.js': [['fe205634fd6aa1b5b1f2fce260930b04377b1479551093afe143ce7e9ada5951'], patchViewChecks],
   'ds-bot/src/host/prompt.js': [['7cfbbd18e181190b8e1cf81f893debca9c44425e1655060a9e574028177f7d2c'], patchBotPrompt],
   'ds-bot/src/host/memory.js': [['13f0c0c186858e52f586dacfc8eef8105cdf34a12aa09b10dcdf24822383783b'], patchBotMemory],
   '@deepseek-ai/dsh-api-session-controller/lib/index.js': [['c6ce8f8014d943c8f2dceaf7a9b184a56b2de757de6097938646549d2d2a9087'], patchQueueController],
@@ -679,7 +708,7 @@ const patches = {
 
 export function patchInstalledModule(url, result) {
   if (result.format !== 'module' || !url.startsWith('file:')) return result;
-  const match = new URL(url).pathname.match(/\/node_modules\/((?:@[^/]+\/)?[^/]+)\/((?:lib|dist)\/[^/]+\.js|src\/host\/(?:prompt|memory)\.js)$/);
+  const match = new URL(url).pathname.match(/\/node_modules\/((?:@[^/]+\/)?[^/]+)\/((?:lib|dist)\/[^/]+\.js|src\/host\/(?:prompt|memory)\.js|src\/core\/(?:views|tool-schema)\.js|client\.js)$/);
   const key = match ? `${match[1]}/${match[2]}` : undefined;
   if (!key || !Object.hasOwn(patches, key) || result.source == null) return result;
   const [expected, apply] = patches[key];

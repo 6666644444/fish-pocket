@@ -31,6 +31,50 @@ final class StreamRecoveryTests: XCTestCase {
         XCTAssertNil(timing.phases.dispatchWait)
     }
 
+    func testOversizeAndSuccessfulCallsShowIndependentWaitsAndRejectBadOffsets() {
+        var sample = FishTurnTiming(turnMs: 90_000, modelMs: 80_000, toolMs: 2_000, attempts: 4,
+                                    repeated: 0, failed: 0, batches: 3, toolsRequested: 5,
+                                    inputTokens: nil, outputTokens: nil)
+        sample.viewOverLimit = 1
+        sample.limitedViewRequestMs = 2_000
+        sample.limitedViewReasoningMs = 32_000
+        sample.limitedViewStreamMs = 38_000
+        sample.limitedViewLastDeltaMs = 42_000
+        sample.limitedViewResultMs = 43_000
+        sample.callsAfterLimit = 3
+        XCTAssertEqual(sample.phases.limitAt, 43_000)
+        XCTAssertEqual(sample.phases.limitReasoning, 32_000)
+        XCTAssertEqual(sample.phases.limitStreaming, 4_000)
+        XCTAssertEqual(sample.phases.afterLimit, 47_000)
+        XCTAssertEqual(sample.phases.laterCalls, 3)
+        XCTAssertNil(sample.phases.streaming)
+        XCTAssertNil(sample.phases.reasoning)
+        sample.viewsAccepted = 1
+        sample.acceptedViewRequestMs = 60_000
+        sample.acceptedViewReasoningMs = 7_000
+        sample.acceptedViewStreamMs = 68_000
+        sample.acceptedViewLastDeltaMs = 77_000
+        sample.acceptedViewCallMs = 77_300
+        sample.viewReceiptMs = 78_000
+        XCTAssertEqual(sample.phases.beforeCardRequest, 60_000)
+        XCTAssertEqual(sample.phases.reasoning, 7_000)
+        XCTAssertEqual(sample.phases.remaining, 12_000)
+        XCTAssertEqual(sample.phases.afterLimit, 47_000)
+        sample.limitedViewLastDeltaMs = 50_000
+        sample.limitedViewReasoningMs = .max
+        sample.acceptedViewReasoningMs = 9_000
+        sample.callsAfterLimit = -1
+        XCTAssertNil(sample.phases.reasoning)
+        XCTAssertNil(sample.phases.limitReasoning)
+        XCTAssertNil(sample.phases.limitStreaming)
+        XCTAssertNil(sample.phases.laterCalls)
+        sample.viewOverLimit = 0
+        XCTAssertNil(sample.phases.limitAt)
+        sample.limitedViewResultMs = .min
+        sample.viewOverLimit = 1
+        XCTAssertNil(sample.phases.afterLimit)
+    }
+
     func testLegacyAndInlineTimingAreConservative() throws {
         var timing = FishTurnTiming(turnMs: 222, modelMs: 200, toolMs: 0, attempts: 1,
                                     repeated: 0, failed: 0, batches: 0, toolsRequested: 0,

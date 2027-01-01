@@ -296,11 +296,28 @@ private struct CardPhaseRows: View {
 
     var body: some View {
         row("请求至首个输出", phases.outputWait)
+        if let limit = phases.limitAt {
+            Text("引擎返回了旧版的大小限制提示。下面列出首次被拒前后的用时。")
+                .font(.footnote).foregroundStyle(.secondary)
+            row("本轮开始至首次超限", limit)
+            row("超限卡片的推理输出跨度", phases.limitReasoning)
+            row("超限卡片的参数输出", phases.limitStreaming)
+            row("首次超限至本轮结束", phases.afterLimit)
+            if let count = phases.laterCalls {
+                LabeledContent("超限后续步骤的工具调用次数", value: count.formatted())
+            }
+        }
+        row("成功卡片请求前的耗时", phases.beforeCardRequest)
+        row("成功卡片的推理输出跨度", phases.reasoning)
         row("卡片参数流式输出", phases.streaming)
         row("参数结束至工具调用", phases.dispatchWait)
         row("卡片调用至工具回执", phases.receiptWait)
         row("回执至本轮结束", phases.remaining)
         row("首段正文至内联卡片记录", phases.inlineRecorded)
+        if phases.reasoning != nil || phases.limitReasoning != nil {
+            Text("推理跨度从卡片参数之前的首段推理输出算到末段，含网络间隔。各项时间可能重叠。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
         if let display {
             row("界面计时起点至首次挂载", display.nativeMountMs)
             row("界面计时起点至网页加载完成", display.webLoadMs)

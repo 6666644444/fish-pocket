@@ -1,6 +1,346 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "这张卡片当时超过了旧版的大小限制，未能显示。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This card could not be shown because it exceeded the previous size limit."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta tarjeta no se pudo mostrar porque superaba el límite de tamaño anterior."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このカードは旧バージョンのサイズ上限を超えたため、表示されませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 카드는 이전 버전의 크기 제한을 초과해 표시되지 않았습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這張卡片當時超過了舊版的大小限制，未能顯示。"
+          }
+        }
+      }
+    },
+    "引擎返回了旧版的大小限制提示。下面列出首次被拒前后的用时。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The engine reported the previous size limit. These timings are relative to the first refusal."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El motor indicó el límite de tamaño anterior. Los tiempos se refieren al primer rechazo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エンジンから旧サイズ上限の通知がありました。初回の拒否前後にかかった時間を表示します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "엔진에서 이전 크기 제한을 보고했습니다. 첫 거부 전후의 소요 시간입니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引擎傳回了舊版的大小限制提示。下方列出第一次被拒前後的耗時。"
+          }
+        }
+      }
+    },
+    "本轮开始至首次超限" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn start to first size rejection"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Del inicio del turno al primer rechazo por tamaño"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターン開始から最初のサイズ超過まで"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "턴 시작부터 첫 크기 초과까지"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本輪開始至首次超限"
+          }
+        }
+      }
+    },
+    "超限卡片的推理输出跨度" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reasoning span for the oversized card"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Duración del razonamiento de la tarjeta excedida"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上限を超えたカードの推論出力時間"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "크기 초과 카드의 추론 출력 구간"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超限卡片的推理輸出跨度"
+          }
+        }
+      }
+    },
+    "超限卡片的参数输出" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parameter streaming for the oversized card"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Emisión de parámetros de la tarjeta excedida"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上限を超えたカードの引数出力時間"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "크기 초과 카드의 매개변수 출력"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超限卡片的參數輸出"
+          }
+        }
+      }
+    },
+    "首次超限至本轮结束" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "First size rejection to turn end"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Del primer rechazo por tamaño al final del turno"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最初のサイズ超過からターン終了まで"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "첫 크기 초과부터 턴 종료까지"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "首次超限至本輪結束"
+          }
+        }
+      }
+    },
+    "超限后续步骤的工具调用次数" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tool calls in later steps after the rejection"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Llamadas a herramientas en pasos posteriores al rechazo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サイズ超過後のステップでのツール呼び出し回数"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "크기 초과 후 다음 단계의 도구 호출 횟수"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超限後續步驟的工具呼叫次數"
+          }
+        }
+      }
+    },
+    "成功卡片请求前的耗时" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Time before the successful card request"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Espera hasta la solicitud de la tarjeta aceptada"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "表示されたカードのリクエストまでの時間"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "성공한 카드 요청 전 소요 시간"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "成功卡片請求前的耗時"
+          }
+        }
+      }
+    },
+    "成功卡片的推理输出跨度" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reasoning span for the successful card"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Duración del razonamiento de la tarjeta aceptada"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "表示されたカードの推論出力時間"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "성공한 카드의 추론 출력 구간"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "成功卡片的推理輸出跨度"
+          }
+        }
+      }
+    },
+    "推理跨度从卡片参数之前的首段推理输出算到末段，含网络间隔。各项时间可能重叠。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reasoning spans the first to the last reasoning output before card parameters, including network gaps. Times may overlap."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El periodo de razonamiento abarca desde la primera hasta la última salida de razonamiento antes de los parámetros de la tarjeta, incluidas las pausas de red. Los tiempos pueden solaparse."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推論時間は、カードの引数より前の最初の推論出力から最後の出力までです。通信の待ち時間も含みます。各区間は重なる場合があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "추론 구간은 카드 매개변수가 나오기 전 첫 추론 출력부터 마지막 출력까지이며 네트워크 지연을 포함합니다. 각 구간은 겹칠 수 있습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推理跨度從卡片參數之前的首段推理輸出算到末段，含網路間隔。各項時間可能重疊。"
+          }
+        }
+      }
+    },
     "取消本次切换" : {
       "localizations" : {
         "en" : {

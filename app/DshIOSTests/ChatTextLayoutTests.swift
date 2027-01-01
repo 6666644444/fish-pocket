@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import WebKit
 import XCTest
 @testable import DshIOS
 
@@ -268,6 +269,89 @@ final class ChatTextLayoutTests: XCTestCase {
         selection.clearSelection(in: text)
         XCTAssertNil(tap.view)
         XCTAssertEqual(text.selectedRange.length, 0)
+    }
+
+    @MainActor
+    func testLargeShowViewLoadsThroughTheBotRendererWithoutTruncation() async throws {
+        // A durable tool receipt, synthetic HTML and a marker
+        // after 64 KiB. No personal history, model, network or external URL.
+        let html = "<!--" + String(repeating: "示意", count: 12_000) +
+            "--><output id='end'>waiting</output><script>document.getElementById('end').textContent='complete'</script>"
+        let args: JSON = ["view": ["type": "html", "html": .string(html), "summary": "demo"]]
+        let encoded = try JSONEncoder().encode(args)
+        XCTAssertGreaterThan(encoded.count, 64 * 1024)
+        let call = ToolCall(id: "shown", name: "show_view", arguments: try JSON.parse(encoded),
+                            rawArguments: String(decoding: encoded, as: UTF8.self), result: "The view is on screen.")
+        let published = BotTurnEvents.publishedViews(in: [.tool(call)])
+        guard case .tool(let ready)? = published.first else { return XCTFail("Card was dropped after the receipt") }
+        let root = ready.arguments["view"]
+        XCTAssertEqual(root["html"].string, html)
+
+        @MainActor final class Probe {
+            var mounted = false
+            var loaded = false
+        }
+        let probe = Probe()
+        let witness: FishCardWitness = { stage in
+            if case .mounted = stage { probe.mounted = true }
+            if case .webLoaded = stage { probe.loaded = true }
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: BotShownView(title: "Demo", root: root).environment(\.fishCardWitness, witness))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKey()
+        }
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !(probe.mounted && probe.loaded) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(probe.mounted)
+        guard probe.loaded else { return XCTFail("Card navigation did not finish") }
+        var pending: [UIView] = [window]
+        var web: WKWebView?
+        while let item = pending.popLast() {
+            if let found = item as? WKWebView { web = found; break }
+            pending += item.subviews
+        }
+        let rendered = try XCTUnwrap(web)
+        XCTAssertFalse(rendered.configuration.websiteDataStore.isPersistent)
+        let marker: String? = await withCheckedContinuation { continuation in
+            rendered.evaluateJavaScript("document.getElementById('end')?.textContent") { value, _ in
+                continuation.resume(returning: value as? String)
+            }
+        }
+        XCTAssertEqual(marker, "complete")
+    }
+
+    @MainActor
+    func testOversizeNoticeRequiresTheRealReceiptAndClearsOnSuccess() {
+        let problem = "The view is 9300 bytes; the limit is 8192."
+        let rejected = ToolCall(id: "big", name: "show_view", arguments: .null, rawArguments: "", result: problem)
+        var next = ToolCall(id: "shown", name: "show_view", arguments: .null, rawArguments: "", result: "The view is on screen.")
+        let first: [AssistantBlock] = [.tool(rejected), .text(id: "next", text: "explanation")]
+        XCTAssertTrue(BotTurnEvents.shouldExplainLimit(in: first[...]))
+        XCTAssertTrue(BotTurnEvents.publishedViews(in: first[...]).isEmpty)
+        XCTAssertFalse(BotTurnEvents.shouldExplainLimit(in: (first + [.tool(next)])[...]))
+        next.result = "The view is on screen; the user's answer arrives as their next message."
+        XCTAssertFalse(BotTurnEvents.shouldExplainLimit(in: (first + [.tool(next)])[...]))
+        for result in [nil, problem + " extra", "The view is 300 bytes; the limit is 8192.", ""] as [String?] {
+            var unrelated = rejected
+            unrelated.result = result
+            XCTAssertFalse(BotTurnEvents.shouldExplainLimit(in: [.tool(unrelated)]))
+            XCTAssertTrue(BotTurnEvents.shouldExplainLimit(in: (first + [.tool(unrelated)])[...]))
+        }
+        var other = rejected
+        other.name = "mcp__server__show_view"
+        XCTAssertFalse(BotTurnEvents.shouldExplainLimit(in: [.tool(other)]))
+        other = rejected
+        other.isError = true
+        XCTAssertFalse(BotTurnEvents.shouldExplainLimit(in: [.tool(other)]))
     }
 
     @MainActor

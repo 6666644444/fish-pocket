@@ -47,6 +47,24 @@ struct BotTurnEvents: View {
         }
     }
 
+    /// A size refusal is a successful tool dispatch, but never a displayed
+    /// view. Don't make the user wait silently for an invisible card. Treat a
+    /// later receipt (including a form) as superseding that refusal.
+    static func shouldExplainLimit(in blocks: ArraySlice<AssistantBlock>) -> Bool {
+        for block in blocks.reversed() {
+            guard case .tool(let call) = block, call.name == "show_view", !call.isError,
+                  call.errorCode == nil, let result = call.result else { continue }
+            if result == "The view is on screen." ||
+               result == "The view is on screen; the user's answer arrives as their next message." { return false }
+            let prefix = "The view is ", suffix = " bytes; the limit is 8192."
+            guard result.hasPrefix(prefix), result.hasSuffix(suffix), result.utf8.count <= 64,
+                  let size = Int(result.dropFirst(prefix.count).dropLast(suffix.count)),
+                  size > 8192, result == prefix + String(size) + suffix else { continue }
+            return true
+        }
+        return false
+    }
+
     /// The calls a Bot ends a turn on: a card for the user, after what it said.
     static let cards: Set<String> = ["ask_user", "show_view", "request_secret", "request_connector", "mail_send"]
 

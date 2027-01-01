@@ -82,6 +82,8 @@ required.update({
         "testPrependingUsesVisibleRowInsteadOfUnrelatedGrowthBelowIt",
         "testPlainTapDismissesAwayFromSelectionHandles",
         "testSelectionDismissalDoesNotObserveTheEditMenuOverlay",
+        "testLargeShowViewLoadsThroughTheBotRendererWithoutTruncation",
+        "testOversizeNoticeRequiresTheRealReceiptAndClearsOnSuccess",
         "testOnlyPublishedDisplayCardsCanAppearWhileBotKeepsWorking",
         "testCompactBotCopyDefersCleanupAndKeepsANewerSelection",
         "testExpandedBotMenuDeliversEachActionOnce",

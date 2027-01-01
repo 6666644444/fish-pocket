@@ -74,6 +74,8 @@ for notice in "$src"/notices/*.NOTICE; do
   name="$(basename "$notice" .NOTICE)"
   [ -d "$nm/$name" ] && cp "$notice" "$nm/$name/NOTICE"
 done
+# Validate pinned host sources and adapt both static card viewers in this build.
+node "$root/scripts/bundle-view-clients.mjs"
 # Exercise the real package entry on the build host using the same iOS
 # package selection as NodeMobile. The simulator separately runs the engine.
 (cd "$out" && node --expose-internals --input-type=commonjs - <<'NODE'

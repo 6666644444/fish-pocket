@@ -173,6 +173,11 @@ export function observeCardEvent(session, { type, data }) {
   const stages = meter?.stages;
   if (!stages || meter.turn !== data?.turn || meter.ended !== undefined || meter.signal.aborted) return;
   const offset = () => Math.round(performance.now() - meter.started);
+  // Count only later steps. Parallel tools may finish in a different order.
+  if (type === 'tool/call' && meter.firstLimitStep !== undefined && Number.isSafeInteger(data.step)
+    && data.step > meter.firstLimitStep) {
+    stages.callsAfterLimit++;
+  }
   if (type === 'assistant/message' && stages.inlineMarkerMs === undefined) {
     const content = data.message?.content;
     if (Array.isArray(content) && content.some(block => block?.type === 'text' && typeof block.text === 'string'
@@ -194,7 +199,8 @@ export function observeCardEvent(session, { type, data }) {
     const call = meter.pendingViews?.get(data.message?.toolCallId);
     if (!call || call.step !== data.step) return;
     meter.pendingViews.delete(data.message.toolCallId);
-    const { content, isError } = data.message;
+    const { content } = data.message;
+    const isError = data.message.isError ?? data.isError;
     const result = Array.isArray(content) && content.length === 1 && content[0]?.type === 'text' ? content[0].text : null;
     if (!isError && !data.error && result === 'The view is on screen.') {
       // The first streamed call may have failed. Only this pair refers to
@@ -202,6 +208,8 @@ export function observeCardEvent(session, { type, data }) {
       stages.viewsAccepted = (stages.viewsAccepted ?? 0) + 1;
       if (stages.viewReceiptMs === undefined) {
         if (call.streamed) {
+          stages.acceptedViewRequestMs = call.streamed.request;
+          if (call.streamed.reasoning !== undefined) stages.acceptedViewReasoningMs = call.streamed.reasoning;
           stages.acceptedViewStreamMs = call.streamed.first;
           stages.acceptedViewLastDeltaMs = call.streamed.last;
         }
@@ -209,8 +217,20 @@ export function observeCardEvent(session, { type, data }) {
         stages.viewReceiptMs = offset();
       }
     }
-    if (!isError && !data.error && typeof result === 'string' && /^The view is \d+ bytes; the limit is 8192\.$/.test(result)) {
+    const refusal = typeof result === 'string' && /^The view is ([1-9]\d*) bytes; the limit is 8192\.$/.exec(result);
+    if (!isError && !data.error && refusal && Number.isSafeInteger(+refusal[1]) && +refusal[1] > 8192) {
       stages.viewOverLimit = (stages.viewOverLimit ?? 0) + 1;
+      if (stages.limitedViewResultMs === undefined) {
+        meter.firstLimitStep = call.step;
+        stages.callsAfterLimit = 0;
+        stages.limitedViewResultMs = offset();
+        if (call.streamed) {
+          stages.limitedViewRequestMs = call.streamed.request;
+          if (call.streamed.reasoning !== undefined) stages.limitedViewReasoningMs = call.streamed.reasoning;
+          stages.limitedViewStreamMs = call.streamed.first;
+          stages.limitedViewLastDeltaMs = call.streamed.last;
+        }
+      }
     }
   }
 }
@@ -641,6 +661,13 @@ async function* streamContextRequest(session, request, stream, position, meter) 
           stages.firstOutputWaitMs = firstOutputMs;
         }
       }
+      // Only the endpoints of reasoning before this card, in this request.
+      // The interval can include network gaps. Never retain the contents.
+      if (cards && chunk.type === 'reasoning-delta' && chunk.text?.length) {
+        const tick = Math.round(performance.now() - meter.started);
+        cards.reasoningFirst ??= tick;
+        cards.reasoningLast = tick;
+      }
       if (stages && chunk.type === 'text-delta' && chunk.text?.length) {
         stages.firstTextMs ??= Math.round(performance.now() - meter.started);
       } else if (stages && chunk.type === 'tool-call-delta' && (chunk.name || chunk.argumentsDelta)) {
@@ -654,7 +681,8 @@ async function* streamContextRequest(session, request, stream, position, meter) 
             prior.last = now;
           } else if (chunk.name === 'show_view' && typeof chunk.id === 'string' && chunk.id.length > 0
             && chunk.id.length <= 256 && cards.byIndex.size < 32) {
-            const record = { id: chunk.id, first: now, last: now };
+            const record = { id: chunk.id, first: now, last: now, request: Math.round(started - meter.started),
+              reasoning: cards.reasoningFirst === undefined ? undefined : cards.reasoningLast - cards.reasoningFirst };
             cards.byIndex.set(chunk.index, record);
             cards.byId.set(chunk.id, cards.byId.has(chunk.id) ? null : record);
           }

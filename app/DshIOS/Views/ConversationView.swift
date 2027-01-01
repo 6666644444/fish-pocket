@@ -2326,8 +2326,17 @@ struct AssistantTurnView: View {
         let thoughts = (botReply || quiet) && bot?.showsThinking == true
             ? blocks.prefix(finalStart).enumerated().filter { if case .reasoning = $0.element { true } else { false } }
             : []
-        if tailShown || !published.isEmpty || !thoughts.isEmpty {
+        let explainLimit = if ownChat, let bot, !bot.room, let linkScope,
+                              !linkScope.isRemote, bot.sessionId == linkScope.sessionId {
+            BotTurnEvents.shouldExplainLimit(in: blocks.dropLast(liveCount))
+        } else { false }
+        if tailShown || !published.isEmpty || !thoughts.isEmpty || explainLimit {
             VStack(alignment: .leading, spacing: 8) {
+                if explainLimit {
+                    Label("这张卡片当时超过了旧版的大小限制，未能显示。", systemImage: "exclamationmark.circle")
+                        .font(.footnote).foregroundStyle(Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if !thoughts.isEmpty {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(thoughts, id: \.element.id) { index, block in

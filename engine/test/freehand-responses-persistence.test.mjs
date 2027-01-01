@@ -272,19 +272,57 @@ test('visual teaching modes distinguish chat cards from saved work without bypas
   assert.match(modeInstructions('socratic'), /Never state the final answer/);
 });
 
-test('shipping web card limit counts serialized UTF-8 bytes, including the title', async () => {
-  const { checkShownView } = await import('deep-view/core');
+test('Fish validates show_view cards without a byte quota and still validates components and answers', async () => {
+  const { checkShownView, VIEW_BYTE_LIMIT, viewBytes, viewCardText, viewReply, readViewReply, showViewDescription, showViewParameters } =
+    await import('deep-view/core');
+  assert.equal(VIEW_BYTE_LIMIT, Infinity);
+  assert.doesNotMatch(showViewDescription(), /8\s*Ki?B|8192|8,192/i);
+  assert.match(showViewDescription(), /Never collect a key, token or password/);
+  assert.match(showViewParameters.view.description, /key: non-empty string, label: string/);
+  const table = key => ({ type: 'table', columns: [{ key, label: '列' }], rows: [[42]] });
+  assert.match(checkShownView('', table('')).error, /key: expected a non-empty string/);
+  assert.deepEqual(checkShownView('', table('n')).view, table('n'));
   const title = '示意图';
-  const view = { type: 'html', summary: '可拖动', html: '<input type="range">' };
-  view.html += ' '.repeat(8192 - Buffer.byteLength(JSON.stringify(view) + title));
-  assert.deepEqual(checkShownView(title, view).view, view);
-  assert.equal(checkShownView(title + 'a', view).error, 'The view is 8193 bytes; the limit is 8192.');
+  const template = { type: 'html', summary: '可拖动', html: '<input type="range">读数 📊' };
+  for (const bytes of [8191, 8192, 8193, 10797, 12 * 1024 + 1, 65537, 1024 * 1024 + 1]) {
+    const view = { ...template, html: template.html + '.'.repeat(bytes - Buffer.byteLength(JSON.stringify(template) + title)) };
+    assert.equal(viewBytes(title, view), bytes);
+    const checked = checkShownView(title, view);
+    assert.equal(checked.error, undefined);
+    assert.deepEqual(checked.view, view);
+    assert.equal(checked.interactive, false);
+    assert.match(viewCardText(JSON.stringify({ title, view })), /可拖动/);
+    assert.equal(viewCardText({ title, view, await_reply: true }), '');
+  }
+  const big = { ...template, html: template.html + '中文'.repeat(4096) };
+  const view = { type: 'stack', children: [big, { type: 'confirm', id: 'consent' }] };
+  assert.equal(checkShownView(title, view).interactive, true);
+  assert.equal(viewCardText({ view, await_reply: false }), '');
+  const record = { id: 'v', title, view };
+  const reply = viewReply(record, 'consent', { confirmed: true });
+  const restored = readViewReply(reply.text);
+  assert.deepEqual(restored.views[0].view, view);
+  assert.equal(restored.answers[0].values.confirmed, true);
+  assert.equal(viewReply(record, 'consent', { confirmed: 'yes' }), undefined);
+  assert.equal(viewReply(record, 'unknown', { confirmed: true }), undefined);
+  assert.match(checkShownView(2, big).error, /title/);
+  assert.match(checkShownView('', { ...big, summary: '' }).error, /summary/);
+  assert.match(checkShownView('', { ...big, height: -1 }).error, /height/);
+  assert.match(checkShownView('', { ...big, extraneous: true }).error, /extraneous/);
+  const cyclic = { ...big };
+  cyclic.self = cyclic;
+  assert.match(checkShownView('', cyclic).error, /JSON data/);
+  let tooDeep = big;
+  for (let n = 0; n < 9; n++) tooDeep = { type: 'stack', children: [tooDeep] };
+  assert.ok(checkShownView('', tooDeep).error);
 });
 
 test('private Bot reports a custom web card across the Responses stream, tool and final prose', async t => {
   const { checkShownView, showViewParameters } = await import('deep-view/core');
   const { OBSERVATION_ROUTE } = await import('../runtime/freehand-observation.mjs');
   const view = { type: 'html', summary: '示意', html: '<input type="range" oninput="n.value=this.value"><output id="n">50</output>' };
+  view.html += '示例'.repeat(2100);
+  assert.ok(Buffer.byteLength(JSON.stringify(view)) > 12 * 1024);
   let calls = 0;
   const fixture = await persistedFixture(t, {
     learning: true,
@@ -325,7 +363,19 @@ test('private Bot reports a custom web card across the Responses stream, tool an
     assert.ok(m.acceptedViewStreamMs <= m.acceptedViewLastDeltaMs && m.acceptedViewLastDeltaMs <= m.acceptedViewCallMs);
     assert.ok(m.viewCallMs <= m.viewReceiptMs && m.viewReceiptMs <= m.firstTextMs && m.firstTextMs <= m.turnMs);
     assert.ok(snapshot.displayMatch);
+    assert.equal(m.viewsAccepted, 1);
+    assert.equal(m.viewOverLimit, undefined);
     assert.doesNotMatch(JSON.stringify(m), /oninput|示意|fixture|show_view|private|session|drag|call_lookup/);
+  });
+  await fixture.withSession(true, async agent => {
+    const records = agent.session.snapshotEvents();
+    const shown = records.filter(r => r.type === 'tool/call' && r.data.name === 'show_view');
+    assert.equal(shown.length, 1);
+    const payload = JSON.parse(shown[0].data.arguments);
+    assert.deepEqual(payload.view, view);
+    assert.deepEqual(checkShownView(payload.title, payload.view).view, view);
+    const answer = records.find(r => r.type === 'tool/result' && r.data.message.toolCallId === shown[0].data.callId);
+    assert.equal(answer.data.message.content[0].text, 'The view is on screen.');
   });
 });
 

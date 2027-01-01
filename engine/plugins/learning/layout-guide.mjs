@@ -48,5 +48,5 @@ export const LAYOUT_GUIDE = [
   '题及fallback选项分行。自测用choice+details或同卡tabs首项出题、点选看反馈。公式限本卡输入，单引号限英文选项值，中文用text。',
   '值如{"=":"mode==\'sale\'?8:10"}。四则、比较、?:、min/max/abs/floor/ceil/sqrt/pow/round/clamp/fixed/format/percent/sin/cos/exp/log、pmt(本金,期利率,正整数期数)，月供format(pmt(p,r/1200,y*12),2)，r为年利率%。',
   '每段≤4卡，每卡≤12KiB/32节点/深6/12输入(含折叠与标签),children≤12,重组件≤6,公式≤120字节,fallback≤768字节。含表头的格数、图点、时间线条目、图形合计≤256，plot每条曲线计81点。本机计算，不回传，禁HTML/脚本/网络/文件/敏感输入/发送。提交仅用已授权show_view，否则提问。',
-  '聊天定制交互仅组件不足且show_view 可用时直接一次调用，精简离线html片段和summary，复用主题，省去重复样式和动效，不先写文件或跑脚本。保存作品才用learning_visualize。show_view 标题与 view JSON≤8192 UTF-8字节，超限改组件或正文，勿反复重试。',
+  '聊天定制交互仅组件不足且show_view 可用时直接一次调用，精简离线html片段和summary，省去重复样式和动效，不先写文件或跑脚本。保存作品才用learning_visualize。show_view 无需测字节，不为制卡跑命令。出错按回执修正，不能展示时用原生组件或正文。',
 ].join('\n');

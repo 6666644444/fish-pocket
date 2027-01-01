@@ -154,13 +154,27 @@ test('local observation is opt-in, preserves model input, and discards revoked s
   event('tool/call', { callId: 'private-ok', name: 'show_view' });
   event('tool/result', { step: 2, message: { toolCallId: 'private-ok', content: [{ type: 'text', text: 'The view is 9222 bytes; the limit is 8192.' }] } });
   result('private-ok', receipt, 301);
+  for (const [id, text, isError] of [
+    ['private-size', 'The view is 8192 bytes; the limit is 8192.'],
+    ['private-prefix', 'The view is 09500 bytes; the limit is 8192.'],
+    ['private-error', 'The view is 9500 bytes; the limit is 8192.', true],
+    ['private-failure', receipt, true],
+  ]) {
+    event('tool/call', { callId: id, name: 'show_view' });
+    event('tool/result', { isError, message: { toolCallId: id, content: [{ type: 'text', text }] } });
+  }
   event('assistant/message', { message: { content: [{ type: 'text', text: 'private-answer' }] } });
   end(301, bot);
   const after = (await status()).latest;
   assert.ok(after.timing.viewCallMs <= after.timing.acceptedViewCallMs);
   assert.ok(after.timing.acceptedViewCallMs <= after.timing.viewReceiptMs);
   assert.ok(after.timing.viewReceiptMs <= after.timing.turnMs);
+  assert.equal(after.timing.viewsAccepted, 1);
   assert.equal(after.timing.viewOverLimit, undefined);
+  assert.equal(after.timing.limitedViewResultMs, undefined);
+  assert.equal(after.timing.limitedViewReasoningMs, undefined);
+  assert.equal(after.timing.acceptedViewReasoningMs, undefined);
+  assert.equal(after.timing.callsAfterLimit, undefined);
   assert.equal(after.timing.viewStreamMs, undefined);
   assert.equal(after.timing.firstTextMs, undefined);
   assert.doesNotMatch(JSON.stringify(after), /private-|synthetic-bot-chat/);
@@ -190,6 +204,7 @@ test('local observation is opt-in, preserves model input, and discards revoked s
       { type: 'tool-call-delta', index, id, name: 'show_view', argumentsDelta: '' },
       { type: 'tool-call-delta', index, argumentsDelta: 'private-markup' },
     ]);
+    frames.unshift({ type: 'reasoning-delta', text: 'private-reasoning' }, { type: 'reasoning-delta', text: 'private-end' });
     frames.push({ type: 'finish', reason: { kind: 'tool-calls' } });
     for await (const _ of dispatchContextRequest(bot, { signal: retries, provider: 'synthetic', model: 'synthetic' },
       async function* () { yield* frames; }, { turn: 304, step })) {}
@@ -200,6 +215,9 @@ test('local observation is opt-in, preserves model input, and discards revoked s
   };
   await replay(1, ['private-slow']);
   show(1, 'private-slow', 'The view is 9222 bytes; the limit is 8192.');
+  turnFrame('tool/call', { turn: 303, step: 3, name: 'other', callId: 'earlier-turn' });
+  turnFrame('tool/call', { turn: 304, step: 1, name: 'other', callId: 'same-step' });
+  turnFrame('tool/call', { turn: 304, step: 2, name: 'other', callId: 'later-step' });
   await replay(2, ['private-ignored']);
   await replay(2, ['private-paired', 'private-later']);
   show(2, 'private-paired', receipt);
@@ -207,6 +225,14 @@ test('local observation is opt-in, preserves model input, and discards revoked s
   end(304, bot);
   const paired = (await status()).latest.timing;
   assert.equal(paired.viewsAccepted, 2);
+  assert.ok(paired.limitedViewRequestMs <= paired.limitedViewStreamMs);
+  assert.ok(paired.limitedViewStreamMs <= paired.limitedViewLastDeltaMs);
+  assert.ok(paired.limitedViewLastDeltaMs <= paired.limitedViewResultMs);
+  assert.ok(paired.limitedViewResultMs <= paired.acceptedViewRequestMs);
+  assert.ok(paired.acceptedViewRequestMs <= paired.acceptedViewStreamMs);
+  assert.ok(paired.acceptedViewReasoningMs >= 0);
+  assert.ok(paired.limitedViewReasoningMs >= 0);
+  assert.equal(paired.callsAfterLimit, 3);
   assert.ok(paired.viewCallMs <= paired.acceptedViewStreamMs);
   assert.ok(paired.acceptedViewStreamMs <= paired.acceptedViewLastDeltaMs);
   assert.ok(paired.acceptedViewLastDeltaMs <= paired.acceptedViewCallMs);
