@@ -9,7 +9,7 @@ struct BotHTMLBlock: View {
     let summary: String
     let height: Double?
     @State private var measured: CGFloat = 0
-    @State private var failedDocument: String?
+    @State private var status = LoadStatus.loading
     @State private var attempt = UUID()
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
@@ -17,15 +17,18 @@ struct BotHTMLBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            let document = Self.document(html, dark: scheme == .dark)
-            Sandbox(document: document, height: $measured, failed: $failedDocument, active: phase == .active, witness: witness)
+            Sandbox(content: Content(html: html, dark: scheme == .dark), height: $measured, status: $status,
+                    active: phase == .active, witness: witness)
                 .id(attempt)
                 .frame(height: max(24, min(height.map { CGFloat($0) } ?? measured, 480)))
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .accessibilityLabel(summary)
-            if failedDocument == document {
+                .overlay {
+                    if status == .loading { LoadingHint().allowsHitTesting(false) }
+                }
+            if status == .failed {
                 Button("重新加载", systemImage: "arrow.clockwise") {
-                    failedDocument = nil
+                    status = .loading
                     attempt = UUID()
                 }
                 .buttonStyle(.bordered)
@@ -33,6 +36,37 @@ struct BotHTMLBlock: View {
             if !summary.isEmpty { Text(summary).font(.caption2).foregroundStyle(Palette.faint) }
         }
     }
+
+    private enum LoadStatus { case loading, ready, failed }
+    private struct Content: Equatable {
+        let html: String
+        let dark: Bool
+    }
+
+    /// Don't flash a spinner for a warm, fast page. On a cold start the
+    /// summary and loading state stay visible without obstructing the page.
+    private struct LoadingHint: View {
+        @State private var visible = false
+
+        var body: some View {
+            ZStack {
+                if visible {
+                    ProgressView().controlSize(.small).accessibilityLabel("加载中…")
+                }
+            }
+            .task {
+                try? await Task.sleep(for: .milliseconds(400))
+                if !Task.isCancelled { visible = true }
+            }
+        }
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    // Read the real delegate at the test gate. No page script, URL or content.
+    @MainActor static func testNavigationStages(_ webView: WKWebView) -> String {
+        (webView.navigationDelegate as? Sandbox.Coordinator)?.stages ?? "detached"
+    }
+    #endif
 
     /// deep-view's frame policy: inline scripts and styles only, pictures from data.
     private static let policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'"
@@ -55,13 +89,13 @@ struct BotHTMLBlock: View {
     }
 
     private struct Sandbox: UIViewRepresentable {
-        let document: String
+        let content: Content
         @Binding var height: CGFloat
-        @Binding var failed: String?
+        @Binding var status: LoadStatus
         let active: Bool
         let witness: FishCardWitness?
 
-        func makeCoordinator() -> Coordinator { Coordinator(height: $height, failed: $failed) }
+        func makeCoordinator() -> Coordinator { Coordinator(height: $height, status: $status) }
 
         func makeUIView(context: Context) -> WKWebView {
             let configuration = WKWebViewConfiguration()
@@ -73,17 +107,16 @@ struct BotHTMLBlock: View {
             view.backgroundColor = .clear
             view.scrollView.backgroundColor = .clear
             view.scrollView.bounces = false
+            // Start on creation, while SwiftUI is still laying out the card.
+            // This is already a published view, never a partial tool call.
+            context.coordinator.show(content, in: view, witness: witness)
             return view
         }
 
         func updateUIView(_ view: WKWebView, context: Context) {
             let coordinator = context.coordinator
-            if coordinator.loaded != document {
-                coordinator.loaded = document
-                coordinator.witness = witness
-                coordinator.retried = false
-                coordinator.needsReload = false
-                coordinator.navigation = view.loadHTMLString(document, baseURL: nil)
+            if coordinator.loaded != content {
+                coordinator.show(content, in: view, witness: witness)
             } else if active {
                 coordinator.recoverIfNeeded(view)
             }
@@ -98,28 +131,84 @@ struct BotHTMLBlock: View {
             view.configuration.userContentController.removeScriptMessageHandler(forName: "height")
         }
 
-        final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-            var loaded: String?
+        @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+            var loaded: Content?
             var witness: FishCardWitness?
             var navigation: WKNavigation?
             private let height: Binding<CGFloat>
-            private let failed: Binding<String?>
-            var retried = false
-            var needsReload = false
-
-            init(height: Binding<CGFloat>, failed: Binding<String?>) {
-                self.height = height
-                self.failed = failed
+            private let status: Binding<LoadStatus>
+            private var retried = false
+            private var needsReload = false
+            private var generation = 0
+            #if DEBUG && targetEnvironment(simulator)
+            private let origin = ContinuousClock.now
+            private(set) var stages = ""
+            private func trace(_ event: String) {
+                guard stages.count < 480 else { return }
+                stages += " \(event)@\(origin.duration(to: ContinuousClock.now))"
             }
+            #endif
+
+            init(height: Binding<CGFloat>, status: Binding<LoadStatus>) {
+                self.height = height
+                self.status = status
+            }
+
+            func show(_ content: Content, in view: WKWebView, witness: FishCardWitness?) {
+                loaded = content
+                self.witness = witness
+                retried = false
+                needsReload = false
+                begin(content, in: view)
+            }
+
+            // Height messages and SwiftUI updates must not rebuild a large
+            // HTML string or cause a second navigation for the same content.
+            private func begin(_ content: Content, in view: WKWebView) {
+                generation &+= 1
+                #if DEBUG && targetEnvironment(simulator)
+                trace("load")
+                #endif
+                let page = BotHTMLBlock.document(content.html, dark: content.dark)
+                navigation = view.loadHTMLString(page, baseURL: nil)
+                if navigation == nil {
+                    let token = generation
+                    Task { @MainActor [weak self] in
+                        guard let self, self.generation == token, self.loaded != nil else { return }
+                        self.witness = nil
+                        self.status.wrappedValue = .failed
+                    }
+                }
+            }
+
+            func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+                guard let navigation, navigation === self.navigation else { return }
+                #if DEBUG && targetEnvironment(simulator)
+                trace("start")
+                #endif
+                if status.wrappedValue != .loading { status.wrappedValue = .loading }
+            }
+
+            #if DEBUG && targetEnvironment(simulator)
+            func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+                guard let navigation, navigation === self.navigation else { return }
+                trace("commit")
+            }
+            #endif
 
             // Only retry our offline HTML. Don't reload an external tab or
             // report a recovery navigation as the original load's timing.
             func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-                guard let loaded else { return }
+                guard loaded != nil else { return }
+                #if DEBUG && targetEnvironment(simulator)
+                trace("terminated")
+                #endif
+                generation &+= 1
                 navigation = nil
                 witness = nil
-                guard !retried else { failed.wrappedValue = loaded; return }
+                guard !retried else { status.wrappedValue = .failed; return }
                 needsReload = true
+                status.wrappedValue = .loading
                 if webView.window?.windowScene?.activationState == .foregroundActive {
                     recoverIfNeeded(webView)
                 }
@@ -129,14 +218,17 @@ struct BotHTMLBlock: View {
                 guard needsReload, !retried, let loaded else { return }
                 needsReload = false
                 retried = true
-                navigation = webView.loadHTMLString(loaded, baseURL: nil)
+                begin(loaded, in: webView)
             }
 
             func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
                 guard let navigation, navigation === self.navigation else { return }
                 self.navigation = nil
                 witness = nil
-                failed.wrappedValue = loaded
+                #if DEBUG && targetEnvironment(simulator)
+                trace("failure-\((error as NSError).code)")
+                #endif
+                status.wrappedValue = .failed
             }
 
             func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -146,9 +238,14 @@ struct BotHTMLBlock: View {
             // Trust the main-frame navigation we started, never messages from the page.
             func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
                 guard let navigation, navigation === self.navigation else { return }
-                witness?(.webLoaded)
+                #if DEBUG && targetEnvironment(simulator)
+                trace("finish")
+                #endif
+                let report = witness
                 witness = nil
                 self.navigation = nil
+                status.wrappedValue = .ready
+                report?(.webLoaded)
             }
 
             func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -158,8 +255,12 @@ struct BotHTMLBlock: View {
             }
 
             /// Only the page itself loads; a link or a script that tries to go elsewhere is stopped.
-            func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-                decisionHandler(action.navigationType == .other && action.request.url?.absoluteString == "about:blank" ? .allow : .cancel)
+            func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+                let local = action.navigationType == .other && action.request.url?.absoluteString == "about:blank"
+                #if DEBUG && targetEnvironment(simulator)
+                trace(local ? "local" : "blocked")
+                #endif
+                decisionHandler(local ? .allow : .cancel)
             }
         }
     }

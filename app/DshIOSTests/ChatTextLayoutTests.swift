@@ -288,13 +288,18 @@ final class ChatTextLayoutTests: XCTestCase {
         XCTAssertEqual(root["html"].string, html)
 
         @MainActor final class Probe {
-            var mounted = false
-            var loaded = false
+            let start = ContinuousClock.now
+            var mounted: Duration?
+            var loaded: Duration?
+            var loads = 0
         }
         let probe = Probe()
         let witness: FishCardWitness = { stage in
-            if case .mounted = stage { probe.mounted = true }
-            if case .webLoaded = stage { probe.loaded = true }
+            if case .mounted = stage, probe.mounted == nil { probe.mounted = probe.start.duration(to: ContinuousClock.now) }
+            if case .webLoaded = stage {
+                probe.loads += 1
+                if probe.loaded == nil { probe.loaded = probe.start.duration(to: ContinuousClock.now) }
+            }
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow
@@ -308,11 +313,20 @@ final class ChatTextLayoutTests: XCTestCase {
             previous?.makeKey()
         }
         let deadline = ContinuousClock.now + .seconds(20)
-        while !(probe.mounted && probe.loaded) && ContinuousClock.now < deadline {
+        // Force the initial SwiftUI layout now. Keep the same cold, 20-second
+        // gate including layout. Don't preheat WebKit or run JS to wake it.
+        host.view.layoutIfNeeded()
+        var previousSample = ContinuousClock.now
+        var longestGap = Duration.zero
+        while (probe.mounted == nil || probe.loaded == nil) && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(50))
+            let sample = ContinuousClock.now
+            longestGap = max(longestGap, previousSample.duration(to: sample))
+            previousSample = sample
         }
-        XCTAssertTrue(probe.mounted)
-        guard probe.loaded else { return XCTFail("Card navigation did not finish") }
+        let mounted = probe.mounted
+        let loaded = probe.loaded
+        XCTAssertNotNil(mounted)
         var pending: [UIView] = [window]
         var web: WKWebView?
         while let item = pending.popLast() {
@@ -320,6 +334,13 @@ final class ChatTextLayoutTests: XCTestCase {
             pending += item.subviews
         }
         let rendered = try XCTUnwrap(web)
+        #if DEBUG && targetEnvironment(simulator)
+        let stages = BotHTMLBlock.testNavigationStages(rendered)
+        print("Fish HTML card: bytes=\(encoded.count) mount=\(String(describing: mounted)) finish=\(String(describing: loaded)) longestPoll=\(longestGap) \(stages) loading=\(rendered.isLoading) progress=\(rendered.estimatedProgress) visible=\(rendered.window === window)")
+        #endif
+        guard loaded != nil else { return XCTFail("Card navigation did not finish") }
+        XCTAssertEqual(probe.loads, 1)
+        XCTAssertTrue(rendered.window === window)
         XCTAssertFalse(rendered.configuration.websiteDataStore.isPersistent)
         let marker: String? = await withCheckedContinuation { continuation in
             rendered.evaluateJavaScript("document.getElementById('end')?.textContent") { value, _ in
