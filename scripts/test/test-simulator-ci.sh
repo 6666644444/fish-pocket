@@ -171,3 +171,45 @@ for change in \
   reject_retry github-hosted "$changed"
 done
 echo "Only an isolated hosted WebKit title timeout may retry."
+
+# Xcode represents this installation error as one failed pseudo-test even
+# though no test case ran. Require both the summary and the install log.
+install_summary="$(jq -cn '{
+  result:"Failed", totalTestCount:1, passedTests:0, failedTests:1, skippedTests:0,
+  testFailures:[{testName:"DshIOS encountered an error",
+    failureText:"Failed to install or launch the test runner. (Underlying Error: Invalid device state. (Underlying Error: The operation couldn’t be completed. (Mach error -308 - (ipc/mig) server died)))"}]
+}')"
+cat > "$work/install.log" <<'LOG'
+Domain: com.apple.CoreSimulator.SimError
+Code: 405
+    SimCallingSelector = "installApplication:withOptions:installationInfo:error:";
+Domain: NSMachErrorDomain
+Code: -308
+** TEST EXECUTE FAILED **
+LOG
+simulator_install_interrupted github-hosted "$install_summary" "$work/install.log"
+
+reject_install_retry() {
+  if simulator_install_interrupted "$1" "$2" "$3" 2>/dev/null; then
+    echo "Unexpectedly authorized a simulator install retry" >&2
+    exit 1
+  fi
+}
+reject_install_retry self-hosted "$install_summary" "$work/install.log"
+reject_install_retry github-hosted "$install_summary" "$work/missing.log"
+reject_install_retry github-hosted "$install_summary$install_summary" "$work/install.log"
+reject_install_retry github-hosted "$empty_title" "$work/install.log"
+for change in '.totalTestCount=2' '.passedTests=1' '.failedTests=2' '.skippedTests=1' '.result="Passed"' \
+    '.testFailures+=.testFailures' '.testFailures[0].testName="testContent()"' \
+    '.testFailures[0].failureText|=sub("server died";"timeout")'; do
+  reject_install_retry github-hosted "$(jq -c "$change" <<< "$install_summary")" "$work/install.log"
+done
+for pattern in SimCallingSelector CoreSimulator NSMachErrorDomain 'Code: -308' 'Code: 405'; do
+  grep -v "$pattern" "$work/install.log" > "$work/partial.log"
+  reject_install_retry github-hosted "$install_summary" "$work/partial.log"
+done
+for marker in 'Test Suite started' 'Test Case started' 'XCTAssertEqual failed' 'Failing tests:'; do
+  { cat "$work/install.log"; echo "$marker"; } > "$work/mixed.log"
+  reject_install_retry github-hosted "$install_summary" "$work/mixed.log"
+done
+echo "Only a pre-test hosted simulator installation service failure may reset the device."

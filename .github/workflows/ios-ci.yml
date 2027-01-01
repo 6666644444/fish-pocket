@@ -340,18 +340,27 @@ jobs:
           if run_tests "$FIRST_DEVICE" first; then
             echo "udid=$FIRST_DEVICE" >> "$GITHUB_OUTPUT"
             exit 0
+          else
+            first_exit=$?
           fi
-          # Xcode 27's hosted simulator can occasionally leave WebKit's first
-          # content process cold. Retry only the exact, single parked-WebKit
-          # title failure after erasing the disposable simulator. Every native
-          # assertion still runs, and the retry remains the release result.
-          if [ -d build/TestResults.xcresult ]; then
-            if first_summary="$(xcrun xcresulttool get test-results summary --path build/TestResults.xcresult --compact)" &&
-               webkit_cold_start_retry "$CI_RUNNER_ENVIRONMENT" "$first_summary"; then
+          # Preserve the original result. Only reset a disposable hosted
+          # simulator for an identified failure, then run the entire suite once.
+          if [ -d build/TestResults.xcresult ] &&
+             first_summary="$(xcrun xcresulttool get test-results summary --path build/TestResults.xcresult --compact)"; then
+            retry=""
+            if webkit_cold_start_retry "$CI_RUNNER_ENVIRONMENT" "$first_summary"; then
               echo "Retrying the isolated parked-WebKit failure after a disposable simulator reset"
+              retry=webkit-retry
               mv build/TestResults.xcresult build/WebKitColdStart.xcresult
+            elif [ "$first_exit" = 65 ] &&
+                 simulator_install_interrupted "$CI_RUNNER_ENVIRONMENT" "$first_summary" build/xctest-first.log; then
+              echo "CoreSimulator lost the install service before XCTest started"
+              retry=install-retry
+              mv build/TestResults.xcresult build/InstallInterrupted.xcresult
+            fi
+            if [ -n "$retry" ]; then
               prepare_simulator "$CI_RUNNER_ENVIRONMENT" "$FIRST_DEVICE" || exit 1
-              run_tests "$FIRST_DEVICE" webkit-retry || exit 1
+              run_tests "$FIRST_DEVICE" "$retry" || exit 1
               echo "udid=$FIRST_DEVICE" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -594,6 +603,7 @@ jobs:
           path: |
             app/build/TestResults.xcresult
             app/build/WebKitColdStart.xcresult
+            app/build/InstallInterrupted.xcresult
             app/build/VisualNative.xcresult
             app/build/LayoutBaseline.xcresult
             app/build/layout-evidence/**

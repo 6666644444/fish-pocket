@@ -125,6 +125,28 @@ webkit_cold_start_retry() {
   ' <<< "$2" >/dev/null
 }
 
+# Xcode 27 can lose the disposable simulator's install service before
+# XCTest starts. Never treat a test failure, timeout or app crash as this.
+simulator_install_interrupted() {
+  [ "$1" = github-hosted ] && [ -s "$3" ] || return 1
+  jq -se --rawfile log "$3" '
+    length == 1 and (.[0] |
+      .result == "Failed" and .totalTestCount == 1 and .failedTests == 1 and
+      .passedTests == 0 and .skippedTests == 0 and
+      (.testFailures | type == "array" and length == 1) and
+      (.testFailures[0] |
+        .testName == "DshIOS encountered an error" and
+        (.failureText |
+          startswith("Failed to install or launch the test runner. (Underlying Error: Invalid device state.") and
+          endswith("(Mach error -308 - (ipc/mig) server died)))")))) and
+    ($log |
+      contains("Domain: com.apple.CoreSimulator.SimError\nCode: 405\n") and
+      contains("SimCallingSelector = \"installApplication:withOptions:installationInfo:error:\";") and
+      contains("Domain: NSMachErrorDomain\nCode: -308\n") and
+      (test("Test (Suite|Case)|XCTAssert|Failing tests:") | not))
+  ' <<< "$2" >/dev/null
+}
+
 simulator_destinations() {
   local log="build/xctest-destinations.log"
   simulator_command 180 "$log" xcodebuild -project DshIOS.xcodeproj \
