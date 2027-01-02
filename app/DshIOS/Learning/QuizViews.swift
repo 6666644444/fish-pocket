@@ -37,6 +37,14 @@ struct QuizQuestion: Codable, Identifiable, Hashable, Sendable {
     var sessionId: String?
     var writeTarget: String?
 
+    /// A row can be replaced while the review sheet or delete dialog is visible.
+    var selection: [String: JSON] { LearningAPI.editTarget(id, writeTarget) }
+
+    func matchesSelection(_ other: QuizQuestion) -> Bool {
+        guard let writeTarget, !writeTarget.isEmpty else { return false }
+        return id == other.id && writeTarget == other.writeTarget
+    }
+
     static func letter(_ index: Int) -> String { String(UnicodeScalar(UInt8(65 + index))) }
 }
 
@@ -76,7 +84,7 @@ extension LearningClient {
     func questions(mistakes: Bool = false, topic: String? = nil, offset: Int = 0, limit: Int = 200) async throws -> [QuizQuestion] {
         var params: [String: JSON] = ["mistakes": .bool(mistakes), "limit": .number(Double(limit)), "offset": .number(Double(offset))]
         if let topic { params["topic"] = .string(topic) }
-        return try await call("quiz.questions.list", params)
+        return try await call("quiz.questions.page", params)
     }
     func question(_ id: Int, forPractice: Bool = false) async throws -> QuizQuestion {
         var params: [String: JSON] = ["id": .number(Double(id))]
@@ -84,8 +92,15 @@ extension LearningClient {
         return try await call("quiz.questions.get", params)
     }
     func quizTopics() async throws -> [QuizTopic] { try await call("quiz.topics") }
-    func deleteQuestion(_ id: Int) async throws {
-        _ = try await call("quiz.questions.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
+    func practiceQuestion(_ selected: QuizQuestion) async throws -> QuizQuestion {
+        let detail: QuizQuestion = try await call("quiz.questions.getChecked", selected.selection)
+        guard selected.matchesSelection(detail) else {
+            throw LearningError(kind: "conflict", message: String(localized: "题目不一致，无法核对记录。"), status: 409)
+        }
+        return detail
+    }
+    func deleteQuestion(_ selected: QuizQuestion) async throws {
+        _ = try await call("quiz.questions.deleteChecked", selected.selection, as: LearningDeleted.self)
     }
     func answer(_ question: QuizQuestion, with answer: String, tzOffset: JSON) async throws -> QuizResult {
         var params = Self.quizMutationTarget(question)
@@ -290,7 +305,7 @@ struct QuizBankPage: View {
             NavigationStack { PhotoQuizPage() }
         }
         .sheet(item: $practicing, onDismiss: { Task { await load(keepPages: true) } }) { question in
-            NavigationStack { QuizPracticePage(questionId: question.id) }
+            NavigationStack { QuizPracticePage(selected: question) }
         }
         .confirmationDialog(
             "删除这道题？",
@@ -346,11 +361,14 @@ struct QuizBankPage: View {
     private func delete(_ question: QuizQuestion) async {
         Haptics.firm()
         do {
-            try await client.deleteQuestion(question.id)
-            guard showingMistakes == showMistakes, page.questions.contains(where: { $0.id == question.id }) else { return }
+            try await client.deleteQuestion(question)
+            guard showingMistakes == showMistakes, page.questions.contains(where: { question.matchesSelection($0) }) else { return }
             fetch = nil
             page.remove(question.id)
             if page.questions.isEmpty && page.hasMore { await load() }
+        } catch let error as LearningError where error.kind == "conflict" || error.kind == "not-found" {
+            app.showToast(String(localized: "列表已变化，请刷新后重试。"), tone: .warning)
+            await load(keepPages: true)
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
         }
@@ -514,7 +532,8 @@ struct QuizWriteGate {
 struct QuizPracticePage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
-    let questionId: Int
+    let selected: QuizQuestion
+    private var questionId: Int { selected.id }
     /// "2/5" in a review.
     var position: String?
     /// Each grade, an overruled one included.
@@ -585,14 +604,13 @@ struct QuizPracticePage: View {
             guard question == nil, writes.begin(), let ticket = writes.ticket else { return }
             defer { if writes.ticket == ticket { writes.finish() } }
             do {
-                let loaded = try await client.question(questionId, forPractice: true)
+                let loaded = try await client.practiceQuestion(selected)
                 guard writes.ticket == ticket, !Task.isCancelled else { return }
-                guard loaded.id == questionId else {
-                    app.showToast(String(localized: "题目不一致，无法核对记录。"), tone: .warning)
-                    dismiss()
-                    return
-                }
                 question = loaded
+            } catch let error as LearningError where error.kind == "conflict" || error.kind == "not-found" {
+                guard writes.ticket == ticket, !Task.isCancelled else { return }
+                app.showToast(String(localized: "列表已变化，请刷新后重试。"), tone: .warning)
+                dismiss()
             } catch {
                 guard writes.ticket == ticket, !Task.isCancelled else { return }
                 app.showToast(error.localizedDescription, tone: .warning)

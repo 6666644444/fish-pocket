@@ -640,6 +640,75 @@ test('SM-2 ratings schedule reviews but do not grant extra right answers toward 
   assert.equal(store.listQuestions({ mistakes: true }).length, 0);
 });
 
+test('the bank and due list target exactly the question seen, even after reuse of its ID and timestamp', async t => {
+  const p = plugin({ now: () => T0 });
+  t.after(p.dispose);
+  const ok = async (method, data) => {
+    const result = await p.post(method, data);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    return result.body.result;
+  };
+  const target = q => ({ id: q.id, expectedRevision: q.writeTarget });
+  const stale = async (request) => {
+    for (const method of ['quiz.questions.getChecked', 'quiz.questions.deleteChecked']) {
+      const result = await p.post(method, request);
+      assert.deepEqual([result.status, result.body.error?.kind], [409, 'conflict']);
+    }
+  };
+  const create = () => ok('quiz.questions.create', { questions: [{ ...choice, sourceRef: 'chapter 1' }] });
+  const [first] = await create();
+  const [row] = await ok('quiz.questions.page', { withAnswer: true });
+  assert.ok(row.writeTarget);
+  assert.equal(row.answer, undefined);
+  assert.equal(row.sourceRef, undefined);
+  assert.equal((await ok('quiz.questions.list'))[0].writeTarget, undefined);
+  const opened = await ok('quiz.questions.getChecked', target(row));
+  assert.equal(opened.answer, choice.answer);
+  assert.equal(opened.writeTarget, row.writeTarget);
+  await stale({ id: row.id });
+  await ok('quiz.answer', { id: opened.id, answer: 'A', writeTarget: opened.writeTarget });
+  await stale(target(row));
+  const [updated] = await ok('quiz.questions.page', { mistakes: true });
+  assert.notEqual(updated.writeTarget, row.writeTarget);
+  await ok('quiz.questions.delete', { id: first.id });
+  const [replacement] = await create();
+  assert.equal(first.id, replacement.id);
+  assert.equal(replacement.createdAt, first.createdAt);
+  await ok('quiz.answer', { id: replacement.id, answer: 'A' });
+  await stale(target(updated));
+  const [latest] = await ok('quiz.questions.page');
+  assert.equal(latest.attempts, 1);
+  assert.notEqual(latest.writeTarget, updated.writeTarget);
+  assert.equal((await ok('quiz.questions.deleteChecked', target(latest))).deleted, true);
+  assert.deepEqual(await ok('quiz.questions.page'), []);
+});
+
+test('an unrelated review does not consume the remaining due targets, but a same-question write does', async t => {
+  let now = T0;
+  const p = plugin({ now: () => now });
+  t.after(p.dispose);
+  const ok = async (key, params) => {
+    const result = await p.post(key, params);
+    assert.equal(result.status, 200, key);
+    return result.body.result;
+  };
+  const rows = await ok('quiz.questions.create', { questions: [choice, { ...choice, prompt: '3 + 1 = ?' }] });
+  for (const q of rows) await ok('quiz.answer', { id: q.id, answer: 'A' });
+  now += 2 * DAY_MS;
+  const plan = await ok('quiz.reviewChecked', { limit: 100 });
+  assert.equal(plan.due, 2);
+  const [a, b] = plan.questions;
+  assert.ok(a.writeTarget && b.writeTarget && a.writeTarget !== b.writeTarget);
+  assert.equal(a.answer, undefined);
+  const wrong = await p.post('quiz.questions.deleteChecked', { id: b.id, expectedRevision: a.writeTarget });
+  assert.equal(wrong.status, 409);
+  await ok('quiz.answer', { id: a.id, answer: 'B', writeTarget: a.writeTarget });
+  assert.equal((await p.post('quiz.questions.getChecked', { id: a.id, expectedRevision: a.writeTarget })).status, 409);
+  const remaining = await ok('quiz.questions.getChecked', { id: b.id, expectedRevision: b.writeTarget });
+  assert.equal(remaining.writeTarget, b.writeTarget);
+  assert.equal((await ok('quiz.review')).questions[0].writeTarget, undefined);
+});
+
 test('model practice cannot grade a reused id or a question not presented to this owner', async t => {
   const p = plugin({ now: () => T0 });
   t.after(p.dispose);

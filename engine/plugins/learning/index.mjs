@@ -117,6 +117,7 @@ async function parseKnowledgePDF(params) {
 // ignore a precondition and perform a legacy unconditional update.
 const editor = (work, options = { readOnly: true }) => ({ store }, p) =>
   store.withNoteEdits((edits) => work(store, p, edits), options);
+const quizSnapshot = (question, edits) => ({ ...question, writeTarget: edits.quizTarget(question.id) });
 const checked = (kind, work) => editor((store, p, edits) => {
   if (kind === 'parent') edits.check(kind, p.notebookId, p.expectedNotebook);
   else edits.check(kind, p.id, p.expectedRevision);
@@ -319,6 +320,15 @@ export const METHODS = {
   // M4: the question bank and the mistake book. The model saves and grades through the
   // learning_quiz tool; the app lists, redoes and deletes through these routes.
   'quiz.questions.list': ({ store }, p) => store.listQuestions(p),
+  // Keep the row and its practice state together, including for today's due
+  // list. SQLite may reuse an old ID even within the same millisecond.
+  'quiz.questions.page': editor((s, p, e) =>
+    s.listQuestions({ ...p, withAnswer: false }).map(q => quizSnapshot(q, e))),
+  'quiz.questions.getChecked': editor((s, p, e) => {
+    e.check('quiz', p.id, p.expectedRevision);
+    return quizSnapshot(s.getQuestion({ id: p.id }), e);
+  }),
+  'quiz.questions.deleteChecked': checked('quiz', (s, { id }) => s.deleteQuestion({ id })),
   'quiz.questions.get': ({ store }, p) => {
     const question = { id: p.id, withAnswer: p.withAnswer !== false };
     return p.writeTarget === true ? store.practiceQuestion(question) : store.getQuestion(question);
@@ -333,6 +343,10 @@ export const METHODS = {
   'quiz.attempts': ({ store }, p) => store.listAttempts(p),
   // D53: today's review of the mistake book, and 学习统计. `tzOffset`: the phone's clock.
   'quiz.review': ({ store }, p) => store.reviewPlan(p),
+  'quiz.reviewChecked': editor((s, p, e) => {
+    const plan = s.reviewPlan(p);
+    return { ...plan, questions: plan.questions.map(q => quizSnapshot(q, e)) };
+  }),
   'stats.get': ({ store }, p) => store.learningStats(p),
   // M5: research jobs. The model starts them with the deep_research tool; the app lists them,
   // reads reports, resumes a paused job (with the model it started with) and cancels.

@@ -14,6 +14,29 @@ final class QuizAPITests: XCTestCase {
         )
     }
 
+    func testReviewAndBankKeepSelectionBoundToThePresentedQuestion() throws {
+        var first = bankQuestion(1)
+        var second = bankQuestion(2)
+        XCTAssertFalse(first.matchesSelection(first))
+        XCTAssertEqual(first.selection["expectedRevision"], .null)
+        first.writeTarget = "first"
+        second.writeTarget = "second"
+        var changed = first
+        changed.writeTarget = "new"
+        XCTAssertFalse(first.matchesSelection(changed))
+        changed = second
+        changed.writeTarget = first.writeTarget
+        XCTAssertFalse(first.matchesSelection(changed))
+        XCTAssertEqual(first.selection["id"], .number(1))
+        XCTAssertEqual(first.selection["expectedRevision"], .string("first"))
+        var session = QuizReviewSession()
+        XCTAssertTrue(session.take(QuizReview(now: 1, due: 2, total: 2, dueTimes: [0, 0], questions: [first, second])))
+        XCTAssertTrue(try XCTUnwrap(session.currentQuestion).matchesSelection(first))
+        session.record(id: first.id, verdict: "correct")
+        session.advance(id: first.id)
+        XCTAssertTrue(try XCTUnwrap(session.currentQuestion).matchesSelection(second))
+    }
+
     func testQuizBankPagesIncludeOldestQuestionAndRejectChangedOverlap() {
         var page = QuizBankWindow()
         let bank = (1...220).map { bankQuestion($0) }

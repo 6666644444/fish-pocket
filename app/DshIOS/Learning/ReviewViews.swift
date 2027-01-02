@@ -60,7 +60,7 @@ extension LearningClient {
     static var tzOffset: JSON { .number(Double(TimeZone.current.secondsFromGMT() / 60)) }
 
     func review() async throws -> QuizReview {
-        try await call("quiz.review", ["tzOffset": Self.tzOffset, "limit": 100])
+        try await call("quiz.reviewChecked", ["tzOffset": Self.tzOffset, "limit": 100])
     }
 
     func stats(days: Int = 14) async throws -> LearningStats {
@@ -92,7 +92,7 @@ enum LearningReviewSync {
 /// A review batch is a window on a shrinking set. Ask for the earliest
 /// due questions again after each batch. Only a fresh empty plan means done.
 struct QuizReviewSession {
-    private var ids: [Int] = []
+    private var rows: [QuizQuestion] = []
     private var index = 0
     private var verdict: String?
     private(set) var completed = 0
@@ -100,7 +100,8 @@ struct QuizReviewSession {
     private(set) var planned = 0
     private(set) var isFinished = false
 
-    var current: Int? { ids.indices.contains(index) ? ids[index] : nil }
+    var currentQuestion: QuizQuestion? { rows.indices.contains(index) ? rows[index] : nil }
+    var current: Int? { currentQuestion?.id }
     var needsPlan: Bool { current == nil && !isFinished }
     var position: String { "\(completed + 1)/\(planned)" }
 
@@ -108,7 +109,7 @@ struct QuizReviewSession {
         let incoming = review.questions.map(\.id)
         guard needsPlan, review.due >= incoming.count, review.total >= review.due,
               incoming.isEmpty == (review.due == 0), Set(incoming).count == incoming.count else { return false }
-        ids = incoming
+        rows = review.questions
         index = 0
         planned = completed + review.due
         isFinished = review.due == 0
@@ -140,12 +141,12 @@ struct QuizReviewPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let id = session.current {
+            if let selected = session.currentQuestion {
                 QuizPracticePage(
-                    questionId: id,
+                    selected: selected,
                     position: session.position,
                     onResult: { session.record(id: $0.questionId, verdict: $0.verdict) },
-                    onNext: { withAnimation(.snappy) { session.advance(id: id) } }
+                    onNext: { withAnimation(.snappy) { session.advance(id: selected.id) } }
                 )
                 .id(session.completed)
             } else {
