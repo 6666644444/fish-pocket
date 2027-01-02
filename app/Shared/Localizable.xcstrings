@@ -91485,6 +91485,36 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "精確位置" } }
       }
     },
+    "miniapp.open.source" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Couldn’t read the Mini App’s files or start page. Check the project and reload." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No se pudieron leer los archivos o la página inicial de la miniaplicación. Revisa el proyecto y vuelve a cargarlo." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ミニアプリのファイルまたは開始ページを読み込めません。プロジェクトを確認して再読み込みしてください。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "미니 앱 파일이나 시작 페이지를 읽을 수 없습니다. 프로젝트를 확인한 후 다시 불러오세요." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无法读取 Mini App 的文件或入口页面。请检查项目后重新载入。" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "無法讀取 Mini App 的檔案或入口頁面。請檢查專案後重新載入。" } }
+      }
+    },
+    "miniapp.open.compile" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Couldn’t compile this Mini App file. Check the code and reload." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No se pudo compilar este archivo de la miniaplicación. Revisa el código y vuelve a cargarlo." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "次のミニアプリのファイルをコンパイルできません。コードを確認して再読み込みしてください。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "다음 미니 앱 파일을 컴파일할 수 없습니다. 코드를 확인한 후 다시 불러오세요." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "下方的 Mini App 文件编译失败。请检查代码后重新载入。" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "下方的 Mini App 檔案編譯失敗。請檢查程式碼後重新載入。" } }
+      }
+    },
+    "miniapp.open.write" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Couldn’t save the Mini App for launch. Check available storage and reload." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No se pudo guardar la miniaplicación para abrirla. Comprueba el espacio disponible y vuelve a cargarla." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "起動用のミニアプリを保存できません。ストレージの空き容量を確認して再読み込みしてください。" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "실행할 미니 앱을 저장할 수 없습니다. 남은 저장 공간을 확인한 후 다시 불러오세요." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无法保存 Mini App 的运行版本。请检查剩余存储空间后重新载入。" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "無法儲存 Mini App 的執行版本。請檢查剩餘儲存空間後重新載入。" } }
+      }
+    },
     "miniapp.media.microphone" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Microphone" } },

@@ -19,46 +19,50 @@ actor MiniAppPublisher {
     /// Set from the session list: an agent of this phone is working, maybe on an app.
     @MainActor static var agentBusy = false
 
-    private var running: [String: Task<Bool, Never>] = [:]
+    enum Outcome: Equatable, Sendable {
+        case ready
+        case sourceUnavailable
+        case compilationFailed(String)
+        case writeFailed
+    }
 
-    /// Publishes `app` unless its published copy is of the files as they are now. True when
-    /// there is a published copy afterwards.
+    private let sourceFolder: @Sendable (String) -> URL?
+    private var running: [URL: Task<Outcome, Never>] = [:]
+
+    init(sourceFolder: @escaping @Sendable (String) -> URL? = { MiniAppStore.folder($0) }) {
+        self.sourceFolder = sourceFolder
+    }
+
+    /// A catalog refresh and the first opening can arrive together. Join the build
+    /// for this exact folder. While the agent works, prefer a usable publication.
     @discardableResult
-    func publish(_ app: MiniApp) async -> Bool {
-        if let task = running[app.id] { return await task.value }
-        guard let folder = MiniAppStore.folder(app.id) else { return false }
+    func publish(_ app: MiniApp, agentBusy: Bool = false) async -> Outcome {
+        guard let folder = sourceFolder(app.id), folder == app.folder else { return .sourceUnavailable }
+        if agentBusy, Self.served(folder) != nil { return .ready }
+        if let task = running[folder] { return await task.value }
         let task = Task.detached(priority: .userInitiated) { Self.build(folder) }
-        running[app.id] = task
-        let built = await task.value
-        running[app.id] = nil
-        return built
+        running[folder] = task
+        let outcome = await task.value
+        running[folder] = nil
+        return outcome
     }
 
-    /// Before opening `app`: its published copy, made now if there is none or it is out of
-    /// date, unless an agent is working and an older one exists.
-    func prepare(_ app: MiniApp, agentBusy: Bool) async {
-        guard let folder = MiniAppStore.folder(app.id) else { return }
-        let published = Self.published(folder)
-        if published != nil, agentBusy || published == Self.fingerprint(folder) { return }
-        await publish(app)
-    }
-
-    /// The folder the user's copy is served from.
+    /// A manifest alone is not a page. Older versions could publish just build.json
+    /// after finding zero sources. Such a copy must not shadow a working previous
+    /// release, authorize the native bridge, or short-circuit the next build.
     nonisolated static func served(_ folder: URL) -> URL? {
-        // A replacement moves the old snapshot aside before installing the new one.
-        // A failed move or a process exit between the two must not expose draft files.
         snapshot(buildFolder, in: folder) ?? snapshot(previousFolder, in: folder)
     }
 
     private nonisolated static func snapshot(_ name: String, in folder: URL) -> URL? {
         guard let build = MiniAppFiles.directory(name, in: folder),
-              MiniAppFiles.regularFile(manifest, in: build) != nil else { return nil }
+              MiniAppFiles.regularFile(manifest, in: build) != nil,
+              MiniApp.entry(in: build) != nil else { return nil }
         return build
     }
 
     // MARK: Building
 
-    /// The fingerprint the published copy was made from, if there is one.
     private nonisolated static func published(_ folder: URL) -> String? {
         guard let active = served(folder), let file = MiniAppFiles.regularFile(manifest, in: active),
               let data = try? Data(contentsOf: file),
@@ -66,55 +70,74 @@ actor MiniAppPublisher {
         return json["fingerprint"] as? String
     }
 
-    /// The working copy's files, by path, size and date, and the compiler: what a published copy
-    /// is current against. Cheap enough for every opening.
-    nonisolated static func fingerprint(_ folder: URL) -> String {
+    private typealias Source = (path: String, file: URL)
+
+    private nonisolated static func fingerprint(_ sources: [Source]) throws -> String {
         var lines = [MiniAppCompiler.version]
-        for (path, file) in sources(folder) {
-            let values = try? file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-            lines.append("\(path)\t\(values?.fileSize ?? 0)\t\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)")
+        for (path, file) in sources {
+            let values = try file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            lines.append("\(path)\t\(values.fileSize ?? 0)\t\(values.contentModificationDate?.timeIntervalSince1970 ?? 0)")
         }
         return SHA256.hash(data: Data(lines.joined(separator: "\n").utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Every file of the working copy, by its path in it; hidden ones (the published copies) left out.
-    private nonisolated static func sources(_ folder: URL) -> [(String, URL)] {
-        let base = folder.standardizedFileURL
-        let prefix = (base.path + "/").utf8
-        guard let files = FileManager.default.enumerator(at: base, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles) else { return [] }
-        var found: [(String, URL)] = []
-        while let file = files.nextObject() as? URL {
-            let bytes = file.path.utf8
-            guard bytes.starts(with: prefix),
-                  (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
-            let path = String(decoding: bytes.dropFirst(prefix.count), as: UTF8.self)
-            guard let source = MiniAppFiles.regularFile(path, in: base) else { continue }
-            found.append((path, source))
+    /// An iPhone can spell the same container /var/... and /private/var/....
+    /// Assemble relative paths from child names instead of subtracting an absolute
+    /// URL prefix. Validate each component from the opened directory, including
+    /// before descending. Never walk hidden snapshots or the SDK's private store.
+    private nonisolated static func sources(_ folder: URL) throws -> [Source] {
+        var pending = [(prefix: "", directory: folder)]
+        var found: [Source] = []
+        while let (prefix, directory) = pending.popLast() {
+            let children = try FileManager.default.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
+            )
+            for child in children {
+                let name = child.lastPathComponent
+                guard name.utf8.first != 0x2E, let item = MiniAppFiles.item(name, in: directory) else { continue }
+                let path = prefix + name
+                if item.isDirectory {
+                    pending.append((path + "/", item.url))
+                } else {
+                    found.append((path, item.url))
+                }
+            }
         }
-        return found.sorted { $0.0 < $1.0 }
+        return found.sorted { $0.path < $1.path }
     }
 
-    /// Writes a new published copy beside the old one and swaps them; the old becomes the previous.
-    nonisolated static func build(_ folder: URL) -> Bool {
-        let fingerprint = fingerprint(folder)
-        if published(folder) == fingerprint { return true }
+    /// Publish exactly the inputs we fingerprinted. An empty or failed build must
+    /// never move a working copy out of the way or leave a successful manifest.
+    nonisolated static func build(_ folder: URL) -> Outcome {
+        func fallback(_ failure: Outcome) -> Outcome {
+            served(folder) == nil ? failure : .ready
+        }
+        guard let entry = MiniApp.entry(in: folder),
+              let inputs = try? sources(folder), !inputs.isEmpty,
+              let fingerprint = try? fingerprint(inputs) else { return fallback(.sourceUnavailable) }
+        if published(folder) == fingerprint { return .ready }
         let files = FileManager.default
         let staging = folder.appending(path: ".build-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? files.removeItem(at: staging) }
         do {
-            try files.createDirectory(at: staging, withIntermediateDirectories: true)
-            for (path, file) in sources(folder) {
-                guard MiniAppFiles.regularFile(path, in: folder) == file else { return served(folder) != nil }
+            try files.createDirectory(at: staging, withIntermediateDirectories: false)
+            for (path, file) in inputs {
+                guard MiniAppFiles.regularFile(path, in: folder) == file else { return fallback(.sourceUnavailable) }
                 let target = staging.appending(path: path)
                 try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                 let ext = file.pathExtension.lowercased()
                 if ["jsx", "tsx", "ts", "js"].contains(ext), !file.lastPathComponent.hasSuffix(".min.js") {
-                    let source = try String(contentsOf: file, encoding: .utf8)
-                    let code = try MiniAppCompiler.shared.compile(source, file: file.lastPathComponent).get()
+                    guard let source = try? String(contentsOf: file, encoding: .utf8) else { return fallback(.sourceUnavailable) }
+                    guard case let .success(code) = MiniAppCompiler.shared.compile(source, file: file.lastPathComponent) else {
+                        return fallback(.compilationFailed(path))
+                    }
                     try Data(code.utf8).write(to: target)
                 } else {
                     try files.copyItem(at: file, to: target)
                 }
+            }
+            guard MiniApp.entry(in: staging)?.lastPathComponent == entry.lastPathComponent else {
+                return fallback(.sourceUnavailable)
             }
             let info: [String: Any] = ["fingerprint": fingerprint, "compiler": MiniAppCompiler.version,
                                        "builtAt": Date.now.timeIntervalSince1970, "publicationID": UUID().uuidString]
@@ -123,16 +146,24 @@ actor MiniAppPublisher {
             let current = folder.appending(path: buildFolder, directoryHint: .isDirectory)
             let previous = folder.appending(path: previousFolder, directoryHint: .isDirectory)
             if files.fileExists(atPath: current.path) {
-                // An unusable current path does not supersede an intact backup. Leave
-                // both paths alone instead of discarding the only usable snapshot.
-                if snapshot(buildFolder, in: folder) == nil, snapshot(previousFolder, in: folder) != nil { return true }
+                if snapshot(buildFolder, in: folder) == nil, snapshot(previousFolder, in: folder) != nil {
+                    // Never rotate an unusable copy over the only working backup.
+                    // Only retire a failed publication we recognize, not an unknown path.
+                    guard let incomplete = MiniAppFiles.directory(buildFolder, in: folder),
+                          MiniAppFiles.regularFile(manifest, in: incomplete) != nil else { return .ready }
+                    let retired = folder.appending(path: ".build-incomplete-\(UUID().uuidString)", directoryHint: .isDirectory)
+                    try files.moveItem(at: current, to: retired)
+                    try files.moveItem(at: staging, to: current)
+                    try? files.removeItem(at: retired)
+                    return .ready
+                }
                 try? files.removeItem(at: previous)
                 try files.moveItem(at: current, to: previous)
             }
             try files.moveItem(at: staging, to: current)
-            return true
+            return .ready
         } catch {
-            return served(folder) != nil
+            return fallback(.writeFailed)
         }
     }
 }

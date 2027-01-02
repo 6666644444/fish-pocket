@@ -77,8 +77,7 @@ struct MiniAppScreen: View {
     let close: () -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var page = MiniAppPage()
-    /// The published copy is in place (made now the first time, or after the agent changed it).
-    @State private var ready = false
+    @State private var publication: MiniAppPublisher.Outcome?
     @State private var addingToHome = false
     @State private var agentDraft: MiniAppAgentDraft?
     @State private var mediaReview: MiniAppServer.PermissionDeclaration?
@@ -87,17 +86,32 @@ struct MiniAppScreen: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if ready {
+            ZStack {
+                if publication == .ready {
                     MiniAppWebView(page: page, app: app, requestDraft: { draft in
                         if agentDraft == nil { agentDraft = draft }
                     })
                     .id(reloadID)
+                } else if let problem = launchProblem {
+                    ContentUnavailableView {
+                        Label("运行出错", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(verbatim: problem)
+                    } actions: {
+                        Button("重新载入", action: reload)
+                        if case .compilationFailed = publication {
+                            Button("让 Agent 修复") {
+                                MiniAppPresenter.askAgent(MiniAppPresenter.fixDraft(app, error: problem))
+                            }
+                        }
+                    }
                 } else { Color(uiColor: .systemBackground) }
             }
-                .task {
-                    await MiniAppPublisher.shared.prepare(app, agentBusy: MiniAppPublisher.agentBusy)
-                    ready = true
+                .task(id: reloadID) {
+                    guard publication == nil else { return }
+                    let result = await MiniAppPublisher.shared.publish(app, agentBusy: MiniAppPublisher.agentBusy)
+                    guard !Task.isCancelled else { return }
+                    publication = result
                 }
                 // Down to the screen's edge: the page's own background fills the home indicator's strip.
                 // From iOS 26 up under the bar too: the page scrolls beneath the system's see-through
@@ -106,7 +120,7 @@ struct MiniAppScreen: View {
                 .background(page.backdrop ?? Color(uiColor: .systemBackground))
                 // The app's icon until its page is in: the web view's own start is a blank screen.
                 .overlay {
-                    if !page.loaded {
+                    if !page.loaded, launchProblem == nil {
                         ZStack {
                             Color(uiColor: .systemBackground)
                             MiniAppIcon(app, size: 76)
@@ -207,11 +221,21 @@ struct MiniAppScreen: View {
         }
     }
 
+    private var launchProblem: String? {
+        switch publication {
+        case .sourceUnavailable: String(localized: "miniapp.open.source")
+        case .compilationFailed(let file): String(localized: "miniapp.open.compile") + "\n" + file
+        case .writeFailed: String(localized: "miniapp.open.write")
+        case .ready, nil: nil
+        }
+    }
+
     private func reload() {
         agentDraft = nil
         mediaReview = nil
         agentReview = nil
         page.reset()
+        publication = nil
         reloadID += 1
     }
 

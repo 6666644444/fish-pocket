@@ -310,7 +310,7 @@ final class MiniAppFilesTests: XCTestCase {
             try Data("<html></html>".utf8).write(to: folder.appending(path: "index.html"))
             let manifest = folder.appending(path: "app.json")
             try Data(#"{"permissions":{"camera":"Show a preview","microphone":"Record a note","location":"Local weather","locationPrecise":"Set a pin","calendar":"Show appointments"}}"#.utf8).write(to: manifest)
-            XCTAssertTrue(MiniAppPublisher.build(folder))
+            XCTAssertEqual(MiniAppPublisher.build(folder), .ready)
             let grants = MiniAppMediaGrants(app: try XCTUnwrap(MiniApp.load(folder)))
             let camera = try XCTUnwrap(grants.declaration(.camera))
             let microphone = try XCTUnwrap(grants.declaration(.microphone))
@@ -335,7 +335,7 @@ final class MiniAppFilesTests: XCTestCase {
             XCTAssertFalse(grants.isAllowed(.locationPrecise))
             XCTAssertFalse(grants.isAllowed(.calendar))
             try Data(#"{"permissions":{"camera":"A different purpose"}}"#.utf8).write(to: manifest)
-            XCTAssertTrue(MiniAppPublisher.build(folder))
+            XCTAssertEqual(MiniAppPublisher.build(folder), .ready)
             XCTAssertFalse(grants.allow(.camera, reviewed: camera))
             XCTAssertFalse(grants.allow(.microphone, reviewed: microphone))
             XCTAssertFalse(grants.allow(.locationPrecise, reviewed: precise))
@@ -357,7 +357,7 @@ final class MiniAppFilesTests: XCTestCase {
         try Data(#"{"name":"Fixture","icon":"🧪","permissions":{"agent":"Test declared access","screen":"Test screen permission","camera":"Test camera permission","calendar":"Test calendar permission"}}"#.utf8)
             .write(to: folder.appending(path: "app.json"))
         let app = try XCTUnwrap(MiniApp.load(folder))
-        XCTAssertTrue(MiniAppPublisher.build(folder))
+        XCTAssertEqual(MiniAppPublisher.build(folder), .ready)
         let url = try XCTUnwrap(URL(string: "fishapp://\(app.id)/"))
 
         func open(_ title: String) async throws -> (WKWebView, MiniAppPage, MiniAppWebView.Coordinator) {
@@ -408,7 +408,7 @@ final class MiniAppFilesTests: XCTestCase {
 
         // Publish changed content without reloading the initial WebView.
         try writeHome("next version")
-        XCTAssertTrue(MiniAppPublisher.build(folder))
+        XCTAssertEqual(MiniAppPublisher.build(folder), .ready)
         let probe = "try { await fishpocket.storage.set('item', 'unexpected'); return 'accepted'; } catch { return 'refused'; }"
         let stale = try await script(probe, in: initial)
         XCTAssertEqual(stale, "refused")
@@ -477,6 +477,7 @@ final class MiniAppFilesTests: XCTestCase {
             XCTAssertFalse(MiniAppServer.permitsAgentDraft(in: folder))
             let published = folder.appending(path: MiniAppPublisher.buildFolder)
             try FileManager.default.createDirectory(at: published, withIntermediateDirectories: false)
+            try Data("<html></html>".utf8).write(to: published.appending(path: "index.html"))
             try Data("{}".utf8).write(to: published.appending(path: "build.json"))
             let manifest = published.appending(path: "app.json")
             try Data(#"{"permissions":{"agentDraft":true}}"#.utf8).write(to: manifest)
@@ -496,6 +497,7 @@ final class MiniAppFilesTests: XCTestCase {
             let permission = #"{"permissions":{"agentDraft":"Prepare a draft for review"}}"#
             func writeSnapshot(_ id: String, _ manifest: String) throws {
                 try files.createDirectory(at: build, withIntermediateDirectories: false)
+                try Data("<html></html>".utf8).write(to: build.appending(path: "index.html"))
                 try Data(#"{"publicationID":"\#(id)"}"#.utf8).write(to: build.appending(path: "build.json"))
                 try Data(manifest.utf8).write(to: build.appending(path: "app.json"))
             }
@@ -515,6 +517,7 @@ final class MiniAppFilesTests: XCTestCase {
         try withFolder { folder in
             let current = folder.appending(path: MiniAppPublisher.buildFolder, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: current, withIntermediateDirectories: false)
+            try Data("<html></html>".utf8).write(to: current.appending(path: "index.html"))
             try Data(#"{"publicationID":"fixture"}"#.utf8).write(to: current.appending(path: "build.json"))
             let manifest = current.appending(path: "app.json")
             try Data(#"{"permissions":{"agentDraft":"Prepare a draft","location":"Find nearby events"}}"#.utf8).write(to: manifest)
@@ -606,6 +609,7 @@ final class MiniAppFilesTests: XCTestCase {
             let files = FileManager.default
             let build = folder.appending(path: MiniAppPublisher.buildFolder, directoryHint: .isDirectory)
             try files.createDirectory(at: build, withIntermediateDirectories: false)
+            try Data("<html></html>".utf8).write(to: build.appending(path: "index.html"))
             XCTAssertNil(MiniAppPublisher.served(folder))
 
             let manifest = build.appending(path: "build.json")
@@ -735,16 +739,195 @@ final class MiniAppFilesTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testBundledMiniAppsRenderOnFirstOpenAndDiarySurvivesRepublishing() async throws {
+        let files = FileManager.default
+        let bundle = try XCTUnwrap(Bundle.main.url(forResource: "MiniAppExamples", withExtension: nil))
+        let root = files.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: root) }
+        let publisher = MiniAppPublisher { MiniAppFiles.directory($0, in: root) }
+        for id in ["diary", "days", "fruit-flip", "habits", "pomodoro"] {
+            let folder = root.appending(path: id, directoryHint: .isDirectory)
+            try files.copyItem(at: bundle.appending(path: id, directoryHint: .isDirectory), to: folder)
+            let app = try XCTUnwrap(MiniAppFiles.directory(id, in: root).flatMap(MiniApp.load))
+            XCTAssertNil(MiniAppPublisher.served(folder))
+            let result = await publisher.publish(app)
+            XCTAssertEqual(result, .ready, id)
+            let release = try XCTUnwrap(MiniAppPublisher.served(folder))
+            let entry = try XCTUnwrap(MiniAppFiles.regularFile("App.jsx", in: release))
+            let module = try String(contentsOf: entry, encoding: .utf8)
+            XCTAssertTrue(module.contains("react/jsx-runtime"), id)
+            XCTAssertTrue(module.contains("style.css?module"), id)
+
+            let page = MiniAppPage()
+            let coordinator = MiniAppWebView.Coordinator(page: page, app: app) { _ in
+                XCTFail("An example should not request a draft")
+            }
+            let config = MiniAppWebView.configuration(app: app, coordinator: coordinator, dataStore: .nonPersistent()) {
+                MiniAppFiles.directory($0, in: root)
+            }
+            let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
+            page.webView = view
+            defer { MiniAppWebView.dismantleUIView(view, coordinator: coordinator) }
+            let url = try XCTUnwrap(URL(string: "fishapp://\(id)/"))
+
+            func open(check: String) async throws {
+                let loaded = expectation(description: "Published \(id) page loaded")
+                let observer = MiniAppTestNavigation(loaded)
+                view.navigationDelegate = observer
+                view.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+                await fulfillment(of: [loaded], timeout: 30)
+                withExtendedLifetime(observer) {}
+                // The document can finish before React's first commit and effects.
+                for _ in 0..<100 {
+                    let rendered = try await view.callAsyncJavaScript(check, arguments: [:], contentWorld: .page)
+                    if rendered as? Bool == true { return }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                XCTFail("No interactive \(id) page. Errors: \(page.errors)")
+            }
+
+            try await open(check: """
+                return !!document.querySelector('#root main button') && document.querySelectorAll('style').length > 1
+                    && (location.hostname !== 'diary' || localStorage.getItem('diary.v1') !== null);
+                """)
+            if id == "diary" {
+                _ = try await view.callAsyncJavaScript("""
+                    localStorage.setItem('diary.v1', JSON.stringify({entries:{'2025-01-02':{text:'kept-on-rebuild'}}}));
+                    """, arguments: [:], contentWorld: .page)
+                // The manifest still has a matching fingerprint but the entry is gone.
+                try files.removeItem(at: entry)
+                XCTAssertNil(MiniAppPublisher.served(folder))
+                let repaired = await publisher.publish(app, agentBusy: true)
+                XCTAssertEqual(repaired, .ready)
+                try await open(check: "return document.querySelector('.entry-text')?.textContent === 'kept-on-rebuild';")
+            }
+        }
+    }
+
+    func testManifestOnlyPublicationRebuildsWithoutCopyingPrivateFiles() throws {
+        try withFolder { folder in
+            let files = FileManager.default
+            let home = folder.appending(path: "index.html")
+            try Data("<html>first page</html>".utf8).write(to: home)
+            let store = MiniAppStorage(appFolder: folder)
+            try store.write("note", json: #"{"value":"kept"}"#)
+            let current = folder.appending(path: MiniAppPublisher.buildFolder, directoryHint: .isDirectory)
+            try files.createDirectory(at: current, withIntermediateDirectories: false)
+            let manifest = current.appending(path: "build.json")
+            try Data(#"{"fingerprint":"empty-list"}"#.utf8).write(to: manifest)
+            XCTAssertNil(MiniAppPublisher.served(folder))
+            XCTAssertNil(MiniAppServer.publication(in: folder))
+            XCTAssertEqual(MiniAppPublisher.build(folder), .ready)
+            let published = try XCTUnwrap(MiniAppPublisher.served(folder))
+            let before = try Data(contentsOf: manifest)
+            XCTAssertEqual(try Data(contentsOf: published.appending(path: "index.html")), try Data(contentsOf: home))
+            XCTAssertEqual(try files.contentsOfDirectory(atPath: published.path).sorted(), ["build.json", "index.html"])
+            XCTAssertEqual(try store.read("note"), #"{"value":"kept"}"#)
+            XCTAssertEqual(MiniAppPublisher.build(folder), .ready)
+            XCTAssertEqual(try Data(contentsOf: manifest), before, "No republish for unchanged sources")
+        }
+    }
+
+    func testPublicationUsesRelativeNamesBelowAliasedContainer() throws {
+        try withFolder { parent in
+            let files = FileManager.default
+            let physical = parent.appending(path: "physical", directoryHint: .isDirectory)
+            let alias = parent.appendingPathComponent("container")
+            let source = physical.appending(path: "sample", directoryHint: .isDirectory)
+            let nested = source.appending(path: "资料", directoryHint: .isDirectory)
+            try files.createDirectory(at: nested, withIntermediateDirectories: true)
+            try files.createSymbolicLink(at: alias, withDestinationURL: physical)
+            try Data("<html>home</html>".utf8).write(to: source.appending(path: "index.html"))
+            let name = "\u{0301}百分比 100%.txt"
+            try Data("asset".utf8).write(to: nested.appendingPathComponent(name))
+            try files.createSymbolicLink(at: source.appendingPathComponent("linked"), withDestinationURL: nested)
+            let app = alias.appending(path: "sample", directoryHint: .isDirectory)
+            XCTAssertEqual(MiniAppPublisher.build(app), .ready)
+            let built = try XCTUnwrap(MiniAppPublisher.served(source))
+            let asset = try XCTUnwrap(MiniAppFiles.regularFile("资料/" + name, in: built))
+            XCTAssertEqual(try String(contentsOf: asset, encoding: .utf8), "asset")
+            XCTAssertFalse(files.fileExists(atPath: built.appending(path: "linked").path))
+        }
+    }
+
+    func testConcurrentFirstOpenAndBusyRefreshKeepAStablePublication() async throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appending(path: UUID().uuidString.lowercased(), directoryHint: .isDirectory)
+        try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: folder) }
+        let home = folder.appending(path: "index.html")
+        try Data("<html>first</html>".utf8).write(to: home)
+        let app = try XCTUnwrap(MiniApp.load(folder))
+        let publisher = MiniAppPublisher { $0 == app.id ? folder : nil }
+        async let catalog = publisher.publish(app)
+        async let opening = publisher.publish(app)
+        let results = await [catalog, opening]
+        XCTAssertEqual(results, [.ready, .ready])
+        XCTAssertNil(MiniAppFiles.directory(MiniAppPublisher.previousFolder, in: folder))
+        let page = try XCTUnwrap(MiniAppPublisher.served(folder)).appending(path: "index.html")
+        try Data("<html>updated by agent</html>".utf8).write(to: home)
+        let busy = await publisher.publish(app, agentBusy: true)
+        XCTAssertEqual(busy, .ready)
+        XCTAssertEqual(try String(contentsOf: page, encoding: .utf8), "<html>first</html>")
+        let finished = await publisher.publish(app)
+        XCTAssertEqual(finished, .ready)
+        XCTAssertEqual(try Data(contentsOf: page), try Data(contentsOf: home))
+        let last = try XCTUnwrap(MiniAppFiles.directory(MiniAppPublisher.previousFolder, in: folder))
+        XCTAssertEqual(try String(contentsOf: last.appending(path: "index.html"), encoding: .utf8), "<html>first</html>")
+    }
+
+    func testEmptyAndUncompilableSourcesNeverPublishAndCanRetry() throws {
+        try withFolder { folder in
+            let files = FileManager.default
+            let source = folder.appending(path: "App.jsx")
+            XCTAssertEqual(MiniAppPublisher.build(folder), .sourceUnavailable)
+            XCTAssertFalse(files.fileExists(atPath: folder.appending(path: MiniAppPublisher.buildFolder).path))
+            try Data("export default function Broken( {".utf8).write(to: source)
+            XCTAssertEqual(MiniAppPublisher.build(folder), .compilationFailed("App.jsx"))
+            XCTAssertNil(MiniAppPublisher.served(folder))
+            try Data("export default () => <p>ready</p>".utf8).write(to: source)
+            XCTAssertEqual(MiniAppPublisher.build(folder), .ready)
+            XCTAssertNotNil(MiniAppPublisher.served(folder))
+        }
+    }
+
+    func testManifestOnlyCurrentCannotDisplacePreviousDuringRepair() throws {
+        try withFolder { folder in
+            let files = FileManager.default
+            let home = folder.appending(path: "index.html")
+            let current = folder.appending(path: MiniAppPublisher.buildFolder, directoryHint: .isDirectory)
+            let previous = folder.appending(path: MiniAppPublisher.previousFolder, directoryHint: .isDirectory)
+            try Data("<html>last good</html>".utf8).write(to: home)
+            XCTAssertEqual(MiniAppPublisher.build(folder), .ready)
+            try files.moveItem(at: current, to: previous)
+            try files.createDirectory(at: current, withIntermediateDirectories: false)
+            try Data("{}".utf8).write(to: current.appending(path: "build.json"))
+            XCTAssertEqual(MiniAppPublisher.served(folder)?.path, previous.path)
+            let bad = folder.appending(path: "broken.jsx")
+            try Data("export default function Broken( {".utf8).write(to: bad)
+            XCTAssertEqual(MiniAppPublisher.build(folder), .ready)
+            XCTAssertEqual(MiniAppPublisher.served(folder)?.path, previous.path)
+            try files.removeItem(at: bad)
+            try Data("<html>updated page</html>".utf8).write(to: home)
+            XCTAssertEqual(MiniAppPublisher.build(folder), .ready)
+            XCTAssertEqual(MiniAppPublisher.served(folder)?.path, current.path)
+            XCTAssertEqual(try String(contentsOf: previous.appending(path: "index.html"), encoding: .utf8), "<html>last good</html>")
+            XCTAssertEqual(try Data(contentsOf: current.appending(path: "index.html")), try Data(contentsOf: home))
+        }
+    }
+
     func testInvalidUpdateKeepsTheLastPublishedMiniApp() throws {
         try withFolder { folder in
             let entry = folder.appending(path: "index.html")
             try Data("<html>stable release</html>".utf8).write(to: entry)
-            XCTAssertTrue(MiniAppPublisher.build(folder))
+            XCTAssertEqual(MiniAppPublisher.build(folder), .ready)
             let stable = try XCTUnwrap(MiniAppPublisher.served(folder))
             try Data("<html>broken draft</html>".utf8).write(to: entry)
             let source = folder.appending(path: "broken.jsx")
             try Data("export default function Broken( {".utf8).write(to: source)
-            XCTAssertTrue(MiniAppPublisher.build(folder), "the last valid release remains available")
+            XCTAssertEqual(MiniAppPublisher.build(folder), .ready, "the last valid release remains available")
             XCTAssertEqual(MiniAppPublisher.served(folder)?.path, stable.path)
             XCTAssertEqual(try String(contentsOf: stable.appending(path: "index.html"), encoding: .utf8), "<html>stable release</html>")
             XCTAssertNil(MiniAppFiles.regularFile("broken.jsx", in: stable))
