@@ -94,7 +94,14 @@ final class IntelligentLayoutInteractionTests: XCTestCase {
         guard case .ready = show(card) else { return XCTFail("Expected a valid component") }
         XCTAssertEqual(show(card, live: true), .pending)
         XCTAssertEqual(show(card, closed: false), .fallback(summary: "切换解法并调节数量", reason: .incomplete))
-        XCTAssertEqual(show(card, slot: 4), .fallback(summary: "切换解法并调节数量", reason: .cardLimit))
+        for slot in [4, 5, 6, 127] {
+            XCTAssertEqual(show(card, slot: slot), show(card))
+            XCTAssertEqual(show(card, live: true, slot: slot), .pending)
+            XCTAssertEqual(show(card, closed: false, slot: slot), .fallback(summary: "切换解法并调节数量", reason: .incomplete))
+            XCTAssertEqual(show(card.replacingOccurrences(of: "n*5", with: "missing*5"), slot: slot),
+                           .fallback(summary: "切换解法并调节数量", reason: .formula))
+        }
+        XCTAssertEqual(show(card, slot: -1), .fallback(summary: nil, reason: .malformed))
         XCTAssertEqual(show(card.replacingOccurrences(of: "n*5", with: "missing*5")),
                        .fallback(summary: "切换解法并调节数量", reason: .formula))
         XCTAssertEqual(show("{"), .fallback(summary: nil, reason: .malformed))
@@ -193,6 +200,79 @@ final class IntelligentLayoutInteractionTests: XCTestCase {
         #if DEBUG && targetEnvironment(simulator)
         XCTAssertEqual(coordinator.tailWrites, 2)
         #endif
+    }
+
+    @MainActor
+    func testLongReplyMountsCardsNearViewportAndReusesMeasuredHeight() async throws {
+        @MainActor final class Probe {
+            var first = 0
+            var later = 0
+        }
+        let probe = Probe()
+        let first: FishCardWitness = { if case .mounted = $0 { probe.first += 1 } }
+        let later: FishCardWitness = { if case .mounted = $0 { probe.later += 1 } }
+        let one = ["~~~firefly-view", card, "~~~"].joined(separator: "\n")
+        let reply = String(repeating: one + "\n\n", count: 7)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let scrollBox = TimelineScroll.Box()
+        let host = UIHostingController(rootView:
+            ScrollView {
+                VStack(spacing: 0) {
+                    MarkdownView(text: one, intelligentScope: "first", persistIntelligentState: true)
+                        .environment(\.fishCardWitness, first)
+                    Color.clear.frame(height: 1_800)
+                    MarkdownView(text: reply, intelligentScope: "later", persistIntelligentState: true)
+                        .environment(\.fishCardWitness, later)
+                    Color.clear.frame(height: 400)
+                }
+            }
+            .frame(width: 300, height: 400)
+            .environment(\.timelineScroll, TimelineScroll(scrollBox, top: 0, height: 400))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .ignoresSafeArea()
+        )
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKey()
+        }
+        @MainActor func findScroll(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView, scroll.contentSize.height > 1_800 { return scroll }
+            for child in view.subviews {
+                if let found = findScroll(child) { return found }
+            }
+            return nil
+        }
+        @MainActor func settle() async throws {
+            host.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(40))
+            host.view.layoutIfNeeded()
+        }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while probe.first == 0 && ContinuousClock.now < deadline { try await settle() }
+        try await settle()
+        XCTAssertEqual(probe.first, 1)
+        XCTAssertEqual(probe.later, 0, "A far-off reply should build no controls")
+        let scroll = try XCTUnwrap(findScroll(host.view))
+        var y: CGFloat = 1_600
+        while probe.later < 7 && ContinuousClock.now < deadline {
+            let end = scroll.contentSize.height - scroll.bounds.height
+            scroll.setContentOffset(CGPoint(x: 0, y: min(y, end)), animated: false)
+            try await settle()
+            y += 200
+        }
+        XCTAssertEqual(probe.later, 7)
+        try await settle()
+        let measured = scroll.contentSize.height
+        scroll.setContentOffset(.zero, animated: false)
+        while probe.first < 2 && ContinuousClock.now < deadline { try await settle() }
+        try await settle()
+        XCTAssertEqual(probe.first, 2, "The first card should have been released and mounted again")
+        XCTAssertEqual(scroll.contentSize.height, measured, accuracy: 1, "Unloading must keep the measured space")
     }
 
     @MainActor

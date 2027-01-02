@@ -5,7 +5,7 @@ import Foundation
 struct IntelligentLayout {
     /// A small user-safe diagnosis. Never echo the rejected expression or raw JSON.
     enum Rejection: String {
-        case version, component, formula, budget, incomplete, malformed, cardLimit, interrupted
+        case version, component, formula, budget, incomplete, malformed, interrupted
     }
 
     enum Presentation: Equatable {
@@ -18,12 +18,13 @@ struct IntelligentLayout {
     /// tail can still be extended into a malformed one by the very next character.
     static func presentation(_ source: String, closed: Bool, endsAtEOF: Bool, ordinal: Int,
                              streaming: Bool) -> Presentation {
+        // Position identifies a fence. It must never disqualify a later valid card.
+        guard ordinal >= 0 else { return .fallback(summary: nil, reason: .malformed) }
         if streaming && endsAtEOF { return .pending }
         guard source.utf8.count <= byteLimit else { return .fallback(summary: nil, reason: .budget) }
         let card = cachedDecode(source)
         guard closed else { return .fallback(summary: card?.fallback, reason: .incomplete) }
         guard let card else { return .fallback(summary: nil, reason: .malformed) }
-        guard (0..<cardLimit).contains(ordinal) else { return .fallback(summary: card.fallback, reason: .cardLimit) }
         guard let root = card.root else { return .fallback(summary: card.fallback, reason: card.rejection ?? .component) }
         return .ready(root: root, summary: card.fallback)
     }
@@ -32,7 +33,6 @@ struct IntelligentLayout {
     let rejection: Rejection?
 
     static let language = "firefly-view"
-    static let cardLimit = 4
     static let plotSamples = 81
     /// Shared with the text renderer so a rejected oversized card can explain that it
     /// was bounded without exposing its JSON.

@@ -6,7 +6,14 @@ import Foundation
 /// This type only receives roots accepted by IntelligentLayout.decode.
 @MainActor
 final class IntelligentLayoutState: ObservableObject {
-    private struct Record: Codable {
+    /// The timeline slot outlives its chart and controls while scrolling. Retain
+    /// only edited positions so eviction from the 64-record disk history cannot
+    /// reset a card in a still-open conversation.
+    final class Slot {
+        fileprivate var record: Record?
+    }
+
+    fileprivate struct Record: Codable {
         let key: String
         let positions: [Double]
     }
@@ -58,12 +65,14 @@ final class IntelligentLayoutState: ObservableObject {
     private let initial: [String: JSON]
     private let key: String?
     private let defaults: UserDefaults
+    private let slot: Slot?
     private var pending: Task<Void, Never>?
     @Published private(set) var inputs: [String: JSON]
     var hasControls: Bool { !controls.isEmpty }
     var modified: Bool { inputs != initial }
 
-    init(root: JSON, stateKey: String?, defaults: UserDefaults = .standard) {
+    init(root: JSON, stateKey: String?, defaults: UserDefaults = .standard, slot: Slot? = nil) {
+        self.slot = slot
         var found: [Control] = []
         func visit(_ item: JSON) {
             switch item["type"].string {
@@ -94,7 +103,9 @@ final class IntelligentLayoutState: ObservableObject {
         }
         let digest = Data(SHA256.hash(data: data)).base64EncodedString()
         key = digest
-        guard let record = Self.read(defaults).first(where: { $0.key == digest }),
+        let saved = slot?.record
+        let matching = saved?.key == digest ? saved : Self.read(defaults).first(where: { $0.key == digest })
+        guard let record = matching,
               record.positions.count == found.count else { return }
         var restored = seed
         for (control, position) in zip(found, record.positions) {
@@ -102,13 +113,17 @@ final class IntelligentLayoutState: ObservableObject {
             restored[control.id] = value
         }
         inputs = restored
+        slot?.record = record
     }
 
     func edit(_ values: [String: JSON]) {
         guard values != inputs, values.count == controls.count,
               controls.allSatisfy({ $0.position(values[$0.id] ?? .null) != nil }) else { return }
         inputs = values
-        guard key != nil else { return }
+        guard let key else { return }
+        if let slot {
+            slot.record = modified ? Record(key: key, positions: controls.compactMap { $0.position(values[$0.id] ?? .null) }) : nil
+        }
         pending?.cancel()
         pending = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return }

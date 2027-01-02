@@ -9,8 +9,51 @@ private extension IntelligentLayout.Rejection {
         case .budget: String(localized: "内容超过安全显示限制。")
         case .incomplete: String(localized: "组件未完整生成。")
         case .malformed: String(localized: "组件数据有误，请参考回复中的文字。")
-        case .cardLimit: String(localized: "组件数量已达上限，已显示文字说明。")
         case .interrupted: String(localized: "回复未完成，交互已停用。")
+        }
+    }
+}
+
+/// Keep the timeline's eager row geometry, but build the chart, controls and
+/// decoded presentation only as a card approaches the visible area.
+struct InlineCardViewport<Content: View>: View {
+    @Environment(\.timelineScroll) private var timeline
+    @ScaledMetric(relativeTo: .body) private var estimate: CGFloat = 196
+    @State private var mounted = false
+    @State private var measuredHeight: CGFloat?
+    @State private var slot = IntelligentLayoutState.Slot()
+    @ViewBuilder let content: (IntelligentLayoutState.Slot) -> Content
+
+    var body: some View {
+        if timeline == TimelineScroll() {
+            // Standalone hosts (including sizeThatFits) have no scrolling viewport.
+            content(slot)
+        } else {
+            let top = timeline.top
+            let height = timeline.height
+            VStack(alignment: .leading, spacing: 0) {
+                if mounted {
+                    VStack(alignment: .leading, spacing: 0) { content(slot) }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { size in
+                            if size.isFinite, size > 0 { measuredHeight = size }
+                        }
+                } else {
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(Palette.field.opacity(0.32))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: measuredHeight ?? estimate)
+                        .accessibilityHidden(true)
+                }
+            }
+            .onGeometryChange(for: InlineCardProximity.self) { proxy in
+                InlineCardProximity(frame: proxy.frame(in: .global), top: top, viewport: height)
+            } action: { proximity in
+                switch proximity {
+                case .load: mounted = true
+                case .keep: break
+                case .release: mounted = false
+                }
+            }
         }
     }
 }
@@ -231,6 +274,12 @@ struct MarkdownView: View {
         )
     }
 
+    private var pendingLayout: some View {
+        Label("正在整理可视内容", systemImage: "rectangle.3.group")
+            .font(.footnote).foregroundStyle(Palette.secondary)
+            .frame(minHeight: 44, alignment: .leading)
+    }
+
     @ViewBuilder
     private func view(for block: MarkdownBlock, useCache: Bool, blockIndex: Int, addCardMenu: Bool = false) -> some View {
         switch block {
@@ -278,29 +327,34 @@ struct MarkdownView: View {
                     Text("此卡片无法显示，请参考回复中的文字。")
                 }
             } else if let intelligentScope, !drawnAsPicture {
-                let presentation = IntelligentLayout.presentation(
-                    code, closed: closed, endsAtEOF: endsAtEOF, ordinal: ordinal, streaming: !cached
-                )
-                switch presentation {
-                case .pending:
-                    Label("正在整理可视内容", systemImage: "rectangle.3.group")
-                        .font(.footnote).foregroundStyle(Palette.secondary)
-                        .frame(minHeight: 44, alignment: .leading)
-                case .ready(let root, let summary):
-                    IntelligentLayoutCard(root: root, stateKey: persistIntelligentState ? "\(intelligentScope):\(blockIndex)" : nil)
-                        .disabled(!persistIntelligentState)
-                    if addCardMenu && persistIntelligentState {
-                        selectableLayoutSummary(SecretMask.masked(summary) ?? summary)
-                    }
-                case .fallback(let summary, let reason):
-                    VStack(alignment: .leading, spacing: readingStyle.space(5)) {
-                        Label(reason.notice, systemImage: "info.circle")
-                            .font(.footnote).foregroundStyle(Palette.secondary)
-                            .accessibilityIdentifier("firefly.layout.fallback." + reason.rawValue)
-                        if let summary {
-                            let safe = Self.readableQuizSummary(SecretMask.masked(summary) ?? summary)
-                            if addCardMenu { selectableLayoutSummary(safe) }
-                            else { Text(verbatim: safe).textSelection(.enabled) }
+                if !cached && endsAtEOF {
+                    pendingLayout
+                } else {
+                    InlineCardViewport { slot in
+                        let presentation = IntelligentLayout.presentation(
+                            code, closed: closed, endsAtEOF: endsAtEOF, ordinal: ordinal, streaming: !cached
+                        )
+                        switch presentation {
+                        case .pending:
+                            pendingLayout
+                        case .ready(let root, let summary):
+                            let key = persistIntelligentState ? "\(intelligentScope):\(blockIndex)" : nil
+                            IntelligentLayoutCard(root: root, stateKey: key, slot: slot)
+                                .disabled(!persistIntelligentState)
+                            if addCardMenu && persistIntelligentState {
+                                selectableLayoutSummary(SecretMask.masked(summary) ?? summary)
+                            }
+                        case .fallback(let summary, let reason):
+                            VStack(alignment: .leading, spacing: readingStyle.space(5)) {
+                                Label(reason.notice, systemImage: "info.circle")
+                                    .font(.footnote).foregroundStyle(Palette.secondary)
+                                    .accessibilityIdentifier("firefly.layout.fallback." + reason.rawValue)
+                                if let summary {
+                                    let safe = Self.readableQuizSummary(SecretMask.masked(summary) ?? summary)
+                                    if addCardMenu { selectableLayoutSummary(safe) }
+                                    else { Text(verbatim: safe).textSelection(.enabled) }
+                                }
+                            }
                         }
                     }
                 }

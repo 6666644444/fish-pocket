@@ -2,6 +2,29 @@ import XCTest
 @testable import DshIOS
 
 final class IntelligentLayoutRenderingTests: XCTestCase {
+    func testInlineCardsUsePreloadAndReleaseMargins() {
+        func sample(_ y: CGFloat, size: CGFloat = 100, height: CGFloat = 400) -> InlineCardProximity {
+            InlineCardProximity(frame: CGRect(x: 0, y: y, width: 320, height: size), top: 100, viewport: height)
+        }
+        XCTAssertEqual(sample(900, height: 0), .keep)
+        XCTAssertEqual(sample(200, size: 0), .keep)
+        XCTAssertEqual(sample(100, height: .nan), .keep)
+        XCTAssertEqual(sample(-3_000, size: 5_000), .load) // Both edges outside, middle visible.
+        XCTAssertEqual(sample(300), .load)
+        XCTAssertEqual(sample(-300), .load)
+        XCTAssertEqual(sample(-301), .keep)
+        XCTAssertEqual(sample(-600), .keep)
+        XCTAssertEqual(sample(-601), .release)
+        XCTAssertEqual(sample(800), .load)
+        XCTAssertEqual(sample(801), .keep)
+        XCTAssertEqual(sample(1_100), .keep)
+        XCTAssertEqual(sample(1_101), .release)
+        XCTAssertEqual(sample(1_101, height: 800), .load)
+        let cards = (0..<1_000).map { sample(CGFloat($0 * 200)) }
+        XCTAssertEqual(cards.filter { $0 == .load }.count, 5)
+        XCTAssertEqual(cards.last, .release)
+    }
+
     func testLegacyResourceBoundsAndNegativeChartBaselines() throws {
         XCTAssertEqual(LegacyLayout.chartYDomain(lower: nil, upper: nil, values: [3, 7]), 0...7)
         XCTAssertEqual(LegacyLayout.chartYDomain(lower: nil, upper: nil, values: [-7, -3]), -7...0)

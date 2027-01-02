@@ -178,9 +178,30 @@ final class IntelligentLayoutStateTests: XCTestCase {
         let projected = try render(four)
         XCTAssertEqual(projected, [.text(id: "2-0", text: front), .text(id: "2-1", text: card)]
             + four.enumerated().dropFirst(3).map { .text(id: "2-\($0.offset)", text: $0.element) })
-        for middle in [[first, last + complete.joined()], [first, last] + complete] {
-            let five = [front] + middle + [tail]
-            XCTAssertTrue(try render(five) == five.enumerated().map { .text(id: "2-\($0.offset)", text: $0.element) })
+        for count in [4, 6, 14] {
+            let following = Array(repeating: "\n" + card + "\n", count: count)
+            for middle in [[first, last + following.joined()], [first, last] + following] {
+                let parts = [front] + middle + [tail]
+                let repaired = try render(parts)
+                XCTAssertEqual(repaired.first, .text(id: "2-0", text: front))
+                XCTAssertEqual(repaired[1], .text(id: "2-1", text: card))
+                XCTAssertEqual(repaired.last, .text(id: "2-\(parts.count - 1)", text: tail))
+                let nextID = middle.count == 2 ? "2-2" : "2-3"
+                XCTAssertEqual(repaired[2].id, nextID)
+                let markdown = repaired.flatMap { block -> [MarkdownBlock] in
+                    guard case .text(_, let text) = block else { return [] }
+                    return MarkdownBlock.parse(text)
+                }
+                let ready = markdown.filter {
+                    guard case .intelligentLayout(let source, let closed, let eof, let slot) = $0,
+                          case .ready = IntelligentLayout.presentation(source, closed: closed, endsAtEOF: eof,
+                                                                      ordinal: slot, streaming: false)
+                    else { return false }
+                    return true
+                }
+                XCTAssertEqual(ready.count, count + 1)
+                XCTAssertEqual(try render(parts), repaired)
+            }
         }
     }
 
@@ -274,6 +295,38 @@ final class IntelligentLayoutStateTests: XCTestCase {
         defaults.set(try JSONEncoder().encode(records), forKey: IntelligentLayoutState.storageKey)
         let restored = IntelligentLayoutState(root: sample, stateKey: "stable", defaults: defaults)
         XCTAssertFalse(restored.modified, "No partial restoration on a damaged choice")
+    }
+
+    @MainActor
+    func testOpenCardRetainsOnlyMatchingEditsBeyondDiskHistory() throws {
+        let domain = "layout-slot-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let slot = IntelligentLayoutState.Slot()
+        @MainActor func reopen(_ key: String?) -> IntelligentLayoutState {
+            IntelligentLayoutState(root: sample, stateKey: key, defaults: defaults, slot: slot)
+        }
+        let key = "thread:answer:6"
+        let original = reopen(key)
+        original.edit(edited)
+        XCTAssertEqual(reopen(key).inputs, edited)
+        original.flush()
+        for index in 0..<IntelligentLayoutState.capacity {
+            let other = IntelligentLayoutState(root: sample, stateKey: String(index), defaults: defaults)
+            other.edit(edited)
+            other.flush()
+        }
+        XCTAssertFalse(IntelligentLayoutState(root: sample, stateKey: key, defaults: defaults).modified)
+        XCTAssertFalse(reopen("another:answer:6").modified)
+        XCTAssertFalse(reopen("thread:answer:5").modified)
+        XCTAssertFalse(reopen(nil).modified)
+        var changed = sample.object
+        changed["title"] = "新标题"
+        XCTAssertFalse(IntelligentLayoutState(root: .object(changed), stateKey: key, defaults: defaults, slot: slot).modified)
+        let back = reopen(key)
+        XCTAssertEqual(back.inputs, edited)
+        back.reset()
+        XCTAssertFalse(reopen(key).modified)
     }
 
     @MainActor

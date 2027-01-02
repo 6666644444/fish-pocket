@@ -233,57 +233,100 @@ final class IntelligentLayoutTests: XCTestCase {
         let tooLarge = [textPart(String(repeating: "x", count: 65536) + "\n")] + parts
         XCTAssertEqual(MarkdownBlock.assistantDisplayParts(["content": .array(tooLarge)]), tooLarge)
         let four = textPart(String(repeating: inlineSample + "\n", count: 4))
-        XCTAssertEqual(MarkdownBlock.assistantDisplayParts(["content": .array([four] + parts)]), [four] + parts)
+        XCTAssertEqual(MarkdownBlock.assistantDisplayParts(["content": .array([four] + parts)]),
+                       [four, textPart(inlineSample), .null])
     }
 
     func testSplitCardCannotResetNativeBudget() {
         let card = inlineSample
-        let limit = 4 // Same as the native MarkdownView gate.
         let front = textPart("普通文字\n")
         let tail = textPart("\n独立结尾")
         func interactives(_ parts: [JSON]) -> Int {
             parts.compactMap { $0["text"].string }.flatMap { MarkdownBlock.parse($0) }.filter {
-                if case .intelligentLayout(let code, true, _, let ordinal) = $0, ordinal < limit {
-                    return IntelligentLayout.cachedDecode(code)?.root != nil
-                }
-                return false
+                guard case .intelligentLayout(let code, let closed, let atEnd, let index) = $0,
+                      case .ready = IntelligentLayout.presentation(code, closed: closed, endsAtEOF: atEnd,
+                                                                   ordinal: index, streaming: false) else { return false }
+                return true
             }.count
         }
         for cut in [2, 17, 30, card.count - 1] {
             let first = textPart(String(card.prefix(cut)))
             let rest = String(card.dropFirst(cut))
-            for count in [limit - 1, limit, limit + 1] {
+            for count in [3, 4, 5, 11] {
                 let insideClosingSegment = [first, textPart(rest + String(repeating: "\n" + card, count: count))]
                 let separateSegments = [first, textPart(rest + "\n")] + Array(repeating: textPart(card + "\n"), count: count)
                 for fragments in [insideClosingSegment, separateSegments] {
                     let original = [front] + fragments + [tail]
                     let rendered = MarkdownBlock.assistantDisplayParts(["content": .array(original)])
-                    if count < limit {
-                        XCTAssertEqual(interactives(rendered), limit)
-                        XCTAssertEqual(rendered.last, tail)
-                        XCTAssertEqual(rendered.first, front)
-                    } else {
-                        XCTAssertTrue(rendered == original, "Do not join over budget at cut \(cut), count \(count)")
-                        XCTAssertEqual(interactives(rendered), interactives(original))
-                    }
+                    XCTAssertEqual(interactives(rendered), count + 1, "cut \(cut), count \(count)")
+                    XCTAssertEqual(rendered.last, tail)
+                    XCTAssertEqual(rendered.first, front)
+                    XCTAssertEqual(rendered.count, original.count)
+                    XCTAssertEqual(rendered.compactMap { $0["text"].string }.joined(),
+                                   original.compactMap { $0["text"].string }.joined())
                 }
             }
         }
-        // Already complete independent blocks are not rewritten. A restored card
-        // may not add an interactive root beyond four by crossing a phase/tool.
-        let existing = Array(repeating: textPart(card), count: limit + 1)
+        // Only the split itself changes. Keep tools, phases and independent IDs intact.
+        let existing = Array(repeating: textPart(card), count: 5)
         XCTAssertEqual(MarkdownBlock.assistantDisplayParts(["content": .array(existing)]), existing)
         let partial = [textPart(String(card.prefix(30))), textPart(String(card.dropFirst(30)))]
         let tool: JSON = ["type": "tool-call", "id": "fixture"]
-        let afterTool = partial + [tool] + Array(repeating: textPart(card), count: limit)
-        XCTAssertTrue(MarkdownBlock.assistantDisplayParts(["content": .array(afterTool)]) == afterTool)
+        let afterTool = partial + [tool] + existing
+        XCTAssertEqual(MarkdownBlock.assistantDisplayParts(["content": .array(afterTool)]),
+                       [textPart(card), .null, tool] + existing)
         let phaseFirst: JSON = ["type": "text", "textSignature": #"{"v":1,"id":"a","phase":"commentary"}"#]
         let phaseLast: JSON = ["type": "text", "textSignature": #"{"v":1,"id":"b","phase":"final_answer"}"#]
-        let mixed = partial + Array(repeating: textPart(card + "\n"), count: limit)
-        let replay = [phaseFirst, phaseFirst] + Array(repeating: phaseLast, count: limit)
-        XCTAssertTrue(MarkdownBlock.assistantDisplayParts([
+        let mixed = partial + existing
+        let replay = [phaseFirst, phaseFirst] + Array(repeating: phaseLast, count: existing.count)
+        XCTAssertEqual(MarkdownBlock.assistantDisplayParts([
             "content": .array(mixed), "source": ["replayState": ["blocks": .array(replay)]],
-        ]) == mixed)
+        ]), [textPart(card), .null] + existing)
+        // Joining fragments must never rescue a single oversized payload or a bad formula.
+        let bad = card.replacingOccurrences(of: "n*5", with: "missing*5")
+        let large = card.replacingOccurrences(of: "2 件共 10 元", with: String(repeating: "a", count: 12_289))
+        for invalid in [bad, large] {
+            let inputs = [textPart(String(repeating: card + "\n", count: 7)),
+                          textPart(String(invalid.prefix(30))), textPart(String(invalid.dropFirst(30))),
+                          textPart("\n" + card)]
+            let result = MarkdownBlock.assistantDisplayParts(["content": .array(inputs)])
+            XCTAssertEqual(interactives(result), 8)
+            XCTAssertEqual(result[1], textPart(invalid))
+            XCTAssertEqual(result[2], .null)
+        }
+    }
+
+    func testAdjacentCardsAtTheFragmentBoundaryKeepAllIndices() {
+        let card = inlineSample + "\r\n"
+        let pieces = [0, 1, 2, 18, 18, 30, 40, card.count - 2, card.count]
+        let parts = zip(pieces, pieces.dropFirst()).map { start, end in
+            textPart(String(card.dropFirst(start).prefix(end - start)))
+        }
+        let original = Array(Array(repeating: parts, count: 128).joined())
+        XCTAssertEqual(original.count, 1_024)
+        let rendered = MarkdownBlock.assistantDisplayParts(["content": .array(original)])
+        XCTAssertEqual(rendered.count, original.count)
+        for (i, part) in rendered.enumerated() {
+            XCTAssertEqual(part, i.isMultiple(of: parts.count) ? textPart(card) : .null)
+        }
+        let beyond = original + [textPart("尾声")]
+        XCTAssertEqual(MarkdownBlock.assistantDisplayParts(["content": .array(beyond)]), beyond)
+    }
+
+    func testEveryValidCardSurvivesInLongReplies() {
+        let card = inlineSample
+        let source = String(repeating: card + "\n", count: 128)
+        let blocks = MarkdownBlock.parse(source)
+        XCTAssertEqual(blocks.count, 128)
+        for (index, block) in blocks.enumerated() {
+            guard case .intelligentLayout(let code, true, let atEnd, let ordinal) = block,
+                  ordinal == index, case .ready(_, let summary) = IntelligentLayout.presentation(
+                    code, closed: true, endsAtEOF: atEnd, ordinal: ordinal, streaming: false
+                  ) else { return XCTFail("Missing card \(index)") }
+            XCTAssertEqual(summary, "2 件共 10 元")
+        }
+        XCTAssertEqual(MarkdownBlock.replacingIntelligentLayouts(in: source),
+                       String(repeating: "2 件共 10 元\n", count: 128))
     }
 
 }

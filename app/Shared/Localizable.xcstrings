@@ -5407,40 +5407,6 @@
         }
       }
     },
-    "组件数量已达上限，已显示文字说明。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The component limit has been reached. A text description is shown."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Se alcanzó el límite de componentes. Se muestra una descripción."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "コンポーネント数が上限に達したため、説明文を表示しています。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "구성 요소 수가 한도에 도달해 설명을 표시합니다."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "元件數量已達上限，已改為顯示文字說明。"
-          }
-        }
-      }
-    },
     "回复未完成，交互已停用。" : {
       "localizations" : {
         "en" : {

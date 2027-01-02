@@ -180,7 +180,7 @@ enum MarkdownBlock: Equatable {
         let metadata = replay["blocks"].array
         guard replay.isNull || metadata.count == parts.count else { return parts }
 
-        // Bound both the repair scan and the check across all resulting display parts.
+        // Bound cross-part repair work independently of how many cards are shown.
         var remainingBytes = 64 * 1024
         for part in parts where part["type"].string == "text" {
             let bytes = part["text"].string?.utf8.count ?? 0
@@ -188,7 +188,6 @@ enum MarkdownBlock: Equatable {
             remainingBytes -= bytes
         }
         var display = parts
-        var projected = false
         var start = 0
         while start < parts.count {
             var end = start + 1
@@ -218,7 +217,7 @@ enum MarkdownBlock: Equatable {
             for text in run { original.append((original.last ?? 0) + text.utf8.count) }
             var cuts = original
             var spans: [FenceSpan] = []
-            let combined = parseLines(source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")) {
+            _ = parseLines(source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")) {
                 spans.append($0)
             }
             // A complete example in its own text part would otherwise be parsed
@@ -237,9 +236,11 @@ enum MarkdownBlock: Equatable {
                     }
                 }
             }
-            var ordinal = 0
+            // Fences and cuts are ordered. Scan each boundary only once, even
+            // for a reply split into hundreds of adjacent card fragments.
+            var nextCut = 1
+            var nextExample = 0
             for span in spans {
-                defer { if span.isLayout { ordinal += 1 } }
                 guard let open = delimiter(span.first) else { continue }
                 let after: Int
                 if span.closed, let close = delimiter(span.last), let width = span.closingWidth {
@@ -248,22 +249,22 @@ enum MarkdownBlock: Equatable {
                     after = span.last + 1 < starts.count ? starts[span.last + 1] : bytes.count
                 }
                 if span.isLayout {
-                    guard span.closed, ordinal < IntelligentLayout.cardLimit else { continue }
+                    guard span.closed else { continue }
                 } else {
-                    guard standalone.contains(where: { open < $0 && $0 < after }) else { continue }
+                    while nextExample < standalone.count, standalone[nextExample] <= open { nextExample += 1 }
+                    guard nextExample < standalone.count, standalone[nextExample] < after else { continue }
                 }
                 // Slide only interior cuts to the actual closing delimiter. A second
                 // card or trailing prose keeps its original block identity.
-                guard let end = original.first(where: { $0 >= after }) else { continue }
+                while nextCut < original.count, original[nextCut] <= open { nextCut += 1 }
+                let firstCut = nextCut
+                while nextCut < original.count, original[nextCut] < after { nextCut += 1 }
+                guard firstCut < nextCut, nextCut < original.count else { continue }
+                let end = original[nextCut]
                 let onlySpacing = bytes[after..<end].allSatisfy { $0 == 32 || $0 == 9 || $0 == 13 || $0 == 10 }
-                for i in original.indices where open < original[i] && original[i] < after {
-                    cuts[i] = onlySpacing ? end : after
-                }
+                for i in firstCut..<nextCut { cuts[i] = onlySpacing ? end : after }
             }
             guard cuts != original else { continue }
-            // A split cannot reset the ordinal budget for the rest of this text.
-            guard layoutCount(combined) <= IntelligentLayout.cardLimit else { return parts }
-            projected = true
             for i in run.indices where cuts[i] != original[i] || cuts[i + 1] != original[i + 1] {
                 let range = cuts[i]..<cuts[i + 1]
                 var part = parts[start + i].object
@@ -271,23 +272,7 @@ enum MarkdownBlock: Equatable {
                 display[start + i] = range.isEmpty ? .null : .object(part)
             }
         }
-        guard projected else { return parts }
-        var remainingCards = IntelligentLayout.cardLimit
-        for part in display where part["type"].string == "text" {
-            guard let text = part["text"].string, text.contains(IntelligentLayout.language) else { continue }
-            // Other boundaries (including tools or provider phases) still have their
-            // own Markdown views. Never admit extra card slots by moving a cut.
-            remainingCards -= layoutCount(parse(text))
-            guard remainingCards >= 0 else { return parts }
-        }
         return display
-    }
-
-    private static func layoutCount(_ blocks: [MarkdownBlock]) -> Int {
-        blocks.reduce(into: 0) { count, block in
-            // Match ordinal accounting: malformed or unclosed fences also use a slot.
-            if case .intelligentLayout = block { count += 1 }
-        }
     }
 
     static func parse(_ source: String) -> [MarkdownBlock] {

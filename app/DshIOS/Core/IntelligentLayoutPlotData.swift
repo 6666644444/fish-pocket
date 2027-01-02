@@ -35,8 +35,10 @@ struct IntelligentLayoutPlotData {
         xDomain = domain
         var xs: [Double] = []
         if valid {
-            xs = (0..<count).map { index in
-                index == count - 1 ? high : low + span * Double(index) / Double(count - 1)
+            let last = count - 1
+            xs = (0..<count).map { index -> Double in
+                if index == last { return high }
+                return low + span * Double(index) / Double(last)
             }
         }
         var horizontal: (name: String, value: Double)?

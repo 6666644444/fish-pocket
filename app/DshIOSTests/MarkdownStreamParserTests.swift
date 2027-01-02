@@ -302,7 +302,8 @@ final class MarkdownStreamParserTests: XCTestCase {
         let card = "````firefly-view\n" + payload + "\n`````"
         let parser = MarkdownStreamParser()
         var source = ""
-        for index in 0...IntelligentLayout.cardLimit {
+        let count = 16
+        for index in 0..<count {
             source += card
             let current = parser.blocks(for: source)
             XCTAssertEqual(current.last, .intelligentLayout(payload, closed: true, endsAtEOF: true, ordinal: index))
@@ -310,7 +311,7 @@ final class MarkdownStreamParserTests: XCTestCase {
             XCTAssertEqual(parser.blocks(for: source).last, .intelligentLayout(payload, closed: true, endsAtEOF: false, ordinal: index))
         }
         XCTAssertEqual(MarkdownBlock.replacingIntelligentLayouts(in: source),
-                       String(repeating: "可读说明\n", count: IntelligentLayout.cardLimit + 1))
+                       String(repeating: "可读说明\n", count: count))
         for cut in card.indices.dropFirst() {
             let parts = [part(String(card[..<cut])), part(String(card[cut...]) + "\n尾声")]
             let display = MarkdownBlock.assistantDisplayParts(["content": .array(parts)])

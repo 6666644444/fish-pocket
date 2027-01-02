@@ -152,7 +152,7 @@ function selfTest(binary) {
     sample('q34', fence({ ...card('quantity'), version: 999 })),
     sample('q35', fence('bad-json')),
     sample('q36', mortgage.slice(0, -3)),
-    sample('q37', Array(5).fill(fence(card('quantity'))).join('\n\n')),
+    sample('q37', Array(12).fill(fence(card('quantity'))).join('\n\n')),
     sample('q38', fence(card('choice'))),
     sample('q39', fence(card('motion'))),
     sample('q01', fence(card('trend'))),
@@ -165,7 +165,7 @@ function selfTest(binary) {
   assert.equal(report.firstAttempts.measurements.inputTokens, null);
   assert.ok(!JSON.stringify(report).includes('A private answer'));
   if (binary) {
-    const [claim, corrected, dummy, stopped, version, broken, open, excess, choice, plot, unwanted, prose, separate] = report.rows;
+    const [claim, corrected, dummy, stopped, version, broken, open, many, choice, plot, unwanted, prose, separate] = report.rows;
     assert.ok(claim.flags.includes('check-calculator-bindings'));
     assert.equal(corrected.structure.inputsChangingAFormula, 3);
     assert.equal(corrected.structure.components.slider, 3);
@@ -179,14 +179,15 @@ function selfTest(binary) {
     assert.equal(version.structure.rejections.version, 1);
     assert.equal(broken.structure.rejections.malformed, 1);
     assert.equal(open.structure.rejections.incomplete, 1);
-    assert.equal(excess.structure.ready, 4);
-    assert.equal(excess.structure.rejections.cardLimit, 1);
+    assert.equal(many.structure.ready, 12);
+    assert.equal(many.structure.inputsChangingAFormula, 12);
+    assert.deepEqual(many.structure.rejections, {});
     assert.equal(choice.structure.inputsChangingAFormula, 2);
     assert.equal(plot.structure.inputsChangingAFormula, 1);
     assert.ok(unwanted.flags.includes('check-unnecessary-card'));
     assert.equal(prose.structure.markdown.paragraph, 1);
-    assert.equal(report.firstAttempts.structure.answersWithAllFencesReady, 4);
-    assert.equal(report.allAttempts.structure.answersWithAllFencesReady, 6);
+    assert.equal(report.firstAttempts.structure.answersWithAllFencesReady, 5);
+    assert.equal(report.allAttempts.structure.answersWithAllFencesReady, 7);
 
     // Separate the result a person can inspect from decorative formulas, invalid
     // numeric marks, and unrelated outputs in one card. A change in which samples
