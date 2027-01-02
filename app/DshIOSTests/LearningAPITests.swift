@@ -6,6 +6,84 @@ import XCTest
 final class LearningAPITests: XCTestCase {
     private func data(_ text: String) -> Data { Data(text.utf8) }
 
+    func testMemoryPageDecodesTotalAndRevisionInsteadOfUsingVisibleCount() throws {
+        let reply = #"{"ok":true,"result":{"items":[{"id":235,"content":"计划","source":"user","createdAt":1,"updatedAt":1,"editRevision":"row-1"}],"snapshot":{"total":235,"revision":"list-1"}}}"#
+        let batch = try LearningAPI.decode(LearningBatch<LearningMemory>.self, data: data(reply), status: 200)
+        let target = try XCTUnwrap(batch.snapshot)
+        XCTAssertEqual(target.total, 235)
+        XCTAssertEqual(target.clearParameters["expectedCount"]?.int, 235)
+        XCTAssertEqual(target.clearParameters["expectedRevision"]?.string, "list-1")
+        let row = try XCTUnwrap(batch.items.first)
+        let edit = LearningAPI.editTarget(row.id, row.editRevision)
+        XCTAssertEqual(edit["expectedRevision"]?.string, "row-1")
+        XCTAssertNotEqual(row.editRevision, target.revision)
+    }
+
+    @MainActor
+    func testPagedLearningListsKeepAllRowsAndRejectAnOutdatedConfirmation() async {
+        let pages = LearningPages<LearningMemory>()
+        let records = (1...235).map {
+            LearningMemory(id: $0, content: "m\($0)", source: "user", createdAt: 1, updatedAt: 1)
+        }
+        var revision = "before"
+        var offsets: [Int] = []
+        let read: @MainActor (Int, Int) async -> LearningBatch<LearningMemory> = { offset, limit in
+            offsets.append(offset)
+            return LearningBatch(Array(records.dropFirst(offset).prefix(limit)),
+                                 snapshot: .init(total: records.count, revision: revision))
+        }
+        await pages.load(fetch: read)
+        let original = pages.snapshot
+        XCTAssertEqual(original?.total, 235)
+        XCTAssertEqual(pages.rows.count, 100)
+        XCTAssertTrue(pages.hasMore)
+        await pages.load(more: true, fetch: read)
+        await pages.load(more: true, fetch: read)
+        XCTAssertEqual(offsets, [0, 99, 199])
+        XCTAssertEqual(pages.rows, records)
+        XCTAssertFalse(pages.hasMore)
+        offsets.removeAll()
+        await pages.load(fetch: read)
+        XCTAssertEqual(offsets, [0, 99, 199])
+        XCTAssertEqual(pages.rows, records)
+        pages.reset()
+        await pages.load(fetch: read)
+        revision = "after"
+        offsets.removeAll()
+        await pages.load(more: true, fetch: read)
+        XCTAssertEqual(offsets, [99, 0])
+        XCTAssertEqual(pages.rows.count, 100)
+        XCTAssertNotEqual(pages.snapshot, original)
+        XCTAssertEqual(pages.snapshot?.revision, "after")
+        XCTAssertNil(pages.error)
+    }
+
+    @MainActor
+    func testPageRefreshWinsOverLateReadAndInvalidTotalKeepsVisibleRows() async {
+        let pages = LearningPages<LearningMemory>()
+        let row = LearningMemory(id: 1, content: "new", source: "user", createdAt: 1, updatedAt: 1)
+        let current = LearningListSnapshot(total: 1, revision: "current")
+        let stale = await pages.load { _, _ in
+            await pages.load { _, _ in LearningBatch([row], snapshot: current) }
+            return LearningBatch([], snapshot: .init(total: 0, revision: "stale"))
+        }
+        XCTAssertFalse(stale)
+        XCTAssertEqual(pages.snapshot, current)
+        XCTAssertEqual(pages.rows, [row])
+        let invalid = await pages.load { _, _ in
+            LearningBatch([row], snapshot: .init(total: 200, revision: "wrong count"))
+        }
+        XCTAssertFalse(invalid)
+        XCTAssertNotNil(pages.error)
+        XCTAssertFalse(pages.loading)
+        XCTAssertEqual(pages.rows, [row])
+        XCTAssertEqual(pages.snapshot, current)
+        pages.reset()
+        XCTAssertTrue(pages.rows.isEmpty)
+        XCTAssertNil(pages.snapshot)
+        XCTAssertFalse(pages.loaded)
+    }
+
     func testPathIsUnderApiLearning() {
         XCTAssertEqual(LearningAPI.path("notes.search"), "api/learning/notes.search")
     }

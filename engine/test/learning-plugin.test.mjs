@@ -119,6 +119,82 @@ async function editorLibrary(t) {
   return { file, ok, conflict, seed, ...await seed() };
 }
 
+test('native memory pages report the full deletion count and refuse a stale confirmation', async (t) => {
+  const { ok, conflict, book, note } = await editorLibrary(t);
+  for (let i = 1; i <= 235; i++) await ok('memories.create', { content: 'revision ' + i });
+  const page = offset => ok('memories.page', { limit: 100, offset });
+  const confirm = ({ total, revision }) => ({ expectedCount: total, expectedRevision: revision });
+  const first = await page(0), second = await page(100), last = await page(200);
+  assert.deepEqual([first.items.length, second.items.length, last.items.length], [100, 100, 35]);
+  assert.ok(first.snapshot.revision);
+  for (const part of [first, second, last]) {
+    assert.equal(part.snapshot.total, 235);
+    assert.deepEqual(part.snapshot, first.snapshot);
+    assert.ok(part.items.every(m => m.editRevision));
+  }
+  assert.deepEqual([...first.items, ...second.items, ...last.items].map(m => m.id),
+    Array.from({ length: 235 }, (_, i) => 235 - i));
+  const target = confirm(first.snapshot);
+  await conflict('memories.clearChecked', { ...target, expectedCount: 100 });
+  await conflict('memories.clearChecked', { expectedCount: 235 });
+  await conflict('memories.clearChecked', { expectedRevision: target.expectedRevision });
+  const oldest = last.items.at(-1);
+  const changed = await ok('memories.updateChecked', { ...expected(oldest), content: 'new value' });
+  assert.notEqual(changed.editRevision, oldest.editRevision);
+  assert.equal(changed.updatedAt, oldest.updatedAt);
+  await conflict('memories.updateChecked', { ...expected(oldest), content: 'stale' });
+  await conflict('memories.deleteChecked', expected(oldest));
+  await conflict('memories.clearChecked', target);
+  const afterEdit = (await page(0)).snapshot;
+  assert.equal(afterEdit.total, 235);
+  assert.notEqual(afterEdit.revision, first.snapshot.revision);
+  await ok('memories.create', { content: 'created during confirmation', source: 'agent' });
+  await conflict('memories.clearChecked', confirm(afterEdit));
+  const current = await page(0);
+  assert.equal(current.snapshot.total, 236);
+  assert.deepEqual(await ok('memories.clearChecked', confirm(current.snapshot)), { deleted: 236 });
+  await conflict('memories.clearChecked', confirm(current.snapshot));
+  assert.equal((await page(0)).snapshot.total, 0);
+  assert.equal((await ok('notes.list', inBook(book)))[0].id, note.id);
+});
+
+test('memory targets cannot follow an ID reused after deletion or another library opening', async (t) => {
+  const { ok, conflict, file } = await editorLibrary(t);
+  await ok('memories.create', { content: 'before' });
+  const { items: [old], snapshot } = await ok('memories.page');
+  const clear = { expectedRevision: snapshot.revision, expectedCount: 1 };
+  await ok('memories.deleteChecked', expected(old));
+  await ok('memories.create', { content: 'after' });
+  const { items: [now], snapshot: latest } = await ok('memories.page');
+  assert.equal(now.id, old.id);
+  await conflict('memories.deleteChecked', expected(old));
+  await conflict('memories.clearChecked', clear);
+  const other = new LearningStore(file);
+  t.after(() => other.close());
+  assert.throws(() => METHODS['memories.deleteChecked']({ store: other }, expected(now)), { kind: 'conflict' });
+  other.updateMemory({ id: now.id, content: 'saved elsewhere' });
+  await conflict('memories.clearChecked', { expectedCount: 1, expectedRevision: latest.revision });
+  await conflict('memories.updateChecked', { ...expected(now), content: 'late edit' });
+  assert.equal((await ok('memories.page')).items[0].content, 'saved elsewhere');
+});
+
+test('visuals and research lists page across timestamp ties without reading unrelated sessions', (t) => {
+  const store = new LearningStore(':memory:', { now: () => 1234 });
+  t.after(() => store.close());
+  for (let i = 1; i <= 235; i++) {
+    store.saveVisual({ title: 'diagram ' + i, kind: 'svg', code: '<svg/>' });
+    store.createResearchJob({ topic: 'job ' + i, sessionId: i % 2 ? 'math' : 'arts' });
+  }
+  const all = Array.from({ length: 235 }, (_, i) => 235 - i);
+  for (const key of ['visuals.list', 'research.list']) {
+    const rows = [0, 100, 200, 300].flatMap(offset => METHODS[key]({ store }, { limit: 100, offset }));
+    assert.deepEqual(rows.map(m => m.id), all);
+    assert.ok(rows.every(m => m.code === undefined && m.report === undefined));
+  }
+  const mine = store.listResearchJobs({ limit: 100, offset: 100 }, sid => sid === 'math');
+  assert.deepEqual(mine.map(j => j.id), all.filter(id => id % 2).slice(100));
+});
+
 test('a stale editor and search result cannot overwrite or delete a newer same-millisecond note', async (t) => {
   const { ok, conflict, book, note } = await editorLibrary(t);
   const [hit] = (await ok('notes.search', { ...inBook(book), query: '直线运动' })).results;

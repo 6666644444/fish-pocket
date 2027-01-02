@@ -151,6 +151,21 @@ export const METHODS = {
     const found = s.searchNotes(p);
     return { ...found, results: found.results.map(e.note) };
   }),
+  // A page and the total used by the confirmation are one read. A change
+  // anywhere in the list, including beyond the visible page, retires that total.
+  'memories.page': editor((s, p, e) => ({
+    items: s.listMemories(p).map(e.memory),
+    snapshot: e.memorySnapshot(),
+  })),
+  'memories.updateChecked': checked('memory', (s, p, e) => e.memory(s.updateMemory(p))),
+  'memories.deleteChecked': checked('memory', (s, p) => s.deleteMemory(p)),
+  'memories.clearChecked': editor((s, p, e) => {
+    e.check('memories', 1, p.expectedRevision);
+    if (p.expectedCount !== e.memorySnapshot().total || !p.expectedCount) {
+      throw new LearningError('conflict', 'memory count changed; confirm the new total before clearing');
+    }
+    return s.clearMemories();
+  }, { readOnly: false }),
   'memories.list': ({ store }, p) => store.listMemories(p),
   'memories.get': ({ store }, p) => store.getMemory(p),
   'memories.create': ({ store }, p) => store.createMemory(p),

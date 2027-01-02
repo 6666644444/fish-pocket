@@ -489,14 +489,32 @@ private func noteErrorMessage(_ error: Error) -> String {
     return String(localized: "笔记或笔记本已变化，请返回学习页刷新后再试。")
 }
 
+struct LearningPageFooter<Item: Identifiable & Equatable & Decodable & Sendable>: View {
+    let pages: LearningPages<Item>
+    let load: @MainActor (Bool) async -> Void
+
+    var body: some View {
+        if let error = pages.error {
+            Text(error).font(.footnote).foregroundStyle(.red)
+            Button("重试") { Task { await load(false) } }.disabled(pages.loading)
+        } else if pages.hasMore {
+            Button { Task { await load(true) } } label: {
+                HStack {
+                    Text("加载更多")
+                    if pages.loading { ProgressView() }
+                }
+            }
+            .disabled(pages.loading)
+        }
+    }
+}
+
 /// One notebook: its notes, newest first, and a search over them.
 struct NotebookPage: View {
     @Environment(AppModel.self) private var app
     let notebook: LearningNotebook
-    @State private var notes: [LearningNote] = []
+    @State private var pages = LearningPages<LearningNote>()
     @State private var flashcardCount = 0
-    @State private var loaded = false
-    @State private var loadError: String?
     @State private var query = ""
     @State private var hits: [LearningSearchHit] = []
     @State private var searching = false
@@ -538,14 +556,12 @@ struct NotebookPage: View {
                     }
                 }
                 Section {
-                    if !loaded {
+                    if !pages.loaded {
                         ProgressView().frame(maxWidth: .infinity)
-                    } else if let loadError {
-                        Text(loadError).font(.footnote).foregroundStyle(.red)
-                    } else if notes.isEmpty {
+                    } else if pages.rows.isEmpty && pages.error == nil {
                         Text("这个笔记本还是空的。点右上角的 + 写第一条笔记。").font(.footnote).foregroundStyle(.secondary)
                     } else {
-                        ForEach(notes) { note in
+                        ForEach(pages.rows) { note in
                             Button {
                                 present(note)
                             } label: {
@@ -561,6 +577,7 @@ struct NotebookPage: View {
                             }
                         }
                     }
+                    LearningPageFooter(pages: pages) { more in await load(more: more) }
                 }
             }
         }
@@ -589,15 +606,12 @@ struct NotebookPage: View {
         .refreshable { await load() }
     }
 
-    private func load() async {
-        do {
-            notes = try await client.notes(in: notebook)
-            loadError = nil
-        } catch {
-            loadError = noteErrorMessage(error)
+    private func load(more: Bool = false) async {
+        let refreshed = await pages.load(more: more) { offset, limit in
+            do { return LearningBatch(try await client.notes(in: notebook, offset: offset, limit: limit)) }
+            catch { throw LearningError(kind: "read", message: noteErrorMessage(error), status: 0) }
         }
-        loaded = true
-        if loadError == nil, let cards = try? await client.flashcards(in: notebook.id) { flashcardCount = cards.count }
+        if refreshed && !more, let cards = try? await client.flashcards(in: notebook.id) { flashcardCount = cards.count }
     }
 
     private func search(_ text: String) async {
@@ -645,7 +659,7 @@ struct NotebookPage: View {
         Haptics.firm()
         do {
             try await client.deleteNote(note)
-            notes.removeAll { $0.id == note.id && $0.editRevision == note.editRevision }
+            await load()
         } catch {
             app.showToast(noteErrorMessage(error), tone: .warning)
         }
@@ -744,16 +758,15 @@ struct LearningNoteEditor: View {
 /// The learner's long-term memory: L3 synthesis, L2 evidence-backed facts, and L1 recent traces.
 struct LearningMemoryPage: View {
     @Environment(AppModel.self) private var app
-    @State private var memories: [LearningMemory] = []
+    @State private var pages = LearningPages<LearningMemory>()
     @State private var synthesis: LearningMemorySynthesis?
     @State private var traces: [LearningMemoryTrace] = []
-    @State private var loaded = false
-    @State private var loadError: String?
+    @State private var changing = false
     @State private var adding = false
     @State private var newContent = ""
     @State private var editing: LearningMemory?
     @State private var editContent = ""
-    @State private var confirmingClear = false
+    @State private var confirmation: LearningListSnapshot?
 
     private var client: LearningClient { LearningClient(engine: app.client) }
 
@@ -766,19 +779,21 @@ struct LearningMemoryPage: View {
             if !traces.isEmpty {
                 tracesSection
             }
-            if !memories.isEmpty {
+            if let snapshot = pages.snapshot, snapshot.total > 0, pages.error == nil {
                 Section {
-                    Button("清空学习记忆", role: .destructive) { confirmingClear = true }
+                    Button("清空学习记忆", role: .destructive) { confirmation = snapshot }
+                        .disabled(pages.loading)
                 }
             }
         }
+        .disabled(changing)
         .groupedList()
         .navigationTitle("学习记忆")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { newContent = ""; adding = true } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("添加学习记忆")
+                    .accessibilityLabel("添加学习记忆").disabled(changing)
             }
         }
         .alert("添加学习记忆", isPresented: $adding) {
@@ -791,10 +806,12 @@ struct LearningMemoryPage: View {
             Button("取消", role: .cancel) { editing = nil }
             Button("保存") { if let memory = editing { Task { await update(memory) } } }
         }
-        .confirmationDialog("清空学习记忆？", isPresented: $confirmingClear, titleVisibility: .visible) {
-            Button("清空 \(memories.count) 条学习记忆", role: .destructive) { Task { await clear() } }
-        } message: {
-            Text("只清空学习记忆。笔记和 Bot 的记忆不受影响。清空后无法恢复。")
+        .confirmationDialog("清空学习记忆？", isPresented: Binding(
+            get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
+        ), titleVisibility: .visible, presenting: confirmation) { snapshot in
+            Button("清空 \(snapshot.total) 条学习记忆", role: .destructive) { Task { await clear(snapshot) } }
+        } message: { _ in
+            Text("将清空全部长期学习事实，包括尚未加载的记录。学习轨迹、画像、笔记和 Bot 记忆会保留。此操作无法撤销。")
         }
         .task { await load() }
         .refreshable { await load() }
@@ -834,14 +851,12 @@ struct LearningMemoryPage: View {
 
     private var memoriesSection: some View {
         Section {
-            if !loaded {
+            if !pages.loaded {
                 ProgressView().frame(maxWidth: .infinity)
-            } else if let loadError {
-                Text(loadError).font(.footnote).foregroundStyle(.red)
-            } else if memories.isEmpty {
+            } else if pages.rows.isEmpty && pages.error == nil {
                 Text("还没有学习记忆。点右上角的 + 添加，比如你的学习目标或偏好。").font(.footnote).foregroundStyle(.secondary)
             } else {
-                ForEach(memories) { memory in
+                ForEach(pages.rows) { memory in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(memory.content)
                         HStack(spacing: 6) {
@@ -870,6 +885,7 @@ struct LearningMemoryPage: View {
                     }
                 }
             }
+            LearningPageFooter(pages: pages) { more in await load(more: more) }
         } header: {
             Text("L2 长期学习事实")
         } footer: {
@@ -896,59 +912,53 @@ struct LearningMemoryPage: View {
         }
     }
 
-    private func load() async {
-        do {
-            memories = try await client.memories()
-            loadError = nil
-        } catch {
-            loadError = error.localizedDescription
+    private func load(more: Bool = false) async {
+        let refreshed = await pages.load(more: more) { offset, limit in
+            try await client.memories(offset: offset, limit: limit)
         }
-        loaded = true
+        guard refreshed && !more else { return }
         synthesis = (try? await client.memorySynthesis()) ?? nil
         if let recent = try? await client.memoryTraces(days: 14, limit: 20) { traces = recent }
+    }
+
+    private func change(_ write: () async throws -> Void) async {
+        guard !changing else { return }
+        changing = true
+        defer { changing = false }
+        do {
+            try await write()
+        } catch let error as LearningError where error.kind == "conflict" || error.kind == "not-found" {
+            app.showToast(String(localized: "学习记忆已变化，本次操作已取消。请核对最新列表。"), tone: .warning)
+        } catch {
+            app.showToast(error.localizedDescription, tone: .warning)
+        }
+        await load()
     }
 
     private func add() async {
         let content = newContent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !content.isEmpty else { return }
-        do {
-            _ = try await client.addMemory(content)
-            await load()
-        } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
-        }
+        await change { _ = try await client.addMemory(content) }
     }
 
     private func update(_ memory: LearningMemory) async {
         editing = nil
         let content = editContent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !content.isEmpty, content != memory.content else { return }
-        do {
-            let updated = try await client.updateMemory(memory.id, content: content)
-            if let index = memories.firstIndex(where: { $0.id == memory.id }) { memories[index] = updated }
-        } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
-        }
+        await change { _ = try await client.updateMemory(memory, content: content) }
     }
 
     private func delete(_ memory: LearningMemory) async {
         Haptics.firm()
-        do {
-            try await client.deleteMemory(memory.id)
-            memories.removeAll { $0.id == memory.id }
-        } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
-        }
+        await change { try await client.deleteMemory(memory) }
     }
 
-    private func clear() async {
+    private func clear(_ snapshot: LearningListSnapshot) async {
         Haptics.firm()
-        do {
-            let count = try await client.clearMemories()
-            memories = []
+        await change {
+            let count = try await client.clearMemories(snapshot)
+            pages.reset()
             app.showToast(String(localized: "已清空 \(count) 条学习记忆"), tone: .success)
-        } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
         }
     }
 }

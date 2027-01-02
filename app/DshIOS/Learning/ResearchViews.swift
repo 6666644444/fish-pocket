@@ -128,7 +128,9 @@ struct ResearchTestReply: Codable, Sendable {
 }
 
 extension LearningClient {
-    func researchJobs() async throws -> [ResearchJob] { try await call("research.list", ["limit": 100]) }
+    func researchJobs(offset: Int, limit: Int) async throws -> [ResearchJob] {
+        try await call("research.list", ["offset": .number(Double(offset)), "limit": .number(Double(limit))])
+    }
     func researchJob(_ id: Int) async throws -> ResearchJob { try await call("research.get", ["id": .number(Double(id))]) }
     func researchClaims(_ id: Int) async throws -> [ResearchClaim] { try await call("research.claims", ["id": .number(Double(id))]) }
     func resumeResearch(_ id: Int) async throws -> ResearchStarted { try await call("research.resume", ["id": .number(Double(id))]) }
@@ -273,9 +275,7 @@ enum ResearchText {
 
 struct ResearchListPage: View {
     @Environment(AppModel.self) private var app
-    @State private var jobs: [ResearchJob] = []
-    @State private var loaded = false
-    @State private var loadError: String?
+    @State private var pages = LearningPages<ResearchJob>()
     @State private var settings: LearningSettings?
     @State private var config: ResearchConfig?
     @State private var showingCustomLimit = false
@@ -351,14 +351,12 @@ struct ResearchListPage: View {
                 Text("在任意会话里说「帮我深入研究……」即可开始。已支持网络 PDF 逐页解析与多搜索源自动兜底；开启「反问澄清」后遇到宽泛题目会先提问确认范围再检索。")
             }
             Section {
-                if !loaded {
+                if !pages.loaded {
                     ProgressView().frame(maxWidth: .infinity)
-                } else if let loadError {
-                    Text(loadError).font(.footnote).foregroundStyle(.red)
-                } else if jobs.isEmpty {
+                } else if pages.rows.isEmpty && pages.error == nil {
                     Text("还没有研究任务。").font(.footnote).foregroundStyle(.secondary)
                 } else {
-                    ForEach(jobs) { job in
+                    ForEach(pages.rows) { job in
                         NavigationLink { ResearchJobPage(jobId: job.id) } label: {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(job.topic).lineLimit(2)
@@ -368,6 +366,7 @@ struct ResearchListPage: View {
                         }
                     }
                 }
+                LearningPageFooter(pages: pages) { more in await load(more: more) }
             } header: {
                 Text("研究任务")
             }
@@ -389,14 +388,11 @@ struct ResearchListPage: View {
         .refreshable { await load() }
     }
 
-    private func load() async {
-        do {
-            jobs = try await client.researchJobs()
-            loadError = nil
-        } catch {
-            loadError = error.localizedDescription
+    private func load(more: Bool = false) async {
+        await pages.load(more: more) { offset, limit in
+            LearningBatch(try await client.researchJobs(offset: offset, limit: limit))
         }
-        loaded = true
+        guard !more && !Task.isCancelled else { return }
         if let current = try? await client.settings() { settings = current }
         if let currentConfig = try? await client.researchConfig() { config = currentConfig }
     }

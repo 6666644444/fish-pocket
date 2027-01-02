@@ -268,9 +268,7 @@ private struct MasteryNodeRow: View {
 
 struct LearningVisualsPage: View {
     @Environment(AppModel.self) private var app
-    @State private var visuals: [LearningVisual] = []
-    @State private var loaded = false
-    @State private var loadError: String?
+    @State private var pages = LearningPages<LearningVisual>()
     @State private var opened: LearningVisual?
 
     private var client: LearningClient { LearningClient(engine: app.client) }
@@ -278,16 +276,14 @@ struct LearningVisualsPage: View {
     var body: some View {
         List {
             Section {
-                if !loaded {
+                if !pages.loaded {
                     ProgressView().frame(maxWidth: .infinity)
-                } else if let loadError {
-                    Text(loadError).font(.footnote).foregroundStyle(.red)
-                } else if visuals.isEmpty {
+                } else if pages.rows.isEmpty && pages.error == nil {
                     Text("还没有交互可视化图表。在学习对话里让 Bot「画个示意图 / 流程图 / 交互函数图」，生成的作品会保存在这里，随时点开交互查看。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(visuals) { item in
+                    ForEach(pages.rows) { item in
                         Button { Task { await open(item.id) } } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
@@ -307,6 +303,7 @@ struct LearningVisualsPage: View {
                         }
                     }
                 }
+                LearningPageFooter(pages: pages) { more in await load(more: more) }
             } footer: {
                 Text("支持原生交互式 HTML/Canvas、SVG 矢量图、Mermaid 流程图与统计图表。")
             }
@@ -330,14 +327,10 @@ struct LearningVisualsPage: View {
         }
     }
 
-    private func load() async {
-        do {
-            visuals = try await client.visuals()
-            loadError = nil
-        } catch {
-            loadError = error.localizedDescription
+    private func load(more: Bool = false) async {
+        await pages.load(more: more) { offset, limit in
+            LearningBatch(try await client.visuals(offset: offset, limit: limit))
         }
-        loaded = true
     }
 
     private func open(_ id: Int) async {
@@ -352,7 +345,7 @@ struct LearningVisualsPage: View {
         Haptics.firm()
         do {
             try await client.deleteVisual(item.id)
-            visuals.removeAll { $0.id == item.id }
+            await load()
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
         }

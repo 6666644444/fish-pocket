@@ -40,30 +40,10 @@ struct QuizQuestion: Codable, Identifiable, Hashable, Sendable {
     static func letter(_ index: Int) -> String { String(UnicodeScalar(UInt8(65 + index))) }
 }
 
-/// The store caps each request at 200. Fetch one extra row to tell a full
-/// final page from a page with more questions, without a separate count.
-struct QuizBankWindow {
-    static let size = 100
-    private(set) var questions: [QuizQuestion] = []
-    private(set) var hasMore = false
-    var nextOffset: Int { max(0, questions.count - 1) }
+typealias QuizBankWindow = LearningListWindow<QuizQuestion>
 
-    /// Overlap the last visible row. If the bank changed while scrolling,
-    /// reload from the start instead of silently losing or duplicating rows.
-    mutating func take(_ rows: [QuizQuestion], appending: Bool) -> Bool {
-        let skip = appending && !questions.isEmpty ? 1 : 0
-        if skip == 1, rows.first != questions.last { return false }
-        let page = rows.dropFirst(skip)
-        let visible = page.prefix(Self.size)
-        var ids = Set(appending ? questions.map(\.id) : [])
-        guard visible.allSatisfy({ ids.insert($0.id).inserted }) else { return false }
-        if !appending { questions.removeAll() }
-        questions.append(contentsOf: visible)
-        hasMore = page.count > Self.size
-        return true
-    }
-
-    mutating func remove(_ id: Int) { questions.removeAll { $0.id == id } }
+extension LearningListWindow where Item == QuizQuestion {
+    var questions: [Item] { rows }
 }
 
 struct QuizTopic: Codable, Hashable, Sendable {
@@ -343,7 +323,7 @@ struct QuizBankPage: View {
             repeat {
                 let append = !next.questions.isEmpty
                 let results = try await client.questions(mistakes: mistakes, offset: next.nextOffset,
-                                                         limit: QuizBankWindow.size + (append ? 2 : 1))
+                                                         limit: next.nextLimit)
                 guard !Task.isCancelled, fetch == ticket, showMistakes == mistakes else { return }
                 if !next.take(results, appending: append) {
                     if append { await load(); return }

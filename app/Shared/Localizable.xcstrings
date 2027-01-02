@@ -1,6 +1,74 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "列表已变化，请刷新后重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The list changed. Refresh and try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La lista ha cambiado. Actualízala y vuelve a intentarlo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リストが変更されました。更新してからもう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "목록이 변경되었습니다. 새로 고친 후 다시 시도하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "列表已變更，請重新整理後再試一次。"
+          }
+        }
+      }
+    },
+    "学习记忆已变化，本次操作已取消。请核对最新列表。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Learning memories changed. Your action was canceled. Check the updated list."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Han cambiado los recuerdos de aprendizaje. Se ha cancelado la acción. Revisa la lista actualizada."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "学習メモリが変更されたため、操作をキャンセルしました。最新のリストをご確認ください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "학습 메모리가 변경되어 작업이 취소되었습니다. 최신 목록을 확인하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "學習記憶已變更，本次操作已取消。請核對最新列表。"
+          }
+        }
+      }
+    },
     "填空题按参考答案及其备选写法判分。意思相同的答案可以手动改判。" : {
       "localizations" : {
         "en" : {
@@ -153252,36 +153320,36 @@
         }
       }
     },
-    "只清空学习记忆。笔记和 Bot 的记忆不受影响。清空后无法恢复。" : {
+    "将清空全部长期学习事实，包括尚未加载的记录。学习轨迹、画像、笔记和 Bot 记忆会保留。此操作无法撤销。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Only learning memory is cleared. Notes and Bot memory are not affected. This can’t be undone."
+            "value" : "All long-term learning facts will be deleted, including those that haven’t loaded yet. Learning history, profiles, notes and Bot memories will stay. You can’t undo this."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Solo se borra la memoria de aprendizaje. Las notas y la memoria de los Bots no se ven afectadas. Esta acción no se puede deshacer."
+            "value" : "Se borrarán todos los datos de aprendizaje a largo plazo, incluso los que aún no se han cargado. Se conservarán el historial, el perfil de aprendizaje, las notas y los recuerdos del Bot. Esta acción no se puede deshacer."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "消去されるのは学習メモリだけです。ノートと Bot のメモリには影響しません。消去すると元に戻せません。"
+            "value" : "まだ読み込んでいない項目を含め、長期学習メモリをすべて消去します。学習履歴、プロフィール、ノート、Bot のメモリは残ります。この操作は取り消せません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "학습 메모리만 비워져요. 노트와 Bot의 메모리는 영향을 받지 않아요. 비우면 되돌릴 수 없어요."
+            "value" : "아직 불러오지 않은 항목을 포함해 장기 학습 기록을 모두 삭제합니다. 학습 활동, 프로필, 노트와 Bot의 메모리는 유지됩니다. 이 작업은 실행 취소할 수 없습니다."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只清除學習記憶。筆記和 Bot 的記憶不受影響。清除後無法復原。"
+            "value" : "將清除所有長期學習事實，包括尚未載入的記錄。學習軌跡、個人檔案、筆記和 Bot 記憶會保留。此動作無法復原。"
           }
         }
       }

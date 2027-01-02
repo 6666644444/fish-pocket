@@ -844,6 +844,10 @@ export class LearningStore {
             DELETE FROM editor_tags WHERE kind = 'note' AND target = ${row}.id;
             DELETE FROM editor_tags WHERE kind = 'book' AND target = ${row}.notebook_id;
           END;
+          CREATE TEMP TRIGGER editor_memory_${op} AFTER ${op} ON main.memories BEGIN
+            DELETE FROM editor_tags WHERE kind = 'memory' AND target = ${row}.id;
+            DELETE FROM editor_tags WHERE kind = 'memories' AND target = 1;
+          END;
           CREATE TEMP TRIGGER editor_quiz_${op} AFTER ${op} ON main.quiz_questions BEGIN
             DELETE FROM editor_tags WHERE kind = 'quiz' AND target = ${row}.id;
           END;
@@ -875,6 +879,9 @@ export class LearningStore {
       const check = (kind, target, expected) => {
         const tag = read.get(kind, id(target))?.tag;
         if (!tag || expected !== `${generation}:${tag}`) {
+          if (kind === 'memory' || kind === 'memories') {
+            throw new LearningError('conflict', 'learning memories changed; review the list before trying again');
+          }
           throw new LearningError('conflict', kind === 'quiz'
             ? 'the question or practice record changed; check the question before submitting again'
             : 'the note or notebook changed; refresh before editing');
@@ -884,6 +891,11 @@ export class LearningStore {
         check,
         book: (row) => ({ ...row, editIdentity: stamp('parent', row.id), editRevision: stamp('book', row.id) }),
         note: (row) => ({ ...row, editRevision: stamp('note', row.id) }),
+        memory: (row) => ({ ...row, editRevision: stamp('memory', row.id) }),
+        memorySnapshot: () => ({
+          total: this.db.prepare('SELECT count(*) AS n FROM memories').get().n,
+          revision: stamp('memories', 1),
+        }),
         quizTarget: (questionId) => stamp('quiz', questionId),
       });
     }, readOnly ? 'BEGIN' : 'BEGIN IMMEDIATE');
@@ -2043,8 +2055,9 @@ export class LearningStore {
     return researchRow(row, withReport, usage);
   }
 
-  listResearchJobs({ limit = 50 } = {}, includeSession) {
+  listResearchJobs({ limit = 50, offset = 0 } = {}, includeSession) {
     const page = Math.min(Math.max(1, Number(limit) || 50), LIMITS.page);
+    let skip = Number.isSafeInteger(offset) && offset > 0 ? offset : 0;
     if (includeSession) {
       // Filter identifiers before pagination: unrelated jobs must not crowd
       // out this conversation's history or require loading their reports.
@@ -2053,6 +2066,7 @@ export class LearningStore {
         'SELECT id, session_id FROM research_jobs ORDER BY updated_at DESC, id DESC',
       ).iterate()) {
         if (!includeSession(session_id)) continue;
+        if (skip > 0) { skip--; continue; }
         jobs.push(this.getResearchJob({ id, withReport: false }));
         if (jobs.length >= page) break;
       }
@@ -2062,8 +2076,8 @@ export class LearningStore {
       SELECT j.*, (SELECT count(*) FROM research_blocks b WHERE b.job_id = j.id) AS blocks,
         (SELECT count(*) FROM research_blocks b WHERE b.job_id = j.id AND b.status = 'done') AS blocks_done,
         (SELECT count(*) FROM research_citations c WHERE c.job_id = j.id) AS citations
-      FROM research_jobs j ORDER BY j.updated_at DESC, j.id DESC LIMIT ?
-    `).all(page).map((row) => researchRow(row, false, this.getResearchUsageSummary({ jobId: row.id })));
+      FROM research_jobs j ORDER BY j.updated_at DESC, j.id DESC LIMIT ? OFFSET ?
+    `).all(page, skip).map((row) => researchRow(row, false, this.getResearchUsageSummary({ jobId: row.id })));
   }
 
   reopenFailedResearch(jobId) {
@@ -2514,9 +2528,9 @@ export class LearningStore {
     return this.getVisual({ id: Number(lastInsertRowid) });
   }
 
-  listVisuals({ limit = 50 } = {}) {
-    return this.db.prepare('SELECT id, session_id, title, kind, summary, created_at FROM learning_visuals ORDER BY created_at DESC, id DESC LIMIT ?')
-      .all(Math.min(Math.max(1, Number(limit) || 50), 200))
+  listVisuals({ limit = 50, offset = 0 } = {}) {
+    return this.db.prepare('SELECT id, session_id, title, kind, summary, created_at FROM learning_visuals ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?')
+      .all(Math.min(Math.max(1, Number(limit) || 50), LIMITS.page), Number.isSafeInteger(offset) && offset > 0 ? offset : 0)
       .map((r) => ({ id: r.id, sessionId: r.session_id ?? null, title: r.title, kind: r.kind, summary: r.summary, createdAt: r.created_at }));
   }
 

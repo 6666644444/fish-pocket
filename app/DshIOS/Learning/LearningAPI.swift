@@ -1,9 +1,119 @@
 import Foundation
+import Observation
 
 // The learning plugin's routes (engine/plugins/learning): `POST /api/learning/<method>` with
 // the parameters as a JSON object, answered with `{ ok: true, result }` or
 // `{ error: { kind, message } }` and a matching HTTP status. docs/PLAN.md §9 lists them.
 // The shapes below mirror engine/plugins/learning/store.mjs; times are milliseconds.
+
+// The store caps each read at 200. One extra result tells us whether
+// there is another page. Overlap one row to detect changed ordering.
+struct LearningListWindow<Item: Identifiable & Equatable> {
+    static var size: Int { 100 }
+    private(set) var rows: [Item] = []
+    private(set) var hasMore = false
+    var nextOffset: Int { max(0, rows.count - 1) }
+    var nextLimit: Int { Self.size + (rows.isEmpty ? 1 : 2) }
+
+    mutating func take(_ incoming: [Item], appending: Bool) -> Bool {
+        let skip = appending && !rows.isEmpty ? 1 : 0
+        if skip == 1, incoming.first != rows.last { return false }
+        let page = incoming.dropFirst(skip)
+        let visible = page.prefix(Self.size)
+        var ids = Set(appending ? rows.map(\.id) : [])
+        guard visible.allSatisfy({ ids.insert($0.id).inserted }) else { return false }
+        if !appending { rows.removeAll() }
+        rows.append(contentsOf: visible)
+        hasMore = page.count > Self.size
+        return true
+    }
+
+    mutating func remove(_ id: Item.ID) { rows.removeAll { $0.id == id } }
+}
+
+struct LearningListSnapshot: Decodable, Equatable, Sendable {
+    let total: Int
+    let revision: String
+
+    var clearParameters: [String: JSON] {
+        ["expectedCount": .number(Double(total)), "expectedRevision": .string(revision)]
+    }
+}
+
+struct LearningBatch<Item: Decodable & Sendable>: Decodable, Sendable {
+    let items: [Item]
+    let snapshot: LearningListSnapshot?
+
+    init(_ items: [Item], snapshot: LearningListSnapshot? = nil) {
+        self.items = items
+        self.snapshot = snapshot
+    }
+}
+
+/// Keep visible rows while refreshing them. A change at a page boundary
+/// restarts the read once. A second change leaves the list intact for retry.
+@MainActor
+@Observable
+final class LearningPages<Item: Identifiable & Equatable & Decodable & Sendable> {
+    private var window = LearningListWindow<Item>()
+    private var request: UUID?
+    private(set) var loaded = false
+    private(set) var error: String?
+    private(set) var snapshot: LearningListSnapshot?
+    var rows: [Item] { window.rows }
+    var hasMore: Bool { window.hasMore }
+    var loading: Bool { request != nil }
+
+    func reset() {
+        request = nil
+        snapshot = nil
+        window = LearningListWindow()
+        loaded = false
+        error = nil
+    }
+
+    @discardableResult
+    func load(more: Bool = false, fetch: @MainActor (Int, Int) async throws -> LearningBatch<Item>) async -> Bool {
+        guard !more || (!loading && hasMore) else { return false }
+        let ticket = UUID()
+        request = ticket
+        defer { if request == ticket { request = nil } }
+        var next = more ? window : LearningListWindow()
+        var stamp = more ? snapshot : nil
+        var restarted = false
+        let target = more ? 0 : rows.count
+        let invalid = LearningError(kind: "conflict", message: String(localized: "列表已变化，请刷新后重试。"), status: 409)
+        do {
+            while true {
+                let appending = !next.rows.isEmpty
+                let batch = try await fetch(next.nextOffset, next.nextLimit)
+                guard request == ticket, !Task.isCancelled else { return false }
+                if (appending && stamp != batch.snapshot) || !next.take(batch.items, appending: appending) {
+                    guard appending && !restarted else { throw invalid }
+                    restarted = true
+                    next = LearningListWindow()
+                    continue
+                }
+                stamp = batch.snapshot
+                if let stamp {
+                    guard !stamp.revision.isEmpty, stamp.total >= next.rows.count,
+                          (stamp.total > next.rows.count) == next.hasMore else { throw invalid }
+                }
+                if !next.hasMore || next.rows.count >= target { break }
+            }
+            window = next
+            snapshot = stamp
+            error = nil
+            loaded = true
+            return true
+        } catch {
+            guard request == ticket, !Task.isCancelled else { return false }
+            self.error = error.localizedDescription
+            loaded = true
+            return false
+        }
+    }
+}
 
 struct LearningNotebook: Codable, Identifiable, Hashable, Sendable {
     let id: Int
@@ -64,6 +174,7 @@ struct LearningMemory: Codable, Identifiable, Hashable, Sendable {
     var category: String? = nil
     var confidence: Double? = nil
     var evidence: [String]? = nil
+    var editRevision: String? = nil
     let createdAt: Double
     var updatedAt: Double
 }
@@ -341,9 +452,10 @@ struct LearningClient: Sendable {
         _ = try await call("notebooks.deleteChecked", LearningAPI.editTarget(book.id, book.editRevision), as: LearningDeleted.self)
     }
 
-    func notes(in book: LearningNotebook) async throws -> [LearningNote] {
+    func notes(in book: LearningNotebook, offset: Int, limit: Int) async throws -> [LearningNote] {
         var params = LearningAPI.noteParent(book)
-        params["limit"] = 200
+        params["limit"] = .number(Double(limit))
+        params["offset"] = .number(Double(offset))
         return try await call("notes.list", params)
     }
     func note(_ hit: LearningSearchHit) async throws -> LearningNote {
@@ -362,19 +474,29 @@ struct LearningClient: Sendable {
         return try await call("notes.search", params)
     }
 
-    func memories() async throws -> [LearningMemory] { try await call("memories.list", ["limit": 200]) }
+    func memories(offset: Int, limit: Int) async throws -> LearningBatch<LearningMemory> {
+        let page: LearningBatch<LearningMemory> = try await call("memories.page", [
+            "offset": .number(Double(offset)), "limit": .number(Double(limit)),
+        ])
+        guard page.snapshot != nil, page.items.allSatisfy({ $0.editRevision?.isEmpty == false }) else {
+            throw LearningError(kind: "transport", message: String(localized: "学习数据的格式和 App 不一致"), status: 200)
+        }
+        return page
+    }
     func addMemory(_ content: String) async throws -> LearningMemory {
         try await call("memories.create", ["content": .string(content), "source": "user"])
     }
-    func updateMemory(_ id: Int, content: String) async throws -> LearningMemory {
-        try await call("memories.update", ["id": .number(Double(id)), "content": .string(content)])
+    func updateMemory(_ memory: LearningMemory, content: String) async throws -> LearningMemory {
+        var params = LearningAPI.editTarget(memory.id, memory.editRevision)
+        params["content"] = .string(content)
+        return try await call("memories.updateChecked", params)
     }
-    func deleteMemory(_ id: Int) async throws {
-        _ = try await call("memories.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
+    func deleteMemory(_ memory: LearningMemory) async throws {
+        _ = try await call("memories.deleteChecked", LearningAPI.editTarget(memory.id, memory.editRevision), as: LearningDeleted.self)
     }
-    /// Clears the learning memory only; notes and Bot memory stay.
-    func clearMemories() async throws -> Int {
-        try await call("memories.clear", as: LearningCleared.self).deleted
+    /// The count and the revision both come from the list the learner confirmed.
+    func clearMemories(_ snapshot: LearningListSnapshot) async throws -> Int {
+        try await call("memories.clearChecked", snapshot.clearParameters, as: LearningCleared.self).deleted
     }
 
     func settings() async throws -> LearningSettings { try await call("settings.get") }
@@ -466,8 +588,8 @@ struct LearningClient: Sendable {
         _ = try await call("mastery.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
     }
 
-    func visuals(limit: Int = 50) async throws -> [LearningVisual] {
-        try await call("visuals.list", ["limit": .number(Double(limit))])
+    func visuals(offset: Int, limit: Int) async throws -> [LearningVisual] {
+        try await call("visuals.list", ["offset": .number(Double(offset)), "limit": .number(Double(limit))])
     }
     func visual(_ id: Int) async throws -> LearningVisual {
         try await call("visuals.get", ["id": .number(Double(id))])
