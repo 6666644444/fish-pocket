@@ -2551,36 +2551,36 @@
         }
       }
     },
-    "点 ZIP 没反应？把一个 ZIP 单独放在文件夹里，选该文件夹。也可在“文件”中拷贝 ZIP，回到这里粘贴。" : {
+    "可以在“文件”中长按 ZIP，选“拷贝”，再回到这里粘贴。选择文件夹时，里面的 ZIP 会变灰。直接点右上角“打开”。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ZIP not responding to taps? Put just one ZIP in a folder and select the folder. You can also copy the ZIP in Files and paste it here."
+            "value" : "In Files, touch and hold the ZIP, tap Copy, then paste it here. When selecting a folder, the ZIP inside appears dimmed. Tap Open at the top right."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "¿No pasa nada al tocar el ZIP? Pon un solo ZIP en una carpeta y selecciona la carpeta. También puedes copiar el ZIP en Archivos y pegarlo aquí."
+            "value" : "En Archivos, mantén pulsado el ZIP, toca Copiar y pégalo aquí. Al seleccionar una carpeta, el ZIP aparece atenuado. Toca Abrir arriba a la derecha."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ZIPをタップしても反応しない場合は、フォルダにZIPを1つだけ入れ、そのフォルダを選択してください。「ファイル」でZIPをコピーして、ここにペーストすることもできます。"
+            "value" : "「ファイル」でZIPを長押しし、「コピー」を選んでからここにペーストできます。フォルダを選ぶときは中のZIPがグレイ表示になります。右上の「開く」をタップしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ZIP을 탭해도 반응이 없나요? 폴더에 ZIP 하나만 넣고 해당 폴더를 선택하세요. 파일 앱에서 ZIP을 복사한 다음 여기에 붙여넣어도 됩니다."
+            "value" : "파일 앱에서 ZIP을 길게 눌러 ‘복사’를 선택한 후 여기에 붙여넣을 수 있습니다. 폴더를 선택할 때는 안에 있는 ZIP이 흐리게 표시됩니다. 오른쪽 상단의 ‘열기’를 탭하세요."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "點一下 ZIP 沒反應？請將一個 ZIP 單獨放進檔案夾，再選取該檔案夾。也可以在「檔案」中拷貝 ZIP，再回來這裡貼上。"
+            "value" : "可以在「檔案」中按住 ZIP，選擇「拷貝」，再回到這裡貼上。選擇檔案夾時，裡面的 ZIP 會變灰。直接點一下右上角的「打開」。"
           }
         }
       }
@@ -3639,36 +3639,172 @@
         }
       }
     },
-    "无法验证数据库，请检查备份或稍后重试。" : {
+    "没有收到文件或文件夹。也可在“文件”中拷贝 ZIP，再回到这里粘贴。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t verify the database. Check the backup or try again later."
+            "value" : "No file or folder was received. You can also copy the ZIP in Files and paste it here."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No se ha podido verificar la base de datos. Comprueba la copia o vuelve a intentarlo más tarde."
+            "value" : "No se recibió ningún archivo ni carpeta. También puedes copiar el ZIP en Archivos y pegarlo aquí."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "データベースを検証できません。バックアップを確認するか、あとでやり直してください。"
+            "value" : "ファイルまたはフォルダを受け取れませんでした。「ファイル」でZIPをコピーし、ここにペーストすることもできます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "데이터베이스를 검증할 수 없습니다. 백업을 확인하거나 나중에 다시 시도하세요."
+            "value" : "파일이나 폴더를 받지 못했습니다. 파일 앱에서 ZIP을 복사한 다음 여기에 붙여넣어도 됩니다."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "無法驗證資料庫，請檢查備份或稍後再試。"
+            "value" : "沒有收到檔案或檔案夾。也可在「檔案」中拷貝 ZIP，再回到這裡貼上。"
+          }
+        }
+      }
+    },
+    "ZIP 已读到，但备份中的数据库未通过校验。本机数据未更改。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The ZIP was read, but a database in the backup failed validation. Data on this device is unchanged."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se leyó el ZIP, pero no se pudo validar una base de datos del respaldo. Los datos de este dispositivo no han cambiado."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIPは読み込めましたが、バックアップ内のデータベースを検証できませんでした。このデバイスのデータは変更されていません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIP을 읽었지만 백업에 있는 데이터베이스를 확인하지 못했습니다. 이 기기의 데이터는 변경되지 않았습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已讀取 ZIP，但備份中的資料庫未通過驗證。本機資料未更改。"
+          }
+        }
+      }
+    },
+    "ZIP 校验通过，但本机数据库无法生成回滚副本。请保留当前应用和原 ZIP。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The ZIP passed validation, but a rollback copy of the local database couldn’t be created. Keep the app installed and keep the original ZIP."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El ZIP superó la verificación, pero no se pudo crear una copia de la base de datos local para revertir los cambios. Conserva la app instalada y el ZIP original."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIPの検証に成功しましたが、元に戻すためのローカルデータベースのコピーを作成できませんでした。アプリと元のZIPを削除しないでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIP 검증은 통과했지만 기기 데이터베이스의 복구용 사본을 만들 수 없습니다. 현재 앱과 원본 ZIP을 삭제하지 마세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIP 已通過驗證，但無法為本機資料庫建立還原用的副本。請保留目前的 App 和原始 ZIP。"
+          }
+        }
+      }
+    },
+    "合并后的数据库未通过校验，未安排切换。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The merged database failed validation. No switch was scheduled."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La base de datos combinada no superó la verificación. No se programó ningún cambio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "統合後のデータベースを検証できなかったため、切り替えは予約されませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "병합된 데이터베이스를 확인하지 못해 전환이 예약되지 않았습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合併後的資料庫未通過驗證，未安排切換。"
+          }
+        }
+      }
+    },
+    "无法备份本机数据库。请保留当前应用和数据。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t back up the database on this device. Keep the app installed and retain its data."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo respaldar la base de datos del dispositivo. Conserva la app instalada y sus datos."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスのデータベースをバックアップできませんでした。アプリとデータを削除しないでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기기의 데이터베이스를 백업할 수 없습니다. 현재 앱과 데이터를 삭제하지 마세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法備份本機資料庫。請保留目前的 App 和資料。"
           }
         }
       }

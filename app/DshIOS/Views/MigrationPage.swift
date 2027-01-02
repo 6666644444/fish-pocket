@@ -10,8 +10,8 @@ struct MigrationPage: View {
 
     var body: some View {
         Form {
-            if let preview = manager.preview {
-                RecoveryPreview(plan: preview, name: manager.sourceName, choose: { selected = $0 }, cancel: manager.dismissPreview)
+            if let preview = manager.preview, let receipt = manager.receipt {
+                RecoveryPreview(plan: preview, receipt: receipt, choose: { selected = $0 }, cancel: manager.dismissPreview)
                     .disabled(manager.busy)
             } else {
                 recovery
@@ -27,6 +27,7 @@ struct MigrationPage: View {
                     if manager.busy { ProgressView().accessibilityLabel("备份或恢复正在进行") }
                     if let text = manager.status {
                         Text(verbatim: text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
                     }
                     Spacer(minLength: 0)
                     if manager.busy {
@@ -39,8 +40,16 @@ struct MigrationPage: View {
         }
         .onDisappear { manager.leavePreview() }
         .sheet(item: Binding(get: { showingPicker ? request : nil },
-                             set: { showingPicker = $0 != nil }), onDismiss: endPick) { current in
-            RecoveryPicker(request: current) { showingPicker = false }
+                             set: { showingPicker = $0 != nil }), onDismiss: {
+            if !showingPicker { endPick() }
+        }) { current in
+            RecoveryPicker(request: current) {
+                guard request === current else { return }
+                showingPicker = false
+                // Process the delegate's URL even if SwiftUI delays onDismiss.
+                // endPick consumes a request once, including a swipe to dismiss.
+                endPick()
+            }
         }
         .navigationTitle("全量数据备份与恢复")
         .navigationBarTitleDisplayMode(.inline)
@@ -98,7 +107,7 @@ struct MigrationPage: View {
                 .textCase(nil)
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                Text("点 ZIP 没反应？把一个 ZIP 单独放在文件夹里，选该文件夹。也可在“文件”中拷贝 ZIP，回到这里粘贴。")
+                Text("可以在“文件”中长按 ZIP，选“拷贝”，再回到这里粘贴。选择文件夹时，里面的 ZIP 会变灰。直接点右上角“打开”。")
                 Text("仅导入你信任的备份，恢复的技能和工作区可能包含可执行代码。")
                 Text("恢复完成后将保留上一个数据目录。请确保设备有足够空间。")
             }
@@ -202,13 +211,15 @@ private extension MigrationRestore.Mode {
 
 private struct RecoveryPreview: View {
     let plan: MigrationRestore
-    let name: String
+    let receipt: RecoveryImport.Receipt
     let choose: (MigrationRestore.Mode) -> Void
     let cancel: () -> Void
 
     var body: some View {
         Section {
-            LabeledContent("备份文件") { Text(verbatim: name).lineLimit(3) }
+            LabeledContent("备份文件") { Text(verbatim: receipt.name).lineLimit(3) }
+            Text(verbatim: receipt.fingerprint.label)
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary).textSelection(.enabled)
             if let modified = plan.sourceModified {
                 LabeledContent("文件修改时间") { Text(modified.formatted(date: .abbreviated, time: .shortened)) }
             }

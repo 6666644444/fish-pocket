@@ -58,11 +58,9 @@ struct MigrationChats {
     private static func learningCounts(_ root: URL) -> (Int?, Int?) {
         let dbURL = root.appendingPathComponent(MigrationFiles.learning)
         guard fm.fileExists(atPath: dbURL.path) else { return (0, 0) }
-        var db: OpaquePointer?
+        guard let db = try? MigrationDatabase(MigrationFiles.learning).open(in: root, flags: SQLITE_OPEN_READONLY)
+        else { return (nil, nil) }
         defer { sqlite3_close(db) }
-        let url = dbURL.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(dbURL.lastPathComponent)
-        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK,
-              sqlite3_exec(db, "PRAGMA trusted_schema=OFF", nil, nil, nil) == SQLITE_OK else { return (nil, nil) }
         func count(_ sql: String) -> Int? {
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }

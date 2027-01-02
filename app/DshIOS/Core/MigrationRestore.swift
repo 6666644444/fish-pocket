@@ -42,14 +42,16 @@ struct MigrationRestore: Identifiable, Sendable {
         try fm.createDirectory(at: folder, withIntermediateDirectories: false)
         var prepared = false
         defer { if !prepared { try? fm.removeItem(at: folder) } }
-        try FishArchive.unpack(zip, into: imported)
+        try MigrationDatabase.during(.incoming) { try FishArchive.unpack(zip, into: imported) }
         let b = try MigrationChats.inspect(imported)
         let live: [MigrationFiles.Source]
         let a: MigrationChats
         do {
             live = try MigrationFiles.observed(store.data)
-            try FishArchive.pack(store.data, to: snapshot)
-            try FishArchive.unpack(snapshot, into: local)
+            try MigrationDatabase.during(.rollback) {
+                try FishArchive.pack(store.data, to: snapshot)
+                try FishArchive.unpack(snapshot, into: local)
+            }
             a = try MigrationChats.inspect(local)
         } catch FishArchive.Failure.invalid {
             // The selected archive has already passed validation. Never skip the
@@ -84,7 +86,7 @@ struct MigrationRestore: Identifiable, Sendable {
         if mode != .replace {
             guard supports(mode) else { throw Issue.incompatible }
             try MigrationChats.merge(from: donor, into: selected)
-            try MigrationFiles.validate(selected)
+            try MigrationDatabase.during(.merged) { try MigrationFiles.validate(selected) }
         }
         try Task.checkCancellation()
         if mode != .deviceFirst {

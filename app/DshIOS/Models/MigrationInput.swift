@@ -27,11 +27,11 @@ enum MigrationInput {
                 do {
                     guard let file, error == nil else { throw FishArchive.Failure.access }
                     guard !copying.isCancelled else { throw CancellationError() }
-                    try RecoveryImport.copy(file, to: dest) {
+                    let fingerprint = try RecoveryImport.copy(file, to: dest) {
                         if copying.isCancelled { throw CancellationError() }
                     }
                     let name = suggested.isEmpty ? file.lastPathComponent : suggested
-                    continuation.yield(.init(name: name, modified: nil))
+                    continuation.yield(.init(name: name, modified: nil, fingerprint: fingerprint))
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)

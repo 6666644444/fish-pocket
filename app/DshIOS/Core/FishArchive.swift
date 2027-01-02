@@ -9,7 +9,7 @@ enum FishArchive {
     static let blockSize = 128 * 1024
     static let home = "root/home/dsh/.dsh"
 
-    enum Failure: Error { case invalid, limit, database, busy, folder, access }
+    enum Failure: Error { case invalid, limit, busy, folder, access }
 
     struct Entry {
         let name: String

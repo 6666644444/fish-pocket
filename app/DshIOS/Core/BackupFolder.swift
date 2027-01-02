@@ -38,11 +38,15 @@ enum BackupFolder {
         } else {
             source = selection
         }
+        // Some providers vend a separate scope for the child. Keep both
+        // grants alive until the entire private copy has finished.
+        let childScope = fromFolder && source.startAccessingSecurityScopedResource()
+        defer { if childScope { source.stopAccessingSecurityScopedResource() } }
         try Task.checkCancellation()
         return try coordinatedRead(source) { file in
             let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-            try RecoveryImport.copy(file, to: local)
-            return RecoveryImport.Receipt(name: source.lastPathComponent, modified: modified)
+            let fingerprint = try RecoveryImport.copy(file, to: local)
+            return RecoveryImport.Receipt(name: source.lastPathComponent, modified: modified, fingerprint: fingerprint)
         }
     }
 

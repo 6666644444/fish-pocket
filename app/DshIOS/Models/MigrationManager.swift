@@ -12,7 +12,7 @@ final class MigrationManager {
     @ObservationIgnored private weak var picking: RecoveryPicker.Request?
     private(set) var busy = false
     private(set) var preview: MigrationRestore?
-    private(set) var sourceName = ""
+    private(set) var receipt: RecoveryImport.Receipt?
     private(set) var pendingID: UUID?
     private(set) var hasSnapshot = false
     var pending: Bool { pendingID != nil }
@@ -137,6 +137,7 @@ final class MigrationManager {
     func beginPick(_ kind: RecoveryPicker.Kind) -> RecoveryPicker.Request? {
         guard picking == nil, !locked else { return nil }
         let request = RecoveryPicker.Request(kind)
+        status = nil
         picking = request
         return request
     }
@@ -144,7 +145,9 @@ final class MigrationManager {
     func endPick(_ request: RecoveryPicker.Request) {
         guard picking === request else { return }
         picking = nil
-        request.finish(nil)
+        if request.finish(nil), request.kind != .backupFolder {
+            status = String(localized: "没有收到文件或文件夹。也可在“文件”中拷贝 ZIP，再回到这里粘贴。")
+        }
         guard let result = request.result else { return }
         switch result {
         case .failure(let error): status = message(error, restoring: true)
@@ -185,7 +188,7 @@ final class MigrationManager {
     func dismissPreview() {
         guard !busy, let plan = preview else { return }
         preview = nil
-        sourceName = ""
+        receipt = nil
         status = nil
         let store = self.store
         Task.detached(priority: .utility) { plan.discard(store: store) }
@@ -271,7 +274,14 @@ final class MigrationManager {
                 status = try await perform(action, app: app, automatic: automatic)
                 ok = true
             } catch {
-                status = message(error, restoring: restoring)
+                var detail = message(error, restoring: restoring)
+                if case .inspect = action, let receipt {
+                    if !Task.isCancelled, !(error is CancellationError) {
+                        detail += "\n" + receipt.fingerprint.label
+                    }
+                    self.receipt = nil
+                }
+                status = detail
             }
             if automatic {
                 lastAttempt = Date()
@@ -307,6 +317,7 @@ final class MigrationManager {
                 receipt = try await MigrationInput.receive(provider, to: zip)
             }
             try Task.checkCancellation()
+            self.receipt = receipt
             status = String(localized: "正在校验 ZIP 和本机回滚副本…")
             let plan = try await utility {
                 try MigrationRestore.prepare(store: store, zip: zip, sourceModified: receipt.modified)
@@ -318,13 +329,12 @@ final class MigrationManager {
                 Task.detached(priority: .utility) { plan.discard(store: store) }
                 throw error
             }
-            sourceName = receipt.name
             preview = plan
             return nil
         case .apply(let mode):
             guard let plan = preview, plan.supports(mode) else { throw MigrationRestore.Issue.incompatible }
             preview = nil
-            sourceName = ""
+            receipt = nil
             do {
                 try await utility { try plan.stage(store: store, mode: mode) }
                 try await verify(app)
@@ -360,6 +370,20 @@ final class MigrationManager {
         if Task.isCancelled || error is CancellationError {
             return restoring ? String(localized: "恢复已取消，请在前台空闲时重试。") : String(localized: "备份已取消，请在前台空闲时重试。")
         }
+        if let issue = error as? MigrationDatabase.Issue {
+            let description: String
+            switch issue.scope {
+            case .incoming:
+                description = String(localized: "ZIP 已读到，但备份中的数据库未通过校验。本机数据未更改。")
+            case .rollback:
+                description = String(localized: "ZIP 校验通过，但本机数据库无法生成回滚副本。请保留当前应用和原 ZIP。")
+            case .merged:
+                description = String(localized: "合并后的数据库未通过校验，未安排切换。")
+            case .export:
+                description = String(localized: "无法备份本机数据库。请保留当前应用和数据。")
+            }
+            return description + "\n" + issue.diagnostic
+        }
         if let issue = error as? RecoveryImport.Issue {
             switch issue {
             case .missing: return String(localized: "文件夹里没有 ZIP。请放入原始压缩包，不要解压。")
@@ -378,7 +402,6 @@ final class MigrationManager {
         switch error as? Failure {
         case .invalid: return String(localized: "备份包无效、损坏或包含不安全路径。")
         case .limit: return String(localized: "备份超出大小或文件数量限制，或可用空间不足。")
-        case .database: return String(localized: "无法验证数据库，请检查备份或稍后重试。")
         case .busy: return String(localized: "请先暂停会话、通话或后台任务，等待引擎空闲后再试。")
         case .folder:
             needsFolder = true

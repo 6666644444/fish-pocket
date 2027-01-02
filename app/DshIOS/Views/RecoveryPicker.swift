@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// Keep one presenter on the page (not on a lazy Form row). The system may
 /// deliver both a delegate event and an interactive dismissal. Consume at most
-/// one result, and only after the sheet closes.
+/// one result. The dismissal handler also covers a swipe without a callback.
 struct RecoveryPicker: UIViewControllerRepresentable {
     enum Kind { case zip, restoreFolder, backupFolder }
 
@@ -39,10 +39,10 @@ struct RecoveryPicker: UIViewControllerRepresentable {
     }
 
     static func makePicker(for kind: Kind, delegate: Coordinator) -> UIDocumentPickerViewController {
-        // Import a local copy of the ZIP. Folder access must stay in place:
-        // never ask Files to copy a whole directory into the app.
-        let isZIP = kind == .zip
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: isZIP ? [.zip] : [.folder], asCopy: isZIP)
+        // Ask Files only for a URL. BackupFolder owns the coordinated,
+        // bounded copy so the app can report read failures and cancel.
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: kind == .zip ? [.zip] : [.folder],
+                                                    asCopy: false)
         picker.allowsMultipleSelection = false
         picker.delegate = delegate
         return picker

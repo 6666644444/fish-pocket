@@ -1,3 +1,4 @@
+import CryptoKit
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
@@ -59,6 +60,8 @@ final class RecoveryPickerTests: XCTestCase {
             let target = dir.appendingPathComponent(UUID().uuidString)
             let receipt = try BackupFolder.read(usingFolder ? folder : input, fromFolder: usingFolder, to: target)
             XCTAssertEqual(receipt.name, input.lastPathComponent)
+            XCTAssertEqual(receipt.fingerprint.bytes, sample.count)
+            XCTAssertEqual(receipt.fingerprint.sha256, SHA256.hash(data: sample).map { String(format: "%02x", $0) }.joined())
             XCTAssertEqual(try Data(contentsOf: target), sample)
         }
         XCTAssertEqual(try Data(contentsOf: input), sample)
@@ -89,5 +92,7 @@ final class RecoveryPickerTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: output), data)
         XCTAssertEqual(receipt.name, "backup.zip")
         XCTAssertNil(receipt.modified)
+        XCTAssertEqual(receipt.fingerprint.bytes, data.count)
+        XCTAssertEqual(receipt.fingerprint.sha256, SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
     }
 }

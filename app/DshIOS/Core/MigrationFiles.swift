@@ -100,52 +100,27 @@ enum MigrationFiles {
         return try handle.read(upToCount: 16) == Data("SQLite format 3\0".utf8)
     }
 
-    private static func open(_ url: URL, _ flags: Int32) throws -> OpaquePointer {
-        var handle: OpaquePointer?
-        let path = url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent)
-        let status = sqlite3_open_v2(path.path, &handle, flags | SQLITE_OPEN_NOFOLLOW, nil)
-        guard status == SQLITE_OK, let handle else {
-            sqlite3_close(handle)
-            throw Failure.database
-        }
-        sqlite3_busy_timeout(handle, 500)
-        sqlite3_exec(handle, "PRAGMA trusted_schema=OFF", nil, nil, nil)
-        return handle
-    }
-
-    private static func check(_ db: OpaquePointer, learning: Bool) throws {
-        func scalar(_ query: String) throws -> String {
-            var statement: OpaquePointer?
-            defer { sqlite3_finalize(statement) }
-            guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK,
-                  sqlite3_step(statement) == SQLITE_ROW, let str = sqlite3_column_text(statement, 0)
-            else { throw Failure.database }
-            return String(cString: str)
-        }
-        if learning {
-            guard try scalar("PRAGMA application_id") == String(0x4c524e31) else { throw Failure.database }
-        }
-        guard try scalar("PRAGMA quick_check(1)") == "ok" else { throw Failure.database }
-    }
-
     static func withSnapshot(_ item: Source, root: URL, work: URL, _ operation: (URL) throws -> Void) throws {
         let file = root.appendingPathComponent(item.name)
         guard file.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().appendingPathComponent(item.name).path,
               try fm.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType == .typeRegular else { throw Failure.busy }
-        let isLearning = item.name.lowercased() == learning
+        let database = MigrationDatabase(item.name)
         guard try isDatabase(file) else {
-            guard !isLearning else { throw Failure.database }
+            guard !database.isLearning else { throw database.issue(.header) }
             try operation(file)
             return
         }
         let temp = work.appendingPathComponent(UUID().uuidString + ".sqlite")
         defer { try? fm.removeItem(at: temp) }
-        let src = try open(file, SQLITE_OPEN_READONLY)
+        let src = try database.open(in: root, flags: SQLITE_OPEN_READONLY)
         defer { sqlite3_close(src) }
         do {
-            let dst = try open(temp, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+            let dst = try database.open(in: work, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
+                                        temporaryName: temp.lastPathComponent)
             defer { sqlite3_close(dst) }
-            guard let copy = sqlite3_backup_init(dst, "main", src, "main") else { throw Failure.database }
+            guard let copy = sqlite3_backup_init(dst, "main", src, "main") else {
+                throw database.issue(.snapshot, db: dst)
+            }
             let deadline = ProcessInfo.processInfo.systemUptime + 120
             var status: Int32 = SQLITE_OK
             while status == SQLITE_OK && !Task.isCancelled && ProcessInfo.processInfo.systemUptime < deadline {
@@ -153,8 +128,10 @@ enum MigrationFiles {
             }
             let finish = sqlite3_backup_finish(copy)
             try Task.checkCancellation()
-            guard status == SQLITE_DONE, finish == SQLITE_OK else { throw Failure.database }
-            try check(dst, learning: isLearning)
+            guard status == SQLITE_DONE, finish == SQLITE_OK else {
+                throw database.issue(.snapshot, db: dst, status: finish == SQLITE_OK ? status : finish)
+            }
+            try database.check(dst)
         }
         try operation(temp)
     }
@@ -167,22 +144,23 @@ enum MigrationFiles {
         for item in items where !item.directory {
             try Task.checkCancellation()
             let file = root.appendingPathComponent(item.name)
-            let isLearning = item.name.lowercased() == learning
+            let database = MigrationDatabase(item.name)
             if item.name.hasSuffix("-wal") || item.name.hasSuffix("-journal") { continue }
             guard try isDatabase(file) else {
-                if isLearning { throw Failure.database }
+                if database.isLearning { throw database.issue(.header) }
                 continue
             }
-            let db = try open(file, SQLITE_OPEN_READWRITE)
+            let db = try database.open(in: root, flags: SQLITE_OPEN_READWRITE)
             defer { sqlite3_close(db) }
-            try check(db, learning: isLearning)
-            guard sqlite3_wal_checkpoint_v2(db, "main", SQLITE_CHECKPOINT_TRUNCATE, nil, nil) == SQLITE_OK
-            else { throw Failure.database }
+            try database.check(db)
+            let status = sqlite3_wal_checkpoint_v2(db, "main", SQLITE_CHECKPOINT_TRUNCATE, nil, nil)
+            guard status == SQLITE_OK else { throw database.issue(.checkpoint, db: db, status: status) }
             databases.insert(item.name)
         }
         for item in items where !item.directory && item.name.hasPrefix(home + "/") {
             for suffix in ["-wal", "-journal"] where item.name.hasSuffix(suffix) {
-                guard databases.contains(String(item.name.dropLast(suffix.count))) else { throw Failure.database }
+                let name = String(item.name.dropLast(suffix.count))
+                guard databases.contains(name) else { throw MigrationDatabase(name).issue(.journal) }
             }
         }
     }
