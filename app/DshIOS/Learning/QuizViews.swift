@@ -18,6 +18,8 @@ struct QuizQuestion: Codable, Identifiable, Hashable, Sendable {
     let source: String
     var difficulty: String? = nil
     var knowledgePoint: String? = nil
+    /// Plain text supplied by the author. Shown only after grading.
+    var sourceRef: String? = nil
     let attempts: Int
     /// "correct", "partial", "incorrect" or nil.
     let lastVerdict: String?
@@ -36,6 +38,32 @@ struct QuizQuestion: Codable, Identifiable, Hashable, Sendable {
     var writeTarget: String?
 
     static func letter(_ index: Int) -> String { String(UnicodeScalar(UInt8(65 + index))) }
+}
+
+/// The store caps each request at 200. Fetch one extra row to tell a full
+/// final page from a page with more questions, without a separate count.
+struct QuizBankWindow {
+    static let size = 100
+    private(set) var questions: [QuizQuestion] = []
+    private(set) var hasMore = false
+    var nextOffset: Int { max(0, questions.count - 1) }
+
+    /// Overlap the last visible row. If the bank changed while scrolling,
+    /// reload from the start instead of silently losing or duplicating rows.
+    mutating func take(_ rows: [QuizQuestion], appending: Bool) -> Bool {
+        let skip = appending && !questions.isEmpty ? 1 : 0
+        if skip == 1, rows.first != questions.last { return false }
+        let page = rows.dropFirst(skip)
+        let visible = page.prefix(Self.size)
+        var ids = Set(appending ? questions.map(\.id) : [])
+        guard visible.allSatisfy({ ids.insert($0.id).inserted }) else { return false }
+        if !appending { questions.removeAll() }
+        questions.append(contentsOf: visible)
+        hasMore = page.count > Self.size
+        return true
+    }
+
+    mutating func remove(_ id: Int) { questions.removeAll { $0.id == id } }
 }
 
 struct QuizTopic: Codable, Hashable, Sendable {
@@ -65,8 +93,8 @@ struct QuizResult: Codable, Hashable, Sendable {
 }
 
 extension LearningClient {
-    func questions(mistakes: Bool = false, topic: String? = nil) async throws -> [QuizQuestion] {
-        var params: [String: JSON] = ["mistakes": .bool(mistakes), "limit": 200]
+    func questions(mistakes: Bool = false, topic: String? = nil, offset: Int = 0, limit: Int = 200) async throws -> [QuizQuestion] {
+        var params: [String: JSON] = ["mistakes": .bool(mistakes), "limit": .number(Double(limit)), "offset": .number(Double(offset))]
         if let topic { params["topic"] = .string(topic) }
         return try await call("quiz.questions.list", params)
     }
@@ -207,7 +235,9 @@ struct QuizBankPage: View {
         }
     }
     @State private var showMistakes = true
-    @State private var questions: [QuizQuestion] = []
+    @State private var page = QuizBankWindow()
+    @State private var showingMistakes = true
+    @State private var fetch: UUID?
     @State private var loaded = false
     @State private var loadError: String?
     @State private var showingPhotoQuiz = false
@@ -235,14 +265,15 @@ struct QuizBankPage: View {
                     ProgressView().frame(maxWidth: .infinity)
                 } else if let loadError {
                     Text(loadError).font(.footnote).foregroundStyle(.red)
-                } else if questions.isEmpty {
+                    Button("重试") { Task { await load() } }.disabled(fetch != nil)
+                } else if page.questions.isEmpty {
                     if showMistakes {
                         Text("错题本是空的。").font(.footnote).foregroundStyle(.secondary)
                     } else {
                         Text("题库里还没有题目。").font(.footnote).foregroundStyle(.secondary)
                     }
                 } else {
-                    ForEach(questions) { question in
+                    ForEach(page.questions) { question in
                         Button { practicing = question } label: {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(question.prompt).foregroundStyle(.primary).lineLimit(3)
@@ -261,6 +292,14 @@ struct QuizBankPage: View {
                         }
                         .swipeActions { Button("删除", role: .destructive) { deleting = question } }
                     }
+                    if page.hasMore {
+                        Button { Task { await load(more: true) } } label: {
+                            HStack {
+                                Text("加载更多")
+                                if fetch != nil { ProgressView() }
+                            }
+                        }.disabled(fetch != nil)
+                    }
                 }
             }
         }
@@ -270,7 +309,7 @@ struct QuizBankPage: View {
         .sheet(isPresented: $showingPhotoQuiz, onDismiss: { Task { await load() } }) {
             NavigationStack { PhotoQuizPage() }
         }
-        .sheet(item: $practicing, onDismiss: { Task { await load() } }) { question in
+        .sheet(item: $practicing, onDismiss: { Task { await load(keepPages: true) } }) { question in
             NavigationStack { QuizPracticePage(questionId: question.id) }
         }
         .confirmationDialog(
@@ -285,11 +324,40 @@ struct QuizBankPage: View {
         .refreshable { await load() }
     }
 
-    private func load() async {
+    private func load(more: Bool = false, keepPages: Bool = false) async {
+        if more && (fetch != nil || !page.hasMore || showingMistakes != showMistakes) { return }
+        let ticket = UUID()
+        let mistakes = showMistakes
+        fetch = ticket
+        if showingMistakes != mistakes {
+            page = QuizBankWindow()
+            showingMistakes = mistakes
+            loaded = false
+        }
+        defer { if fetch == ticket { fetch = nil } }
         do {
-            questions = try await client.questions(mistakes: showMistakes)
+            // Keep the rows visible while returning from practice. Rebuild the
+            // loaded range off-screen since the answer can move or remove a row.
+            let target = keepPages ? page.questions.count : 0
+            var next = more ? page : QuizBankWindow()
+            repeat {
+                let append = !next.questions.isEmpty
+                let results = try await client.questions(mistakes: mistakes, offset: next.nextOffset,
+                                                         limit: QuizBankWindow.size + (append ? 2 : 1))
+                guard !Task.isCancelled, fetch == ticket, showMistakes == mistakes else { return }
+                if !next.take(results, appending: append) {
+                    if append { await load(); return }
+                    throw LearningError(kind: "conflict", message: String(localized: "题目不一致，无法核对记录。"), status: 409)
+                }
+            } while next.hasMore && next.questions.count < target
+            page = next
             loadError = nil
         } catch {
+            guard !Task.isCancelled, fetch == ticket, showMistakes == mistakes else { return }
+            if more || (keepPages && !page.questions.isEmpty) {
+                app.showToast(error.localizedDescription, tone: .warning)
+                return
+            }
             loadError = error.localizedDescription
         }
         loaded = true
@@ -299,7 +367,10 @@ struct QuizBankPage: View {
         Haptics.firm()
         do {
             try await client.deleteQuestion(question.id)
-            questions.removeAll { $0.id == question.id }
+            guard showingMistakes == showMistakes, page.questions.contains(where: { $0.id == question.id }) else { return }
+            fetch = nil
+            page.remove(question.id)
+            if page.questions.isEmpty && page.hasMore { await load() }
         } catch {
             app.showToast(error.localizedDescription, tone: .warning)
         }
@@ -369,7 +440,7 @@ struct QuizRecordCheck {
               original.createdAt == current.createdAt, original.source == current.source,
               original.kind == current.kind, original.prompt == current.prompt, original.options == current.options,
               original.answer == current.answer, original.explanation == current.explanation,
-              original.topic == current.topic, original.knowledgePoint == current.knowledgePoint,
+              original.topic == current.topic, original.knowledgePoint == current.knowledgePoint, original.sourceRef == current.sourceRef,
               original.difficulty == current.difficulty else { return nil }
         attempts = current.attempts
         lastVerdict = current.lastVerdict
@@ -390,6 +461,7 @@ struct QuizWriteGate {
     private(set) var ticket: UUID?
     private(set) var pending: QuizWrite?
     private(set) var checked: QuizRecordCheck?
+    private(set) var hasRated = false
     private var checking = false
     private var retrying = false
     var isBusy: Bool { ticket != nil }
@@ -397,6 +469,7 @@ struct QuizWriteGate {
 
     mutating func begin(_ request: QuizWrite? = nil) -> Bool {
         guard !isBusy, pending == nil else { return false }
+        if let request, case .rate = request.action, hasRated { return false }
         pending = request
         ticket = UUID()
         return true
@@ -429,6 +502,11 @@ struct QuizWriteGate {
         guard self.ticket == ticket, !checking, let pending else { return false }
         finish()
         guard pending.accepts(receipt) else { return false }
+        switch pending.action {
+        case .answer: hasRated = false
+        case .rate: hasRated = true
+        case .overrule: break
+        }
         self.pending = nil
         return true
     }
@@ -489,7 +567,7 @@ struct QuizPracticePage: View {
                 answerInputSection(question).disabled(writes.awaitingConfirmation)
                 if let result, !writes.awaitingConfirmation {
                     gradeResultSection(question: question, result: result)
-                    sm2RatingSection(question: question)
+                    if !writes.hasRated || sm2Result != nil { sm2RatingSection(question: question) }
                     if question.kind == "short" || question.kind == "blank" {
                         Section {
                             if result.verdict != "correct" { Button("其实我答对了") { overrule("correct") }.disabled(writes.isBusy) }
@@ -640,11 +718,18 @@ struct QuizPracticePage: View {
                 Text(question.kind == "boolean" ? (result.correctAnswer == "true" ? "正确" : "错误") : result.correctAnswer)
             }
             if !result.explanation.isEmpty { Text(result.explanation).font(.callout) }
+            if let ref = question.sourceRef, !ref.isEmpty {
+                LabeledContent("来源") { Text(verbatim: ref).textSelection(.enabled) }
+            }
             let book = QuizText.book(result)
             if sm2Result == nil, !book.isEmpty { Text(book).font(.footnote).foregroundStyle(.secondary) }
         } footer: {
             if (question.kind == "short" || question.kind == "blank") && result.gradedBy == "rule" {
-                Text("按关键词规则判分；若意思正确但措辞不同，可在下面改判。")
+                if question.kind == "blank" {
+                    Text("填空题按参考答案及其备选写法判分。意思相同的答案可以手动改判。")
+                } else {
+                    Text("简答题按关键词估分。请对照参考答案，必要时手动改判。")
+                }
             }
         }
     }
@@ -671,7 +756,7 @@ struct QuizPracticePage: View {
                             .foregroundStyle(active ? opt.color : .primary)
                     }
                     .buttonStyle(.plain)
-                    .disabled(writes.isBusy || active)
+                    .disabled(writes.isBusy || writes.hasRated)
                 }
             }
             if let sm2 = sm2Result {
@@ -683,7 +768,7 @@ struct QuizPracticePage: View {
         } header: {
             Text("SM-2 间隔记忆反馈")
         } footer: {
-            Text("按回忆难度点选后，系统会用 SM-2 算法精确安排下一次复习间隔。")
+            Text("每次作答可评一次回忆难度。评分后按 SM-2 安排复习，未评分则沿用错题本计划。")
         }
     }
 
@@ -714,7 +799,7 @@ struct QuizPracticePage: View {
     }
 
     private func rateSM2(_ id: Int, rating: String) {
-        guard question?.id == id, result?.questionId == id, sm2Result?.rating != rating else { return }
+        guard question?.id == id, result?.questionId == id, !writes.hasRated else { return }
         start(.rate(rating))
     }
 

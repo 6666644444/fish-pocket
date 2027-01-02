@@ -98,10 +98,10 @@ export async function smartSearchKnowledge(store, { query, queries, collectionId
       queryVectors: queryVectors?.length ? queryVectors : undefined,
       documentIds, collectionId,
       limit: Math.max(limit, 8),
-    });
+    }, { scopeRevisions: scoped });
     if (res.mode === 'hybrid') mode = 'hybrid';
     else if (mode === 'none' && res.mode !== 'none') mode = res.mode;
-    const hits = scoped ? res.results.filter(hit => scoped.get(hit.documentId) === hit.sourceRevision) : res.results;
+    const hits = res.results;
     perQuery.push(hits.map((r) => r.chunkId));
     for (const hit of hits) {
       if (!byChunk.has(hit.chunkId)) byChunk.set(hit.chunkId, hit);

@@ -6,6 +6,103 @@ import XCTest
 final class QuizAPITests: XCTestCase {
     private func data(_ text: String) -> Data { Data(text.utf8) }
 
+    private func bankQuestion(_ id: Int) -> QuizQuestion {
+        QuizQuestion(
+            id: id, kind: "short", prompt: "q\(id)", options: [], answer: nil, explanation: nil,
+            topic: "review", source: "user", attempts: 1, lastVerdict: "incorrect",
+            inMistakes: true, mistakeStreak: 0, createdAt: 1
+        )
+    }
+
+    func testQuizBankPagesIncludeOldestQuestionAndRejectChangedOverlap() {
+        var page = QuizBankWindow()
+        let bank = (1...220).map { bankQuestion($0) }
+        XCTAssertTrue(page.take(Array(bank.prefix(101)), appending: false))
+        XCTAssertEqual(page.questions.count, 100)
+        XCTAssertEqual(page.nextOffset, 99)
+        XCTAssertTrue(page.hasMore)
+        XCTAssertFalse(page.take(Array(bank[100...201]), appending: true))
+        XCTAssertFalse(page.take([bank[99], bank[0]], appending: true))
+        XCTAssertEqual(page.questions.count, 100)
+        XCTAssertTrue(page.take(Array(bank[99...200]), appending: true))
+        XCTAssertTrue(page.hasMore)
+        XCTAssertTrue(page.take(Array(bank[199...]), appending: true))
+        XCTAssertEqual(page.questions, bank)
+        XCTAssertFalse(page.hasMore)
+        XCTAssertTrue(page.take(Array(bank.prefix(100)), appending: false))
+        XCTAssertFalse(page.hasMore)
+        page.remove(100)
+        XCTAssertEqual(page.questions.last?.id, 99)
+        XCTAssertEqual(page.nextOffset, 98)
+    }
+
+    func testQuizReviewRequiresAnEmptyPlanAndCountsOnlyFinalVerdictsAcrossBatches() {
+        func plan(_ ids: [Int], due: Int) -> QuizReview {
+            QuizReview(now: 1000, due: due, total: 220, dueTimes: [], questions: ids.map { bankQuestion($0) })
+        }
+        var session = QuizReviewSession()
+        XCTAssertTrue(session.needsPlan)
+        XCTAssertFalse(session.take(plan([], due: 1)))
+        XCTAssertFalse(session.take(plan([1, 1], due: 2)))
+        XCTAssertFalse(session.take(plan([1, 2], due: 1)))
+        for start in [1, 101, 201] {
+            let ids = Array(start...min(start + 99, 220))
+            XCTAssertTrue(session.take(plan(ids, due: 221 - start)))
+            XCTAssertFalse(session.take(plan([], due: 0)))
+            for id in ids {
+                XCTAssertEqual(session.current, id)
+                XCTAssertEqual(session.position, "\(id)/220")
+                session.advance(id: id) // no receipt
+                XCTAssertEqual(session.current, id)
+                session.record(id: id, verdict: "incorrect")
+                if id != 202 { session.record(id: id, verdict: "correct") }
+                session.advance(id: id)
+                session.advance(id: id) // late double tap
+                XCTAssertEqual(session.completed, id)
+            }
+            XCTAssertFalse(session.isFinished)
+            XCTAssertTrue(session.needsPlan)
+        }
+        XCTAssertFalse(session.take(plan([], due: 5)))
+        XCTAssertTrue(session.take(plan([], due: 0)))
+        XCTAssertTrue(session.isFinished)
+        XCTAssertNil(session.current)
+        XCTAssertEqual(session.completed, 220)
+        XCTAssertEqual(session.correct, 219)
+    }
+
+    func testQuizOnlyOneRatingPerAnswerIncludingFollowingAnOverride() throws {
+        var gate = QuizWriteGate()
+        let rating = SM2RatingResult(questionId: 3, intervalDays: 3, ease: 2.5, streak: 0, lapses: 0, dueAt: 123,
+                                     lastReviewAt: 1, reviewCount: 1, rating: "good", writeTarget: "B")
+        XCTAssertTrue(gate.begin(QuizWrite(question: practice("A"), action: .rate("good"))))
+        let ticket = try XCTUnwrap(gate.ticket)
+        XCTAssertTrue(gate.accept(.rating(rating), ticket: ticket))
+        XCTAssertTrue(gate.hasRated)
+        XCTAssertFalse(gate.begin(QuizWrite(question: practice("B"), action: .rate("easy"))))
+        XCTAssertTrue(gate.begin(QuizWrite(question: practice("B"), action: .overrule(answer: "3", verdict: "correct"))))
+        let override = try XCTUnwrap(gate.ticket)
+        let grade = QuizResult(questionId: 3, verdict: "correct", score: 1, gradedBy: "user", chosen: nil,
+                               correctAnswer: "4", explanation: "", mistakeBook: "removed", streak: nil, mastery: 3, writeTarget: "C")
+        XCTAssertTrue(gate.accept(.grade(grade), ticket: override))
+        XCTAssertFalse(gate.begin(QuizWrite(question: practice("C"), action: .rate("easy"))))
+        XCTAssertTrue(gate.begin(QuizWrite(question: practice("C"), action: .answer("3"))))
+        let next = try XCTUnwrap(gate.ticket)
+        XCTAssertTrue(gate.accept(receipt("D"), ticket: next))
+        XCTAssertFalse(gate.hasRated)
+        XCTAssertTrue(gate.begin(QuizWrite(question: practice("D"), action: .rate("easy"))))
+    }
+
+    func testQuizSourceAppearsOnlyInDetailAndChangesInvalidateChecks() throws {
+        let reply = #"{"ok":true,"result":{"id":3,"kind":"short","prompt":"p","options":[],"answer":"a","explanation":"","topic":"","source":"user","sourceRef":"textbook §4","createdAt":1,"attempts":0,"lastVerdict":null,"inMistakes":false,"mistakeStreak":null}}"#
+        let detail = try LearningAPI.decode(QuizQuestion.self, data: data(reply), status: 200)
+        XCTAssertEqual(detail.sourceRef, "textbook §4")
+        var changed = detail
+        changed.sourceRef = nil
+        XCTAssertNil(QuizRecordCheck(original: detail, current: changed))
+        XCTAssertNotNil(QuizRecordCheck(original: detail, current: detail))
+    }
+
     func testDecodesQuestionsWithAndWithoutTheAnswer() throws {
         let list = #"{"ok":true,"result":[{"id":3,"kind":"choice","prompt":"2+2=?","options":["3","4"],"topic":"算术","source":"model","sessionId":"s","createdAt":1,"attempts":2,"lastVerdict":"incorrect","inMistakes":true,"mistakeStreak":0}]}"#
         let questions = try LearningAPI.decode([QuizQuestion].self, data: data(list), status: 200)

@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { isRemoteJsonValue } from '@deepseek-ai/dsh-typert-protocol';
 import Learning, { ROUTE } from '../plugins/learning/index.mjs';
 import {
-  DAY_MS, MASTERY, REVIEW_DAYS, SHORT_GRADING, choiceIndex, dayStart, grade, keyTerms, nextMistake, normalizeAnswer, normalizeQuestion,
+  DAY_MS, MASTERY, REVIEW_DAYS, SHORT_GRADING, choiceIndex, dayStart, grade, keyTerms, nextMistake, normalizeAnswer, normalizeQuestion, scheduleSM2,
 } from '../plugins/learning/quiz.mjs';
 
 /** 2026-11-27 01:00 UTC: 09:00 in China, still the 26th in California. */
@@ -95,6 +95,85 @@ test('numbers count as key terms; normalisation is NFKC', () => {
   assert.equal(grade(q, '3.15').verdict, 'incorrect');
 });
 
+test('blank answers use only individual alternatives, and symbolic answers keep their operators', () => {
+  const mark = (answer, text, kind = 'blank') => grade(normalizeQuestion({ kind, answer, prompt: 'p' }), text).verdict;
+  for (const kind of ['blank', 'short']) {
+    for (const [ref, given] of [
+      ['x+y', 'x-y'], ['x−y', 'xy'], ['xy', 'x+y'], ['a<b', 'a>b'], ['C++', 'C#'], ['C', 'C++'],
+      ['+', '−'], ['H⁺', 'H⁻'], ['sin(x)', 'sin(−x)'], ['A∩B', 'A∪B'], ['Fe²⁺', 'Fe²⁻'],
+      ['x²', 'x₂'], ['a/b', 'ab'], ['%', '!'], ['1.0', '1%'], ['1/2', '12'],
+    ]) assert.equal(mark(ref, given, kind), 'incorrect', kind + ': ' + ref + ' vs ' + given);
+    assert.equal(mark('a+b', 'ａ ＋ ｂ。', kind), 'correct');
+    assert.equal(mark('A−B', 'A - B', kind), 'correct');
+    assert.equal(mark('H⁺', 'H^+', kind), 'correct');
+  }
+  for (const [ref, given] of [['巴黎', '不是巴黎'], ['正比', '不成正比'], ['光合作用', '有光合作用吗'],
+    ['apple|苹果', 'apple苹果'], ['答案|正确答案', '答案 正确答案'], ['C++|Cpp', 'C#'], ['3|C++', 'C#']]) {
+    assert.equal(mark(ref, given), 'incorrect');
+  }
+  assert.equal(mark('Paris|巴黎', '  ＰＡＲＩＳ。'), 'correct');
+  assert.equal(mark('Paris|巴黎', '巴黎。'), 'correct');
+  assert.equal(mark('3.00|三', '03'), 'correct');
+  assert.equal(mark('3.00|三', '三'), 'correct');
+  assert.throws(() => normalizeQuestion({ kind: 'blank', prompt: 'p', answer: ' |  | ' }), /answer/);
+});
+
+test('a negated short answer is never promoted to correct by keyword coverage alone', () => {
+  for (const [answer, other] of [['加速度保持不变', '加速度不保持不变'], ['不满足连续条件', '满足连续条件'],
+    ['The object is moving', 'The object is not moving'], ['Motion is not uniform', 'Motion is uniform']]) {
+    const q = normalizeQuestion({ kind: 'short', prompt: 'p', answer });
+    assert.notEqual(grade(q, other).verdict, 'correct');
+    assert.equal(grade(q, answer).verdict, 'correct');
+    assert.equal(grade(q, other, { judged: 'correct' }).gradedBy, 'model');
+  }
+});
+
+test('wording can vary in short prose without losing numeric or operator disagreements', () => {
+  const verdict = (answer, text) => grade(normalizeQuestion({ kind: 'short', prompt: 'p', answer }), text).verdict;
+  assert.equal(verdict('A well-known law of motion', 'the well known law of motion'), 'correct');
+  assert.equal(verdict('The force is F = ma', 'Force is F=ma.'), 'correct');
+  assert.equal(verdict('当 x > 0 时，函数单调递增', '当x>0时函数单调递增。'), 'correct');
+  assert.notEqual(verdict('当 x > 0 时，函数单调递增', '当x<0时函数单调递增。'), 'correct');
+  assert.notEqual(verdict('The force is F = ma', 'The force is F = ba'), 'correct');
+  assert.notEqual(verdict('能量换算的公式为 E=mc²', '能量换算的公式为 E=mc2'), 'correct');
+  assert.notEqual(verdict('原式为 x₂+3y', '原式为 x2+3y'), 'correct');
+  assert.equal(verdict('能量换算的公式为 E=mc²', '能量换算的公式为 E=mc^2'), 'correct');
+  assert.equal(verdict('原式为 x₂+3y', '原式为 x_2+3y'), 'correct');
+  assert.notEqual(verdict('地球自转一周约为 24 小时', '地球自转一周约为 25 小时'), 'correct');
+  assert.notEqual(verdict('The rate is 50 percent annually', 'The rate is 5 percent annually'), 'correct');
+  assert.equal(verdict('The rate is 50.0 percent annually', 'the rate is 50 percent annually'), 'correct');
+  assert.notEqual(verdict('A reference to page 130', 'a reference to page 13'), 'correct');
+  const paths = ['C:\\notes', 'D:\\notes', 'a.b', 'c.d'];
+  assert.deepEqual(normalizeQuestion({ ...choice, options: paths }).options, paths);
+});
+
+test('single choice validates the whole answer and never saves an empty labelled option', t => {
+  const store = new LearningStore(':memory:');
+  t.after(() => store.close());
+  const [q] = store.saveQuestions({ questions: [choice] });
+  const { id, writeTarget } = store.practiceQuestion({ id: q.id });
+  for (const answer of ['B + Z', 'B 或 G', '排除 B', '不是B', 'B1', 'not B', 'B 与 B', 'A-B']) {
+    assert.throws(() => store.answerQuestion({ id, writeTarget, answer }), { kind: 'invalid' }, answer);
+    assert.throws(() => normalizeQuestion({ ...choice, answer }), /letter/);
+  }
+  for (const answer of ['Ｂ。', '答案：B', '选择B', '我选 B', '（b）', '选项 B', 'B、', 'Answer: B']) {
+    assert.equal(grade(q, answer).verdict, 'correct', answer);
+  }
+  for (const kind of ['choice', 'multi']) {
+    assert.throws(() => normalizeQuestion({ ...choice, kind, options: ['A. ', 'B. 4'] }), /empty/);
+    assert.deepEqual(normalizeQuestion({ ...choice, kind, options: ['Ａ） 1', 'Ｂ． 2'] }).options, ['1', '2']);
+  }
+  assert.equal(store.listAttempts({ questionId: id }).length, 0);
+  assert.equal(store.answerQuestion({ id, writeTarget, answer: 'Ｂ' }).verdict, 'correct');
+});
+
+test('again uses the upstream rounded day interval consistently for storage and the due time', () => {
+  const next = scheduleSM2({}, 'again', T0);
+  assert.equal(next.dueAt - T0, 604_800); // 0.007 days in DeepTutor's scheduler
+  assert.equal(next.dueAt, T0 + next.intervalDays * DAY_MS);
+  assert.equal(next.intervalDays, 0.007, 'keep the existing rounded interval for wire compatibility');
+});
+
 // The mistake-book rule
 
 test('wrong answers go in due tomorrow, a wrong answer resets the streak, MASTERY right in a row on their review days take it out', () => {
@@ -174,6 +253,39 @@ test('save, answer, the mistake book in and out on review days, attempts and top
   assert.deepEqual(store.quizTopics(), [{ topic: '微积分', questions: 1, mistakes: 1 }, { topic: '算术', questions: 1, mistakes: 0 }]);
   assert.deepEqual(store.listQuestions({ topic: '微积分' }).map((q) => q.id), [s.id]);
   store.close();
+});
+
+test('review uses one clock sample and the widget sees all 520 dates while answers stay paged', () => {
+  let now = T0;
+  let tick = false;
+  const store = new LearningStore(':memory:', { now: () => tick ? now++ : now });
+  try {
+    for (let i = 0; i < 26; i++) {
+      const questions = Array.from({ length: 20 }, (_, j) => ({ ...choice, prompt: String(20 * i + j) }));
+      for (const q of store.saveQuestions({ questions })) store.answerQuestion({ id: q.id, answer: 'A', tzOffset: 0 });
+    }
+    const at = store.reviewPlan().dueTimes[0];
+    now = at - 1;
+    tick = true;
+    const before = store.reviewPlan({ limit: 100 });
+    assert.equal(before.due, 0);
+    assert.equal(before.questions.length, 0);
+    tick = false;
+    now = at;
+    const plan = store.reviewPlan({ limit: 100 });
+    assert.equal(plan.total, 520);
+    assert.equal(plan.due, 520);
+    assert.equal(plan.dueTimes.length, 520);
+    assert.ok(plan.dueTimes.every(t => t === at));
+    assert.equal(plan.questions.length, 100);
+    assert.deepEqual(store.listQuestions({ mistakes: true, offset: 499, limit: 102 }).map(q => q.prompt),
+      Array.from({ length: 21 }, (_, j) => String(20 - j)));
+    for (const q of plan.questions) store.answerQuestion({ id: q.id, answer: 'B' });
+    const more = store.reviewPlan({ limit: 100 });
+    assert.equal(more.due, 420);
+    assert.equal(more.questions[0].prompt, '100');
+    assert.equal(more.dueTimes.filter(t => t <= at).length, 420);
+  } finally { store.close(); }
 });
 
 test("today's review: what is due, how many, when the rest come due; the phone's zone is kept", () => {
@@ -558,6 +670,27 @@ test('model practice cannot grade a reused id or a question not presented to thi
   assert.ok(!('answer' in shown.questions[0]) && !('writeTarget' in shown.questions[0]));
   assert.equal((await invoke('a', { ...grade, answer: 'B' })).verdict, 'correct');
   await assert.rejects(invoke('b', grade), { kind: 'conflict' });
+});
+
+test('one learner input cannot rate the same quiz twice through different model call IDs', async t => {
+  const p = plugin();
+  t.after(p.dispose);
+  const { tool } = p.tools.find(entry => entry.tool.name === TOOL);
+  const sessionId = 'rating-retry';
+  await p.post('sessions.setMode', { sessionId, mode: 'quiz' });
+  const student = agent(sessionId);
+  const signal = new AbortController().signal;
+  await p.preStep(student, 1, [learner()], { signal });
+  const invoke = (callId, args) => tool.execute(args, { agent: student, signal, callId });
+  const items = (await invoke('create', { action: 'save', questions: [choice, short] })).saved;
+  const rate = { action: 'rate', questionId: items[0].id, rating: 'good' };
+  await assert.rejects(invoke('bad', { ...rate, rating: 'bad' }), /rating.*must be one of/);
+  assert.equal((await invoke('first', rate)).intervalDays, 3);
+  await p.preStep(student, 1, [], { step: 2, signal });
+  await assert.rejects(invoke('repeated', { ...rate, rating: 'easy' }), { kind: 'conflict' });
+  assert.equal((await invoke('different-question', { ...rate, questionId: items[1].id })).reviewCount, 1);
+  await p.preStep(student, 2, [learner()], { signal });
+  assert.equal((await invoke('next-review', rate)).reviewCount, 2);
 });
 
 test('model practice consumes each admitted call once and checks the live learning mode', async t => {

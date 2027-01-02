@@ -298,6 +298,28 @@ test('keyword search: trigram FTS for 3+ character words, LIKE for shorter ones,
   store.close();
 });
 
+test('Chinese definition questions keep exact matches first and retry only the subject in the same scope', () => {
+  for (const fts of [true, false]) {
+    const store = new LearningStore(':memory:', { fts });
+    try {
+      const one = store.createCollection({ name: '课本' }).id;
+      const two = store.createCollection({ name: '练习' }).id;
+      const notes = store.importDocument({ title: '课本', kind: 'txt', collectionId: one, text: '加法指的是合并数量的运算。瞬时变化率也称导数。' });
+      const exact = store.importDocument({ title: '练习', kind: 'txt', collectionId: two, text: '加法是什么？' });
+      const ids = (query, scope = {}) => store.searchKnowledge({ query, ...scope }).results.map(row => row.documentId);
+      assert.deepEqual(ids('加法是什么？'), [exact.id]);
+      assert.deepEqual(ids('加法是什么？', { collectionId: one }), [notes.id]);
+      assert.deepEqual(ids('请问，什么是加法？', { collectionId: one }), [notes.id]);
+      assert.deepEqual(ids('什么是瞬时变化率?', { documentIds: [notes.id] }), [notes.id]);
+      assert.deepEqual(ids('加法是什么', { collectionId: one, documentIds: [] }), []);
+      assert.deepEqual(ids('加法是什么', { collectionId: one, documentIds: [exact.id] }), []);
+      assert.deepEqual(ids('加法不是乘法吗？'), []);
+      assert.deepEqual(ids('什么是加法和减法的区别？'), []);
+      assert.deepEqual(ids('什么是？'), []);
+    } finally { store.close(); }
+  }
+});
+
 test('without trigram, every keyword search scans with LIKE', () => {
   const { store } = seeded({ fts: false });
   assert.equal(store.kbFts, 'none');

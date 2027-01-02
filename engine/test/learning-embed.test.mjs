@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import Learning, { ROUTE } from '../plugins/learning/index.mjs';
+import Learning, { call, ROUTE } from '../plugins/learning/index.mjs';
 import { APPLE_PREFIX, appleEmbedder, appleQueryVectors, embedPending, modelLanguage } from '../plugins/learning/embed.mjs';
 import { LearningStore } from '../plugins/learning/store.mjs';
 
@@ -155,6 +155,41 @@ test('cloud vector writeback skips expired sources and preserves current work in
   ] }), { stored: 1, dims: 2 });
   assert.deepEqual(store.pendingVectors({ model, documentId: replacement.id, sourceRevision: old.sourceRevision }), []);
   assert.deepEqual(store.pendingVectors({ model }), [restored]);
+});
+
+test('kb.search keeps the selected sources while an Apple embedding is pending, even on fallback', async t => {
+  for (const filter of ['collection', 'documents', 'both']) {
+    for (const change of ['none', 'reuse', 'failed-embedding']) {
+      const store = new LearningStore(':memory:');
+      t.after(() => store.close());
+      const collectionId = store.createCollection({ name: 'books' }).id;
+      const put = title => store.importDocument({ title, collectionId, kind: 'txt', text: 'hummingbird diet' });
+      const old = put('old');
+      const { chunkId, sourceRevision } = store.searchKnowledge({ query: 'hummingbird' }).results[0];
+      const model = 'apple-nl-sentence/en/r1';
+      store.putVectors({ model, items: [{ chunkId, sourceRevision, vector: [1, 0] }] });
+      let replacement, calls = 0;
+      const embedder = { async embed() {
+        calls++;
+        if (change !== 'none') {
+          store.deleteDocument({ id: old.id });
+          replacement = put('replacement');
+          if (change === 'failed-embedding') throw new Error('simulated offline');
+        }
+        return { available: true, model, vectors: [[1, 0]] };
+      } };
+      const scope = {
+        ...(filter !== 'documents' ? { collectionId } : {}),
+        ...(filter !== 'collection' ? { documentIds: [old.id] } : {}),
+      };
+      const response = await call(() => store, 'kb.search', { query: 'hummingbird', ...scope }, undefined, { embedder });
+      const body = await response.json();
+      assert.equal(response.status, 200);
+      assert.equal(calls, 1);
+      if (change !== 'none') assert.equal(replacement.id, old.id);
+      assert.deepEqual(body.result.results.map(h => h.documentTitle), change === 'none' ? ['old'] : [], filter + '/' + change);
+    }
+  }
 });
 
 test('plugin: import starts indexing; search embeds the query and ranks by meaning too', async () => {

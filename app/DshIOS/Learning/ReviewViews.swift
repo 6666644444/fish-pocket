@@ -89,80 +89,118 @@ enum LearningReviewSync {
     }
 }
 
-/// 今日复习: the questions due, one after another. Each answer is graded by the engine: one answered
-/// wrong comes back tomorrow, one answered right moves on to its next review.
+/// A review batch is a window on a shrinking set. Ask for the earliest
+/// due questions again after each batch. Only a fresh empty plan means done.
+struct QuizReviewSession {
+    private var ids: [Int] = []
+    private var index = 0
+    private var verdict: String?
+    private(set) var completed = 0
+    private(set) var correct = 0
+    private(set) var planned = 0
+    private(set) var isFinished = false
+
+    var current: Int? { ids.indices.contains(index) ? ids[index] : nil }
+    var needsPlan: Bool { current == nil && !isFinished }
+    var position: String { "\(completed + 1)/\(planned)" }
+
+    mutating func take(_ review: QuizReview) -> Bool {
+        let incoming = review.questions.map(\.id)
+        guard needsPlan, review.due >= incoming.count, review.total >= review.due,
+              incoming.isEmpty == (review.due == 0), Set(incoming).count == incoming.count else { return false }
+        ids = incoming
+        index = 0
+        planned = completed + review.due
+        isFinished = review.due == 0
+        return true
+    }
+
+    mutating func record(id: Int, verdict: String) {
+        guard current == id else { return }
+        self.verdict = verdict // an override replaces the automatic verdict
+    }
+
+    mutating func advance(id: Int) {
+        guard current == id, let verdict else { return }
+        if verdict == "correct" { correct += 1 }
+        self.verdict = nil
+        completed += 1
+        index += 1
+    }
+}
+
 struct QuizReviewPage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
-    @State private var queue: [QuizQuestion] = []
-    @State private var index = 0
-    @State private var loaded = false
+    @State private var session = QuizReviewSession()
     @State private var loadError: String?
-    /// The verdict each question ended on, an overruled grade included.
-    @State private var verdicts: [Int: String] = [:]
+    @State private var retry = 0
 
     private var client: LearningClient { LearningClient(engine: app.client) }
 
     var body: some View {
-        Group {
-            if loaded, loadError == nil, index < queue.count {
-                let question = queue[index]
+        VStack(spacing: 0) {
+            if let id = session.current {
                 QuizPracticePage(
-                    questionId: question.id,
-                    position: "\(index + 1)/\(queue.count)",
-                    onResult: { verdicts[question.id] = $0.verdict },
-                    onNext: { withAnimation(.snappy) { index += 1 } }
+                    questionId: id,
+                    position: session.position,
+                    onResult: { session.record(id: $0.questionId, verdict: $0.verdict) },
+                    onNext: { withAnimation(.snappy) { session.advance(id: id) } }
                 )
-                .id(question.id)
+                .id(session.completed)
             } else {
-                status
+                ZStack { status }
                     .navigationTitle("今日复习")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+                    .task(id: retry) { await load() }
             }
         }
-        .task { await load() }
-        // The widget's count follows what was just done.
+        // Also refresh when the learner leaves early.
         .onDisappear { Task { await LearningReviewSync.refresh(client) } }
     }
 
     @ViewBuilder
     private var status: some View {
-        if !loaded {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let loadError {
+        if let loadError {
             ContentUnavailableView {
                 Label("读不到错题本", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(loadError)
+            } actions: {
+                Button("重试") { retry += 1 }
             }
-        } else if queue.isEmpty {
+        } else if !session.isFinished {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if session.completed == 0 {
             ContentUnavailableView {
                 Label("今天没有要复习的题", systemImage: "checkmark.seal")
             } description: {
                 Text("答错的题第二天会出现在这里，之后隔 3 天、7 天再各复习一次。")
             }
         } else {
-            let right = verdicts.values.filter { $0 == "correct" }.count
             ContentUnavailableView {
                 Label("复习完了", systemImage: "checkmark.circle")
             } description: {
-                Text("这次答对 \(right)/\(queue.count) 题。答错的明天再复习。")
+                Text("这次答对 \(session.correct)/\(session.completed) 题。")
             }
         }
     }
 
     private func load() async {
-        guard !loaded else { return }
+        guard session.needsPlan else { return }
+        loadError = nil
         do {
             let review = try await client.review()
-            queue = review.questions
+            guard !Task.isCancelled, session.needsPlan else { return }
+            guard session.take(review) else {
+                loadError = String(localized: "学习数据的格式和 App 不一致")
+                return
+            }
             LearningReviewSync.publish(review)
-            loadError = nil
         } catch {
-            loadError = error.localizedDescription
+            if !Task.isCancelled { loadError = error.localizedDescription }
         }
-        loaded = true
     }
 }
 

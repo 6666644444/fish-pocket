@@ -253,12 +253,14 @@ export const METHODS = {
   // OpenAI-compatible provider) join in. Without it, keyword search only.
   'kb.search': async ({ store, embedder, requireCurrentLibrary }, p) => {
     let extra = [];
+    let scopeRevisions;
     if (embedder && store.getSettings().appleEmbedding && typeof p.query === 'string' && p.query.trim()) {
+      scopeRevisions = store.knowledgeScopeRevisions(p);
       try { extra = await appleQueryVectors(store, embedder, p.query); } catch { extra = []; }
     }
     requireCurrentLibrary?.(store);
     const queryVectors = [...(Array.isArray(p.queryVectors) ? p.queryVectors : []), ...extra];
-    return store.searchKnowledge({ ...p, queryVectors: queryVectors.length ? queryVectors : undefined });
+    return store.searchKnowledge({ ...p, queryVectors: queryVectors.length ? queryVectors : undefined }, { scopeRevisions });
   },
   // Scanned PDFs: decode base64 PDF bytes via local PDFKit + VisionKit OCR (on iOS) or unpdf.
   // Returns `unsupported` when bytes are missing or contain no extractable text without OCR.
@@ -810,7 +812,7 @@ export default class Learning {
         allowed: inLearning,
         keyOf: id => ownerKey(team, id),
         turnOf: agent => researchTurns.get(agent.session)?.turn,
-        canWrite: exec => Boolean(learnerClaim(exec)),
+        canWrite: learnerClaim,
       }), { when: inLearning }), 'learning: quiz tool');
       registerLibraryTool(kbTool(open, { embedder, requireCurrentLibrary }));
       registerLibraryTool(notebookTool(open));

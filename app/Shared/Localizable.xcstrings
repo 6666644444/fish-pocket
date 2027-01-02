@@ -1,6 +1,618 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "填空题按参考答案及其备选写法判分。意思相同的答案可以手动改判。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blanks are checked against the accepted answers. You can change the grade for an equivalent answer."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se comprueban las respuestas admitidas. Puedes corregir la nota si tu respuesta es equivalente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "穴埋めは模範解答と別解に基づいて採点します。同じ意味なら手動で判定を変更できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "빈칸은 모범 답안과 허용된 다른 답을 기준으로 채점해요. 뜻이 같으면 직접 수정할 수 있어요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "填空題依參考答案及其替代寫法評分。意思相同的答案可以手動改判。"
+          }
+        }
+      }
+    },
+    "简答题按关键词估分。请对照参考答案，必要时手动改判。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Short answers are scored by keyword. Compare with the reference and adjust the grade if needed."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La respuesta breve se evalúa por palabras clave. Compárala con la referencia y cambia la nota si hace falta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "記述式の採点はキーワードによる概算です。模範解答を確認し、必要に応じて判定を変更してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "단답형은 키워드로 점수를 추정해요. 모범 답안을 확인하고 필요하면 직접 수정하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "簡答題依關鍵字估分。請對照參考答案，必要時手動改判。"
+          }
+        }
+      }
+    },
+    "每次作答可评一次回忆难度。评分后按 SM-2 安排复习，未评分则沿用错题本计划。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rate recall once per answer to schedule the next review with SM-2. Skip the rating to keep the usual review plan."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Evalúa tu recuerdo una vez por respuesta para programar el repaso con SM-2. Si omites este paso, se mantiene el plan habitual."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解答ごとに1回、思い出しやすさを評価すると、SM-2 で次の復習を設定します。評価しない場合は通常の予定のままです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "답변마다 한 번씩 회상 난이도를 평가하면 SM-2로 복습 일정을 정해요. 건너뛰면 기존 오답 노트 일정을 유지해요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每次作答可評一次回憶難度。評分後依 SM-2 安排複習，未評分則沿用錯題本計畫。"
+          }
+        }
+      }
+    },
+    "SM-2 间隔记忆反馈" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SM-2 recall rating"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valoración de recuerdo SM-2"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SM-2 の自己評価"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SM-2 회상 평가"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SM-2 間隔記憶回饋"
+          }
+        }
+      }
+    },
+    "多选题：可选择多个选项。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all that apply."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selecciona todas las opciones válidas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当てはまるものをすべて選んでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "해당하는 항목을 모두 선택하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複選題可選擇多個選項。"
+          }
+        }
+      }
+    },
+    "判断" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "True/False"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "V/F"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正誤"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "참/거짓"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "判斷"
+          }
+        }
+      }
+    },
+    "判断题" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "True or false"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verdadero o falso"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正誤問題"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "참·거짓 문제"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "是非題"
+          }
+        }
+      }
+    },
+    "多选" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Multiple answers"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selección múltiple"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複数選択"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복수 선택"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複選"
+          }
+        }
+      }
+    },
+    "多选题" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all that apply"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Varias respuestas"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複数選択問題"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복수 선택 문제"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複選題"
+          }
+        }
+      }
+    },
+    "填空" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blank"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Completar"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "穴埋め"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "빈칸"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "填空"
+          }
+        }
+      }
+    },
+    "填空题" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fill in the blank"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Completa el espacio"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "穴埋め問題"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "빈칸 채우기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "填空題"
+          }
+        }
+      }
+    },
+    "填写答案" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter your answer"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escribe tu respuesta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解答を入力"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "답을 입력하세요"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "填寫答案"
+          }
+        }
+      }
+    },
+    "较难" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hard"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Difícil"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "難しい"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "어려움"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "較難"
+          }
+        }
+      }
+    },
+    "知识点：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Topic · %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Concepto · %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "学習項目 · %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "학습 개념 · %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "知識點 · %@"
+          }
+        }
+      }
+    },
+    "约 %lld 分钟后" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "in about %lld min"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "en unos %lld min"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "約 %lld 分後"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "약 %lld분 후"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "約 %lld 分鐘後"
+          }
+        }
+      }
+    },
+    "约 %lld 小时后" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "in about %lld h"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "en unas %lld h"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "約 %lld 時間後"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "약 %lld시간 후"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "約 %lld 小時後"
+          }
+        }
+      }
+    },
+    "%lld 天后" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "in %lld d"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "en %lld d"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 日後"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld일 후"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 天後"
+          }
+        }
+      }
+    },
+    "SM-2 已排期：%@复习 · 记忆系数 %@ · 连对 %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SM-2 review %@ · Ease %@ · Streak %lld"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repaso SM-2 %@ · Facilidad %@ · Racha %lld"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SM-2 復習 %@ · 易しさ %@ · 連続正解 %lld"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SM-2 복습 %@ · 기억 계수 %@ · 연속 정답 %lld"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SM-2 排定%@複習 · 記憶係數 %@ · 連對 %lld"
+          }
+        }
+      }
+    },
     "这张卡片当时超过了旧版的大小限制，未能显示。" : {
       "localizations" : {
         "en" : {
@@ -5611,36 +6223,36 @@
         }
       }
     },
-    "两种导出都可能含私人资料。记忆依据还可能包含对话原文，请只存到自己的设备。完整备份请用「立即备份」。" : {
+    "两种导出都可能含私人资料。「个人迁移」还会附上学习记忆和学习路径的依据，可能包含对话原文。请只存到自己的设备。完整备份请用「立即备份」。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Both exports may contain private information. Evidence may include excerpts from chats. Save it only on your own devices. For a full backup, use “Back up now”."
+            "value" : "Both exports may contain private data. Personal transfer also includes evidence for learning memories and learning paths, which may quote chats. Save only on your own device. Use Back Up Now for a full backup."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ambas exportaciones pueden incluir datos privados. Las evidencias pueden contener fragmentos de conversaciones. Guárdalas solo en tus dispositivos. Para una copia completa, usa «Hacer copia ahora»."
+            "value" : "Ambas opciones pueden contener datos privados. La transferencia personal incluye también las fuentes de los recuerdos y las rutas de aprendizaje, que pueden citar conversaciones. Guarda los datos solo en tu dispositivo. Para una copia completa, usa «Crear copia ahora»."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "どちらにも個人情報が含まれる場合があります。根拠には会話の原文が含まれることがあるため、ご自身のデバイスにのみ保存してください。完全なバックアップには「今すぐバックアップ」を使ってください。"
+            "value" : "どちらにも個人情報が含まれる場合があります。個人用の移行には学習メモリと学習パスの根拠も含まれ、会話の原文が含まれることがあります。ご自身の端末にのみ保存してください。完全なバックアップには「今すぐバックアップ」を使います。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "두 방식 모두 개인 정보가 포함될 수 있어요. 메모리의 근거에는 대화 원문이 포함될 수 있으니 본인 기기에만 저장하세요. 전체 백업은 ‘지금 백업’을 이용하세요."
+            "value" : "두 방식 모두 개인 자료가 포함될 수 있어요. 개인용 이전에는 학습 메모리와 학습 경로의 근거도 포함되며 대화 원문이 들어 있을 수 있어요. 본인 기기에만 저장하세요. 전체 백업은 ‘지금 백업’을 사용하세요."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "兩種匯出都可能含私人資料。記憶依據還可能包含對話原文，請只儲存到自己的裝置。完整備份請用「立即備份」。"
+            "value" : "兩種匯出都可能包含私人資料。「個人移轉」還會附上學習記憶和學習路徑的依據，可能包含對話原文。請只存到自己的裝置。完整備份請用「立即備份」。"
           }
         }
       }
@@ -5747,36 +6359,36 @@
         }
       }
     },
-    "笔记和研究报告会导出为 Markdown，可迁移的数据保存在 data.json 中。只能导入空的学习库。" : {
+    "笔记和研究报告另存为 Markdown。data.json v3 可迁移闪卡、学习路径、题目和复习进度。请用支持 v3 的版本导入空学习库，旧版导出也能导入。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notes and research reports are exported as Markdown. Transferable data is saved in data.json. You can import it only into an empty learning library."
+            "value" : "Notes and research reports are also saved as Markdown. To transfer flashcards, learning paths, questions and review progress, import data.json into an empty library in an app that supports v3. Older exports still work."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las notas y los informes de investigación se exportan en Markdown. Los datos transferibles se guardan en data.json. Solo puedes importarlos en una biblioteca de aprendizaje vacía."
+            "value" : "Las notas e informes también se guardan en Markdown. Para transferir fichas, rutas de aprendizaje, preguntas y progreso de repaso, importa data.json en una biblioteca vacía con una versión compatible con v3. Se admiten exportaciones anteriores."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ノートと研究レポートは Markdown 形式で、移行可能なデータは data.json に保存されます。読み込み先は空の学習ライブラリに限られます。"
+            "value" : "ノートと調査レポートは Markdown にも保存されます。単語カード、学習パス、問題、復習の進捗を移すには、v3 対応版で data.json を空の学習ライブラリに読み込みます。以前の書き出しにも対応しています。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "노트와 연구 보고서는 Markdown 형식으로 내보내고, 이전할 수 있는 데이터는 data.json에 저장해요. 빈 학습 라이브러리로만 가져올 수 있어요."
+            "value" : "노트와 연구 보고서는 Markdown으로도 저장돼요. 플래시 카드, 학습 경로, 문제, 복습 진행 상황을 옮기려면 v3 지원 버전에서 data.json을 빈 학습 라이브러리로 가져오세요. 이전에 내보낸 파일도 지원해요."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "筆記和研究報告會匯出為 Markdown，可移轉的資料儲存在 data.json 中。只能匯入空的學習資料庫。"
+            "value" : "筆記和研究報告另存為 Markdown。data.json v3 可移轉抽認卡、學習路徑、題目和複習進度。請用支援 v3 的版本匯入空的學習資料庫，也能匯入舊版匯出檔。"
           }
         }
       }
@@ -161548,36 +162160,36 @@
         }
       }
     },
-    "这次答对 %lld/%lld 题。答错的明天再复习。" : {
+    "这次答对 %lld/%lld 题。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld/%lld correct this time. The ones you missed come back tomorrow."
+            "value" : "You got %lld/%lld correct."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld/%lld correctas esta vez. Las que fallaste vuelven mañana."
+            "value" : "Has acertado %lld/%lld."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "今回は %lld/%lld 問正解。間違えた問題は明日もう一度復習します。"
+            "value" : "今回は %lld/%lld 問正解です。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이번에 %lld/%lld문제를 맞혔어요. 틀린 문제는 내일 다시 복습해요."
+            "value" : "이번 정답 수는 %lld/%lld개예요."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "這次答對 %lld/%lld 題。答錯的明天再複習。"
+            "value" : "這次答對 %lld/%lld 題。"
           }
         }
       }

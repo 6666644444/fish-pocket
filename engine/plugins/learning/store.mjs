@@ -676,6 +676,15 @@ export function queryTerms(query) {
   return query.trim().split(/\s+/u).filter(Boolean).slice(0, 8);
 }
 
+// A narrowly scoped retry for common definition questions. Never search a
+// fragment of arbitrary prose or weaken the filters on the original request.
+function definitionSubject(query) {
+  const prompt = query.trim().replace(/^请问[，,\s]*/u, '').replace(/[?？]$/u, '').trim();
+  const subject = prompt.startsWith('什么是') ? prompt.slice(3).trim()
+    : prompt.endsWith('是什么') ? prompt.slice(0, -3).trim() : '';
+  return /^[\p{L}\p{N}][\p{L}\p{N}+#·-]{1,63}$/u.test(subject) ? subject : '';
+}
+
 // This is the only open failure for which an explicitly selected backup can replace
 // the library. A missing parent cannot safely be inferred from a future numeric ID.
 export class LearningReferenceConflict extends LearningError {
@@ -1617,7 +1626,7 @@ export class LearningStore {
    * rule as notes). When `vector` and `model` are given and chunks have vectors for that
    * model, a cosine ranking runs too and the two are fused by reciprocal rank.
    */
-  searchKnowledge({ query, vector, model, queryVectors, documentIds, collectionId, limit = 8 }, { researchFallback = false } = {}) {
+  searchKnowledge({ query, vector, model, queryVectors, documentIds, collectionId, limit = 8 }, { researchFallback = false, scopeRevisions } = {}) {
     const terms = queryTerms(text(query, 'query', LIMITS.query));
     const page = Math.min(Math.max(1, Number(limit) || 8), 50);
     let inDocs = '';
@@ -1632,23 +1641,27 @@ export class LearningStore {
       docArgs.push(id(collectionId, 'collectionId'));
     }
     const pool = 50;
-    let keyword = [];
     let keywordMode = 'none';
-    if (terms.length) {
-      if (this.kbFts === 'trigram' && terms.every((term) => codepoints(term) >= 3)) {
+    const lookup = words => {
+      if (this.kbFts === 'trigram' && words.every((term) => codepoints(term) >= 3)) {
         keywordMode = 'fts';
-        const match = terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(' AND ');
-        keyword = this.db.prepare(`
+        const match = words.map((term) => `"${term.replaceAll('"', '""')}"`).join(' AND ');
+        return this.db.prepare(`
           SELECT c.id FROM kb_chunks_fts f JOIN kb_chunks c ON c.id = f.rowid
           WHERE kb_chunks_fts MATCH ?${inDocs} ORDER BY bm25(kb_chunks_fts), c.id LIMIT ?
         `).all(match, ...docArgs, pool).map((row) => row.id);
       } else {
         keywordMode = 'like';
         const escape = (term) => `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-        const where = terms.map(() => "(c.text LIKE ? ESCAPE '\\' OR c.heading LIKE ? ESCAPE '\\')").join(' AND ');
-        keyword = this.db.prepare(`SELECT c.id FROM kb_chunks c WHERE ${where}${inDocs} ORDER BY c.document_id, c.ordinal LIMIT ?`)
-          .all(...terms.flatMap((term) => [escape(term), escape(term)]), ...docArgs, pool).map((row) => row.id);
+        const where = words.map(() => "(c.text LIKE ? ESCAPE '\\' OR c.heading LIKE ? ESCAPE '\\')").join(' AND ');
+        return this.db.prepare(`SELECT c.id FROM kb_chunks c WHERE ${where}${inDocs} ORDER BY c.document_id, c.ordinal LIMIT ?`)
+          .all(...words.flatMap((term) => [escape(term), escape(term)]), ...docArgs, pool).map((row) => row.id);
       }
+    };
+    let keyword = terms.length ? lookup(terms) : [];
+    if (!keyword.length) {
+      const subject = definitionSubject(query);
+      if (subject) keyword = lookup([subject]);
     }
     // Model queries often combine the names of several sources. Keep exact hits
     // first; only a research miss may relax the conjunction, within the same scope.
@@ -1701,10 +1714,15 @@ export class LearningStore {
       SELECT c.*, d.title AS document_title, d.chunk_count, d.source_revision FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
       WHERE c.id = ?
     `);
-    const results = fused.slice(0, page).map(({ id: chunkId, score }) => {
-      const hit = chunkHit(get.get(chunkId));
-      return { ...citationOf(hit), score: Number(score.toFixed(6)) };
-    });
+    // Only publish sources that were selected before awaiting embeddings.
+    // A deleted document's integer ID can already belong to another file.
+    const results = [];
+    for (const { id: chunkId, score } of fused) {
+      const row = get.get(chunkId);
+      if (scopeRevisions && scopeRevisions.get(row.document_id) !== row.source_revision) continue;
+      results.push({ ...citationOf(chunkHit(row)), score: Number(score.toFixed(6)) });
+      if (results.length >= page) break;
+    }
     return { mode, results };
   }
 
@@ -1770,13 +1788,13 @@ export class LearningStore {
    * Questions newest first; `topic` filters, `mistakes: true` lists the mistake book, `due:
    * true` only its questions up for review now, the longest due first.
    */
-  listQuestions({ topic, mistakes = false, due = false, limit = 100, offset = 0, withAnswer = false } = {}) {
+  listQuestions({ topic, mistakes = false, due = false, limit = 100, offset = 0, withAnswer = false } = {}, asOf) {
     const page = Math.min(Math.max(1, Number(limit) || 100), LIMITS.page);
     const where = [];
     const args = [];
     if (topic !== undefined) { where.push('q.topic = ?'); args.push(text(topic, 'topic', QUIZ_LIMITS.topic).trim()); }
     if (mistakes || due) where.push('m.question_id IS NOT NULL');
-    if (due) { where.push('coalesce(m.due_at, 0) <= ?'); args.push(this.now()); }
+    if (due) { where.push('coalesce(m.due_at, 0) <= ?'); args.push(asOf ?? this.now()); }
     const order = due ? 'coalesce(m.due_at, 0), m.added_at, q.id,' : mistakes ? 'm.added_at DESC,' : '';
     return this.db.prepare(`
       SELECT q.*, m.streak AS mistake_streak, m.due_at AS mistake_due, m.ease AS mistake_ease,
@@ -1798,14 +1816,17 @@ export class LearningStore {
   reviewPlan({ tzOffset, limit = 50 } = {}) {
     const zone = this.#clock(tzOffset);
     const now = this.now();
-    const count = (sql, ...args) => this.db.prepare(sql).get(...args).n;
+    // Page the prompts, never the widget's calendar. Use the same instant
+    // for the count and the page even when a review comes due mid-request.
+    const dueTimes = this.db.prepare('SELECT coalesce(due_at, 0) AS t FROM quiz_mistakes ORDER BY t').all().map(row => row.t);
+    const firstFuture = dueTimes.findIndex(t => t > now);
     return {
       now,
       tzOffset: zone,
-      due: count('SELECT count(*) AS n FROM quiz_mistakes WHERE coalesce(due_at, 0) <= ?', now),
-      total: count('SELECT count(*) AS n FROM quiz_mistakes'),
-      dueTimes: this.db.prepare('SELECT coalesce(due_at, 0) AS t FROM quiz_mistakes ORDER BY t LIMIT 500').all().map((row) => row.t),
-      questions: this.listQuestions({ due: true, limit }),
+      due: firstFuture < 0 ? dueTimes.length : firstFuture,
+      total: dueTimes.length,
+      dueTimes,
+      questions: this.listQuestions({ due: true, limit }, now),
     };
   }
 
@@ -2397,7 +2418,8 @@ export class LearningStore {
         throw new LearningError('invalid', 'mastery score must be within 0–1 and positive for mastery');
       }
       const nextEv = evidence !== undefined
-        ? [...node.evidence, ...(Array.isArray(evidence) ? evidence : [evidence]).map((e) => String(e).slice(0, 300))].slice(-20)
+        ? [...node.evidence, ...(Array.isArray(evidence) ? evidence : [evidence]).slice(-20)
+          .map(e => [...String(e)].slice(0, 300).join(''))].slice(-20)
         : node.evidence;
       const now = this.now();
       this.db.prepare('UPDATE mastery_nodes SET status = ?, mastery_score = ?, evidence_json = ?, updated_at = ? WHERE id = ?')
@@ -2430,6 +2452,9 @@ export class LearningStore {
 
   createFlashcard({ notebookId, noteId = null, front, back, tags = '' }) {
     this.getNotebook(notebookId);
+    if (noteId !== null && this.getNote({ id: noteId }).notebookId !== notebookId) {
+      throw new LearningError('invalid', 'flashcard note belongs to a different notebook');
+    }
     const f = text(front, 'front', 2_000).trim();
     const b = text(back, 'back', 4_000).trim();
     if (!f || !b) throw new LearningError('invalid', 'front and back are required');
@@ -2458,10 +2483,15 @@ export class LearningStore {
   exportAnki({ notebookId }) {
     const book = this.getNotebook(notebookId);
     const cards = this.listFlashcards({ notebookId });
-    const cleanField = (s) => String(s ?? '').replace(/\t/g, ' ').replace(/\r?\n/g, '<br>');
+    // Flashcards are plain text. Escape markup before adding HTML line
+    // breaks. A leading '#' otherwise turns an entire card into a comment.
+    const cleanField = (s) => String(s ?? '').replace(/\t/g, ' ')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/^#/, '&#35;').replace(/\r\n?|\n/g, '<br>');
     const lines = [
       '#separator:tab',
       '#html:true',
+      '#tags column:3',
       `#deck:DeepTutor::${book.title.replace(/[\r\n\t]/g, ' ')}`,
       ...cards.map((c) => `${cleanField(c.front)}\t${cleanField(c.back)}\t${String(c.tags || '').replace(/[\r\n\t]/g, ' ')}`),
     ];
@@ -2527,6 +2557,7 @@ const researchRow = (row, withReport, usage = null) => row && ({
 const questionRow = (row, withAnswer) => row && ({
   id: row.id, kind: row.kind, prompt: row.prompt, options: JSON.parse(row.options),
   ...(withAnswer ? { answer: row.answer, explanation: row.explanation } : {}),
+  ...(withAnswer && row.source_ref ? { sourceRef: row.source_ref } : {}),
   topic: row.topic, source: row.source, sessionId: row.session_id ?? null, createdAt: row.created_at,
   ...(row.difficulty && row.difficulty !== 'medium' ? { difficulty: row.difficulty } : {}),
   ...(row.knowledge_point ? { knowledgePoint: row.knowledge_point } : {}),

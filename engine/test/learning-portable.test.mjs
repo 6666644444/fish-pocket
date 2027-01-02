@@ -15,6 +15,125 @@ import { APPLICATION_ID, LearningStore, MIGRATIONS, SCHEMA_VERSION } from '../pl
 
 const temp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 
+test('data.json preserves study progress, note links and the next real SM-2 interval', t => {
+  const dir = temp('dsh-review-export-');
+  const source = new LearningStore(':memory:');
+  const target = new LearningStore(':memory:');
+  t.after(() => { source.close(); target.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const b = source.createNotebook({ title: '笔记' });
+  const other = source.createNotebook({ title: '其他' });
+  const discarded = source.createNote({ notebookId: other.id, body: 'discard' });
+  const note = source.createNote({ notebookId: b.id, body: '答题记录' });
+  source.deleteNote({ id: discarded.id });
+  source.createFlashcard({ notebookId: b.id, noteId: note.id, front: '#include <vector>', back: '模板', tags: 'cpp' });
+  source.createFlashcard({ notebookId: b.id, front: '独立', back: '无关联' });
+  const pa = source.createMasteryPath({ title: '实践', goal: '巩固', nodes: [
+    { title: '计算' }, { title: '运用', prerequisites: [1] }, { title: '综合', prerequisites: [2] },
+  ] });
+  source.updateMasteryNode({ pathId: pa.id, ordinal: 1, status: 'mastered', masteryScore: 0.9, evidence: 'private evidence marker' });
+  const [q] = source.saveQuestions({ questions: [{
+    kind: 'blank', prompt: '2+2', answer: '4', difficulty: 'hard', knowledgePoint: '加法', sourceRef: '课本 p.12',
+  }] });
+  source.answerQuestion({ id: q.id, answer: '5' });
+  source.rateQuestion({ id: q.id, rating: 'good' });
+  const file = path.join(exportLibrary(source, dir).path, 'data.json');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(data.version, 3);
+  assert.ok(!JSON.stringify(data).includes('private evidence marker'));
+  importLibrary(target, data);
+  const [restored] = target.listQuestions({ withAnswer: true });
+  assert.equal(restored.difficulty, 'hard');
+  assert.equal(restored.knowledgePoint, '加法');
+  assert.equal(restored.sourceRef, '课本 p.12');
+  assert.equal(Object.hasOwn(target.listQuestions()[0], 'sourceRef'), false, 'no answer hints in practice lists');
+  const [pathInfo] = target.listMasteryPaths();
+  assert.deepEqual(target.getMasteryPath({ id: pathInfo.id }).nodes.map(n => n.status), ['mastered', 'available', 'locked']);
+  assert.equal(pathInfo.masteredNodes, 1);
+  const cards = target.listFlashcards({ notebookId: target.listNotebooks().find(v => v.title === b.title).id });
+  assert.equal(cards.length, 2);
+  const linked = cards.find(v => v.tags === 'cpp');
+  assert.equal(target.getNote({ id: linked.noteId }).body, note.body);
+  assert.equal(cards.find(v => v.front === '独立').noteId, null);
+  assert.deepEqual(dumpLibrary(target).questions, data.questions);
+  assert.deepEqual(dumpLibrary(target).mistakes, data.mistakes);
+  assert.deepEqual(dumpLibrary(target).reviewEvents, data.reviewEvents);
+  assert.equal(target.db.prepare('PRAGMA foreign_key_check').get(), undefined);
+  assert.equal(target.rateQuestion({ id: restored.id, rating: 'easy' }).intervalDays, 9.75);
+  assert.equal(source.rateQuestion({ id: q.id, rating: 'easy' }).intervalDays, 9.75);
+  const full = dumpLibrary(source, { includeMemoryEvidence: true });
+  const copy = new LearningStore(':memory:');
+  try {
+    importLibrary(copy, full);
+    assert.deepEqual(copy.getMasteryPath({ id: copy.listMasteryPaths()[0].id }).nodes[0].evidence, ['private evidence marker']);
+    assert.deepEqual(dumpLibrary(copy, { includeMemoryEvidence: true }).masteryPaths, full.masteryPaths);
+    assert.deepEqual(dumpLibrary(copy).flashcards, full.flashcards);
+  } finally { copy.close(); }
+});
+
+test('a malformed study export cannot partially restore or mislink learning records', t => {
+  const s = new LearningStore(':memory:');
+  t.after(() => s.close());
+  const b = s.createNotebook({ title: 'first' });
+  const other = s.createNotebook({ title: 'second' });
+  const note = s.createNote({ notebookId: b.id, body: 'study' });
+  s.createFlashcard({ notebookId: b.id, noteId: note.id, front: 'Q', back: 'A' });
+  s.createMasteryPath({ title: 'P', nodes: [{ title: 'step' }] });
+  const [q] = s.saveQuestions({ questions: [{ kind: 'blank', prompt: '1+2', answer: '3' }] });
+  s.rateQuestion({ id: q.id, rating: 'again' });
+  const snapshot = dumpLibrary(s);
+  for (const mutate of [
+    x => { x.flashcards[0].note = 5; }, x => { x.flashcards[0].notebook = 1; },
+    x => { x.masteryPaths[0].nodes[0].prerequisites = [1]; },
+    x => { x.masteryPaths[0].nodes[0].masteryScore = 2; },
+    x => { x.masteryPaths[0].nodes[0].evidence = ['private marker']; },
+    x => { x.mistakes[0].reviewCount = -2; }, x => { x.mistakes[0].ease = null; },
+    x => { x.reviewEvents[0].rating = 'invalid'; }, x => { x.reviewEvents[0].question = 7; },
+    x => { x.questions[0].difficulty = 'extreme'; }, x => { delete x.reviewEvents; },
+  ]) {
+    const data = structuredClone(snapshot);
+    mutate(data);
+    const dest = new LearningStore(':memory:');
+    try {
+      assert.throws(() => importLibrary(dest, data), e => e.kind === 'invalid' && !e.message.includes('private marker'));
+      assert.equal(isEmpty(dest), true);
+    } finally { dest.close(); }
+  }
+  assert.throws(() => s.createFlashcard({ notebookId: other.id, noteId: note.id, front: 'bad', back: 'link' }), { kind: 'invalid' });
+  assert.equal(s.listFlashcards({ notebookId: other.id }).length, 0);
+});
+
+test('v1 and v2 quizzes still import with the historical review defaults', () => {
+  for (const version of [1, 2]) {
+    const target = new LearningStore(':memory:');
+    try {
+      importLibrary(target, { format: EXPORT_FORMAT, version, collections: [],
+        questions: [{ kind: 'short', prompt: 'p', answer: 'answer', source: 'user', createdAt: 10 }],
+        mistakes: [{ question: 0, addedAt: 11, updatedAt: 12, streak: 1 }] });
+      const [q] = target.listQuestions({ mistakes: true });
+      assert.equal(q.reviewAt, 12);
+      assert.equal(q.mistakeStreak, 1);
+      assert.equal(q.intervalDays, 1);
+      assert.equal(target.rateQuestion({ id: q.id, rating: 'good' }).intervalDays, 3);
+    } finally { target.close(); }
+  }
+});
+
+test('Anki treats code, operators, answer blanks and leading headers as text, one row per flashcard', t => {
+  const s = new LearningStore(':memory:');
+  t.after(() => s.close());
+  const notebookId = s.createNotebook({ title: '编程' }).id;
+  s.createFlashcard({ notebookId, front: '#include <vector>', back: 'a < b && x > y\r\n___\rB', tags: 'cpp basics' });
+  s.createFlashcard({ notebookId, front: '"1"\t&\t2', back: '<b>标签</b>\n<br>' });
+  const { text } = s.exportAnki({ notebookId });
+  const rows = text.trimEnd().split('\n').filter(r => !r.startsWith('#'));
+  assert.equal(rows.length, 2);
+  assert.ok(text.includes('#tags column:3\n'));
+  assert.ok(!text.includes('\r'));
+  assert.deepEqual(rows.map(r => r.split('\t').length), [3, 3]);
+  assert.ok(rows.includes('&#35;include &lt;vector&gt;\ta &lt; b &amp;&amp; x &gt; y<br>___<br>B\tcpp basics'));
+  assert.ok(rows.some(r => r.startsWith('&quot;1&quot; &amp; 2\t&lt;b&gt;标签&lt;/b&gt;<br>&lt;br&gt;')));
+});
+
 test('a failed backup copy leaves the live learning database intact', (t) => {
   const dir = temp('learning-restore-copy-');
   const file = path.join(dir, 'learning.db');
@@ -135,6 +254,23 @@ function filled(store) {
 
 /** A dump without timestamps the import cannot keep (research jobs keep theirs). */
 const comparable = (dump) => JSON.parse(JSON.stringify(dump));
+
+test('learning transfers keep complete Unicode characters in titles, filenames and mastery evidence', t => {
+  const from = new LearningStore(':memory:');
+  const to = new LearningStore(':memory:');
+  t.after(() => { from.close(); to.close(); });
+  const title = '题'.repeat(199) + '📚';
+  from.createNotebook({ title });
+  const path = from.createMasteryPath({ title: '冲刺', nodes: [{ title: '复习' }] });
+  const proof = '练'.repeat(299) + '🎯';
+  from.updateMasteryNode({ pathId: path.id, ordinal: 1, evidence: proof });
+  const data = dumpLibrary(from, { includeMemoryEvidence: true });
+  importLibrary(to, data);
+  assert.equal(to.listNotebooks()[0].title, title);
+  assert.equal(safeName('章'.repeat(79) + '📖'), '章'.repeat(79));
+  assert.deepEqual(to.getMasteryPath({ id: to.listMasteryPaths()[0].id }).nodes[0].evidence, [proof]);
+  assert.equal(data.masteryPaths[0].nodes[0].evidence[0].isWellFormed(), true);
+});
 
 test('safe names and document text from overlapping chunks', () => {
   assert.equal(safeName('高中数学/代数'), '高中数学_代数');
@@ -735,6 +871,39 @@ test('backups list newest first by time, old UTC names and new local ones togeth
     ['learning-2026-11-27-09-00-00.db', 'manual'],
   ]);
   store.close();
+});
+
+test('a failed export preserves the last shared copy and leaves no partial private folder', t => {
+  const dir = temp('dsh-study-publish-');
+  const store = new LearningStore(':memory:');
+  t.after(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  store.createMemory({ content: 'original' });
+  const first = exportLibrary(store, dir, 0).path;
+  const read = () => fs.readFileSync(path.join(first, 'data.json'));
+  const original = read();
+  store.createMemory({ content: 'newer' });
+  const folder = path.dirname(first);
+  fs.mkdirSync(path.join(folder, 'learning-export-my-notes'));
+  const listing = fs.readdirSync(folder).sort();
+  for (const method of ['writeFileSync', 'renameSync']) {
+    const system = fs[method];
+    const error = t.mock.method(fs, method, (...args) => {
+      if (method === 'renameSync' || path.basename(args[0]) === 'README.md') {
+        throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+      }
+      return system(...args);
+    });
+    try {
+      assert.throws(() => exportLibrary(store, dir, 0, { includeMemoryEvidence: true }), { code: 'ENOSPC' });
+    } finally { error.mock.restore(); }
+    assert.deepEqual(fs.readdirSync(folder).sort(), listing);
+    assert.deepEqual(read(), original);
+  }
+  const retry = exportLibrary(store, dir, 0).path;
+  assert.notEqual(first, retry);
+  assert.equal(fs.existsSync(first), false);
+  assert.ok(fs.existsSync(path.join(folder, 'learning-export-my-notes')));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(retry, 'data.json'))).memories.length, 2);
 });
 
 test('a new export replaces the earlier ones: only the newest folder is kept', () => {

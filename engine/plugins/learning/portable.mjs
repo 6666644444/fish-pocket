@@ -12,10 +12,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { APPLICATION_ID, LearningError, LearningStore, LIMITS, SCHEMA_VERSION, explicitOptOuts } from './store.mjs';
+import { APPLICATION_ID, LearningError, LearningStore, LIMITS, SCHEMA_VERSION, explicitOptOuts, readyMasteryNodes } from './store.mjs';
+import { SM2_RATINGS } from './quiz.mjs';
 
 export const EXPORT_FORMAT = 'dsh-learning-export';
-export const EXPORT_VERSION = 2;
+export const EXPORT_VERSION = 3;
 
 /** `YYYY-MM-DD-HH-mm-ss` the app sends: the phone's own clock and time zone. */
 export const LOCAL_STAMP = /^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}$/;
@@ -32,7 +33,7 @@ export function stamp(now, local) {
 /** A file or folder name from a title: no path separators or reserved characters, not empty. */
 export function safeName(title, fallback = 'untitled') {
   const name = String(title ?? '').normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim().replace(/^\.+/, '')
-    .slice(0, 80);
+    .slice(0, 80).replace(/[\uD800-\uDBFF]$/, '');
   return name || fallback;
 }
 
@@ -51,6 +52,103 @@ export function documentText(chunks) {
     text += chunk.text.slice(Math.max(0, text.length - chunk.start));
   }
   return text;
+}
+
+// Format 3 preserves review history and the learning objects linked to notes.
+// References are positions in this export, never source database row IDs.
+function checkStudy(ok, field) {
+  if (!ok) throw new LearningError('invalid', `Invalid learning data (${field}). Keep the source and use a full database backup.`);
+}
+const validIndex = (n, rows) => Number.isSafeInteger(n) && n >= 0 && n < rows.length;
+const validText = (s, size) => typeof s === 'string' && [...s].length <= size;
+const validReview = r => Number.isFinite(r.ease) && r.ease >= 1.3 && r.ease <= 3 &&
+  Number.isFinite(r.intervalDays) && r.intervalDays > 0 && r.intervalDays <= 365;
+
+function readPathField(raw, field) {
+  // Do not echo snippets from a malformed private evidence list in a diagnostic.
+  try { return JSON.parse(raw); } catch { throw new LearningError('invalid', 'Unreadable mastery ' + field); }
+}
+
+function dumpPaths(db, includeEvidence) {
+  const byPath = db.prepare('SELECT * FROM mastery_nodes WHERE path_id = ? ORDER BY ordinal');
+  return db.prepare('SELECT * FROM mastery_paths ORDER BY id').all().map(p => ({
+    title: p.title, goal: p.goal, status: p.status, createdAt: p.created_at, updatedAt: p.updated_at,
+    nodes: byPath.all(p.id).map(n => ({
+      ordinal: n.ordinal, title: n.title, description: n.description, status: n.status,
+      prerequisites: readPathField(n.prerequisites_json, 'prerequisites'),
+      masteryScore: n.mastery_score, updatedAt: n.updated_at,
+      ...(includeEvidence ? { evidence: readPathField(n.evidence_json, 'evidence') } : {}),
+    })),
+  }));
+}
+
+function checkStudyData(data) {
+  if (data.version < 3) return;
+  checkStudy(typeof data.includesMemoryEvidence === 'boolean', 'evidence choice');
+  for (const key of ['notebooks', 'notes', 'questions', 'attempts', 'mistakes', 'reviewEvents', 'masteryPaths', 'flashcards']) {
+    checkStudy(Array.isArray(data[key]), key);
+  }
+  for (const note of data.notes) checkStudy(validIndex(note?.notebook, data.notebooks), 'note reference');
+  for (const card of data.flashcards) {
+    checkStudy(validIndex(card?.notebook, data.notebooks) &&
+      (card.note === null || (validIndex(card.note, data.notes) && data.notes[card.note].notebook === card.notebook)) &&
+      validText(card.front, 2000) && card.front.trim() && validText(card.back, 4000) && card.back.trim() &&
+      validText(card.tags, 200) && Number.isSafeInteger(card.createdAt), 'flashcard');
+  }
+  for (const p of data.masteryPaths) {
+    checkStudy(validText(p?.title, 200) && p.title.trim() && validText(p.goal, 1000) &&
+      ['active', 'completed', 'archived'].includes(p.status) && Number.isSafeInteger(p.createdAt) &&
+      Number.isSafeInteger(p.updatedAt) && Array.isArray(p.nodes) && p.nodes.length >= 1 && p.nodes.length <= 40, 'mastery path');
+    for (const [i, n] of p.nodes.entries()) {
+      checkStudy(n?.ordinal === i + 1 && validText(n.title, 200) && validText(n.description, 1000) &&
+        Array.isArray(n.prerequisites) && n.prerequisites.length < p.nodes.length &&
+        new Set(n.prerequisites).size === n.prerequisites.length &&
+        ['available', 'locked', 'learning', 'mastered'].includes(n.status) &&
+        Number.isFinite(n.masteryScore) && n.masteryScore >= 0 && n.masteryScore <= 1 &&
+        (n.status !== 'mastered' || n.masteryScore > 0) && Number.isSafeInteger(n.updatedAt) &&
+        Object.hasOwn(n, 'evidence') === data.includesMemoryEvidence &&
+        (!data.includesMemoryEvidence || (Array.isArray(n.evidence) && n.evidence.length <= 20 &&
+          n.evidence.every(line => validText(line, 300)))), 'mastery node');
+    }
+    checkStudy(readyMasteryNodes(p.nodes, { validateGraph: true }).size === p.nodes.length &&
+      (p.status !== 'completed' || p.nodes.every(n => n.status === 'mastered')), 'mastery prerequisites');
+  }
+  for (const q of data.questions) {
+    checkStudy(['easy', 'medium', 'hard'].includes(q?.difficulty) && validText(q.knowledgePoint, 100), 'question metadata');
+  }
+  for (const attempt of data.attempts) checkStudy(validIndex(attempt?.question, data.questions), 'attempt reference');
+  const seen = new Set();
+  for (const m of data.mistakes) {
+    checkStudy(validIndex(m?.question, data.questions) && !seen.has(m.question) && validReview(m) &&
+      [m.streak, m.lapses, m.reviewCount].every(v => Number.isSafeInteger(v) && v >= 0) &&
+      (m.lastRating === '' || SM2_RATINGS.includes(m.lastRating)) &&
+      [m.addedAt, m.updatedAt].every(Number.isSafeInteger) && (m.dueAt === null || Number.isSafeInteger(m.dueAt)), 'mistake');
+    seen.add(m.question);
+  }
+  for (const e of data.reviewEvents) {
+    checkStudy(validIndex(e?.question, data.questions) && validReview(e) && SM2_RATINGS.includes(e.rating) &&
+      Number.isSafeInteger(e.createdAt) && Number.isSafeInteger(e.dueAt), 'review event');
+  }
+}
+
+function importStudyRecords(db, data, books, notes, questions) {
+  const card = db.prepare('INSERT INTO note_flashcards(notebook_id, note_id, front, back, tags, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+  for (const c of data.flashcards) {
+    card.run(books[c.notebook], c.note === null ? null : notes[c.note], c.front, c.back, c.tags, c.createdAt);
+  }
+  const path = db.prepare('INSERT INTO mastery_paths(title, goal, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)');
+  const node = db.prepare(`INSERT INTO mastery_nodes(path_id, ordinal, title, description, prerequisites_json,
+    status, mastery_score, evidence_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  for (const p of data.masteryPaths) {
+    const id = path.run(p.title, p.goal, p.status, p.createdAt, p.updatedAt).lastInsertRowid;
+    for (const n of p.nodes) {
+      node.run(id, n.ordinal, n.title, n.description, JSON.stringify(n.prerequisites), n.status,
+        n.masteryScore, JSON.stringify(n.evidence ?? []), n.updatedAt);
+    }
+  }
+  const event = db.prepare(`INSERT INTO quiz_review_events(question_id, rating, ease, interval_days, due_at, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)`);
+  for (const e of data.reviewEvents) event.run(questions[e.question], e.rating, e.ease, e.intervalDays, e.dueAt, e.createdAt);
 }
 
 function validMemoryEvidence(value) {
@@ -79,6 +177,7 @@ export function dumpLibrary(store, { includeMemoryEvidence } = {}) {
   const notebooks = db.prepare('SELECT * FROM notebooks ORDER BY created_at, id').all();
   const notes = db.prepare('SELECT * FROM notes ORDER BY created_at, id').all();
   const book = new Map(notebooks.map((b, i) => [b.id, i]));
+  const note = new Map(notes.map((n, i) => [n.id, i]));
   const docs = db.prepare('SELECT * FROM kb_documents ORDER BY created_at, id').all();
   const collections = db.prepare('SELECT * FROM kb_collections ORDER BY created_at, id').all();
   const collectionIndex = new Map(collections.map((row, i) => [row.id, i]));
@@ -87,7 +186,7 @@ export function dumpLibrary(store, { includeMemoryEvidence } = {}) {
   const q = new Map(questions.map((row, i) => [row.id, i]));
   const jobs = db.prepare('SELECT * FROM research_jobs ORDER BY created_at, id').all();
   const settings = store.getSettings();
-  return {
+  const data = {
     format: EXPORT_FORMAT,
     version: EXPORT_VERSION,
     schemaVersion: store.version,
@@ -95,6 +194,11 @@ export function dumpLibrary(store, { includeMemoryEvidence } = {}) {
     settings,
     notebooks: notebooks.map((b) => ({ title: b.title, createdAt: b.created_at, updatedAt: b.updated_at })),
     notes: notes.map((n) => ({ notebook: book.get(n.notebook_id), title: n.title, body: n.body, createdAt: n.created_at, updatedAt: n.updated_at })),
+    flashcards: db.prepare('SELECT * FROM note_flashcards ORDER BY id').all().map(c => ({
+      notebook: book.get(c.notebook_id), note: c.note_id === null ? null : note.get(c.note_id),
+      front: c.front, back: c.back, tags: c.tags, createdAt: c.created_at,
+    })),
+    masteryPaths: dumpPaths(db, includesMemoryEvidence),
     // Import assigns new ids. Keep their relative order: id breaks ties in memory selection,
     // even when the device clock moved backwards between two inserts.
     memories: db.prepare('SELECT * FROM memories ORDER BY id').all().map((m, i) => ({
@@ -136,13 +240,19 @@ export function dumpLibrary(store, { includeMemoryEvidence } = {}) {
     questions: questions.map((row) => ({
       kind: row.kind, prompt: row.prompt, options: JSON.parse(row.options), answer: row.answer, explanation: row.explanation,
       topic: row.topic, source: row.source, sessionId: row.session_id ?? null, createdAt: row.created_at,
+      difficulty: row.difficulty, knowledgePoint: row.knowledge_point,
       ...(row.source_ref ? { sourceRef: row.source_ref } : {}),
     })),
     attempts: db.prepare('SELECT * FROM quiz_attempts ORDER BY created_at, id').all().map((a) => ({
       question: q.get(a.question_id), answer: a.answer, verdict: a.verdict, score: a.score, gradedBy: a.graded_by, createdAt: a.created_at,
     })),
-    mistakes: db.prepare('SELECT * FROM quiz_mistakes ORDER BY added_at, question_id').all()
-      .map((m) => ({ question: q.get(m.question_id), streak: m.streak, addedAt: m.added_at, updatedAt: m.updated_at, dueAt: m.due_at ?? null })),
+    mistakes: db.prepare('SELECT * FROM quiz_mistakes ORDER BY added_at, question_id').all().map(m => ({
+      question: q.get(m.question_id), streak: m.streak, addedAt: m.added_at, updatedAt: m.updated_at, dueAt: m.due_at ?? null,
+      ease: m.ease, intervalDays: m.interval_days, lapses: m.lapses, reviewCount: m.review_count, lastRating: m.last_rating,
+    })),
+    reviewEvents: db.prepare('SELECT * FROM quiz_review_events ORDER BY id').all().map(e => ({
+      question: q.get(e.question_id), rating: e.rating, ease: e.ease, intervalDays: e.interval_days, dueAt: e.due_at, createdAt: e.created_at,
+    })),
     // Compatibility with D55–D57 exports. The app no longer uses these records in chat.
     companionEpisodes: db.prepare('SELECT * FROM companion_episodes ORDER BY happened_at, id').all().map((e) => ({
       botId: e.bot_id, text: e.text, cues: JSON.parse(e.cues), importance: e.importance, emotion: e.emotion, mood: e.mood, key: e.fact_key,
@@ -161,6 +271,8 @@ export function dumpLibrary(store, { includeMemoryEvidence } = {}) {
         .map((c) => ({ id: c.cit_id, tool: c.tool, query: c.query, title: c.title, url: c.url ?? null, label: c.label ?? null, excerpt: c.excerpt, note: c.note ?? null })),
     })),
   };
+  checkStudyData(data);
+  return data;
 }
 
 const TABLES = ['research_claims', 'research_citations', 'research_steps', 'research_blocks', 'research_jobs',
@@ -212,6 +324,7 @@ export function importLibrary(store, data) {
   if (data?.format !== EXPORT_FORMAT || !Number.isInteger(data.version) || data.version < 1) throw new LearningError('invalid', 'this is not a learning export');
   if (data.version > EXPORT_VERSION) throw new LearningError('conflict', `the export is format ${data.version}, newer than this app's ${EXPORT_VERSION}`);
   if (!isEmpty(store)) throw new LearningError('conflict', 'the learning library is not empty; delete the learning data first or restore a backup');
+  checkStudyData(data);
   const list = (value) => (Array.isArray(value) ? value : []);
   const db = store.db;
   return store.transaction(() => {
@@ -225,11 +338,12 @@ export function importLibrary(store, data) {
       if (Object.keys(known).length) store.updateSettings(known);
     }
     const books = list(data.notebooks).map((b) => Number(db.prepare('INSERT INTO notebooks(title, created_at, updated_at) VALUES (?, ?, ?)')
-      .run(String(b.title).slice(0, 200), b.createdAt, b.updatedAt).lastInsertRowid));
-    for (const n of list(data.notes)) {
+      .run([...String(b.title)].slice(0, LIMITS.title).join(''), b.createdAt, b.updatedAt).lastInsertRowid));
+    const notes = list(data.notes).map(n => {
       if (books[n.notebook] === undefined) throw new LearningError('invalid', 'a note refers to a notebook that is not in the export');
-      db.prepare('INSERT INTO notes(notebook_id, title, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(books[n.notebook], n.title ?? '', n.body ?? '', n.createdAt, n.updatedAt);
-    }
+      return Number(db.prepare('INSERT INTO notes(notebook_id, title, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+        .run(books[n.notebook], n.title ?? '', n.body ?? '', n.createdAt, n.updatedAt).lastInsertRowid);
+    });
     importMemories(db, data.memories, data.includesMemoryEvidence);
     for (const s of list(data.sessionModes)) {
       db.prepare('INSERT INTO session_modes(session_id, mode, updated_at, ended_at, hidden) VALUES (?, ?, ?, ?, ?)')
@@ -265,16 +379,23 @@ export function importLibrary(store, data) {
       db.prepare('UPDATE kb_documents SET created_at = ?, updated_at = ? WHERE id = ?').run(d.createdAt, d.createdAt, doc.id);
     }
     const questions = list(data.questions).map((row) => Number(db.prepare(`
-      INSERT INTO quiz_questions(kind, prompt, options, answer, explanation, topic, source, session_id, created_at, source_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(row.kind, row.prompt, JSON.stringify(row.options ?? []), row.answer, row.explanation ?? '', row.topic ?? '', row.source, row.sessionId ?? null, row.createdAt, row.sourceRef ?? '').lastInsertRowid));
+      INSERT INTO quiz_questions(kind, prompt, options, answer, explanation, topic, source, session_id, created_at,
+        source_ref, difficulty, knowledge_point) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(row.kind, row.prompt, JSON.stringify(row.options ?? []), row.answer, row.explanation ?? '', row.topic ?? '', row.source,
+      row.sessionId ?? null, row.createdAt, row.sourceRef ?? '', data.version >= 3 ? row.difficulty : 'medium',
+      data.version >= 3 ? row.knowledgePoint : '').lastInsertRowid));
+    if (data.version >= 3) importStudyRecords(db, data, books, notes, questions);
     for (const a of list(data.attempts)) {
       db.prepare('INSERT INTO quiz_attempts(question_id, answer, verdict, score, graded_by, created_at) VALUES (?, ?, ?, ?, ?, ?)')
         .run(questions[a.question], a.answer, a.verdict, a.score, a.gradedBy, a.createdAt);
     }
     for (const m of list(data.mistakes)) {
       // An export from before review dates (schema 9): due at once.
-      db.prepare('INSERT INTO quiz_mistakes(question_id, streak, added_at, updated_at, due_at) VALUES (?, ?, ?, ?, ?)')
-        .run(questions[m.question], m.streak, m.addedAt, m.updatedAt, Number.isInteger(m.dueAt) ? m.dueAt : m.updatedAt);
+      const state = data.version >= 3 ? m : {};
+      db.prepare(`INSERT INTO quiz_mistakes(question_id, streak, added_at, updated_at, due_at, ease, interval_days,
+        lapses, review_count, last_rating) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(questions[m.question], m.streak, m.addedAt, m.updatedAt, data.version >= 3 ? m.dueAt : (Number.isInteger(m.dueAt) ? m.dueAt : m.updatedAt),
+          state.ease ?? 2.5, state.intervalDays ?? 1, state.lapses ?? 0, state.reviewCount ?? 0, state.lastRating ?? '');
     }
     for (const e of list(data.companionEpisodes)) {
       // A superseded one comes back hidden: which one replaced it is not kept.
@@ -307,22 +428,40 @@ export function importLibrary(store, data) {
   });
 }
 
-/**
- * Write an export folder under `dir/exports/`; returns its path and what it holds. Earlier
- * export folders go first: each is only a copy made to be shared, and the newest one is all
- * the app offers.
- */
+// A generated name, not every folder whose name starts with "learning-export-".
+const publishedExport = /^learning-export-\d{4}(?:-\d{2}){5}(?:-private)?(?:-\d+)?$/;
+
+/** Publish only a complete export. A failed write must not discard the last usable copy. */
 export function exportLibrary(store, dir, now = Date.now(), { local, includeMemoryEvidence } = {}) {
   const data = dumpLibrary(store, { includeMemoryEvidence });
   const exports = path.join(dir, 'exports');
-  if (fs.existsSync(exports)) {
-    for (const name of fs.readdirSync(exports)) {
-      if (name.startsWith('learning-export-')) fs.rmSync(path.join(exports, name), { recursive: true, force: true });
+  fs.mkdirSync(exports, { recursive: true, mode: 0o700 });
+  const previous = fs.readdirSync(exports, { withFileTypes: true });
+  // A pending ordinary share must never resolve to a private export made in the same second.
+  const base = path.join(exports, `learning-export-${stamp(now, local)}${data.includesMemoryEvidence ? '-private' : ''}`);
+  let root = base;
+  for (let i = 2; fs.existsSync(root); ++i) root = `${base}-${i}`;
+  const staging = fs.mkdtempSync(path.join(exports, '.learning-pending-'));
+  try {
+    writeLearningExport(data, staging, now);
+    fs.renameSync(staging, root);
+  } catch (error) {
+    fs.rmSync(staging, { recursive: true, force: true });
+    throw error;
+  }
+  for (const entry of previous) {
+    if (entry.isDirectory() && publishedExport.test(entry.name)) {
+      fs.rmSync(path.join(exports, entry.name), { recursive: true, force: true });
     }
   }
-  // A pending ordinary share must never resolve to a private export made in the same second.
-  const root = path.join(exports, `learning-export-${stamp(now, local)}${data.includesMemoryEvidence ? '-private' : ''}`);
-  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  return {
+    path: root, includesMemoryEvidence: data.includesMemoryEvidence,
+    notebooks: data.notebooks.length, notes: data.notes.length, memories: data.memories.length,
+    documents: data.documents.length, questions: data.questions.length, research: data.research.length,
+  };
+}
+
+function writeLearningExport(data, root, now) {
   const used = new Set();
   const notesDir = path.join(root, 'notes');
   data.notebooks.forEach((b, i) => {
@@ -348,17 +487,12 @@ export function exportLibrary(store, dir, now = Date.now(), { local, includeMemo
     `Exported ${new Date(now).toISOString()} from the app's learning library (schema ${data.schemaVersion}).`, '',
     '- `notes/`: every notebook as a folder, every note as a Markdown file.',
     '- `research/`: finished research reports.',
-    '- `data.json`: portable notes, memories, document text and collections, questions and research reports. Settings → Learning → Import reads it into an empty library.',
+    '- `data.json` v3 includes notes, flashcards, memories, document text and collections, quizzes, review history, mastery paths and reports. Import it into an empty library with a version that supports v3.',
     data.includesMemoryEvidence
-      ? '- Private transfer: memory evidence may contain private text. Evidence labels are historical, not links to imported records.'
-      : '- Memory evidence was omitted. Other private learning content is still included; review before sharing.',
-    '- Use a learning database backup for original PDF files, indexes and in-progress research. This export is not a complete database backup.', '',
+      ? '- This personal transfer includes memory and mastery evidence that may contain private chat excerpts. Labels describe the original records.'
+      : '- Memory and mastery evidence was omitted. Other learning content can still be private. Review before sharing.',
+    '- Use a learning database backup for original PDFs, indexes, interactive visuals, traces and in-progress research.', '',
   ].join('\n'));
-  return {
-    path: root, includesMemoryEvidence: data.includesMemoryEvidence,
-    notebooks: data.notebooks.length, notes: data.notes.length, memories: data.memories.length,
-    documents: data.documents.length, questions: data.questions.length, research: data.research.length,
-  };
 }
 
 /** Read and import `<folder>/data.json` (or a data.json path). */

@@ -140,7 +140,7 @@ struct LearningDataPage: View {
             } header: {
                 Text("导出与导入")
             } footer: {
-                Text("笔记和研究报告会导出为 Markdown，可迁移的数据保存在 data.json 中。只能导入空的学习库。")
+                Text("笔记和研究报告另存为 Markdown。data.json v3 可迁移闪卡、学习路径、题目和复习进度。请用支持 v3 的版本导入空学习库，旧版导出也能导入。")
             }
             Section {
                 Button("立即备份") { confirmingBackup = true }.disabled(working)
@@ -176,7 +176,7 @@ struct LearningDataPage: View {
             Button("个人迁移（附依据）") { Task { await export(includeMemoryEvidence: true) } }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("两种导出都可能含私人资料。记忆依据还可能包含对话原文，请只存到自己的设备。完整备份请用「立即备份」。")
+            Text("两种导出都可能含私人资料。「个人迁移」还会附上学习记忆和学习路径的依据，可能包含对话原文。请只存到自己的设备。完整备份请用「立即备份」。")
         }
         .confirmationDialog(
             "用这份备份替换当前学习库？",

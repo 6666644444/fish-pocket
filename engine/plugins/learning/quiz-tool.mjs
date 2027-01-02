@@ -79,8 +79,14 @@ export function quizTool(open, { keyOf = id => id, allowed = () => true, turnOf 
     if (!owner && (writing || exec?.agent)) throw new LearningError('conflict', 'quiz requires an active learning session');
     const writable = owner && canWrite(exec);
     if (writing && !writable) throw new LearningError('conflict', 'quiz writes require current learner input');
-    if (!libraries.has(store)) libraries.set(store, { targets: new Map(), calls: new Map() });
-    const { targets, calls } = libraries.get(store);
+    if (!libraries.has(store)) libraries.set(store, { targets: new Map(), calls: new Map(), rated: new WeakMap() });
+    const { targets, calls, rated } = libraries.get(store);
+    // Production passes the admitted learner input as the write grant. Retries
+    // may carry fresh provider call IDs while that input is still the same.
+    const claim = args.action === 'rate' && typeof writable === 'object' ? writable : null;
+    if (claim && rated.get(claim)?.has(args.questionId)) {
+      throw new LearningError('conflict', 'this question was already rated for this learner input');
+    }
     const key = id => JSON.stringify([owner, id]);
     const call = writing && exec?.callId && JSON.stringify([
       sessionId, turnOf(exec.agent), exec.rootCallId, exec.callId, args.action, args.questionId,
@@ -120,6 +126,10 @@ export function quizTool(open, { keyOf = id => id, allowed = () => true, turnOf 
         ? store.rateQuestion({ id, rating: args.rating, writeTarget })
         : store.answerQuestion({ id, answer: args.answer, judged: args.judged, writeTarget });
       remember(targets, key(id), next);
+      if (claim) {
+        if (!rated.has(claim)) rated.set(claim, new Set());
+        rated.get(claim).add(id);
+      }
       rememberCall();
       return result;
     }
