@@ -3,33 +3,45 @@ import UniformTypeIdentifiers
 
 struct MigrationPage: View {
     @State private var manager = MigrationManager.shared
-    @State private var choosingFolder = false
-    @State private var choosingZip = false
+    @State private var request: RecoveryPicker.Request?
+    @State private var showingPicker = false
     @State private var selected: MigrationRestore.Mode?
     @State private var confirmingUndo = false
 
     var body: some View {
         Form {
-            if manager.busy || manager.status != nil {
-                Section {
-                    HStack {
-                        if manager.busy { ProgressView().accessibilityLabel("备份或恢复正在进行") }
-                        if let text = manager.status { Text(verbatim: text) }
-                    }
-                    if manager.busy {
-                        Button("取消", role: .cancel) { manager.interrupt() }
-                    }
-                }
-            }
             if let preview = manager.preview {
                 RecoveryPreview(plan: preview, name: manager.sourceName, choose: { selected = $0 }, cancel: manager.dismissPreview)
                     .disabled(manager.busy)
             } else {
                 recovery
-                if !manager.pending { backupOptions }
+                if !manager.pending {
+                    restoreOptions
+                    backupOptions
+                }
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if manager.busy || manager.status != nil {
+                HStack(spacing: 12) {
+                    if manager.busy { ProgressView().accessibilityLabel("备份或恢复正在进行") }
+                    if let text = manager.status {
+                        Text(verbatim: text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    if manager.busy {
+                        Button("取消", role: .cancel) { manager.interrupt() }
+                    }
+                }
+                .padding(.horizontal).padding(.vertical, 10)
+                .background(.regularMaterial)
             }
         }
         .onDisappear { manager.leavePreview() }
+        .sheet(item: Binding(get: { showingPicker ? request : nil },
+                             set: { showingPicker = $0 != nil }), onDismiss: endPick) { current in
+            RecoveryPicker(request: current) { showingPicker = false }
+        }
         .navigationTitle("全量数据备份与恢复")
         .navigationBarTitleDisplayMode(.inline)
         .alert("确认恢复", isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
@@ -52,6 +64,46 @@ struct MigrationPage: View {
         .sheet(item: Binding(get: { manager.export }, set: { if $0 == nil { manager.exported(false) } })) { item in
             BackupExporter(url: item.url) { manager.exported($0) }
         }
+    }
+
+    private func pick(_ kind: RecoveryPicker.Kind) {
+        guard request == nil, let next = manager.beginPick(kind) else { return }
+        request = next
+        showingPicker = true
+    }
+
+    private func endPick() {
+        guard let request else { return }
+        self.request = nil
+        manager.endPick(request)
+    }
+
+    private var restoreOptions: some View {
+        Section {
+            Button { pick(.zip) } label: {
+                Label("从 ZIP 恢复", systemImage: "arrow.counterclockwise")
+            }
+            Button { pick(.restoreFolder) } label: {
+                Label("从文件夹读取 ZIP", systemImage: "folder")
+            }
+            HStack {
+                Label("粘贴备份 ZIP", systemImage: "doc.on.clipboard")
+                Spacer()
+                PasteButton(supportedContentTypes: [.zip]) { providers in
+                    manager.paste(providers)
+                }
+            }
+        } header: {
+            Text("选择 ZIP 先预览，确认后才会安排切换。")
+                .textCase(nil)
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("点 ZIP 没反应？把一个 ZIP 单独放在文件夹里，选该文件夹。也可在“文件”中拷贝 ZIP，回到这里粘贴。")
+                Text("仅导入你信任的备份，恢复的技能和工作区可能包含可执行代码。")
+                Text("恢复完成后将保留上一个数据目录。请确保设备有足够空间。")
+            }
+        }
+        .disabled(manager.locked)
     }
 
     @ViewBuilder private var recovery: some View {
@@ -99,7 +151,7 @@ struct MigrationPage: View {
         }
         .disabled(manager.locked)
         Section {
-            Button { choosingFolder = true } label: {
+            Button { pick(.backupFolder) } label: {
                 if manager.folder == nil {
                     Label("选择外部文件夹", systemImage: "folder.badge.plus")
                 } else {
@@ -135,30 +187,6 @@ struct MigrationPage: View {
             }
         }
         .disabled(manager.locked)
-        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
-            switch result {
-            case .success(let url): manager.select(url)
-            case .failure: manager.pickerFailed()
-            }
-        }
-        Section {
-            Button { choosingZip = true } label: {
-                Label("从 ZIP 恢复", systemImage: "arrow.counterclockwise")
-            }
-        } footer: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("选择 ZIP 先预览，确认后才会安排切换。")
-                Text("仅导入你信任的备份，恢复的技能和工作区可能包含可执行代码。")
-                Text("恢复完成后将保留上一个数据目录。请确保设备有足够空间。")
-            }
-        }
-        .disabled(manager.locked)
-        .fileImporter(isPresented: $choosingZip, allowedContentTypes: [.zip]) { result in
-            switch result {
-            case .success(let url): manager.start(.inspect(url))
-            case .failure: manager.pickerFailed()
-            }
-        }
     }
 }
 

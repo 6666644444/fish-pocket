@@ -9,7 +9,7 @@ import Glibc
 /// consulted once only. All expensive work finishes before the boot marker.
 struct MigrationRestore: Identifiable, Sendable {
     enum Mode: String, Sendable { case deviceFirst, backupFirst, replace }
-    enum Issue: Error { case changed, incompatible, conflict }
+    enum Issue: Error { case changed, incompatible, conflict, localSnapshot }
     let id: UUID
     let sourceModified: Date?
     let current: MigrationChats.Summary
@@ -43,11 +43,19 @@ struct MigrationRestore: Identifiable, Sendable {
         var prepared = false
         defer { if !prepared { try? fm.removeItem(at: folder) } }
         try FishArchive.unpack(zip, into: imported)
-        let live = try MigrationFiles.observed(store.data)
-        try FishArchive.pack(store.data, to: snapshot)
-        try FishArchive.unpack(snapshot, into: local)
-        let a = try MigrationChats.inspect(local)
         let b = try MigrationChats.inspect(imported)
+        let live: [MigrationFiles.Source]
+        let a: MigrationChats
+        do {
+            live = try MigrationFiles.observed(store.data)
+            try FishArchive.pack(store.data, to: snapshot)
+            try FishArchive.unpack(snapshot, into: local)
+            a = try MigrationChats.inspect(local)
+        } catch FishArchive.Failure.invalid {
+            // The selected archive has already passed validation. Never skip the
+            // rollback copy, or blame the archive for an uninitialized local home.
+            throw Issue.localSnapshot
+        }
         let supported = a.mergeable && b.mergeable
         let deviceFirst = supported && ((try? RecoveryRoster.plan(primary: a, donor: b, from: imported, into: local)) != nil)
         let backupFirst = supported && ((try? RecoveryRoster.plan(primary: b, donor: a, from: local, into: imported)) != nil)

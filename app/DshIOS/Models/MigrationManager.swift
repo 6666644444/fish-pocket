@@ -8,6 +8,8 @@ final class MigrationManager {
     private typealias Failure = FishArchive.Failure
     @ObservationIgnored private var running: Task<Void, Never>?
     @ObservationIgnored private var timer: Task<Void, Never>?
+    // The page owns the request. A disappearing page must not strand a lock.
+    @ObservationIgnored private weak var picking: RecoveryPicker.Request?
     private(set) var busy = false
     private(set) var preview: MigrationRestore?
     private(set) var sourceName = ""
@@ -59,7 +61,7 @@ final class MigrationManager {
               UIApplication.shared.applicationState == .active else { return }
         timer = Task {
             while !Task.isCancelled {
-                if !locked, let app = EngineConnection.shared.app, idle(app),
+                if picking == nil, !locked, let app = EngineConnection.shared.app, idle(app),
                    BackupFolder.due(days: days, success: defaults.object(forKey: "fish.backup.success") as? Date,
                                     failed: defaults.object(forKey: "fish.backup.failure") as? Date) {
                     start(.automatic)
@@ -123,7 +125,34 @@ final class MigrationManager {
         }
     }
 
-    func pickerFailed() { status = String(localized: "无法读取所选文件，请检查权限。") }
+    func beginPick(_ kind: RecoveryPicker.Kind) -> RecoveryPicker.Request? {
+        guard picking == nil, !locked else { return nil }
+        let request = RecoveryPicker.Request(kind)
+        picking = request
+        return request
+    }
+
+    func endPick(_ request: RecoveryPicker.Request) {
+        guard picking === request else { return }
+        picking = nil
+        request.finish(nil)
+        guard let result = request.result else { return }
+        switch result {
+        case .failure(let error): status = message(error, restoring: true)
+        case .success(let url):
+            switch request.kind {
+            case .zip: start(.inspect(.file(url)))
+            case .restoreFolder: start(.inspect(.folder(url)))
+            case .backupFolder: select(url)
+            }
+        }
+    }
+
+    func paste(_ providers: [NSItemProvider]) {
+        guard picking == nil, !locked else { return }
+        do { start(.inspect(try MigrationInput.pasted(providers))) }
+        catch { status = String(localized: "请在“文件”中只拷贝一个备份 ZIP，或改选文件夹。") }
+    }
 
     func exported(_ ok: Bool) {
         guard let export else { return }
@@ -134,7 +163,7 @@ final class MigrationManager {
     }
 
     enum Action {
-        case inspect(URL), apply(MigrationRestore.Mode), undo, export, save, automatic
+        case inspect(MigrationInput), apply(MigrationRestore.Mode), undo, export, save, automatic
     }
 
     private var inspecting = false
@@ -201,7 +230,7 @@ final class MigrationManager {
     }
 
     func start(_ action: Action) {
-        guard !busy, !pending, export == nil else { return }
+        guard picking == nil, !busy, !pending, export == nil else { return }
         if case .apply = action {
             guard preview != nil else { return }
         } else if preview != nil { return }
@@ -257,9 +286,20 @@ final class MigrationManager {
         let store = self.store
         switch action {
         case .inspect(let source):
+            status = String(localized: "正在读取备份…")
+            let receipt: RecoveryImport.Receipt
+            switch source {
+            case .file(let file):
+                receipt = try await utility { try BackupFolder.read(file, fromFolder: false, to: zip) }
+            case .folder(let folder):
+                receipt = try await utility { try BackupFolder.read(folder, fromFolder: true, to: zip) }
+            case .paste(let provider):
+                receipt = try await MigrationInput.receive(provider, to: zip)
+            }
+            try Task.checkCancellation()
+            status = String(localized: "正在校验 ZIP 和本机回滚副本…")
             let plan = try await utility {
-                let modified = try BackupFolder.read(source, to: zip)
-                return try MigrationRestore.prepare(store: store, zip: zip, sourceModified: modified)
+                try MigrationRestore.prepare(store: store, zip: zip, sourceModified: receipt.modified)
             }
             do {
                 try await verify(app)
@@ -268,7 +308,7 @@ final class MigrationManager {
                 Task.detached(priority: .utility) { plan.discard(store: store) }
                 throw error
             }
-            sourceName = source.lastPathComponent
+            sourceName = receipt.name
             preview = plan
             return nil
         case .apply(let mode):
@@ -307,9 +347,19 @@ final class MigrationManager {
     }
 
     private func message(_ error: Error, restoring: Bool) -> String {
-        if Task.isCancelled || error is CancellationError { return String(localized: "备份已取消，请在前台空闲时重试。") }
+        if Task.isCancelled || error is CancellationError {
+            return restoring ? String(localized: "恢复已取消，请在前台空闲时重试。") : String(localized: "备份已取消，请在前台空闲时重试。")
+        }
+        if let issue = error as? RecoveryImport.Issue {
+            switch issue {
+            case .missing: return String(localized: "文件夹里没有 ZIP。请放入原始压缩包，不要解压。")
+            case .multiple: return String(localized: "找到多个 ZIP。请把要恢复的那一个单独放进新文件夹。")
+            }
+        }
         if let issue = error as? MigrationRestore.Issue {
             switch issue {
+            case .localSnapshot:
+                return String(localized: "ZIP 已通过校验，但无法创建本机回滚副本。请先完成 Fish 初始化，再尝试导出本机备份。")
             case .changed: return String(localized: "预览后本机数据有变化，请重新选择备份。")
             case .conflict, .incompatible:
                 return String(localized: "无法安全合并，已保留两边的数据。请先单独导出本机备份。")

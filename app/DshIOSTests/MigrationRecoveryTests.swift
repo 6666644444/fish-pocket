@@ -42,6 +42,32 @@ final class MigrationRecoveryTests: XCTestCase {
         try put(root, "root/home/dsh/.env", "must stay in the original directory")
     }
 
+    func testLocalSnapshotFailureDoesNotBlameAnIntactIncomingArchive() throws {
+        let base = try scratch()
+        let store = MigrationStore(data: base.appendingPathComponent("fresh"))
+        let old = base.appendingPathComponent("old")
+        let zip = base.appendingPathComponent("copy.zip")
+        try seed(old, "old")
+        try FishArchive.pack(old, to: zip)
+        let contents = try Data(contentsOf: zip)
+        try fm.createDirectory(at: store.data.appendingPathComponent(FishArchive.home), withIntermediateDirectories: true)
+        XCTAssertThrowsError(try MigrationRestore.prepare(store: store, zip: zip)) { error in
+            XCTAssertEqual(error as? MigrationRestore.Issue, .localSnapshot)
+        }
+        XCTAssertFalse(fm.fileExists(atPath: store.marker.path))
+        XCTAssertEqual(try Data(contentsOf: zip), contents)
+        try put(store.data, MigrationChats.spaces, "{}")
+        let plan = try MigrationRestore.prepare(store: store, zip: zip)
+        XCTAssertEqual(plan.current.sessions, 0)
+        XCTAssertEqual(plan.incoming.sessions, 1)
+        plan.discard(store: store)
+        try put(base, "invalid.zip", "bad archive")
+        XCTAssertThrowsError(try MigrationRestore.prepare(store: store, zip: base.appendingPathComponent("invalid.zip"))) {
+            XCTAssertEqual($0 as? FishArchive.Failure, .invalid)
+        }
+        XCTAssertFalse(try fm.contentsOfDirectory(atPath: base.path).contains { $0.hasPrefix("dsh-ios.preview-") })
+    }
+
     func testUndoIsReversibleAndNeverConsumesThePreviousDirectoryOnAnInterruption() throws {
         for fault in [0, 1, 2, 3] {
             let store = MigrationStore(data: try scratch().appendingPathComponent("dsh-ios"))

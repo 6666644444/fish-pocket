@@ -28,37 +28,29 @@ enum BackupFolder {
         return (automatic ? "Fish-Auto-" : "Fish-") + stamp + "-" + UUID().uuidString + ".zip"
     }
 
-    private static func copy(_ source: URL, to dest: URL) throws {
-        let fm = FileManager.default
-        guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
-              !fm.fileExists(atPath: dest.path), fm.createFile(atPath: dest.path, contents: nil) else { throw Failure.access }
-        let input = try FileHandle(forReadingFrom: source)
-        defer { try? input.close() }
-        let output = try FileHandle(forWritingTo: dest)
-        defer { try? output.close() }
-        var written = 0
-        while let part = try input.read(upToCount: FishArchive.blockSize), !part.isEmpty {
-            try Task.checkCancellation()
-            written += part.count
-            guard written <= FishArchive.byteLimit else { throw Failure.limit }
-            try output.write(contentsOf: part)
+    /// A one-off restore never bookmarks this folder or rotates its files.
+    static func read(_ selection: URL, fromFolder: Bool, to local: URL) throws -> RecoveryImport.Receipt {
+        let scoped = selection.startAccessingSecurityScopedResource()
+        defer { if scoped { selection.stopAccessingSecurityScopedResource() } }
+        let source: URL
+        if fromFolder {
+            source = try coordinatedRead(selection) { try RecoveryImport.singleZIP(in: $0) }
+        } else {
+            source = selection
         }
-        try output.synchronize()
-        try output.close()
+        try Task.checkCancellation()
+        return try coordinatedRead(source) { file in
+            let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            try RecoveryImport.copy(file, to: local)
+            return RecoveryImport.Receipt(name: source.lastPathComponent, modified: modified)
+        }
     }
 
-    @discardableResult
-    static func read(_ source: URL, to local: URL) throws -> Date? {
-        let scoped = source.startAccessingSecurityScopedResource()
-        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+    private static func coordinatedRead<T>(_ source: URL, body: (URL) throws -> T) throws -> T {
         var error: NSError?
-        var result: Result<Date?, Error>?
+        var result: Result<T, Error>?
         NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &error) { file in
-            result = Result {
-                let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-                try copy(file, to: local)
-                return modified
-            }
+            result = Result { try body(file) }
         }
         guard error == nil, let result else { throw Failure.access }
         return try result.get()
@@ -87,7 +79,7 @@ enum BackupFolder {
         guard !fm.fileExists(atPath: temp.path) else { throw Failure.folder }
         defer { try? fm.removeItem(at: temp) }
         do {
-            try copy(zip, to: temp)
+            try RecoveryImport.copy(zip, to: temp)
             try FishArchive.unpack(temp)
             try Task.checkCancellation()
             try fm.moveItem(at: temp, to: final)

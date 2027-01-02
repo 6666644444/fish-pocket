@@ -2483,6 +2483,346 @@
         }
       }
     },
+    "从文件夹读取 ZIP" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read ZIP from Folder"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leer ZIP de una carpeta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダからZIPを読み込む"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "폴더에서 ZIP 읽기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從檔案夾讀取 ZIP"
+          }
+        }
+      }
+    },
+    "粘贴备份 ZIP" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paste Backup ZIP"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pegar ZIP de respaldo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックアップZIPをペースト"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업 ZIP 붙여넣기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "貼上備份 ZIP"
+          }
+        }
+      }
+    },
+    "点 ZIP 没反应？把一个 ZIP 单独放在文件夹里，选该文件夹。也可在“文件”中拷贝 ZIP，回到这里粘贴。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIP not responding to taps? Put just one ZIP in a folder and select the folder. You can also copy the ZIP in Files and paste it here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿No pasa nada al tocar el ZIP? Pon un solo ZIP en una carpeta y selecciona la carpeta. También puedes copiar el ZIP en Archivos y pegarlo aquí."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIPをタップしても反応しない場合は、フォルダにZIPを1つだけ入れ、そのフォルダを選択してください。「ファイル」でZIPをコピーして、ここにペーストすることもできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIP을 탭해도 반응이 없나요? 폴더에 ZIP 하나만 넣고 해당 폴더를 선택하세요. 파일 앱에서 ZIP을 복사한 다음 여기에 붙여넣어도 됩니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點一下 ZIP 沒反應？請將一個 ZIP 單獨放進檔案夾，再選取該檔案夾。也可以在「檔案」中拷貝 ZIP，再回來這裡貼上。"
+          }
+        }
+      }
+    },
+    "请在“文件”中只拷贝一个备份 ZIP，或改选文件夹。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy a single backup ZIP in Files, or select its folder."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copia un solo ZIP de respaldo en Archivos o selecciona su carpeta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「ファイル」でバックアップZIPを1つだけコピーするか、フォルダを選択してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 앱에서 백업 ZIP 하나만 복사하거나 해당 폴더를 선택하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在「檔案」中只拷貝一個備份 ZIP，或改選檔案夾。"
+          }
+        }
+      }
+    },
+    "正在读取备份…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading backup…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leyendo el respaldo…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックアップを読み込み中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업 읽는 중…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在讀取備份…"
+          }
+        }
+      }
+    },
+    "正在校验 ZIP 和本机回滚副本…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking the ZIP and the local rollback copy…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificando el ZIP y la copia local para revertir los cambios…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIPと、このデバイスを元に戻すためのコピーを確認中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIP과 이 기기의 복원 취소용 사본을 확인하는 중…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在驗證 ZIP 和此裝置的還原副本…"
+          }
+        }
+      }
+    },
+    "恢复已取消，请在前台空闲时重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore canceled. Try again with Fish open and idle."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restauración cancelada. Inténtalo de nuevo con Fish en primer plano y sin tareas en curso."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復元をキャンセルしました。Fishを開いたまま、処理が終わってからやり直してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복원을 취소했습니다. Fish를 열어 둔 채 실행 중인 작업이 없을 때 다시 시도하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消回復。請保持 Fish 在前景，等工作結束後再試一次。"
+          }
+        }
+      }
+    },
+    "文件夹里没有 ZIP。请放入原始压缩包，不要解压。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No ZIP in this folder. Put the original ZIP here without extracting it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay ningún ZIP en esta carpeta. Pon aquí el archivo ZIP original sin descomprimirlo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダにZIPがありません。元のZIPを解凍せずに入れてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 폴더에 ZIP이 없습니다. 원본 ZIP의 압축을 풀지 말고 이 폴더에 넣으세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檔案夾裡沒有 ZIP。請放入原始壓縮檔，不要解壓縮。"
+          }
+        }
+      }
+    },
+    "找到多个 ZIP。请把要恢复的那一个单独放进新文件夹。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Found more than one ZIP. Put only the one you want to restore in a new folder."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se encontraron varios ZIP. Pon solo el que quieras restaurar en una carpeta nueva."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複数のZIPが見つかりました。復元したいZIPを1つだけ新しいフォルダに入れてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIP이 여러 개 있습니다. 복원할 ZIP 하나만 새 폴더에 넣으세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "找到多個 ZIP。請將要回復的那一個單獨放進新的檔案夾。"
+          }
+        }
+      }
+    },
+    "ZIP 已通过校验，但无法创建本机回滚副本。请先完成 Fish 初始化，再尝试导出本机备份。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The ZIP passed verification, but Fish couldn’t make a rollback copy on this device. Finish setting up Fish and try exporting a local backup first."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El ZIP pasó la verificación, pero Fish no pudo crear una copia local para revertir los cambios. Termina de configurar Fish e intenta exportar un respaldo local primero."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIPの検証に成功しましたが、このデバイスを元に戻すためのコピーを作成できませんでした。Fishの初期設定を終えてから、まずこのデバイスのバックアップの書き出しをお試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIP 확인은 완료했지만 이 기기에서 복원을 취소할 때 쓸 사본을 만들 수 없습니다. Fish의 초기 설정을 마치고 먼저 기기 백업을 내보내 보세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIP 已通過驗證，但無法建立此裝置的還原副本。請先完成 Fish 初始設定，再嘗試輸出本機備份。"
+          }
+        }
+      }
+    },
     "从 ZIP 恢复" : {
       "localizations" : {
         "en" : {
