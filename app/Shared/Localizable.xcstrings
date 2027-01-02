@@ -1,6 +1,312 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "学习内容已变化，请返回列表核对后重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Study content changed. Check the list before trying again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El contenido de estudio ha cambiado. Revisa la lista y vuelve a intentarlo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "学習内容が変更されました。一覧に戻って確認し、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "학습 내용이 변경되었습니다. 목록으로 돌아가 확인한 후 다시 시도하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "學習內容已變更，請返回列表確認後再試一次。"
+          }
+        }
+      }
+    },
+    "当前学习库已有数据，未导入。请保留原库和备份，仅在空学习库导入 data.json。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This library already contains data. Nothing was imported. Keep your library and backups. Import data.json only into an empty library."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La biblioteca ya contiene datos. No se ha importado nada. Conserva la biblioteca y las copias de seguridad. Importa data.json solo en una biblioteca vacía."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "学習ライブラリに既存のデータがあるため、読み込みませんでした。元のデータとバックアップを保管し、空のライブラリにのみ data.json を読み込んでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기존 학습 데이터가 있어 가져오지 않았습니다. 원본과 백업은 보관하고 빈 학습 라이브러리에만 data.json을 가져오세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前學習庫已有資料，未匯入。請保留原學習庫和備份，僅在空白學習庫匯入 data.json。"
+          }
+        }
+      }
+    },
+    "还会删除 %lld 张闪卡、%lld 条掌握路径、%lld 个图表，以及学习轨迹和画像。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This also deletes %lld flashcards, %lld mastery paths, %lld visuals, your study history and your learning profile."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "También se eliminarán %lld tarjetas, %lld rutas de dominio, %lld gráficos, el historial y el perfil de aprendizaje."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "さらに、暗記カード %lld 枚、習得パス %lld 件、図表 %lld 件、学習履歴とプロフィールも削除されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플래시카드 %lld장, 학습 경로 %lld개, 시각 자료 %lld개, 학습 활동 내역과 프로필도 삭제됩니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還會刪除 %lld 張閃卡、%lld 條精熟路徑、%lld 個圖表，以及學習軌跡與個人檔案。"
+          }
+        }
+      }
+    },
+    "应用内的 %lld 份学习备份也会删除。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This also deletes the %lld in-app learning backups."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "También se eliminarán las %lld copias de seguridad de aprendizaje guardadas en la aplicación."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリ内の学習バックアップ %lld 件も削除されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱 내 학습 백업 %lld개도 삭제됩니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App 內的 %lld 份學習備份也會刪除。"
+          }
+        }
+      }
+    },
+    "存储到“文件”" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save to Files"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guardar en Archivos"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“ファイル”に保存"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일에 저장"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存到「檔案」"
+          }
+        }
+      }
+    },
+    "分享文本" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share Text"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compartir texto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テキストを共有"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "텍스트 공유"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分享文字"
+          }
+        }
+      }
+    },
+    "导出 Anki 闪卡（%lld 张 · .txt）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export Anki flashcards (%lld cards · .txt)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exportar tarjetas Anki (%lld tarjetas · .txt)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anki カードを書き出す（%lld 枚 · .txt）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anki 플래시카드 내보내기(%lld장 · .txt)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出 Anki 閃卡（%lld 張 · .txt）"
+          }
+        }
+      }
+    },
+    "选择「存储到“文件”」保存 UTF-8 文本文件。用 Anki 导入时，请保留制表符分隔与 HTML 格式。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Save to Files for a UTF-8 text file. Keep tab separation and HTML formatting when importing into Anki."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selecciona Guardar en Archivos para obtener un archivo de texto UTF-8. Al importar en Anki, conserva los tabuladores y el formato HTML."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「“ファイル”に保存」で UTF-8 のテキストファイルを保存します。Anki に読み込むときはタブ区切りと HTML 形式を維持してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일에 저장을 선택해 UTF-8 텍스트 파일로 저장하세요. Anki로 가져올 때 탭 구분과 HTML 형식을 유지하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇「儲存到『檔案』」儲存 UTF-8 純文字檔。匯入 Anki 時，請保留定位字元分隔及 HTML 格式。"
+          }
+        }
+      }
+    },
+    "这个笔记本里的闪卡也会删除，无法恢复。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The flashcards in this notebook will also be deleted. This cannot be undone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "También se eliminarán las tarjetas de este cuaderno. Esta acción no se puede deshacer."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このノートブックの暗記カードも削除されます。この操作は取り消せません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 노트의 플래시카드도 삭제됩니다. 이 작업은 실행 취소할 수 없습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此筆記本裡的閃卡也會刪除，無法復原。"
+          }
+        }
+      }
+    },
     "列表已变化，请刷新后重试。" : {
       "localizations" : {
         "en" : {

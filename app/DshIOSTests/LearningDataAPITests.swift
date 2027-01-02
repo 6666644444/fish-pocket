@@ -13,6 +13,19 @@ final class LearningDataAPITests: XCTestCase {
         let text = LearningDataText.scope(summary)
         XCTAssertTrue(text.contains("5"))
         XCTAssertTrue(text.contains("7"))
+        XCTAssertThrowsError(try summary.deletionRequest())
+    }
+
+    func testWholeLibraryDeletionUsesOnlyTheReviewedScope() throws {
+        let reply = #"{"ok":true,"result":{"notebooks":2,"notes":5,"memories":3,"documents":1,"questions":7,"mistakes":2,"research":4,"flashcards":512,"paths":27,"visuals":33,"backups":18,"revision":"confirmed"}}"#
+        var summary = try LearningAPI.decode(LearningDataSummary.self, data: data(reply), status: 200)
+        let text = LearningDataText.scope(summary)
+        for n in ["512", "27", "33", "18"] { XCTAssertTrue(text.contains(n)) }
+        let params = try summary.deletionRequest()
+        XCTAssertEqual(params["confirm"]?.string, "delete-learning-data")
+        XCTAssertEqual(params["expectedRevision"]?.string, "confirmed")
+        summary.backups = nil
+        XCTAssertThrowsError(try summary.deletionRequest())
     }
 
     func testDecodesExportBackupsAndRestore() throws {

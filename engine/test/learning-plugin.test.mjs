@@ -119,6 +119,116 @@ async function editorLibrary(t) {
   return { file, ok, conflict, seed, ...await seed() };
 }
 
+test('a stale flashcard screen cannot remove a reused card from another book, export changed content or write into a replacement', async t => {
+  const { book, ok, conflict, note } = await editorLibrary(t);
+  const parent = inBook(book);
+  const input = { ...parent, front: 'Q', back: 'A' };
+  const first = await ok('flashcards.createChecked', input);
+  const other = await ok('notebooks.create', { title: 'unrelated' });
+  const old = await ok('flashcards.deck', parent);
+  assert.equal((await ok('flashcards.count', parent)), 1);
+  assert.deepEqual(old.items, [first]);
+  assert.ok(old.revision);
+  const action = { ...parent, expectedRevision: old.revision };
+  const exported = await ok('flashcards.exportAnkiChecked', action);
+  assert.equal(exported.count, 1);
+  assert.ok(exported.text.includes('Q\tA\t'));
+  await ok('flashcards.delete', { id: first.id });
+  const reused = await ok('flashcards.create', { notebookId: other.id, front: 'other', back: 'B' });
+  assert.equal(first.id, reused.id);
+  await conflict('flashcards.deleteChecked', { ...action, id: first.id });
+  await conflict('flashcards.exportAnkiChecked', action);
+  const empty = await ok('flashcards.deck', parent);
+  assert.notEqual(empty.revision, old.revision);
+  await conflict('flashcards.deleteChecked', { ...parent, expectedRevision: empty.revision, id: reused.id });
+  assert.deepEqual(await ok('flashcards.list', { notebookId: other.id }), [reused]);
+  const second = await ok('flashcards.createChecked', input);
+  const full = await ok('flashcards.deck', parent);
+  await ok('notes.update', { id: note.id, title: 'unrelated note change' });
+  assert.equal((await ok('flashcards.deck', parent)).revision, full.revision);
+  await ok('flashcards.deleteChecked', { ...parent, id: second.id, expectedRevision: full.revision });
+  await ok('notebooks.delete', { id: other.id });
+  await ok('notebooks.delete', { id: book.id });
+  assert.equal((await ok('notebooks.create', { title: 'replacement' })).id, book.id);
+  for (const name of ['count', 'deck', 'createChecked', 'deleteChecked', 'exportAnkiChecked']) {
+    await conflict('flashcards.' + name, { ...input, ...action, id: first.id });
+  }
+  assert.deepEqual(await ok('flashcards.list', { notebookId: book.id }), []);
+});
+
+test('a path can be refreshed after a step but a stale node edit or confirmation cannot alter its successor', async t => {
+  const { ok, conflict } = await editorLibrary(t);
+  const create = { title: 'Algebra', nodes: [{ title: 'A' }, { title: 'B', prerequisites: [1] }] };
+  await ok('mastery.create', create);
+  const [initial] = await ok('mastery.listChecked');
+  const identity = { id: initial.id, expectedIdentity: initial.editIdentity };
+  const first = await ok('mastery.getChecked', identity);
+  assert.ok(first.editRevision && first.editIdentity);
+  assert.equal(initial.editRevision, first.editRevision);
+  const params = { ...expected(first), ordinal: 1, status: 'mastered', masteryScore: 1 };
+  const fresh = await ok('mastery.updateNodeChecked', params);
+  assert.deepEqual(fresh.nodes.map(n => n.status), ['mastered', 'available']);
+  assert.equal(first.editIdentity, fresh.editIdentity);
+  assert.notEqual(first.editRevision, fresh.editRevision);
+  assert.deepEqual(await ok('mastery.getChecked', identity), fresh);
+  await conflict('mastery.updateNodeChecked', { ...params, status: 'learning' });
+  await conflict('mastery.deleteChecked', expected(initial));
+  await ok('mastery.updateNode', { pathId: initial.id, ordinal: 2, status: 'learning' });
+  await conflict('mastery.deleteChecked', expected(fresh));
+  const current = await ok('mastery.getChecked', identity);
+  await ok('mastery.deleteChecked', expected(current));
+  const next = await ok('mastery.create', { ...create, title: 'replacement' });
+  assert.equal(next.id, initial.id);
+  await conflict('mastery.getChecked', identity);
+  await conflict('mastery.updateNodeChecked', { ...params, ...expected(current) });
+  await conflict('mastery.deleteChecked', expected(current));
+  assert.deepEqual(await ok('mastery.get', { id: next.id }), next);
+});
+
+test('a visual opened or deleted from a stale page never resolves to a replacement with the same id', async t => {
+  const { ok, conflict } = await editorLibrary(t);
+  const input = { title: 'diagram', kind: 'svg', code: '<svg/>' };
+  const saved = await ok('visuals.create', input);
+  const [v] = await ok('visuals.page', { limit: 20 });
+  assert.ok(v.editRevision);
+  assert.equal((await ok('visuals.getChecked', expected(v))).code, input.code);
+  await ok('visuals.deleteChecked', expected(v));
+  const replacement = await ok('visuals.create', { ...input, code: '<svg><!--second--></svg>' });
+  assert.equal(replacement.id, saved.id);
+  await conflict('visuals.getChecked', expected(v));
+  await conflict('visuals.deleteChecked', expected(v));
+  await conflict('visuals.deleteChecked', { id: replacement.id });
+  assert.equal((await ok('visuals.get', { id: replacement.id })).code, replacement.code);
+});
+
+test('deleting the whole library checks the reviewed counts, backup changes and even a same-count update', async t => {
+  const { ok, conflict, book, note } = await editorLibrary(t);
+  await ok('flashcards.create', { notebookId: book.id, front: 'f', back: 'b' });
+  await ok('mastery.create', { title: 'path', nodes: [{ title: 'A' }] });
+  await ok('visuals.create', { title: 'figure', kind: 'svg', code: '<svg/>' });
+  const review = () => ok('data.reviewDeletion');
+  const request = row => ({ confirm: 'delete-learning-data', expectedRevision: row.revision });
+  const first = await review();
+  assert.ok(first.revision);
+  assert.deepEqual([first.flashcards, first.paths, first.visuals, first.backups], [1, 1, 1, 0]);
+  await ok('notes.update', { id: note.id, title: 'same timestamp and count' });
+  await conflict('data.deleteChecked', request(first));
+  const second = await review();
+  await ok('backup.create');
+  await conflict('data.deleteChecked', request(second));
+  const third = await review();
+  assert.equal(third.backups, 1);
+  await ok('data.export');
+  await conflict('data.deleteChecked', request(third));
+  assert.equal((await ok('notes.get', { id: note.id })).title, 'same timestamp and count');
+  await conflict('data.deleteChecked', { confirm: 'delete-learning-data' });
+  const final = await review();
+  assert.equal((await ok('data.deleteChecked', request(final))).deleted, true);
+  await ok('notebooks.create', { title: 'new' });
+  await conflict('data.deleteChecked', request(final));
+  assert.equal((await ok('data.summary')).notebooks, 1);
+});
+
 test('native memory pages report the full deletion count and refuse a stale confirmation', async (t) => {
   const { ok, conflict, book, note } = await editorLibrary(t);
   for (let i = 1; i <= 235; i++) await ok('memories.create', { content: 'revision ' + i });

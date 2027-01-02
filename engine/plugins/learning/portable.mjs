@@ -323,11 +323,15 @@ function importMemories(db, records, includesMemoryEvidence) {
 export function importLibrary(store, data) {
   if (data?.format !== EXPORT_FORMAT || !Number.isInteger(data.version) || data.version < 1) throw new LearningError('invalid', 'this is not a learning export');
   if (data.version > EXPORT_VERSION) throw new LearningError('conflict', `the export is format ${data.version}, newer than this app's ${EXPORT_VERSION}`);
-  if (!isEmpty(store)) throw new LearningError('conflict', 'the learning library is not empty; delete the learning data first or restore a backup');
+  const requireEmpty = () => {
+    if (!isEmpty(store)) throw new LearningError('conflict', 'the learning library is not empty; nothing imported. Keep your current data and only import into an empty library.');
+  };
+  requireEmpty();
   checkStudyData(data);
   const list = (value) => (Array.isArray(value) ? value : []);
   const db = store.db;
   return store.transaction(() => {
+    requireEmpty(); // Recheck under the write lock, after validating the file.
     if (data.settings) {
       // A portable file can carry opt-outs into a fresh library. It cannot
       // grant an opt-in or replace a choice already made on this device.

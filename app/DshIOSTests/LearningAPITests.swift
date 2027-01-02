@@ -37,7 +37,13 @@ final class LearningAPITests: XCTestCase {
         XCTAssertEqual(original?.total, 235)
         XCTAssertEqual(pages.rows.count, 100)
         XCTAssertTrue(pages.hasMore)
-        await pages.load(more: true, fetch: read)
+        await pages.load(more: true) { _, _ in throw URLError(.timedOut) }
+        XCTAssertNotNil(pages.error)
+        XCTAssertTrue(pages.retryMore)
+        XCTAssertEqual(pages.rows.count, 100)
+        await pages.load(more: pages.retryMore, fetch: read)
+        XCTAssertEqual(pages.rows.count, 200)
+        XCTAssertFalse(pages.retryMore)
         await pages.load(more: true, fetch: read)
         XCTAssertEqual(offsets, [0, 99, 199])
         XCTAssertEqual(pages.rows, records)
@@ -206,6 +212,21 @@ final class LearningAPITests: XCTestCase {
         let ankiReply = ##"{"ok":true,"result":{"deck":"DeepTutor::数学","count":1,"text":"#separator:tab\nQ\tA\ttag\n"}}"##
         let anki = try LearningAPI.decode(AnkiExport.self, data: data(ankiReply), status: 200)
         XCTAssertEqual(anki.count, 1)
+    }
+
+    func testDeckTargetBindsTheDisplayedRevisionAndNotebookIdentity() throws {
+        let notebook = LearningNotebook(id: 42, title: "笔记", noteCount: 0, createdAt: 0, updatedAt: 0,
+                                        editIdentity: "identity", editRevision: "book")
+        let reply = #"{"ok":true,"result":{"items":[{"id":1,"notebookId":42,"front":"Q","back":"A","tags":"","createdAt":1}],"revision":"deck"}}"#
+        let deck = try LearningAPI.decode(LearningDeck.self, data: data(reply), status: 200)
+        XCTAssertEqual(deck.items.first?.notebookId, notebook.id)
+        let params = deck.target(in: notebook)
+        XCTAssertEqual(params["notebookId"]?.int, 42)
+        XCTAssertEqual(params["expectedNotebook"]?.string, "identity")
+        XCTAssertEqual(params["expectedRevision"]?.string, "deck")
+        let text = "#separator:tab\n#html:true\n&#35;include &lt;vector&gt;\t答案<br>第二行\tC++\n"
+        let document = AnkiTextDocument(AnkiExport(deck: "DeepTutor::笔记", count: 1, text: text))
+        XCTAssertEqual(document.data, data(text))
     }
 
     func testDecodesSettings() throws {

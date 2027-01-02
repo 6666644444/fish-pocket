@@ -60,6 +60,7 @@ final class LearningPages<Item: Identifiable & Equatable & Decodable & Sendable>
     private(set) var loaded = false
     private(set) var error: String?
     private(set) var snapshot: LearningListSnapshot?
+    private(set) var retryMore = false
     var rows: [Item] { window.rows }
     var hasMore: Bool { window.hasMore }
     var loading: Bool { request != nil }
@@ -67,6 +68,7 @@ final class LearningPages<Item: Identifiable & Equatable & Decodable & Sendable>
     func reset() {
         request = nil
         snapshot = nil
+        retryMore = false
         window = LearningListWindow()
         loaded = false
         error = nil
@@ -103,11 +105,13 @@ final class LearningPages<Item: Identifiable & Equatable & Decodable & Sendable>
             }
             window = next
             snapshot = stamp
+            retryMore = false
             error = nil
             loaded = true
             return true
         } catch {
             guard request == ticket, !Task.isCancelled else { return false }
+            retryMore = more
             self.error = error.localizedDescription
             loaded = true
             return false
@@ -208,6 +212,17 @@ struct LearningFlashcard: Codable, Identifiable, Hashable, Sendable {
     let createdAt: Double
 }
 
+struct LearningDeck: Decodable, Sendable {
+    let items: [LearningFlashcard]
+    let revision: String
+
+    func target(in book: LearningNotebook) -> [String: JSON] {
+        var params = LearningAPI.noteParent(book)
+        params["expectedRevision"] = .string(revision)
+        return params
+    }
+}
+
 struct AnkiExport: Codable, Hashable, Sendable {
     let deck: String
     let count: Int
@@ -223,6 +238,8 @@ struct MasteryPathSummary: Codable, Identifiable, Hashable, Sendable {
     let masteredNodes: Int
     let createdAt: Double
     let updatedAt: Double
+    var editIdentity: String? = nil
+    var editRevision: String? = nil
 }
 
 struct MasteryNode: Codable, Identifiable, Hashable, Sendable {
@@ -248,6 +265,8 @@ struct MasteryPathDetail: Codable, Identifiable, Hashable, Sendable {
     let nodes: [MasteryNode]
     let createdAt: Double
     let updatedAt: Double
+    var editIdentity: String? = nil
+    var editRevision: String? = nil
 }
 
 struct LearningVisual: Codable, Identifiable, Hashable, Sendable {
@@ -260,6 +279,7 @@ struct LearningVisual: Codable, Identifiable, Hashable, Sendable {
     let code: String?
     let summary: String
     let createdAt: Double
+    var editRevision: String? = nil
 }
 
 struct SM2RatingResult: Codable, Hashable, Sendable {
@@ -553,49 +573,61 @@ struct LearningClient: Sendable {
         try await call("memories.synthesis", as: LearningMemorySynthesis?.self)
     }
 
-    func flashcards(in notebookId: Int) async throws -> [LearningFlashcard] {
-        try await call("flashcards.list", ["notebookId": .number(Double(notebookId))])
+    func flashcardCount(in book: LearningNotebook) async throws -> Int {
+        try await call("flashcards.count", LearningAPI.noteParent(book))
     }
-    func createFlashcard(in notebookId: Int, front: String, back: String, tags: String = "") async throws -> LearningFlashcard {
-        try await call("flashcards.create", [
-            "notebookId": .number(Double(notebookId)),
-            "front": .string(front),
-            "back": .string(back),
-            "tags": .string(tags),
-        ])
+    func flashcards(in book: LearningNotebook) async throws -> LearningDeck {
+        let deck: LearningDeck = try await call("flashcards.deck", LearningAPI.noteParent(book))
+        guard !deck.revision.isEmpty, deck.items.allSatisfy({ $0.notebookId == book.id }) else {
+            throw LearningError(kind: "transport", message: String(localized: "学习数据的格式和 App 不一致"), status: 200)
+        }
+        return deck
     }
-    func deleteFlashcard(_ id: Int) async throws {
-        _ = try await call("flashcards.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
+    func createFlashcard(in book: LearningNotebook, front: String, back: String, tags: String = "") async throws -> LearningFlashcard {
+        var params = LearningAPI.noteParent(book)
+        params["front"] = .string(front)
+        params["back"] = .string(back)
+        params["tags"] = .string(tags)
+        return try await call("flashcards.createChecked", params)
     }
-    func exportAnki(notebookId: Int) async throws -> AnkiExport {
-        try await call("flashcards.exportAnki", ["notebookId": .number(Double(notebookId))])
+    func deleteFlashcard(_ card: LearningFlashcard, in book: LearningNotebook, deck: LearningDeck) async throws {
+        var params = deck.target(in: book)
+        params["id"] = .number(Double(card.id))
+        _ = try await call("flashcards.deleteChecked", params, as: LearningDeleted.self)
+    }
+    func exportAnki(in book: LearningNotebook, deck: LearningDeck) async throws -> AnkiExport {
+        let result: AnkiExport = try await call("flashcards.exportAnkiChecked", deck.target(in: book))
+        guard result.count == deck.items.count, !result.text.isEmpty else {
+            throw LearningError(kind: "conflict", message: String(localized: "列表已变化，请刷新后重试。"), status: 409)
+        }
+        return result
     }
 
-    func masteryPaths() async throws -> [MasteryPathSummary] { try await call("mastery.list") }
-    func masteryPath(_ id: Int) async throws -> MasteryPathDetail {
-        try await call("mastery.get", ["id": .number(Double(id))])
+    func masteryPaths() async throws -> [MasteryPathSummary] { try await call("mastery.listChecked") }
+    func masteryPath(_ path: MasteryPathSummary) async throws -> MasteryPathDetail {
+        try await call("mastery.getChecked", [
+            "id": .number(Double(path.id)), "expectedIdentity": path.editIdentity.map(JSON.string) ?? .null,
+        ])
     }
-    func updateMasteryNode(pathId: Int, ordinal: Int, status: String, masteryScore: Double? = nil) async throws -> MasteryPathDetail {
-        var params: [String: JSON] = [
-            "pathId": .number(Double(pathId)),
-            "ordinal": .number(Double(ordinal)),
-            "status": .string(status),
-        ]
-        if let masteryScore { params["masteryScore"] = .number(masteryScore) }
-        return try await call("mastery.updateNode", params)
+    func updateMasteryNode(in path: MasteryPathDetail, ordinal: Int, status: String, masteryScore: Double) async throws -> MasteryPathDetail {
+        var params = LearningAPI.editTarget(path.id, path.editRevision)
+        params["ordinal"] = .number(Double(ordinal))
+        params["status"] = .string(status)
+        params["masteryScore"] = .number(masteryScore)
+        return try await call("mastery.updateNodeChecked", params)
     }
-    func deleteMasteryPath(_ id: Int) async throws {
-        _ = try await call("mastery.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
+    func deleteMasteryPath(_ path: MasteryPathSummary) async throws {
+        _ = try await call("mastery.deleteChecked", LearningAPI.editTarget(path.id, path.editRevision), as: LearningDeleted.self)
     }
 
     func visuals(offset: Int, limit: Int) async throws -> [LearningVisual] {
-        try await call("visuals.list", ["offset": .number(Double(offset)), "limit": .number(Double(limit))])
+        try await call("visuals.page", ["offset": .number(Double(offset)), "limit": .number(Double(limit))])
     }
-    func visual(_ id: Int) async throws -> LearningVisual {
-        try await call("visuals.get", ["id": .number(Double(id))])
+    func visual(_ item: LearningVisual) async throws -> LearningVisual {
+        try await call("visuals.getChecked", LearningAPI.editTarget(item.id, item.editRevision))
     }
-    func deleteVisual(_ id: Int) async throws {
-        _ = try await call("visuals.delete", ["id": .number(Double(id))], as: LearningDeleted.self)
+    func deleteVisual(_ item: LearningVisual) async throws {
+        _ = try await call("visuals.deleteChecked", LearningAPI.editTarget(item.id, item.editRevision), as: LearningDeleted.self)
     }
 
     func rateQuestion(_ question: QuizQuestion, rating: String) async throws -> SM2RatingResult {

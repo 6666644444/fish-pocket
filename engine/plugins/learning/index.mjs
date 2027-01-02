@@ -50,11 +50,12 @@ import path from 'node:path';
 const publicBackup = ({ name, bytes, createdAt, kind }) => ({ name, bytes, createdAt, kind });
 
 /** What the library holds, for the deletion dialog. */
-function summary(store) {
+function summary(store, full = false) {
   const count = (table) => store.db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n;
   return {
     notebooks: count('notebooks'), notes: count('notes'), memories: count('memories'), documents: count('kb_documents'),
     questions: count('quiz_questions'), mistakes: count('quiz_mistakes'), research: count('research_jobs'),
+    ...(full && { flashcards: count('note_flashcards'), paths: count('mastery_paths'), visuals: count('learning_visuals') }),
   };
 }
 
@@ -175,15 +176,50 @@ export const METHODS = {
   'memories.traces': ({ store }, p) => store.recentTraces(p),
   'memories.synthesis': ({ store }) => store.latestSynthesis(),
   'memories.synthesize': ({ store }, p) => store.saveSynthesis(p),
+  // A deck token covers the cards and the notebook title used in the export.
+  // The checked writes are separate routes so older engines cannot ignore them.
+  'flashcards.count': editor((s, p, e) => {
+    e.check('parent', p.notebookId, p.expectedNotebook);
+    return s.flashcardCount(p);
+  }),
+  'flashcards.deck': editor((s, p, e) => {
+    e.check('parent', p.notebookId, p.expectedNotebook);
+    return { items: s.listFlashcards(p), revision: e.deckRevision(p.notebookId) };
+  }),
+  'flashcards.createChecked': checked('parent', (s, { notebookId, front, back, tags }) =>
+    s.createFlashcard({ notebookId, front, back, tags })),
+  'flashcards.deleteChecked': checked('parent', (s, p, e) => {
+    e.check('deck', p.notebookId, p.expectedRevision);
+    return s.deleteFlashcardFromBook(p);
+  }),
+  'flashcards.exportAnkiChecked': editor((s, p, e) => {
+    e.check('parent', p.notebookId, p.expectedNotebook);
+    e.check('deck', p.notebookId, p.expectedRevision);
+    return s.exportAnki(p);
+  }),
   'flashcards.list': ({ store }, p) => store.listFlashcards(p),
   'flashcards.create': ({ store }, p) => store.createFlashcard(p),
   'flashcards.delete': ({ store }, p) => store.deleteFlashcard(p),
   'flashcards.exportAnki': ({ store }, p) => store.exportAnki(p),
+  'mastery.listChecked': editor((s, p, e) => s.listMasteryPaths().map(e.path)),
+  'mastery.getChecked': editor((s, p, e) => {
+    e.check('pathIdentity', p.id, p.expectedIdentity);
+    return e.path(s.getMasteryPath(p));
+  }),
+  'mastery.updateNodeChecked': checked('path', (s, { id, ordinal, status, masteryScore }, e) =>
+    e.path(s.updateMasteryNode({ pathId: id, ordinal, status, masteryScore }))),
+  'mastery.deleteChecked': checked('path', (s, p) => s.deleteMasteryPath(p)),
   'mastery.list': ({ store }) => store.listMasteryPaths(),
   'mastery.get': ({ store }, p) => store.getMasteryPath(p),
   'mastery.create': ({ store }, p) => store.createMasteryPath(p),
   'mastery.updateNode': ({ store }, p) => store.updateMasteryNode(p),
   'mastery.delete': ({ store }, p) => store.deleteMasteryPath(p),
+  'visuals.page': editor((s, p, e) => s.listVisuals(p).map(e.visual)),
+  'visuals.getChecked': editor((s, p, e) => {
+    e.check('visual', p.id, p.expectedRevision);
+    return e.visual(s.getVisual(p));
+  }),
+  'visuals.deleteChecked': checked('visual', (s, p) => s.deleteVisual(p)),
   'visuals.list': ({ store }, p) => store.listVisuals(p),
   'visuals.get': ({ store }, p) => store.getVisual(p),
   'visuals.create': ({ store }, p) => store.saveVisual(p),
@@ -327,7 +363,9 @@ export const METHODS = {
   'research.test': ({ store, credentials, fetchImpl }, p) => testCustomProfile({ store, credentials: credentials?.(), params: p, ...(fetchImpl ? { fetchImpl } : {}) }),
   // M6: export, import, backup, restore and deleting all learning data. Only `$DSH_HOME/learning`
   // is touched (portable.mjs).
-  'data.summary': ({ store }) => summary(store),
+  'data.summary': ({ store }, p) => summary(store, p?.detailed === true),
+  'data.reviewDeletion': ({ portable }) => portable.reviewDeletion(),
+  'data.deleteChecked': ({ portable }, p) => portable.deleteAll(p, true),
   'data.export': ({ portable }, p) => portable.export(p),
   'data.import': ({ portable }, p) => portable.import(p),
   // `local`: the phone's time as YYYY-MM-DD-HH-mm-ss, for the file name (portable.mjs stamp).
@@ -623,7 +661,14 @@ export default class Learning {
       stop.abort();
       await indexing?.catch(() => {});
     };
+    // Native whole-library deletion is a two-step action. Keep just the latest
+    // review, in memory. A reopen, an export/backup mutation, a write on this
+    // connection or an external commit makes the confirmation obsolete.
+    let deletionReview;
+    const changes = library => library.db.prepare('SELECT total_changes() AS n').get().n;
+    const version = library => library.db.prepare('PRAGMA main.data_version').get().data_version;
     const closeLibrary = () => {
+      deletionReview = undefined;
       store?.close();
       store = undefined;
     };
@@ -640,14 +685,30 @@ export default class Learning {
       }
     };
     const portable = {
-      export: (p) => exportLibrary(open(), learningDir(), Date.now(), {
-        local: p?.local, includeMemoryEvidence: p?.includeMemoryEvidence,
-      }),
+      reviewDeletion: () => {
+        const library = open();
+        return library.transaction(() => {
+          const revision = library.db.prepare('SELECT lower(hex(randomblob(16))) AS tag').get().tag;
+          const counts = { ...summary(library, true), backups: listBackups(learningDir()).length };
+          deletionReview = { library, revision, changes: changes(library), version: version(library) };
+          return { ...counts, revision };
+        });
+      },
+      export: (p) => {
+        deletionReview = undefined;
+        return exportLibrary(open(), learningDir(), Date.now(), {
+          local: p?.local, includeMemoryEvidence: p?.includeMemoryEvidence,
+        });
+      },
       import: (p) => (p?.data !== undefined ? importLibrary(open(), p.data) : importExport(open(), String(p?.path ?? ''))),
-      backup: (p) => publicBackup(backupLibrary(open(), learningDir(), Date.now(), { local: p?.local })),
+      backup: (p) => {
+        deletionReview = undefined;
+        return publicBackup(backupLibrary(open(), learningDir(), Date.now(), { local: p?.local }));
+      },
       listBackups: () => listBackups(learningDir()).map(publicBackup),
       deleteBackup: (p) => {
         requireLibraryAvailable();
+        deletionReview = undefined;
         return deleteBackup(learningDir(), p?.name);
       },
       restore: async (p) => {
@@ -675,9 +736,18 @@ export default class Learning {
         open();
         return result;
       },
-      deleteAll: async (p) => {
+      deleteAll: async (p, checked = false) => {
         if (p?.confirm !== 'delete-learning-data') throw new LearningError('invalid', 'confirm must be "delete-learning-data"');
+        const ensureReviewed = () => {
+          const seen = deletionReview;
+          if (checked && (!seen || seen.revision !== p.expectedRevision || seen.library !== store ||
+              seen.changes !== changes(store) || seen.version !== version(store))) {
+            throw new LearningError('conflict', 'the learning library changed; review it again before deleting');
+          }
+        };
+        ensureReviewed();
         return replacing(() => {
+          ensureReviewed(); // after the indexer stopped, before closing the same connection
           closeLibrary();
           return deleteLearningData(learningDir());
         });

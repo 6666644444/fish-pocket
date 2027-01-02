@@ -335,7 +335,7 @@ struct LearningHomePage: View {
         ) { book in
             Button("删除笔记本和其中的 \(book.noteCount) 条笔记", role: .destructive) { Task { await delete(book) } }
         } message: { _ in
-            Text("删除后无法恢复。")
+            Text("这个笔记本里的闪卡也会删除，无法恢复。")
         }
         .task { await load() }
         .refreshable { await load() }
@@ -496,7 +496,7 @@ struct LearningPageFooter<Item: Identifiable & Equatable & Decodable & Sendable>
     var body: some View {
         if let error = pages.error {
             Text(error).font(.footnote).foregroundStyle(.red)
-            Button("重试") { Task { await load(false) } }.disabled(pages.loading)
+            Button("重试") { Task { await load(pages.retryMore) } }.disabled(pages.loading)
         } else if pages.hasMore {
             Button { Task { await load(true) } } label: {
                 HStack {
@@ -611,7 +611,7 @@ struct NotebookPage: View {
             do { return LearningBatch(try await client.notes(in: notebook, offset: offset, limit: limit)) }
             catch { throw LearningError(kind: "read", message: noteErrorMessage(error), status: 0) }
         }
-        if refreshed && !more, let cards = try? await client.flashcards(in: notebook.id) { flashcardCount = cards.count }
+        if refreshed && !more, let count = try? await client.flashcardCount(in: notebook) { flashcardCount = count }
     }
 
     private func search(_ text: String) async {

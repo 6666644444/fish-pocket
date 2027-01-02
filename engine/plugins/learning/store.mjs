@@ -838,6 +838,7 @@ export class LearningStore {
         sql += `
           CREATE TEMP TRIGGER editor_book_${op} AFTER ${op} ON main.notebooks BEGIN
             DELETE FROM editor_tags WHERE kind = 'book' AND target = ${row}.id;
+            DELETE FROM editor_tags WHERE kind = 'deck' AND target = ${row}.id${op === 'UPDATE' ? ' AND NEW.title IS NOT OLD.title' : ''};
             ${op === 'UPDATE' ? '' : `DELETE FROM editor_tags WHERE kind = 'parent' AND target = ${row}.id;`}
           END;
           CREATE TEMP TRIGGER editor_note_${op} AFTER ${op} ON main.notes BEGIN
@@ -852,7 +853,19 @@ export class LearningStore {
             DELETE FROM editor_tags WHERE kind = 'quiz' AND target = ${row}.id;
           END;
           CREATE TEMP TRIGGER editor_card_${op} AFTER ${op} ON main.note_flashcards BEGIN
-            DELETE FROM editor_tags WHERE kind = 'book' AND target = ${row}.notebook_id;
+            DELETE FROM editor_tags WHERE kind IN ('book', 'deck') AND target = ${row}.notebook_id;
+            ${op === 'UPDATE' ? "DELETE FROM editor_tags WHERE kind IN ('book', 'deck') AND target = OLD.notebook_id;" : ''}
+          END;
+          CREATE TEMP TRIGGER editor_visual_${op} AFTER ${op} ON main.learning_visuals BEGIN
+            DELETE FROM editor_tags WHERE kind = 'visual' AND target = ${row}.id;
+          END;
+          CREATE TEMP TRIGGER editor_path_${op} AFTER ${op} ON main.mastery_paths BEGIN
+            DELETE FROM editor_tags WHERE kind = 'path' AND target = ${row}.id;
+            ${op === 'UPDATE' ? '' : `DELETE FROM editor_tags WHERE kind = 'pathIdentity' AND target = ${row}.id;`}
+          END;
+          CREATE TEMP TRIGGER editor_node_${op} AFTER ${op} ON main.mastery_nodes BEGIN
+            DELETE FROM editor_tags WHERE kind = 'path' AND target = ${row}.path_id;
+            ${op === 'UPDATE' ? "DELETE FROM editor_tags WHERE kind = 'path' AND target = OLD.path_id;" : ''}
           END;`;
       }
       // An answer, correction or rating consumes the practice snapshot, even for
@@ -882,6 +895,9 @@ export class LearningStore {
           if (kind === 'memory' || kind === 'memories') {
             throw new LearningError('conflict', 'learning memories changed; review the list before trying again');
           }
+          if (['path', 'pathIdentity', 'visual', 'deck'].includes(kind)) {
+            throw new LearningError('conflict', 'the learning item changed; refresh and check the current item');
+          }
           throw new LearningError('conflict', kind === 'quiz'
             ? 'the question or practice record changed; check the question before submitting again'
             : 'the note or notebook changed; refresh before editing');
@@ -896,6 +912,9 @@ export class LearningStore {
           total: this.db.prepare('SELECT count(*) AS n FROM memories').get().n,
           revision: stamp('memories', 1),
         }),
+        visual: (row) => ({ ...row, editRevision: stamp('visual', row.id) }),
+        path: (row) => ({ ...row, editIdentity: stamp('pathIdentity', row.id), editRevision: stamp('path', row.id) }),
+        deckRevision: (notebookId) => stamp('deck', notebookId),
         quizTarget: (questionId) => stamp('quiz', questionId),
       });
     }, readOnly ? 'BEGIN' : 'BEGIN IMMEDIATE');
@@ -2481,11 +2500,23 @@ export class LearningStore {
     return { id: r.id, notebookId: r.notebook_id, noteId: r.note_id ?? null, front: r.front, back: r.back, tags: r.tags, createdAt: r.created_at };
   }
 
+  flashcardCount({ notebookId }) {
+    this.getNotebook(notebookId);
+    return this.db.prepare('SELECT count(*) AS n FROM note_flashcards WHERE notebook_id = ?').get(notebookId).n;
+  }
+
   listFlashcards({ notebookId }) {
     this.getNotebook(notebookId);
     return this.db.prepare('SELECT * FROM note_flashcards WHERE notebook_id = ? ORDER BY created_at DESC, id DESC')
       .all(id(notebookId, 'notebookId'))
       .map((r) => ({ id: r.id, notebookId: r.notebook_id, noteId: r.note_id ?? null, front: r.front, back: r.back, tags: r.tags, createdAt: r.created_at }));
+  }
+
+  deleteFlashcardFromBook({ id: cardId, notebookId }) {
+    const { changes } = this.db.prepare('DELETE FROM note_flashcards WHERE id = ? AND notebook_id = ?')
+      .run(id(cardId), id(notebookId, 'notebookId'));
+    if (!changes) throw new LearningError('conflict', 'the card is no longer in this notebook');
+    return { deleted: true };
   }
 
   deleteFlashcard({ id: cardId }) {

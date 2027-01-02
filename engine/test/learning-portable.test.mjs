@@ -70,6 +70,23 @@ test('data.json preserves study progress, note links and the next real SM-2 inte
   } finally { copy.close(); }
 });
 
+test('import checks for existing records again while holding the write lock', t => {
+  const source = new LearningStore(':memory:');
+  const target = new LearningStore(':memory:');
+  t.after(() => { source.close(); target.close(); });
+  source.createNotebook({ title: 'incoming' });
+  const data = dumpLibrary(source);
+  const transaction = target.transaction.bind(target);
+  // Simulate a writer that got in between validation and BEGIN IMMEDIATE.
+  target.transaction = work => {
+    target.createNotebook({ title: 'mine' });
+    return transaction(work);
+  };
+  assert.throws(() => importLibrary(target, data), err => err.kind === 'conflict' &&
+    err.message.includes('not empty') && !err.message.includes('delete the learning data'));
+  assert.deepEqual(target.listNotebooks().map(n => n.title), ['mine']);
+});
+
 test('a malformed study export cannot partially restore or mislink learning records', t => {
   const s = new LearningStore(':memory:');
   t.after(() => s.close());

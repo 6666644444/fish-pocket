@@ -488,7 +488,7 @@ struct ResearchJobPage: View {
                             }
                             .disabled(savingNote)
                         }
-                        ShareLink(item: report) { Label("分享报告", systemImage: "square.and.arrow.up") }
+                        ShareButton({ [report] }) { Label("分享报告", systemImage: "square.and.arrow.up") }
                     } header: {
                         if job.status == "done" { Text("报告") }
                         else { Text("阶段性报告") }

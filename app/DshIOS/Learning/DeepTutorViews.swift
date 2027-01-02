@@ -1,10 +1,18 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 // DeepTutor native SwiftUI surfaces:
 // 1. Mastery Paths (DAG knowledge graph with prerequisites, progress bars & manual status updates)
 // 2. Interactive Visual Teaching Artifacts (HTML / SVG / Mermaid / Chart rendered in WKWebView)
-// 3. Notebook Flashcards & one-tap Anki (.txt) export
+// 3. Notebook flashcards & Anki (.txt) export
+
+private func studyItemError(_ error: Error) -> String {
+    if let error = error as? LearningError, ["conflict", "not-found"].contains(error.kind) {
+        return String(localized: "学习内容已变化，请返回列表核对后重试。")
+    }
+    return error.localizedDescription
+}
 
 // MARK: - Mastery Paths
 
@@ -31,7 +39,7 @@ struct MasteryPathsPage: View {
                 } else {
                     ForEach(paths) { item in
                         NavigationLink {
-                            MasteryPathDetailPage(pathId: item.id, initialTitle: item.title)
+                            MasteryPathDetailPage(path: item)
                         } label: {
                             MasteryPathRow(item: item)
                         }
@@ -72,11 +80,11 @@ struct MasteryPathsPage: View {
     private func delete(_ item: MasteryPathSummary) async {
         Haptics.firm()
         do {
-            try await client.deleteMasteryPath(item.id)
-            paths.removeAll { $0.id == item.id }
+            try await client.deleteMasteryPath(item)
         } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
+            app.showToast(studyItemError(error), tone: .warning)
         }
+        await load()
     }
 }
 
@@ -108,8 +116,8 @@ private struct MasteryPathRow: View {
 
 struct MasteryPathDetailPage: View {
     @Environment(AppModel.self) private var app
-    let pathId: Int
-    let initialTitle: String
+    let path: MasteryPathSummary
+    @State private var request: UUID?
     @State private var detail: MasteryPathDetail?
     @State private var loadError: String?
     @State private var updating = false
@@ -141,8 +149,8 @@ struct MasteryPathDetailPage: View {
 
                 Section {
                     ForEach(detail.nodes) { node in
-                        MasteryNodeRow(node: node, updating: updating) { nextStatus, score in
-                            Task { await updateNode(node, status: nextStatus, score: score) }
+                        MasteryNodeRow(node: node, updating: updating || request != nil) { nextStatus, score in
+                            Task { await updateNode(node, in: detail, status: nextStatus, score: score) }
                         }
                     }
                 } header: {
@@ -157,29 +165,40 @@ struct MasteryPathDetailPage: View {
             }
         }
         .groupedList()
-        .navigationTitle(detail?.title ?? initialTitle)
+        .navigationTitle(detail?.title ?? path.title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .refreshable { await load() }
     }
 
     private func load() async {
+        guard !updating else { return }
+        let ticket = UUID()
+        request = ticket
+        defer { if request == ticket { request = nil } }
         do {
-            detail = try await client.masteryPath(pathId)
+            let current = try await client.masteryPath(path)
+            guard request == ticket, !Task.isCancelled else { return }
+            detail = current
             loadError = nil
         } catch {
-            loadError = error.localizedDescription
+            guard request == ticket, !Task.isCancelled else { return }
+            detail = nil
+            loadError = studyItemError(error)
         }
     }
 
-    private func updateNode(_ node: MasteryNode, status: String, score: Double) async {
+    private func updateNode(_ node: MasteryNode, in displayed: MasteryPathDetail, status: String, score: Double) async {
+        guard !updating, request == nil, detail?.editRevision == displayed.editRevision else { return }
         updating = true
-        defer { updating = false }
         do {
-            detail = try await client.updateMasteryNode(pathId: pathId, ordinal: node.ordinal, status: status, masteryScore: score)
+            detail = try await client.updateMasteryNode(in: displayed, ordinal: node.ordinal, status: status, masteryScore: score)
+            updating = false
             Haptics.select()
         } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
+            updating = false
+            app.showToast(studyItemError(error), tone: .warning)
+            await load()
         }
     }
 }
@@ -249,7 +268,7 @@ private struct MasteryNodeRow: View {
                         .foregroundStyle(.secondary)
                         .padding(4)
                 }
-                .disabled(updating)
+                .disabled(updating || node.status == "locked")
             }
             if !node.evidence.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
@@ -270,6 +289,7 @@ struct LearningVisualsPage: View {
     @Environment(AppModel.self) private var app
     @State private var pages = LearningPages<LearningVisual>()
     @State private var opened: LearningVisual?
+    @State private var opening: UUID?
 
     private var client: LearningClient { LearningClient(engine: app.client) }
 
@@ -284,7 +304,7 @@ struct LearningVisualsPage: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(pages.rows) { item in
-                        Button { Task { await open(item.id) } } label: {
+                        Button { Task { await open(item) } } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
                                     Label(item.title, systemImage: icon(item.kind)).foregroundStyle(.primary)
@@ -333,22 +353,31 @@ struct LearningVisualsPage: View {
         }
     }
 
-    private func open(_ id: Int) async {
+    private func open(_ item: LearningVisual) async {
+        let ticket = UUID()
+        opening = ticket
+        defer { if opening == ticket { opening = nil } }
         do {
-            opened = try await client.visual(id)
+            let result = try await client.visual(item)
+            guard opening == ticket, !Task.isCancelled, pages.rows.contains(item),
+                  result.id == item.id, result.editRevision == item.editRevision else { return }
+            opened = result
         } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
+            guard opening == ticket, !Task.isCancelled else { return }
+            app.showToast(studyItemError(error), tone: .warning)
+            await load()
         }
     }
 
     private func delete(_ item: LearningVisual) async {
+        opening = nil
         Haptics.firm()
         do {
-            try await client.deleteVisual(item.id)
-            await load()
+            try await client.deleteVisual(item)
         } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
+            app.showToast(studyItemError(error), tone: .warning)
         }
+        await load()
     }
 }
 
@@ -414,7 +443,7 @@ struct LearningVisualViewerPage: View {
                     Button("关闭") { dismiss() }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: htmlDocument) { Image(systemName: "square.and.arrow.up") }
+                    Button { presentShareSheet([htmlDocument]) } label: { Image(systemName: "square.and.arrow.up") }
                 }
             }
     }
@@ -470,10 +499,29 @@ private struct LearningVisualWebView: UIViewRepresentable {
 
 // MARK: - Notebook Flashcards & Anki Export
 
+/// File export keeps the exact UTF-8 payload and lets the system write the
+/// user's selected destination without keeping a second copy in the app.
+struct AnkiTextDocument: FileDocument {
+    static let readableContentTypes: [UTType] = [.plainText]
+    let data: Data
+
+    init(_ export: AnkiExport) { data = Data(export.text.utf8) }
+    init(configuration: ReadConfiguration) throws {
+        guard let contents = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        data = contents
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
 struct NotebookFlashcardsPage: View {
     @Environment(AppModel.self) private var app
     let notebook: LearningNotebook
-    @State private var cards: [LearningFlashcard] = []
+    @State private var deck: LearningDeck?
+    @State private var request: UUID?
+    @State private var visible = false
+    @State private var working = false
     @State private var flippedIds: Set<Int> = []
     @State private var loaded = false
     @State private var loadError: String?
@@ -481,22 +529,27 @@ struct NotebookFlashcardsPage: View {
     @State private var newFront = ""
     @State private var newBack = ""
     @State private var newTags = ""
-    @State private var ankiText: String?
+    @State private var document: AnkiTextDocument?
+    @State private var exporting = false
 
     private var client: LearningClient { LearningClient(engine: app.client) }
 
     var body: some View {
         List {
-            if let ankiText, !cards.isEmpty {
+            if let deck, !deck.items.isEmpty {
                 Section {
-                    ShareLink(
-                        item: ankiText,
-                        preview: SharePreview("\(notebook.title) - Anki 牌组.txt")
-                    ) {
-                        Label("导出 Anki 闪卡（\(cards.count) 张 · .txt）", systemImage: "square.and.arrow.up")
+                    Menu {
+                        Button { Task { await export(deck, save: true) } } label: {
+                            Label("存储到“文件”", systemImage: "folder")
+                        }
+                        Button { Task { await export(deck, save: false) } } label: {
+                            Label("分享文本", systemImage: "square.and.arrow.up")
+                        }
+                    } label: {
+                        Label("导出 Anki 闪卡（\(deck.items.count) 张 · .txt）", systemImage: "square.and.arrow.up")
                     }
                 } footer: {
-                    Text("导出格式兼容 Anki 桌面端与 AnkiMobile（Tab 分隔 + HTML + #deck 牌组头）。")
+                    Text("选择「存储到“文件”」保存 UTF-8 文本文件。用 Anki 导入时，请保留制表符分隔与 HTML 格式。")
                 }
             }
 
@@ -505,12 +558,12 @@ struct NotebookFlashcardsPage: View {
                     ProgressView().frame(maxWidth: .infinity)
                 } else if let loadError {
                     Text(loadError).font(.footnote).foregroundStyle(.red)
-                } else if cards.isEmpty {
+                } else if deck?.items.isEmpty ?? true {
                     Text("还没有闪卡。点右上角 + 手动创建，或在学习对话里让 Bot 从笔记自动提炼闪卡。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                } else {
-                    ForEach(cards) { card in
+                } else if let deck {
+                    ForEach(deck.items) { card in
                         let flipped = flippedIds.contains(card.id)
                         Button {
                             withAnimation(.snappy(duration: 0.2)) {
@@ -538,7 +591,7 @@ struct NotebookFlashcardsPage: View {
                             .padding(.vertical, 4)
                         }
                         .swipeActions {
-                            Button("删除", role: .destructive) { Task { await delete(card) } }
+                            Button("删除", role: .destructive) { Task { await delete(card, from: deck) } }
                         }
                     }
                 }
@@ -546,6 +599,7 @@ struct NotebookFlashcardsPage: View {
                 Text("闪卡列表（轻点翻面）")
             }
         }
+        .disabled(working || request != nil)
         .groupedList()
         .navigationTitle("\(notebook.title) · 闪卡")
         .navigationBarTitleDisplayMode(.inline)
@@ -557,6 +611,17 @@ struct NotebookFlashcardsPage: View {
                     Image(systemName: "plus")
                 }
                 .accessibilityLabel("新建闪卡")
+                .disabled(working || request != nil || deck == nil)
+            }
+        }
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
+        .fileExporter(isPresented: $exporting, document: document, contentType: .plainText,
+                      defaultFilename: "Anki-\(notebook.id).txt") { result in
+            document = nil
+            switch result {
+            case .success: Haptics.success()
+            case .failure(let error): app.showToast(error.localizedDescription, tone: .warning)
             }
         }
         .sheet(isPresented: $adding) {
@@ -572,13 +637,15 @@ struct NotebookFlashcardsPage: View {
                         TextField("例如：微积分 高频考点", text: $newTags)
                     }
                 }
+                .disabled(working)
+                .interactiveDismissDisabled(working)
                 .navigationTitle("新建闪卡")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("取消") { adding = false } }
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { adding = false }.disabled(working) }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("保存") { Task { await create() } }
-                            .disabled(newFront.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || newBack.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(working || request != nil || newFront.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || newBack.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
             }
@@ -588,12 +655,20 @@ struct NotebookFlashcardsPage: View {
     }
 
     private func load() async {
+        guard !working else { return }
+        let ticket = UUID()
+        request = ticket
+        defer { if request == ticket { request = nil } }
         do {
-            cards = try await client.flashcards(in: notebook.id)
+            let current = try await client.flashcards(in: notebook)
+            guard request == ticket, !Task.isCancelled else { return }
+            if current.revision != deck?.revision { flippedIds.removeAll() }
+            deck = current
             loadError = nil
-            ankiText = (try? await client.exportAnki(notebookId: notebook.id))?.text
         } catch {
-            loadError = error.localizedDescription
+            guard request == ticket, !Task.isCancelled else { return }
+            deck = nil
+            loadError = studyItemError(error)
         }
         loaded = true
     }
@@ -601,25 +676,49 @@ struct NotebookFlashcardsPage: View {
     private func create() async {
         let f = newFront.trimmingCharacters(in: .whitespacesAndNewlines)
         let b = newBack.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !f.isEmpty, !b.isEmpty else { return }
+        guard !working, request == nil, !f.isEmpty, !b.isEmpty else { return }
+        working = true
         do {
-            _ = try await client.createFlashcard(in: notebook.id, front: f, back: b, tags: newTags)
+            _ = try await client.createFlashcard(in: notebook, front: f, back: b, tags: newTags)
             adding = false
             Haptics.select()
-            await load()
         } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
+            app.showToast(studyItemError(error), tone: .warning)
         }
+        working = false
+        await load()
     }
 
-    private func delete(_ card: LearningFlashcard) async {
+    private func delete(_ card: LearningFlashcard, from displayed: LearningDeck) async {
+        guard !working, request == nil, deck?.revision == displayed.revision else { return }
+        working = true
         Haptics.firm()
         do {
-            try await client.deleteFlashcard(card.id)
-            cards.removeAll { $0.id == card.id }
-            ankiText = (try? await client.exportAnki(notebookId: notebook.id))?.text
+            try await client.deleteFlashcard(card, in: notebook, deck: displayed)
         } catch {
-            app.showToast(error.localizedDescription, tone: .warning)
+            app.showToast(studyItemError(error), tone: .warning)
+        }
+        working = false
+        await load()
+    }
+
+    private func export(_ displayed: LearningDeck, save: Bool) async {
+        guard !working, request == nil, deck?.revision == displayed.revision else { return }
+        working = true
+        do {
+            let file = try await client.exportAnki(in: notebook, deck: displayed)
+            working = false
+            guard !Task.isCancelled, visible, displayed.revision == deck?.revision else { return }
+            if save {
+                document = AnkiTextDocument(file)
+                exporting = true
+            } else {
+                presentShareSheet([file.text])
+            }
+        } catch {
+            working = false
+            app.showToast(studyItemError(error), tone: .warning)
+            await load()
         }
     }
 }

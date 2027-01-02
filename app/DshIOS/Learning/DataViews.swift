@@ -13,6 +13,18 @@ struct LearningDataSummary: Codable, Equatable, Sendable {
     let questions: Int
     let mistakes: Int
     let research: Int
+    var flashcards: Int? = nil
+    var paths: Int? = nil
+    var visuals: Int? = nil
+    var backups: Int? = nil
+    var revision: String? = nil
+
+    func deletionRequest() throws -> [String: JSON] {
+        guard let revision, !revision.isEmpty, flashcards != nil, paths != nil, visuals != nil, backups != nil else {
+            throw LearningError(kind: "conflict", message: String(localized: "学习内容已变化，请返回列表核对后重试。"), status: 409)
+        }
+        return ["confirm": "delete-learning-data", "expectedRevision": .string(revision)]
+    }
 }
 
 struct LearningExport: Codable, Sendable {
@@ -70,7 +82,8 @@ struct LearningRestored: Codable, Sendable {
 }
 
 extension LearningClient {
-    func dataSummary() async throws -> LearningDataSummary { try await call("data.summary") }
+    func dataSummary() async throws -> LearningDataSummary { try await call("data.summary", ["detailed": .bool(true)]) }
+    func reviewDeletion() async throws -> LearningDataSummary { try await call("data.reviewDeletion") }
     func exportData(includeMemoryEvidence: Bool = false) async throws -> LearningExport {
         let result: LearningExport = try await call("data.export", [
             "local": .string(LearningStamp.now()), "includeMemoryEvidence": .bool(includeMemoryEvidence),
@@ -81,7 +94,13 @@ extension LearningClient {
         return result
     }
     /// Import the contents of an export's data.json into an empty library.
-    func importData(_ data: JSON) async throws { _ = try await call("data.import", ["data": data], as: JSON.self) }
+    func importData(_ data: JSON) async throws {
+        do {
+            _ = try await call("data.import", ["data": data], as: JSON.self)
+        } catch let error as LearningError where error.kind == "conflict" && error.message.hasPrefix("the learning library is not empty") {
+            throw LearningError(kind: error.kind, message: String(localized: "当前学习库已有数据，未导入。请保留原库和备份，仅在空学习库导入 data.json。"), status: error.status)
+        }
+    }
     func createBackup() async throws -> LearningBackup { try await call("backup.create", ["local": .string(LearningStamp.now())]) }
     func backups() async throws -> [LearningBackup] { try await call("backup.list") }
     func restoreBackup(_ name: String) async throws -> LearningRestored {
@@ -90,15 +109,20 @@ extension LearningClient {
     /// Deletes one backup, by its name in the list.
     func deleteBackup(_ name: String) async throws { _ = try await call("backup.delete", ["name": .string(name)], as: JSON.self) }
     /// Deletes every piece of learning data. The engine refuses without this exact word.
-    func deleteAllLearningData() async throws {
-        _ = try await call("data.delete", ["confirm": "delete-learning-data"], as: JSON.self)
+    func deleteAllLearningData(_ review: LearningDataSummary) async throws {
+        let params = try review.deletionRequest()
+        _ = try await call("data.deleteChecked", params, as: JSON.self)
     }
 }
 
 enum LearningDataText {
     /// What deleting removes, with counts, for the confirmation.
     static func scope(_ s: LearningDataSummary) -> String {
-        String(localized: "将删除：\(s.notebooks) 个笔记本（\(s.notes) 条笔记）、\(s.memories) 条学习记忆、\(s.documents) 份知识库资料、\(s.questions) 道题目（含错题本）、\(s.research) 个研究任务，以及学习设置、导出和备份。不会删除：DSH 的会话、Bot 和 Bot 记忆、插件、设置，以及「我的 Skills」里的 Skill。删除后无法恢复。")
+        let main = String(localized: "将删除：\(s.notebooks) 个笔记本（\(s.notes) 条笔记）、\(s.memories) 条学习记忆、\(s.documents) 份知识库资料、\(s.questions) 道题目（含错题本）、\(s.research) 个研究任务，以及学习设置、导出和备份。不会删除：DSH 的会话、Bot 和 Bot 记忆、插件、设置，以及「我的 Skills」里的 Skill。删除后无法恢复。")
+        guard let cards = s.flashcards, let paths = s.paths, let visuals = s.visuals else { return main }
+        var details = String(localized: "还会删除 \(cards) 张闪卡、\(paths) 条掌握路径、\(visuals) 个图表，以及学习轨迹和画像。")
+        if let backups = s.backups { details += " " + String(localized: "应用内的 \(backups) 份学习备份也会删除。") }
+        return main + "\n" + details
     }
 }
 
@@ -113,6 +137,7 @@ struct LearningDataPage: View {
     @State private var restoring: LearningBackup?
     @State private var deleting: LearningBackup?
     @State private var confirmingBackup = false
+    @State private var deletion: LearningDataSummary?
     @State private var confirmingDelete = false
     @State private var confirmingDeleteAgain = false
 
@@ -127,7 +152,7 @@ struct LearningDataPage: View {
                 }
                 .disabled(working)
                 if let exported {
-                    ShareLink(item: EnginePaths.real(exported.path)) {
+                    ShareButton({ [EnginePaths.real(exported.path)] }) {
                         if exported.includesMemoryEvidence == true {
                             Label("分享或保存（含记忆依据）", systemImage: "square.and.arrow.up")
                         } else {
@@ -159,7 +184,7 @@ struct LearningDataPage: View {
                 Text("备份是学习库的完整副本，保存在这台设备上。点一下恢复，长按可删除。恢复前会检查所选备份。")
             }
             Section {
-                Button("删除全部学习数据", role: .destructive) { confirmingDelete = true }.disabled(working || summary == nil)
+                Button("删除全部学习数据", role: .destructive) { Task { await reviewDeletion() } }.disabled(working || summary == nil)
             } footer: {
                 if let summary { Text(LearningDataText.scope(summary)) }
             }
@@ -169,7 +194,10 @@ struct LearningDataPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .overlay { if working { ProgressView() } }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-            if case .success(let url) = result { Task { await importFile(url) } }
+            switch result {
+            case .success(let url): Task { await importFile(url) }
+            case .failure(let error): app.showToast(error.localizedDescription, tone: .warning)
+            }
         }
         .confirmationDialog("要附上学习记忆的依据吗？", isPresented: $choosingExport, titleVisibility: .visible) {
             Button("普通导出（不附依据）") { Task { await export(includeMemoryEvidence: false) } }
@@ -206,12 +234,12 @@ struct LearningDataPage: View {
         .confirmationDialog("删除全部学习数据？", isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("继续", role: .destructive) { confirmingDeleteAgain = true }
         } message: {
-            if let summary { Text(LearningDataText.scope(summary)) }
+            if let deletion { Text(LearningDataText.scope(deletion)) }
         }
-        .alert("真的要删除吗？", isPresented: $confirmingDeleteAgain) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) { Task { await deleteAll() } }
-        } message: {
+        .alert("真的要删除吗？", isPresented: $confirmingDeleteAgain, presenting: deletion) { review in
+            Button("取消", role: .cancel) { deletion = nil }
+            Button("删除", role: .destructive) { Task { await deleteAll(review) } }
+        } message: { _ in
             Text("学习库、导出和备份都会删除，无法恢复。")
         }
         .task { await load() }
@@ -243,6 +271,7 @@ struct LearningDataPage: View {
     }
 
     private func run(_ work: () async throws -> Void) async {
+        guard !working else { return }
         working = true
         defer { working = false }
         do { try await work() } catch { app.showToast(error.localizedDescription, tone: .warning) }
@@ -257,9 +286,12 @@ struct LearningDataPage: View {
 
     private func importFile(_ url: URL) async {
         await run {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let data = try JSON.parse(try Data(contentsOf: url))
+            let data = try await Task.detached(priority: .userInitiated) {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                return try JSON.parse(Data(contentsOf: url))
+            }.value
+            try Task.checkCancellation()
             try await client.importData(data)
             exported = nil
             await load()
@@ -295,10 +327,29 @@ struct LearningDataPage: View {
         }
     }
 
-    private func deleteAll() async {
+    private func reviewDeletion() async {
+        await run {
+            let review = try await client.reviewDeletion()
+            _ = try review.deletionRequest()
+            deletion = review
+            confirmingDelete = true
+        }
+    }
+
+    private func deleteAll(_ review: LearningDataSummary) async {
         Haptics.firm()
         await run {
-            try await client.deleteAllLearningData()
+            deletion = nil
+            do {
+                try await client.deleteAllLearningData(review)
+            } catch let error as LearningError where error.kind == "conflict" {
+                await load()
+                if error.message.hasPrefix("the learning library changed") {
+                    app.showToast(String(localized: "学习内容已变化，请返回列表核对后重试。"), tone: .warning)
+                    return
+                }
+                throw error
+            }
             exported = nil
             await load()
             app.showToast(String(localized: "已删除全部学习数据"))
