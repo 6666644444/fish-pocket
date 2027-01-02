@@ -245,6 +245,7 @@ final class AppModel {
     /// `api-session/status` from `$events`: the live running flag, which wins over
     /// `session/list` (that one can read idle while a tool call runs).
     @ObservationIgnored private var runningStatus: [String: Bool] = [:]
+    @ObservationIgnored private var sendingApprovals = Set<String>()
     var idleForMigration: Bool {
         !runningStatus.values.contains(true) && !sessions.values.contains(where: \.running) &&
             approvals.isEmpty && questionRequests.isEmpty
@@ -551,7 +552,7 @@ final class AppModel {
         case upsert(SessionSummary)
         /// A session this client just made, before the engine says more of it.
         case placeholder(SessionSummary)
-        case remove(String)
+        case detach(String, inWorkspace: Bool)
         case status(String, running: Bool, agentAvailable: Bool)
         /// A message from the person (`api-session/activity`): the list's order follows these.
         case activity(String, Date)
@@ -562,7 +563,7 @@ final class AppModel {
         var sessionId: String {
             switch self {
             case .upsert(let summary), .placeholder(let summary): summary.id
-            case .remove(let id), .status(let id, _, _), .activity(let id, _), .engaged(let id), .title(let id, _): id
+            case .detach(let id, _), .status(let id, _, _), .activity(let id, _), .engaged(let id), .title(let id, _): id
             }
         }
 
@@ -587,8 +588,15 @@ final class AppModel {
                 if existing.parentId == nil { existing.parentId = summary.parentId }
                 if !existing.isSubagent { existing.isSubagent = summary.isSubagent }
                 list[summary.id] = existing
-            case .remove(let id):
-                list[id] = nil
+            case .detach(let id, let inWorkspace):
+                // Replay against the in-flight list too: the event can arrive
+                // before the very first summary for a child or workspace row.
+                if inWorkspace || list[id]?.isSubagent == true {
+                    list[id]?.running = false
+                    list[id]?.agentAvailable = false
+                } else {
+                    list[id] = nil
+                }
             case .status(let id, let running, let agentAvailable):
                 guard var summary = list[id] else { return }
                 summary.running = running
@@ -657,15 +665,12 @@ final class AppModel {
             if let running = runningStatus[added.id] { added.running = running }
             record(.upsert(added))
         case "api-session/removed":
-            guard let id = args.first?.string, let summary = sessions[id] else { return }
-            // A subagent's session stays on as part of its parent's history. One still in a
-            // workspace is still on disk: its Agent let go of it, which is no reason to drop the row.
-            if summary.isSubagent || workspaces.contains(where: { $0.sessionIds.contains(id) }) {
-                runningStatus[id] = false
-                record(.status(id, running: false, agentAvailable: false))
-            } else {
-                record(.remove(id))
-            }
+            guard let id = args.first?.string else { return }
+            // A detached Agent no longer owns a live status. Neither a stale
+            // true nor a stale false may override the next attachment.
+            runningStatus[id] = nil
+            unknownAsked.remove(id)
+            record(.detach(id, inWorkspace: workspaces.contains { $0.sessionIds.contains(id) }))
         case "api-session/activity":
             guard let id = args.first?.string, let time = args.dropFirst().first?.double else { return }
             record(.activity(id, Date(timeIntervalSince1970: time / 1000)))
@@ -981,7 +986,9 @@ final class AppModel {
                 MigrationManager.shared.interrupt()
                 backgroundKeeper?.markContinuedOutcomeUncertain()
                 approvals = [:]
+                sendingApprovals.removeAll()
                 questionRequests = [:]
+                unknownAsked.removeAll()
                 runningStatus = [:]
                 // The web client's backoff: caps 0.5, 1, 2, 4, 8, 10 s, 50–100 % jitter.
                 let cap = min(10, 0.5 * pow(2, Double(attempt)))
@@ -994,13 +1001,15 @@ final class AppModel {
         }
     }
 
-    private func handleRemoteEvent(_ frame: JSON) async {
+    func handleRemoteEvent(_ frame: JSON) async {
+        guard !isRetired else { return }
         switch frame["type"].string {
         case "ready":
             let reconnect = eventsClientId == nil && generation > 0
             eventsClientId = frame["clientId"].string
             LaunchTrace.log("engine connected\(reconnect ? " again" : "")")
             connected = true
+            sendingApprovals.removeAll()
             generation += 1
             cardClock.configure(window: nil)
             // Read before any page asks: a conversation opened now names its model in its first frame.
@@ -1052,26 +1061,47 @@ final class AppModel {
             let args = frame["args"].array
             for listener in listeners.values { listener(event, args) }
         case "cancel":
-            let eventId = frame["eventId"].string
-            for key in approvals.keys { approvals[key]?.removeAll { $0.id == eventId } }
-            for key in questionRequests.keys { questionRequests[key]?.removeAll { $0.eventId == eventId } }
+            guard let eventId = frame["eventId"].string else { return }
+            for key in approvals.keys { removeApproval(eventId, session: key) }
+            for key in questionRequests.keys { removeQuestion(eventId, session: key) }
         default:
             break
         }
     }
 
-    /// Answer a tool approval: `allowed-once` or `rejected`.
+    // An empty bucket must not keep backup and restore busy until reconnect.
+    private func removeApproval(_ id: String, session: String) {
+        guard var held = approvals[session], held.contains(where: { $0.id == id }) else { return }
+        held.removeAll { $0.id == id }
+        approvals[session] = held.isEmpty ? nil : held
+    }
+
+    private func removeQuestion(_ id: String, session: String) {
+        guard var held = questionRequests[session], held.contains(where: { $0.eventId == id }) else { return }
+        held.removeAll { $0.eventId == id }
+        questionRequests[session] = held.isEmpty ? nil : held
+    }
+
+    /// Keep the request until the host acknowledges or cancels it. The same
+    /// approval may be visible on the phone, the watch and a Live Activity.
     func answerApproval(_ approval: PendingApproval, session: String, allow: Bool) async {
-        approvals[session]?.removeAll { $0.id == approval.id }
-        await respond(approval.id, outcome: ["kind": "result", "value": .string(allow ? "allowed-once" : "rejected")])
+        guard !isRetired, approvals[session]?.contains(approval) == true,
+              sendingApprovals.insert(approval.id).inserted else { return }
+        let owner = generation
+        defer { if generation == owner { sendingApprovals.remove(approval.id) } }
+        let outcome: JSON = ["kind": "result", "value": .string(allow ? "allowed-once" : "rejected")]
+        guard await respond(approval.id, outcome: outcome), generation == owner, !isRetired else { return }
+        removeApproval(approval.id, session: session)
     }
 
     /// Settle a held question: `{kind:"result", value}`, `{kind:"rejected", error}` or `{kind:"next"}`.
     /// False when it did not arrive: the request stays held, so the answer can be sent again.
     @discardableResult
     func settleQuestion(_ eventId: String, session: String, outcome: JSON) async -> Bool {
-        guard await respond(eventId, outcome: outcome, reportFailure: false) else { return false }
-        questionRequests[session]?.removeAll { $0.eventId == eventId }
+        let owner = generation
+        guard !isRetired, await respond(eventId, outcome: outcome, reportFailure: false),
+              generation == owner, !isRetired else { return false }
+        removeQuestion(eventId, session: session)
         return true
     }
 

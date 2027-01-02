@@ -478,12 +478,14 @@ jobs:
       - name: Learning SQLite on NodeMobile
         timeout-minutes: 10
         env:
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
           SIM_DEVICE: ${{ steps.xctest.outputs.udid }}
         # XCTest may shut down this device when it tears down its simulator workers.
         # bootstatus -b boots it again if needed before the standalone Node launch.
         run: |
+          source "$RUNNER_TEMP/simulator-ci.sh"
           xcrun simctl bootstatus "$SIM_DEVICE" -b
-          scripts/test-learning-sim.sh
+          run_learning_simulator "$CI_RUNNER_ENVIRONMENT" scripts/test-learning-sim.sh
 
       - name: Python packages on NodeMobile
         id: python-sim

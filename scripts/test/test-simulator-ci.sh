@@ -213,3 +213,53 @@ for marker in 'Test Suite started' 'Test Case started' 'XCTAssertEqual failed' '
   reject_install_retry github-hosted "$install_summary" "$work/mixed.log"
 done
 echo "Only a pre-test hosted simulator installation service failure may reset the device."
+
+(
+  cd "$work"
+  mkdir -p app/build
+  export SIM_DEVICE=11111111-1111-1111-1111-111111111111
+  cat > spawn.log <<'LOG'
+2027-01-02 06:21:32.863 simctl[61259:151061] Malformed bundle does not contain an identifier at /path/to/iOS 27.2.simruntime
+An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=404):
+Invalid device: The specified device is not available for spawning processes.
+Underlying error (domain=com.apple.CoreSimulator.SimError, code=401):
+	The com.apple.CoreSimulator.SimRuntime.iOS-27-2 simulator runtime is not available.
+	runtime profile not found using “System” match policy
+LOG
+  bootstatus_with_timeout() { [ "$1" = "$SIM_DEVICE" ] && return "$boot"; return 1; }
+  simulator_is_booted_and_available() { [ "$1" = "$SIM_DEVICE" ] && [ "$2" = github-hosted ] && return "$available"; return 1; }
+  check_learning() {
+    calls=$((calls + 1))
+    if [ "$calls" -eq 1 ]; then cat "$fixture"; return "$first"; fi
+    echo "second invocation"
+    return "$second"
+  }
+  expect_learning() {
+    local calls=0 rc=0 fixture="$1" first="$2" second="$3" boot="$4" available="$5"
+    run_learning_simulator "$6" check_learning >stdout.log 2>stderr.log || rc=$?
+    [ "$calls" = "$7" ] && [ "$rc" = "$8" ] || {
+      echo "learning attempts $calls (expected $7), status $rc (expected $8)" >&2
+      exit 1
+    }
+  }
+  expect_learning spawn.log 148 0 0 0 github-hosted 2 0
+  cmp spawn.log app/build/xctest-learning-first.log
+  grep -q 'second invocation' stdout.log
+  expect_learning spawn.log 148 42 0 0 github-hosted 2 42
+  expect_learning spawn.log 148 148 0 0 github-hosted 2 148
+  expect_learning spawn.log 148 0 0 0 self-hosted 1 148
+  expect_learning spawn.log 148 0 1 0 github-hosted 1 148
+  expect_learning spawn.log 148 0 0 1 github-hosted 1 148
+  for code in 0 1 124 137; do
+    expect_learning spawn.log "$code" 0 0 0 github-hosted 1 "$code"
+  done
+  for pattern in 'code=404' 'code=401' 'spawning processes' 'runtime is not available' 'profile not found'; do
+    grep -v "$pattern" spawn.log > partial.log
+    expect_learning partial.log 148 0 0 0 github-hosted 1 148
+  done
+  { echo "SQLite assertion failed"; cat spawn.log; } > mixed.log
+  expect_learning mixed.log 148 0 0 0 github-hosted 1 148
+  { cat spawn.log; echo "started harness"; } > mixed.log
+  expect_learning mixed.log 148 0 0 0 github-hosted 1 148
+)
+echo "Only a hosted pre-spawn runtime loss may relaunch the entire learning test, once."

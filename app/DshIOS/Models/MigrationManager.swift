@@ -101,13 +101,18 @@ final class MigrationManager {
         return try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
     }
 
-    func select(_ url: URL) {
-        guard !locked else { return }
+    private func select(_ url: URL) {
+        guard picking == nil, !locked else { return }
+        status = nil
         busy = true
-        Task {
-            defer { busy = false }
+        running = Task {
+            defer { busy = false; running = nil }
             do {
+                try Task.checkCancellation()
                 let bookmark = try await utility { try BackupFolder.bookmark(url) }
+                // Bookmark resolution may finish after Cancel or backgrounding.
+                // Keep the previous destination and its rotation history intact.
+                try Task.checkCancellation()
                 let oldBookmark = defaults.data(forKey: "fish.backup.bookmark")
                 defaults.set(bookmark, forKey: "fish.backup.bookmark")
                 defaults.set(url.lastPathComponent, forKey: "fish.backup.folder")
@@ -121,7 +126,11 @@ final class MigrationManager {
                 needsFolder = false
                 status = nil
                 resumeTimer()
-            } catch { status = String(localized: "文件夹权限已失效，请重新选择。") }
+            } catch {
+                status = Task.isCancelled || error is CancellationError
+                    ? String(localized: "备份已取消，请在前台空闲时重试。")
+                    : String(localized: "文件夹权限已失效，请重新选择。")
+            }
         }
     }
 
@@ -207,7 +216,8 @@ final class MigrationManager {
     }
 
     func shareSnapshot() {
-        guard !busy, preview == nil, export == nil, hasSnapshot else { return }
+        guard picking == nil, !busy, preview == nil, export == nil, hasSnapshot else { return }
+        status = nil
         busy = true
         let snapshot = store.safetyZip
         running = Task {

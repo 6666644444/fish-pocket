@@ -125,6 +125,38 @@ webkit_cold_start_retry() {
   ' <<< "$2" >/dev/null
 }
 
+# Run the unchanged SQLite test. The hosted runtime can disappear after
+# bootstatus succeeds, before simctl can start the NodeMobile process (#451).
+# Reject mixed output, including any harness output. Never change the UDID.
+run_learning_simulator() {
+  local environment="$1" log=app/build/xctest-learning-first.log status
+  shift
+  if "$@" > "$log" 2>&1; then
+    cat "$log"
+    return
+  else
+    status=$?
+  fi
+  cat "$log" >&2 || return 1
+  [ "$environment" = github-hosted ] && [ "$status" = 148 ] && [ -n "$SIM_DEVICE" ] || return "$status"
+  LC_ALL=C awk '
+    /^[[:space:]]*$/ { next }
+    !n && /simctl\[[0-9:]+\] Malformed bundle does not contain an identifier at .*\.simruntime$/ { next }
+    { sub(/^[[:space:]]+/, ""); n++ }
+    n == 1 && $0 == "An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=404):" { next }
+    n == 2 && $0 == "Invalid device: The specified device is not available for spawning processes." { next }
+    n == 3 && $0 == "Underlying error (domain=com.apple.CoreSimulator.SimError, code=401):" { next }
+    n == 4 && /^The com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+ simulator runtime is not available\.$/ { next }
+    n == 5 && /^runtime profile not found using “System” match policy$/ { next }
+    { bad=1; exit }
+    END { exit (bad || n != 5) }
+  ' "$log" || return "$status"
+  echo "CoreSimulator lost its runtime before spawn. Rechecking the same device before one full retry." >&2
+  (cd app && bootstatus_with_timeout "$SIM_DEVICE" 120 &&
+    simulator_is_booted_and_available "$SIM_DEVICE" "$environment") || return "$status"
+  "$@"
+}
+
 # Xcode 27 can lose the disposable simulator's install service before
 # XCTest starts. Never treat a test failure, timeout or app crash as this.
 simulator_install_interrupted() {
