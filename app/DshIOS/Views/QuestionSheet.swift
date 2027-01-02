@@ -472,7 +472,8 @@ struct PlanReviewSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     StatusDot(state: .waiting)
-                    Text("计划待审").font(.footnote).foregroundStyle(Palette.secondary)
+                    let status: LocalizedStringKey = submitting ? "正在提交…" : "计划待审"
+                    Text(status).font(.footnote).foregroundStyle(Palette.secondary)
                     Spacer(minLength: 8)
                     Button { showPlan = true } label: {
                         Text("查看全文").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink).hitTarget()
@@ -491,26 +492,32 @@ struct PlanReviewSheet: View {
             .padding(EdgeInsets(top: 20, leading: 22, bottom: 8, trailing: 22))
         } actions: {
             HStack(spacing: 10) {
-                Button("要求修改") {
-                    Haptics.tap()
-                    Task { await model.declineQuestion(question) }
-                }
-                .buttonStyle(.capsule(.secondary))
-                Button("同意执行") {
-                    Haptics.success()
-                    submitting = true
-                    Task {
-                        failure = await model.approvePlan(question, review: review)
-                        submitting = false
-                    }
-                }
-                .buttonStyle(.capsule())
-                .accessibilityHint(Text(review.approveDescription ?? ""))
+                Button("要求修改") { submit(approve: false) }
+                    .buttonStyle(.capsule(.secondary))
+                Button("同意执行") { submit(approve: true) }
+                    .buttonStyle(.capsule())
+                    .accessibilityHint(Text(review.approveDescription ?? ""))
             }
             .disabled(submitting)
             .padding(EdgeInsets(top: 10, leading: 22, bottom: 22, trailing: 22))
         }
         .sheet(isPresented: $showPlan) { PlanSheet(markdown: review.plan) }
+    }
+
+    private func submit(approve: Bool) {
+        guard !submitting else { return }
+        submitting = true
+        failure = nil
+        if !approve { Haptics.tap() }
+        Task {
+            if approve {
+                failure = await model.approvePlan(question, review: review)
+                if failure == nil { Haptics.success() }
+            } else {
+                failure = await model.declineQuestion(question)
+            }
+            submitting = false
+        }
     }
 }
 

@@ -51,6 +51,31 @@ final class MigrationActivityTests: XCTestCase {
     }
 
     @MainActor
+    func testPlanRejectionFailureKeepsTheQuestionAndShowsRetryFeedback() async throws {
+        let app = AppModel(launchURL: try XCTUnwrap(URL(string: "http://127.0.0.1:1")))
+        defer { app.retire() }
+        let model = SessionModel(sessionId: "s", app: app)
+        await app.handleRemoteEvent([
+            "type": "waterfall", "event": "user-questions/request", "agentId": "s", "eventId": "review",
+            "request": ["questions": [[
+                "id": "p", "question": "Ready?", "detail": "Draft", "options": [["label": "Yes"]],
+                "intent": ["kind": "plan-review", "approve": "Yes"]
+            ]]]
+        ])
+        let plan = try XCTUnwrap(model.questions.first)
+        let review = try XCTUnwrap(plan.planReview)
+        let failure = await model.declineQuestion(plan)
+        XCTAssertEqual(failure, String(localized: "当前无法提交，请稍候再试。"))
+        XCTAssertEqual(model.questions.map(\.id), ["review"])
+        XCTAssertFalse(app.idleForMigration)
+        let second = await model.approvePlan(plan, review: review)
+        XCTAssertEqual(second, failure)
+        await app.handleRemoteEvent(["type": "cancel", "eventId": "review"])
+        XCTAssertTrue(model.questions.isEmpty)
+        XCTAssertTrue(app.idleForMigration)
+    }
+
+    @MainActor
     func testRemovedBeforeOrAfterListingCannotLeaveAStaleRunningFlag() async throws {
         let app = AppModel(launchURL: try XCTUnwrap(URL(string: "http://127.0.0.1:1")))
         defer { app.retire() }

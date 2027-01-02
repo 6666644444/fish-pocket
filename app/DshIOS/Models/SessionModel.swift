@@ -876,10 +876,13 @@ final class SessionModel {
     }
 
     /// 「要求修改」: the tool ends the turn and the user replies in the composer.
-    func declineQuestion(_ question: PendingQuestion) async {
-        guard let eventId = question.eventId else { return }
-        await reject(eventId, code: "ASK_CANCELLED", message: "the user cancelled ask_user_question")
+    func declineQuestion(_ question: PendingQuestion) async -> String? {
+        guard let eventId = question.eventId,
+              await reject(eventId, code: "ASK_CANCELLED", message: "the user cancelled ask_user_question") else {
+            return String(localized: "当前无法提交，请稍候再试。")
+        }
         finishWait(question)
+        return nil
     }
 
     private func sendAnswer(_ question: PendingQuestion, _ answer: JSON) async -> String? {
@@ -909,7 +912,8 @@ final class SessionModel {
         }
     }
 
-    private func reject(_ eventId: String, code: String, message: String) async {
+    @discardableResult
+    private func reject(_ eventId: String, code: String, message: String) async -> Bool {
         await app.settleQuestion(eventId, session: sessionId, outcome: [
             "kind": "rejected",
             "error": ["name": "UserQuestionError", "message": .string(message), "code": .string(code)],

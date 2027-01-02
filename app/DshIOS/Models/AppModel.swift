@@ -245,7 +245,7 @@ final class AppModel {
     /// `api-session/status` from `$events`: the live running flag, which wins over
     /// `session/list` (that one can read idle while a tool call runs).
     @ObservationIgnored private var runningStatus: [String: Bool] = [:]
-    @ObservationIgnored private var sendingApprovals = Set<String>()
+    @ObservationIgnored private var sendingReplies = Set<String>()
     var idleForMigration: Bool {
         !runningStatus.values.contains(true) && !sessions.values.contains(where: \.running) &&
             approvals.isEmpty && questionRequests.isEmpty
@@ -986,7 +986,7 @@ final class AppModel {
                 MigrationManager.shared.interrupt()
                 backgroundKeeper?.markContinuedOutcomeUncertain()
                 approvals = [:]
-                sendingApprovals.removeAll()
+                sendingReplies.removeAll()
                 questionRequests = [:]
                 unknownAsked.removeAll()
                 runningStatus = [:]
@@ -1009,7 +1009,7 @@ final class AppModel {
             eventsClientId = frame["clientId"].string
             LaunchTrace.log("engine connected\(reconnect ? " again" : "")")
             connected = true
-            sendingApprovals.removeAll()
+            sendingReplies.removeAll()
             generation += 1
             cardClock.configure(window: nil)
             // Read before any page asks: a conversation opened now names its model in its first frame.
@@ -1086,21 +1086,28 @@ final class AppModel {
     /// approval may be visible on the phone, the watch and a Live Activity.
     func answerApproval(_ approval: PendingApproval, session: String, allow: Bool) async {
         guard !isRetired, approvals[session]?.contains(approval) == true,
-              sendingApprovals.insert(approval.id).inserted else { return }
+              sendingReplies.insert(approval.id).inserted else { return }
         let owner = generation
-        defer { if generation == owner { sendingApprovals.remove(approval.id) } }
+        defer { if generation == owner { sendingReplies.remove(approval.id) } }
         let outcome: JSON = ["kind": "result", "value": .string(allow ? "allowed-once" : "rejected")]
         guard await respond(approval.id, outcome: outcome), generation == owner, !isRetired else { return }
         removeApproval(approval.id, session: session)
     }
 
     /// Settle a held question: `{kind:"result", value}`, `{kind:"rejected", error}` or `{kind:"next"}`.
-    /// False when it did not arrive: the request stays held, so the answer can be sent again.
+    /// A user answer, a plan rejection and a timer can race for the same event.
+    /// Keep it available for retry if delivery failed. A cancellation from the
+    /// host while awaiting the RPC wins over the late acknowledgement.
     @discardableResult
     func settleQuestion(_ eventId: String, session: String, outcome: JSON) async -> Bool {
+        func held() -> Bool {
+            questionRequests[session]?.contains(where: { $0.eventId == eventId }) == true
+        }
+        guard !isRetired, held(), sendingReplies.insert(eventId).inserted else { return false }
         let owner = generation
-        guard !isRetired, await respond(eventId, outcome: outcome, reportFailure: false),
-              generation == owner, !isRetired else { return false }
+        defer { if generation == owner { sendingReplies.remove(eventId) } }
+        guard await respond(eventId, outcome: outcome, reportFailure: false),
+              generation == owner, !isRetired, held() else { return false }
         removeQuestion(eventId, session: session)
         return true
     }
