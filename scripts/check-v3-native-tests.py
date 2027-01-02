@@ -31,6 +31,7 @@ REQUIRED = {
         "testAgentReplyRefusesBatchedInputsFailureAndTextBeforeTools",
         "testPublishedWebViewStorageRejectsStaleAndDetachedPages",
         "testBundledMiniAppsRenderOnFirstOpenAndDiarySurvivesRepublishing",
+        "testExampleRefreshProtectsEditsAndStorageAndCanResume",
         "testManifestOnlyPublicationRebuildsWithoutCopyingPrivateFiles",
         "testConcurrentFirstOpenAndBusyRefreshKeepAStablePublication",
         "testPublicationUsesRelativeNamesBelowAliasedContainer",

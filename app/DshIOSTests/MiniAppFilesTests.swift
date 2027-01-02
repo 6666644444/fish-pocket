@@ -739,6 +739,50 @@ final class MiniAppFilesTests: XCTestCase {
         }
     }
 
+    func testExampleRefreshProtectsEditsAndStorageAndCanResume() throws {
+        try withFolder { root in
+            let files = FileManager.default
+            let installed = root.appending(path: "days", directoryHint: .isDirectory)
+            let bundle = root.appending(path: "bundle", directoryHint: .isDirectory)
+            try files.createDirectory(at: installed, withIntermediateDirectories: false)
+            try files.createDirectory(at: bundle, withIntermediateDirectories: false)
+            let originals = ["App.jsx", "style.css"]
+            let old = Data("abc".utf8)
+            let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            let fingerprints = Dictionary(uniqueKeysWithValues: originals.map { ($0, (bytes: old.count, digest: digest)) })
+            func refresh() throws {
+                try MiniAppExamples.refreshUneditedFiles(in: installed, from: bundle, originals: fingerprints)
+            }
+            let script = installed.appending(path: "App.jsx")
+            let style = installed.appending(path: "style.css")
+            let custom = installed.appending(path: "extra.js")
+            let storage = MiniAppStorage(appFolder: installed)
+            try storage.write("note", json: #"{"value":"keep"}"#)
+            for name in originals {
+                try old.write(to: installed.appending(path: name))
+                try Data(name.utf8).write(to: bundle.appending(path: name))
+            }
+            // An edit with the same byte count, or a new source file, stops the whole update.
+            try Data("xyz".utf8).write(to: style)
+            try refresh()
+            XCTAssertEqual(try Data(contentsOf: script), old)
+            XCTAssertEqual(try Data(contentsOf: style), Data("xyz".utf8))
+            try old.write(to: style)
+            try old.write(to: custom)
+            try refresh()
+            XCTAssertEqual(try Data(contentsOf: style), old)
+            XCTAssertEqual(try Data(contentsOf: script), old)
+            try files.removeItem(at: custom)
+            // An interrupted update already copied the first file.
+            try Data("App.jsx".utf8).write(to: script)
+            try refresh()
+            try refresh()
+            XCTAssertEqual(try Data(contentsOf: script), Data("App.jsx".utf8))
+            XCTAssertEqual(try Data(contentsOf: style), Data("style.css".utf8))
+            XCTAssertEqual(try storage.read("note"), #"{"value":"keep"}"#)
+        }
+    }
+
     @MainActor
     func testBundledMiniAppsRenderOnFirstOpenAndDiarySurvivesRepublishing() async throws {
         let files = FileManager.default
@@ -792,6 +836,24 @@ final class MiniAppFilesTests: XCTestCase {
                 return !!document.querySelector('#root main button') && document.querySelectorAll('style').length > 1
                     && (location.hostname !== 'diary' || localStorage.getItem('diary.v1') !== null);
                 """)
+            if id == "days" {
+                _ = try await view.callAsyncJavaScript("""
+                    localStorage.setItem('days.v1', JSON.stringify([{id:'future', title:'Long count', date:'9999-01-01'}]));
+                    localStorage.setItem('days.front', 'future');
+                    """, arguments: [:], contentWorld: .page)
+                try await open(check: """
+                    const row = document.querySelector('.hero-count .count-number');
+                    if (!row || row.style.getPropertyValue('--digits').trim() !== '7') return false;
+                    // A headless web view may suspend the count-up animation. Measure
+                    // its final value at the actual card width, independent of timing.
+                    const probe = row.cloneNode(true);
+                    probe.querySelector('b').textContent = '8888888';
+                    row.after(probe);
+                    const fits = probe.clientWidth > 0 && probe.scrollWidth <= probe.clientWidth + 1;
+                    probe.remove();
+                    return fits;
+                    """)
+            }
             if id == "diary" {
                 _ = try await view.callAsyncJavaScript("""
                     localStorage.setItem('diary.v1', JSON.stringify({entries:{'2025-01-02':{text:'kept-on-rebuild'}}}));

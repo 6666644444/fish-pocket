@@ -204,7 +204,7 @@ function Count({ days, number }) {
   return (
     <>
       <span className="count-lead">{days > 0 ? t.future : t.past}</span>
-      <span className="count-number">
+      <span className="count-number" style={{ '--digits': String(Math.abs(days)).length }}>
         <b>{number ?? Math.abs(days)}</b>
         <span>{unit(Math.abs(days))}</span>
       </span>

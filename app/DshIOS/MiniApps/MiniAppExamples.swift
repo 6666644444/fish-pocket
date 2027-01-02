@@ -46,7 +46,7 @@ enum MiniAppExamples {
     }
 
     /// Goes up when an example in the bundle is redone.
-    private static let revision = 2
+    private static let revision = 3
     private static let revisionKey = "dsh.miniApps.examplesRevision"
     /// The examples as earlier versions shipped them (`fingerprint`). A copy still like one of
     /// these is replaced by the bundle's; one the user had changed is theirs and stays. What the
@@ -62,10 +62,65 @@ enum MiniAppExamples {
         "pomodoro": ["b788c2e2be8b9f37fb46bc8ecfadb80c8f7db44624e00660b6e9883d78cdfc84"],
     ]
 
+    // Days v2 → v3. Only these two files changed. Keep the directory, SDK
+    // storage, published pages and every other file in place.
+    private static let oldDaysLayout: [String: (bytes: Int, digest: String)] = [
+        "App.jsx": (12782, "df46aa93faa49028164814033ff160ebb92d0455c6a5f4b7efe8a5532f87d359"),
+        "style.css": (11823, "bc8a0ee7261f6dd2d7ceeeeb0799928ac0cb77e391a12f1f113074b33229ec9e"),
+    ]
+
+    /// Inspect all visible files before writing any. A file already at the
+    /// bundled version can also be the result of an interrupted refresh.
+    static func refreshUneditedFiles(
+        in folder: URL, from bundle: URL, originals: [String: (bytes: Int, digest: String)]
+    ) throws {
+        let files = FileManager.default
+        func names(_ url: URL) throws -> Set<String> {
+            Set(try files.contentsOfDirectory(atPath: url.path).filter { !$0.hasPrefix(".") })
+        }
+        let expected = try names(bundle)
+        guard try names(folder) == expected, expected.isSuperset(of: originals.keys) else { return }
+        var pending: [(file: URL, before: Data, after: Data)] = []
+        for name in expected.sorted() {
+            guard let file = MiniAppFiles.regularFile(name, in: folder),
+                  let fresh = MiniAppFiles.regularFile(name, in: bundle) else { return }
+            if files.contentsEqual(atPath: file.path, andPath: fresh.path) { continue }
+            guard let old = originals[name],
+                  try file.resourceValues(forKeys: [.fileSizeKey]).fileSize == old.bytes else { return }
+            let data = try Data(contentsOf: file)
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            guard digest == old.digest else { return }
+            pending.append((file, data, try Data(contentsOf: fresh)))
+        }
+        for (file, before, after) in pending {
+            // A new edit can arrive while we inspect the remaining files.
+            guard MiniAppFiles.regularFile(file.lastPathComponent, in: folder) == file,
+                  try Data(contentsOf: file) == before else { return }
+            try after.write(to: file, options: .atomic)
+        }
+    }
+
     private static func renew(from source: URL, in root: URL) {
         let defaults = UserDefaults.standard
-        guard defaults.integer(forKey: revisionKey) < revision else { return }
+        let installed = defaults.integer(forKey: revisionKey)
+        guard installed < revision else { return }
+        if installed < 2 {
+            renewLegacyExamples(from: source, in: root)
+            defaults.set(2, forKey: revisionKey)
+        }
+        if installed < 3, ids.contains("days"), let target = MiniAppFiles.directory("days", in: root) {
+            guard let bundle = MiniAppFiles.directory("days", in: source) else { return }
+            do {
+                try refreshUneditedFiles(in: target, from: bundle, originals: oldDaysLayout)
+            } catch {
+                // Retry a transient read/write failure at next launch.
+                return
+            }
+        }
         defaults.set(revision, forKey: revisionKey)
+    }
+
+    private static func renewLegacyExamples(from source: URL, in root: URL) {
         let files = FileManager.default
         for id in ids {
             guard let earlier = shipped[id], let target = MiniAppFiles.directory(id, in: root),

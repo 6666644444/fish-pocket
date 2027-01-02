@@ -137,6 +137,9 @@ h1, p { margin: 0; }
 }
 
 .count-number {
+  /* Fit the final digit count, even while counting up. The editor is narrower
+     than the front card, so measure this row and leave room for the unit. */
+  container-type: inline-size;
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -144,7 +147,7 @@ h1, p { margin: 0; }
 }
 
 .count-number b {
-  font-size: clamp(104px, 34vw, 148px);
+  font-size: min(34vw, 148px, calc(120cqi / var(--digits, 3)));
   font-weight: 800;
   line-height: 0.98;
   letter-spacing: -0.045em;
@@ -153,7 +156,7 @@ h1, p { margin: 0; }
 }
 
 .count-number span {
-  font-size: 26px;
+  font-size: min(8cqi, 26px);
   font-weight: 700;
   opacity: 0.92;
 }
@@ -183,6 +186,7 @@ h1, p { margin: 0; }
   margin: 14px 0 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -205,6 +209,16 @@ h1, p { margin: 0; }
   transition: transform 0.18s var(--spring);
 }
 .row:active { transform: scale(0.97); }
+
+@media (max-width: 359px) {
+  .row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 2px 12px;
+  }
+  .row .leaf { grid-row: span 2; }
+  .row .row-count b { font-size: 21px; }
+}
 
 .leaf {
   flex: none;
@@ -428,8 +442,8 @@ h1, p { margin: 0; }
 }
 .preview-count { position: relative; margin-top: auto; }
 .preview .count-lead { font-size: 14px; }
-.preview .count-number b { font-size: 68px; }
-.preview .count-number span { font-size: 18px; }
+.preview .count-number b { font-size: min(68px, calc(120cqi / var(--digits, 3))); }
+.preview .count-number span { font-size: min(8cqi, 18px); }
 .preview .count-today { font-size: 36px; padding: 0; }
 
 .group {
